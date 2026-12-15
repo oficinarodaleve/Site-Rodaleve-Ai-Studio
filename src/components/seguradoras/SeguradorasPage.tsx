@@ -1,0 +1,270 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { CheckCircle2, LogOut, ShieldCheck, UserCheck, XCircle } from 'lucide-react';
+import { AdminUser, CloudSyncConfig, MotoModel, PublicBootstrapData } from '../../types';
+import { adminFetch } from '../../utils/adminAuth';
+import { fetchWithRetry } from '../../utils/bootstrapNormalize';
+import { TabSeguradoras } from '../admin/TabSeguradoras';
+
+export interface SeguradorasPageProps {
+  user: AdminUser;
+  logoUrl?: string;
+  onNavigate: (path: string) => void;
+  onLogout: () => Promise<void> | void;
+}
+
+const DEFAULT_RODALEVE_LOGO_SRC = '/rodaleve-gestor-logo.svg';
+
+function resolveSafeLogoSrc(rawUrl?: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return DEFAULT_RODALEVE_LOGO_SRC;
+  if (trimmed.startsWith('/') || trimmed.startsWith('data:image/')) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // Fallback para logo padrão
+  }
+  return DEFAULT_RODALEVE_LOGO_SRC;
+}
+
+export function SeguradorasPage({
+  user,
+  logoUrl,
+  onNavigate,
+  onLogout,
+}: SeguradorasPageProps) {
+  const isConsultant = user.role === 'consultant';
+  const [models, setModels] = useState<MotoModel[]>([]);
+  const [cloudSyncConfig, setCloudSyncConfig] = useState<CloudSyncConfig | undefined>(undefined);
+  const [logoImgFailed, setLogoImgFailed] = useState(false);
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
+
+  const resolvedLogoSrc = useMemo(() => resolveSafeLogoSrc(logoUrl), [logoUrl]);
+
+  useEffect(() => {
+    setLogoImgFailed(false);
+  }, [resolvedLogoSrc]);
+
+  useEffect(() => {
+    document.title = 'Seguradoras & Associações | Rodaleve';
+    const metaDesc = document.querySelector('meta[name="description"]');
+    if (metaDesc) {
+      metaDesc.setAttribute(
+        'content',
+        'Acesso restrito — Controle de OS de Seguradoras e Associações Rodaleve.'
+      );
+    }
+    const metaRobots = document.querySelector('meta[name="robots"]');
+    if (metaRobots) {
+      metaRobots.setAttribute('content', 'noindex, nofollow');
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([
+      fetchWithRetry(() => fetch('/api/public/bootstrap'), 2, 400)
+        .then((r) => (r.ok ? (r.json() as Promise<Partial<PublicBootstrapData>>) : null))
+        .catch(() => null),
+      adminFetch('/api/seguradoras/state')
+        .then((r) => (r.ok ? (r.json() as Promise<{ cloud_sync?: CloudSyncConfig }>) : null))
+        .catch(() => null),
+    ]).then(([pub, seg]) => {
+      if (!active) return;
+      if (pub && Array.isArray(pub.models)) {
+        setModels(pub.models);
+      }
+      if (seg?.cloud_sync) {
+        setCloudSyncConfig(seg.cloud_sync);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const showToast = useCallback((type: 'success' | 'error', msg: string) => {
+    setToast({ type, msg });
+    setTimeout(() => {
+      setToast((curr) => (curr?.msg === msg ? null : curr));
+    }, 4500);
+  }, []);
+
+  return (
+    <div className="relative min-h-screen overflow-x-clip bg-surface text-ink">
+      {/* Halos atmosféricos Glass Board */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden">
+        <div
+          className="absolute -top-32 -left-24 h-[460px] w-[460px] rounded-full"
+          style={{
+            background: 'radial-gradient(circle, rgba(218,37,29,0.065) 0%, rgba(218,37,29,0) 70%)',
+            filter: 'blur(64px)',
+          }}
+        />
+        <div
+          className="absolute top-[26%] -right-28 h-[520px] w-[520px] rounded-full"
+          style={{
+            background: 'radial-gradient(circle, rgba(148,163,184,0.12) 0%, rgba(148,163,184,0) 70%)',
+            filter: 'blur(72px)',
+          }}
+        />
+      </div>
+
+      {/* Cabeçalho Glass Board */}
+      <header className="glass-header sticky top-0 z-40 border-b">
+        <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6">
+          {/* Esquerda: Marca + Título */}
+          <div className="flex items-center gap-3.5 min-w-0">
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/');
+              }}
+              className="flex shrink-0 items-center"
+            >
+              {resolvedLogoSrc && !logoImgFailed ? (
+                <img
+                  src={resolvedLogoSrc}
+                  alt="Rodaleve"
+                  referrerPolicy="no-referrer"
+                  onError={() => setLogoImgFailed(true)}
+                  className="h-auto max-h-[42px] w-auto max-w-[180px] object-contain select-none"
+                />
+              ) : (
+                <div className="flex h-[42px] items-center rounded-xl border border-border bg-surface-neutral px-3">
+                  <span className="font-display text-sm font-extrabold tracking-tight text-brand-text">
+                    RODALEVE
+                  </span>
+                </div>
+              )}
+            </a>
+            <div className="border-l border-border/80 pl-3.5 min-w-0">
+              <h1 className="font-display text-base font-bold leading-tight tracking-tight text-ink sm:text-lg whitespace-nowrap">
+                Seguradoras &amp; Associações
+              </h1>
+              <p className="text-xs text-ink-muted truncate">
+                Controle de OS, vistorias complementares e peças
+              </p>
+            </div>
+          </div>
+
+          {/* Centro: Navegação interna padrão */}
+          <nav
+            aria-label="Navegação interna"
+            className="flex items-center gap-5 overflow-x-auto no-scrollbar text-sm font-medium text-ink-muted"
+          >
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/');
+              }}
+              className="whitespace-nowrap shrink-0 border-b-2 border-transparent py-1 transition-colors hover:text-ink"
+            >
+              Voltar para o Site (Tabela de Revisões)
+            </a>
+            <a
+              href="/box"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/box');
+              }}
+              className="whitespace-nowrap shrink-0 border-b-2 border-transparent py-1 transition-colors hover:text-ink"
+            >
+              BOX
+            </a>
+            <a
+              href="/relatorio"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/relatorio');
+              }}
+              className="whitespace-nowrap shrink-0 border-b-2 border-transparent py-1 transition-colors hover:text-ink"
+            >
+              Relatório
+            </a>
+            <a
+              href="/seguradoras"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/seguradoras');
+              }}
+              className="whitespace-nowrap shrink-0 border-b-2 border-[#C8102E] py-1 font-semibold text-ink"
+            >
+              Seguradoras
+            </a>
+            {!isConsultant && (
+              <a
+                href="/gestor"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate('/gestor');
+                }}
+                className="whitespace-nowrap shrink-0 border-b-2 border-transparent py-1 transition-colors hover:text-ink"
+              >
+                Ir para o Gestor
+              </a>
+            )}
+          </nav>
+
+          {/* Direita: Usuário logado + Sair */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <span className="glass-pill inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold text-ink">
+              {isConsultant ? (
+                <UserCheck className="h-3.5 w-3.5 text-brand-text" />
+              ) : (
+                <ShieldCheck className="h-3.5 w-3.5 text-brand-text" />
+              )}
+              <span>{user.name}</span>
+              {isConsultant && <span className="text-ink-muted font-medium">· Consultor</span>}
+            </span>
+
+            <button
+              type="button"
+              onClick={() => void onLogout()}
+              title="Encerrar sessão"
+              className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full bg-ink px-3.5 py-1.5 text-xs font-bold text-on-ink transition-opacity hover:opacity-90"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Sair
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="relative z-10 mx-auto w-full max-w-[1680px] px-4 py-6 sm:px-6">
+        <TabSeguradoras
+          user={user}
+          models={models}
+          cloudSyncConfig={cloudSyncConfig}
+          onToast={showToast}
+        />
+      </main>
+
+      {toast && (
+        <div
+          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2.5 rounded-xl border px-4 py-3 text-xs font-semibold shadow-lg ${
+            toast.type === 'success'
+              ? 'glass-card text-ink'
+              : 'border-brand/30 bg-brand-soft/95 text-brand-text backdrop-blur-md'
+          }`}
+        >
+          {toast.type === 'success' ? (
+            <CheckCircle2 className="h-4 w-4 text-ink" />
+          ) : (
+            <XCircle className="h-4 w-4 text-brand-text" />
+          )}
+          <span>{toast.msg}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default SeguradorasPage;

@@ -13,6 +13,7 @@ interface TabPricesPartsProps {
   onSaved: () => Promise<void>;
   onToast: (type: 'success' | 'error', msg: string) => void;
   autoSaveEnabled?: boolean;
+  readOnly?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
   onAutoSaveStart?: () => void;
   onAutoSaveComplete?: () => void;
@@ -36,6 +37,7 @@ export function TabPricesParts({
   onSaved,
   onToast,
   autoSaveEnabled = true,
+  readOnly = false,
   onDirtyChange,
   onAutoSaveStart,
   onAutoSaveComplete,
@@ -115,7 +117,7 @@ export function TabPricesParts({
   }, [isDirty, onDirtyChange]);
 
   useEffect(() => {
-    if (!autoSaveEnabled || !isDirty || savingBatch) return;
+    if (readOnly || !autoSaveEnabled || !isDirty || savingBatch) return;
     const allValid = rows.every((r) => r.code.trim() && r.description.trim() && r.unit.trim());
     if (!allValid) return;
 
@@ -155,6 +157,7 @@ export function TabPricesParts({
 
     return () => clearTimeout(timer);
   }, [
+    readOnly,
     autoSaveEnabled,
     isDirty,
     savingBatch,
@@ -380,22 +383,25 @@ export function TabPricesParts({
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
             Origem: MicroWork. Última atualização: {formatDateTimeBR(lastSync)}
+            {readOnly ? ' · Modo consulta (somente leitura)' : ''}
           </p>
         </div>
 
-        <button
-          type="button"
-          disabled={syncing}
-          onClick={handleSyncNow}
-          className="inline-flex items-center gap-2 self-start rounded-xl bg-brand px-4 py-2.5 text-xs font-bold text-on-brand transition-colors hover:bg-brand-hover disabled:opacity-60"
-        >
-          <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
-          {syncing ? 'Atualizando...' : 'Atualizar agora'}
-        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            disabled={syncing}
+            onClick={handleSyncNow}
+            className="inline-flex items-center gap-2 self-start rounded-xl bg-brand px-4 py-2.5 text-xs font-bold text-on-brand transition-colors hover:bg-brand-hover disabled:opacity-60"
+          >
+            <RefreshCw className={`h-4 w-4 ${syncing ? 'animate-spin' : ''}`} />
+            {syncing ? 'Atualizando...' : 'Atualizar agora'}
+          </button>
+        )}
       </div>
 
       {/* Log detalhado da sincronização MicroWork */}
-      {syncLog && (
+      {!readOnly && syncLog && (
         <div
           className={`rounded-2xl border p-4 text-xs ${
             syncLog.success
@@ -527,6 +533,7 @@ export function TabPricesParts({
       )}
 
       {/* Card Nova peça / insumo */}
+      {!readOnly && (
       <form
         onSubmit={handleCreatePart}
         className="rounded-2xl border border-border bg-card p-5"
@@ -669,6 +676,7 @@ export function TabPricesParts({
           )}
         </div>
       </form>
+      )}
 
       {/* Card da tabela */}
       <div className="overflow-hidden rounded-2xl border border-border bg-card">
@@ -689,20 +697,22 @@ export function TabPricesParts({
               {filteredRows.length} de {rows.length} peça(s)
             </span>
 
-            <button
-              type="button"
-              disabled={!isDirty || savingBatch}
-              onClick={handleSaveBatch}
-              className={`rounded-xl px-4 py-2 text-xs font-bold transition-colors ${
-                isDirty
-                  ? `bg-brand text-on-brand hover:bg-brand-hover ${
-                      !autoSaveEnabled ? 'ring-2 ring-brand/40 ring-offset-2' : ''
-                    }`
-                  : 'cursor-not-allowed bg-surface-neutral text-ink-muted'
-              }`}
-            >
-              {savingBatch ? 'Salvando...' : 'Salvar Alterações'}
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                disabled={!isDirty || savingBatch}
+                onClick={handleSaveBatch}
+                className={`rounded-xl px-4 py-2 text-xs font-bold transition-colors ${
+                  isDirty
+                    ? `bg-brand text-on-brand hover:bg-brand-hover ${
+                        !autoSaveEnabled ? 'ring-2 ring-brand/40 ring-offset-2' : ''
+                      }`
+                    : 'cursor-not-allowed bg-surface-neutral text-ink-muted'
+                }`}
+              >
+                {savingBatch ? 'Salvando...' : 'Salvar Alterações'}
+              </button>
+            )}
           </div>
         </div>
 
@@ -718,7 +728,7 @@ export function TabPricesParts({
                 <th className="px-3 py-3 text-right">AUTO (ERP)</th>
                 <th className="px-3 py-3 text-right">CONTINGÊNCIA (R$)</th>
                 <th className="px-3 py-3">SITUAÇÃO</th>
-                <th className="px-3 py-3 text-center"></th>
+                {!readOnly && <th className="px-3 py-3 text-center"></th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-border/70">
@@ -745,25 +755,28 @@ export function TabPricesParts({
                       <input
                         type="text"
                         value={row.code}
+                        disabled={readOnly}
                         onChange={(e) =>
                           updateRow(row.original_code, { code: e.target.value })
                         }
-                        className="w-32 rounded-lg border border-border bg-card px-2.5 py-1.5 font-mono text-xs text-ink focus:border-brand focus:outline-none"
+                        className="w-32 rounded-lg border border-border bg-card px-2.5 py-1.5 font-mono text-xs text-ink focus:border-brand focus:outline-none disabled:opacity-80"
                       />
                     </td>
                     <td className="px-4 py-2.5 align-top">
                       <input
                         type="text"
                         value={row.description}
+                        disabled={readOnly}
                         onChange={(e) =>
                           updateRow(row.original_code, { description: e.target.value })
                         }
-                        className="w-full min-w-[200px] rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-ink focus:border-brand focus:outline-none"
+                        className="w-full min-w-[200px] rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-ink focus:border-brand focus:outline-none disabled:opacity-80"
                       />
                       <label className="mt-1.5 inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-ink-muted">
                         <input
                           type="checkbox"
                           checked={row.is_optional}
+                          disabled={readOnly}
                           onChange={(e) =>
                             updateRow(row.original_code, { is_optional: e.target.checked })
                           }
@@ -779,6 +792,7 @@ export function TabPricesParts({
                           <input
                             type="text"
                             maxLength={600}
+                            disabled={readOnly}
                             value={row.descricao_recomendacao || ''}
                             onChange={(e) =>
                               updateRow(row.original_code, {
@@ -786,7 +800,7 @@ export function TabPricesParts({
                               })
                             }
                             placeholder="Ex.: Reduz o atrito interno do motor e aumenta a durabilidade das peças."
-                            className="mt-0.5 w-full min-w-[220px] rounded-lg border border-border bg-surface/60 px-2.5 py-1 text-[11px] text-ink placeholder:text-ink-muted focus:border-brand focus:bg-card focus:outline-none"
+                            className="mt-0.5 w-full min-w-[220px] rounded-lg border border-border bg-surface/60 px-2.5 py-1 text-[11px] text-ink placeholder:text-ink-muted focus:border-brand focus:bg-card focus:outline-none disabled:opacity-80"
                           />
                         </div>
                       )}
@@ -795,6 +809,7 @@ export function TabPricesParts({
                       <div className="flex flex-col gap-1">
                         <select
                           value={selectVal}
+                          disabled={readOnly}
                           onChange={(e) => {
                             const chosen = e.target.value;
                             if (chosen === CUSTOM_UNIT_VALUE) {
@@ -813,7 +828,7 @@ export function TabPricesParts({
                               updateRow(row.original_code, { unit: chosen });
                             }
                           }}
-                          className="w-24 rounded-lg border border-border bg-card px-2 py-1.5 text-xs font-semibold text-ink focus:border-brand focus:outline-none"
+                          className="w-24 rounded-lg border border-border bg-card px-2 py-1.5 text-xs font-semibold text-ink focus:border-brand focus:outline-none disabled:opacity-80"
                         >
                           {STANDARD_PART_UNITS.map((u) => (
                             <option key={u} value={u}>
@@ -826,6 +841,7 @@ export function TabPricesParts({
                           <input
                             type="text"
                             maxLength={16}
+                            disabled={readOnly}
                             value={row.unit}
                             onChange={(e) =>
                               updateRow(row.original_code, {
@@ -833,7 +849,7 @@ export function TabPricesParts({
                               })
                             }
                             placeholder="Ex.: CX"
-                            className="w-24 rounded-lg border border-brand/40 bg-brand-soft/60 px-2 py-1 font-mono text-[11px] font-semibold uppercase text-ink placeholder:normal-case focus:border-brand focus:outline-none"
+                            className="w-24 rounded-lg border border-brand/40 bg-brand-soft/60 px-2 py-1 font-mono text-[11px] font-semibold uppercase text-ink placeholder:normal-case focus:border-brand focus:outline-none disabled:opacity-80"
                           />
                         )}
                       </div>
@@ -847,21 +863,23 @@ export function TabPricesParts({
                           type="number"
                           step="0.01"
                           min={0}
+                          disabled={readOnly}
                           value={row.price}
                           onChange={(e) =>
                             updateRow(row.original_code, { price: Number(e.target.value) })
                           }
-                          className="w-20 bg-transparent text-right font-mono text-xs font-semibold text-ink tabular-nums focus:outline-none"
+                          className="w-20 bg-transparent text-right font-mono text-xs font-semibold text-ink tabular-nums focus:outline-none disabled:opacity-80"
                         />
                       </div>
                     </td>
                     <td className="px-3 py-2.5 align-top">
                       <select
                         value={row.mode}
+                        disabled={readOnly}
                         onChange={(e) =>
                           updateRow(row.original_code, { mode: e.target.value as PriceMode })
                         }
-                        className="rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-ink focus:border-brand focus:outline-none"
+                        className="rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-ink focus:border-brand focus:outline-none disabled:opacity-80"
                       >
                         <option value="auto">Automático</option>
                         <option value="manual">Manual</option>
@@ -881,6 +899,7 @@ export function TabPricesParts({
                               type="number"
                               step="0.01"
                               min={0}
+                              disabled={readOnly}
                               placeholder="0,00"
                               aria-label={`Preço manual de contingência para ${row.code}`}
                               value={
@@ -895,10 +914,10 @@ export function TabPricesParts({
                                   manual_fallback_price: raw === '' ? null : Number(raw),
                                 });
                               }}
-                              className="w-20 bg-transparent text-right font-mono text-xs font-medium text-ink tabular-nums focus:outline-none"
+                              className="w-20 bg-transparent text-right font-mono text-xs font-medium text-ink tabular-nums focus:outline-none disabled:opacity-80"
                             />
                           </div>
-                          {hasValidFallback && (
+                          {!readOnly && hasValidFallback && (
                             <button
                               type="button"
                               disabled={savingBatch}
@@ -934,16 +953,18 @@ export function TabPricesParts({
                         <span>{row.sync_status || '—'}</span>
                       )}
                     </td>
-                    <td className="px-3 py-2.5 align-top text-center">
-                      <button
-                        type="button"
-                        onClick={() => handleDeletePart(row.original_code)}
-                        aria-label="Excluir peça"
-                        className="rounded-lg p-1.5 text-ink-muted transition-colors hover:bg-brand-soft hover:text-brand-text"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </td>
+                    {!readOnly && (
+                      <td className="px-3 py-2.5 align-top text-center">
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePart(row.original_code)}
+                          aria-label="Excluir peça"
+                          className="rounded-lg p-1.5 text-ink-muted transition-colors hover:bg-brand-soft hover:text-brand-text"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 );
               })}

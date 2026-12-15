@@ -11,10 +11,11 @@ import {
   syncRelatorioFromServer,
 } from "../../utils/relatorioSync";
 import { getTodayBahiaIsoDate, isAllowedTecnico, isValidIsoDateString } from "../../utils/boxNormalize";
-import type { PanelPageSeoConfig } from "../../types";
+import type { AdminUser, PanelPageSeoConfig } from "../../types";
 
 export interface RelatorioPageProps {
   logoUrl?: string;
+  authUser?: AdminUser | null;
   isAdminLoggedIn?: boolean;
   seoConfig?: PanelPageSeoConfig | null;
   onNavigate: (path: string) => void;
@@ -226,10 +227,12 @@ function DailyBarChart({ title, subtitle, data, mode, accentColor }: DailyBarCha
 
 export function RelatorioPage({
   logoUrl,
+  authUser,
   seoConfig,
   onNavigate,
   onLogoutPanel,
 }: RelatorioPageProps) {
+  const isConsultant = authUser?.role === "consultant";
   const [filters, setFilters] = useState<RelatorioFilters>(() => createDefaultRelatorioFilters());
   const [draftFilters, setDraftFilters] = useState<RelatorioFilters>(() => createDefaultRelatorioFilters());
   const [reportData, setReportData] = useState<RelatorioPayload>(() =>
@@ -535,19 +538,31 @@ export function RelatorioPage({
               Relatório
             </a>
             <a
-              href="/gestor"
+              href="/seguradoras"
               onClick={(e) => {
                 e.preventDefault();
-                onNavigate("/gestor");
+                onNavigate("/seguradoras");
               }}
               className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
             >
-              Ir para o Gestor
+              Seguradoras
             </a>
+            {!isConsultant && (
+              <a
+                href="/gestor"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate("/gestor");
+                }}
+                className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
+              >
+                Ir para o Gestor
+              </a>
+            )}
           </nav>
 
           {/* Zona 3: Última atualização + Botão Atualizar Dados */}
-          <div className="flex items-center gap-4 shrink-0">
+          <div className="flex items-center gap-3 shrink-0">
             <div className="text-right leading-tight">
               <div className="text-[11px] text-slate-400">Última atualização</div>
               <div className="text-xs font-semibold text-slate-700 tabular-nums">
@@ -565,6 +580,11 @@ export function RelatorioPage({
               <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`} />
               {isSyncing ? "Atualizando..." : "Atualizar Dados"}
             </button>
+            {authUser?.name && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 whitespace-nowrap">
+                {authUser.name}
+              </span>
+            )}
             {onLogoutPanel && (
               <button
                 type="button"

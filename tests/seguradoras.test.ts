@@ -1,0 +1,444 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { hashPassword } from '../src/db/repository.ts';
+import {
+  decodeAdminOrConsultantToken,
+  issueAdminPasswordToken,
+  issueConsultantToken,
+  verifyAdminPasswordToken,
+  verifyScryptHash,
+} from '../src/server/panelAuth.ts';
+import type { CloudSyncConfig, InsurerOrder } from '../src/types.ts';
+import {
+  resolveSeguradorasCloudStatus,
+  validateSafeCloudHttpUrl,
+} from '../src/utils/cloudSync.ts';
+import {
+  DEFAULT_INSURERS_SEED,
+  applyOutboxToOrders,
+  buildCustomerPickupWhatsAppMessage,
+  buildGroupWhatsAppText,
+  buildWhatsAppUrl,
+  computeInsurerKpis,
+  enqueueSeguradorasOutboxItem,
+  filterInsurerOrders,
+  inferEntityTypeFromName,
+  mergeImportedInsurerOrders,
+  sanitizeInsurerEntityType,
+  saveSeguradorasOutbox,
+  toggleInsurerChecklistStep,
+} from '../src/utils/seguradoras.ts';
+
+function makeOrder(overrides: Partial<InsurerOrder> = {}): InsurerOrder {
+  return {
+    id: 'os-1',
+    os_number: '45001',
+    plate: 'PKJ-9A12',
+    bike_model: 'Honda CG 160 Titan',
+    customer_name: 'Carlos Eduardo',
+    whatsapp: '75999112233',
+    insurer_name: 'Porto Seguro',
+    consultant_username: 'anacaroline',
+    consultant_name: 'Ana Caroline',
+    status: 'Em Aberto',
+    vistoria_status: 'Não necessária',
+    notes: '',
+    checklist: {},
+    closed_at: '',
+    created_at: '2026-12-15T10:00:00.000Z',
+    updated_at: '2026-12-15T10:00:00.000Z',
+    updated_by: 'Ana Caroline',
+    ...overrides,
+  };
+}
+
+test('1) Autenticação scrypt e tokens separados para Consultor e Administrador', () => {
+  const hash = hashPassword('rodaleve2*');
+  assert.equal(verifyScryptHash('rodaleve2*', hash), true);
+  assert.equal(verifyScryptHash('errada', hash), false);
+
+  const consultantToken = issueConsultantToken({
+    id: 1,
+    username: 'anacaroline',
+    displayName: 'Ana Caroline',
+    sessionVersion: 2,
+  });
+  const decodedConsultant = decodeAdminOrConsultantToken(consultantToken);
+  assert.ok(decodedConsultant);
+  assert.equal(decodedConsultant!.role, 'consultant');
+  assert.equal(decodedConsultant!.username, 'anacaroline');
+  assert.equal(decodedConsultant!.displayName, 'Ana Caroline');
+  assert.equal(decodedConsultant!.consultantVer, 2);
+  assert.equal(verifyAdminPasswordToken(consultantToken), false);
+
+  const adminToken = issueAdminPasswordToken();
+  const decodedAdmin = decodeAdminOrConsultantToken(adminToken);
+  assert.ok(decodedAdmin);
+  assert.equal(decodedAdmin!.role, 'admin');
+  assert.equal(verifyAdminPasswordToken(adminToken), true);
+});
+
+test('2) KPIs e filtros do módulo Seguradoras', () => {
+  const list: InsurerOrder[] = [
+    makeOrder({
+      id: 'os-1',
+      os_number: '101',
+      plate: 'ABC-1D23',
+      status: 'Em Aberto',
+      vistoria_status: 'Solicitada — Aguardando autorização',
+      insurer_name: 'Porto Seguro',
+      consultant_username: 'anacaroline',
+      consultant_name: 'Ana Caroline',
+    }),
+    makeOrder({
+      id: 'os-2',
+      os_number: '102',
+      plate: 'DEF-4G56',
+      status: 'Pendente',
+      vistoria_status: 'Autorizada',
+      insurer_name: 'Tokio Marine',
+      consultant_username: 'kailanealmeida',
+      consultant_name: 'Kailane Almeida',
+    }),
+    makeOrder({
+      id: 'os-3',
+      os_number: '103',
+      plate: 'GHI-7J89',
+      status: 'Fechado',
+      vistoria_status: 'Aguardando solicitação',
+      insurer_name: 'Azul Seguros',
+      consultant_username: 'lazarovictor',
+      consultant_name: 'Lazaro Victor',
+    }),
+  ];
+
+  const kpis = computeInsurerKpis(list);
+  assert.equal(kpis.total, 3);
+  assert.equal(kpis.openCount, 1);
+  assert.equal(kpis.pendingCount, 1);
+  assert.equal(kpis.closedCount, 1);
+  assert.equal(kpis.vistoriaSolicitadaCount, 1);
+  assert.equal(kpis.vistoriaAutorizadaCount, 1);
+  assert.equal(kpis.vistoriaAguardandoSolicitacaoCount, 1);
+
+  assert.equal(filterInsurerOrders(list, { search: 'abc1d23' }).length, 1);
+  assert.equal(filterInsurerOrders(list, { search: '102' })[0].id, 'os-2');
+  assert.equal(filterInsurerOrders(list, { consultant: 'lazarovictor' })[0].id, 'os-3');
+  assert.equal(filterInsurerOrders(list, { status: 'Pendente' })[0].id, 'os-2');
+  assert.equal(
+    filterInsurerOrders(list, { vistoriaStatus: 'Solicitada — Aguardando autorização' })[0].id,
+    'os-1'
+  );
+});
+
+test('3) Checklist de 7 etapas grava auditoria e Etapa 7 fecha a OS automaticamente', () => {
+  const initial = makeOrder({ status: 'Em Aberto' });
+  const step1 = toggleInsurerChecklistStep(
+    initial,
+    'moto_chegou_foto_grupo',
+    true,
+    'Ana Caroline',
+    '2026-12-15T11:00:00.000Z'
+  );
+  assert.equal(step1.checklist.moto_chegou_foto_grupo?.completed, true);
+  assert.equal(step1.checklist.moto_chegou_foto_grupo?.completed_by, 'Ana Caroline');
+  assert.equal(step1.status, 'Em Aberto');
+
+  const step7 = toggleInsurerChecklistStep(
+    step1,
+    'cliente_avisado_pagamento_retirada',
+    true,
+    'Ana Caroline',
+    '2026-12-15T15:30:00.000Z'
+  );
+  assert.equal(step7.checklist.cliente_avisado_pagamento_retirada?.completed, true);
+  assert.equal(step7.status, 'Fechado');
+  assert.equal(step7.closed_at, '2026-12-15T15:30:00.000Z');
+  assert.equal(step7.updated_by, 'Ana Caroline');
+});
+
+test('4) Mensagens de WhatsApp para grupo (Etapa 1) e cliente (Etapa 7)', () => {
+  const order = makeOrder();
+  const groupText = buildGroupWhatsAppText(order);
+  assert.match(groupText, /PKJ-9A12/);
+  assert.match(groupText, /45001/);
+  assert.match(groupText, /Porto Seguro/);
+  assert.match(groupText, /Ana Caroline/);
+
+  const customerMsg = buildCustomerPickupWhatsAppMessage(order);
+  assert.match(customerMsg, /Olá, Carlos!/);
+  assert.match(customerMsg, /pagamento e retirada/);
+
+  const waUrl = buildWhatsAppUrl(order.whatsapp, customerMsg);
+  assert.match(waUrl, /^https:\/\/wa\.me\/5575999112233\?text=/);
+});
+
+test('5) Mesclagem inteligente preserva registros de outros consultores e mescla etapas do mesmo dono', () => {
+  const existing: InsurerOrder[] = [
+    makeOrder({
+      id: 'os-ana',
+      os_number: '2001',
+      plate: 'AAA-1A11',
+      consultant_username: 'anacaroline',
+      consultant_name: 'Ana Caroline',
+      updated_at: '2026-12-15T10:00:00.000Z',
+      checklist: {
+        moto_chegou_foto_grupo: {
+          completed: true,
+          completed_by: 'Ana Caroline',
+          completed_at: '2026-12-15T10:00:00.000Z',
+        },
+      },
+    }),
+    makeOrder({
+      id: 'os-lazaro',
+      os_number: '2002',
+      plate: 'BBB-2B22',
+      consultant_username: 'lazarovictor',
+      consultant_name: 'Lazaro Victor',
+      customer_name: 'Cliente Original Lazaro',
+      updated_at: '2026-12-15T09:00:00.000Z',
+    }),
+  ];
+
+  const incoming = [
+    // Mesma OS da Ana com etapa 2 concluída -> deve mesclar etapas
+    makeOrder({
+      id: 'os-ana',
+      os_number: '2001',
+      plate: 'AAA-1A11',
+      consultant_username: 'anacaroline',
+      consultant_name: 'Ana Caroline',
+      updated_at: '2026-12-15T12:00:00.000Z',
+      checklist: {
+        orcamento_realizado: {
+          completed: true,
+          completed_by: 'Ana Caroline',
+          completed_at: '2026-12-15T12:00:00.000Z',
+        },
+      },
+    }),
+    // Tentativa de sobrescrever OS do Lazaro com dono diferente -> deve ser ignorada
+    makeOrder({
+      id: 'os-lazaro',
+      os_number: '2002',
+      plate: 'BBB-2B22',
+      consultant_username: 'kailanealmeida',
+      consultant_name: 'Kailane Almeida',
+      customer_name: 'Sobrescrita Indevida',
+      updated_at: '2026-12-15T14:00:00.000Z',
+    }),
+    // Nova OS -> deve adicionar
+    makeOrder({
+      id: 'os-nova',
+      os_number: '2003',
+      plate: 'CCC-3C33',
+      consultant_username: 'kailanealmeida',
+      consultant_name: 'Kailane Almeida',
+    }),
+  ];
+
+  const merged = mergeImportedInsurerOrders(existing, incoming);
+  assert.equal(merged.addedCount, 1);
+  assert.equal(merged.updatedCount, 1);
+  assert.equal(merged.skippedOtherConsultants, 1);
+  assert.equal(merged.skippedRecords[0].os_number, '2002');
+
+  const anaOrder = merged.mergedOrders.find((o) => o.os_number === '2001')!;
+  assert.equal(anaOrder.checklist.moto_chegou_foto_grupo?.completed, true);
+  assert.equal(anaOrder.checklist.orcamento_realizado?.completed, true);
+
+  const lazaroOrder = merged.mergedOrders.find((o) => o.os_number === '2002')!;
+  assert.equal(lazaroOrder.customer_name, 'Cliente Original Lazaro');
+  assert.equal(lazaroOrder.consultant_username, 'lazarovictor');
+});
+
+test('6) Fila offline (outbox), validação SSRF e badge de status na nuvem', () => {
+  saveSeguradorasOutbox([]);
+  const o1 = makeOrder({ id: 'os-off-1', customer_name: 'Offline Editado' });
+  const outbox = enqueueSeguradorasOutboxItem({
+    id: 'q-1',
+    type: 'upsert',
+    order: o1,
+    queued_at: '2026-12-15T12:00:00.000Z',
+  });
+  const combined = applyOutboxToOrders(
+    [makeOrder({ id: 'os-off-1', customer_name: 'Antigo' })],
+    outbox
+  );
+  assert.equal(combined[0].customer_name, 'Offline Editado');
+  saveSeguradorasOutbox([]);
+
+  assert.equal(validateSafeCloudHttpUrl('http://127.0.0.1:5432').ok, false);
+  assert.equal(validateSafeCloudHttpUrl('https://192.168.0.10/rest').ok, false);
+  assert.equal(validateSafeCloudHttpUrl('https://xyz.supabase.co').ok, true);
+
+  const supabaseCfg: CloudSyncConfig = {
+    provider: 'supabase',
+    enabled: true,
+    sync_gestor_config: true,
+    sync_analytics: true,
+    firebase: {
+      api_key: '',
+      auth_domain: '',
+      project_id: '',
+      app_id: '',
+      firestore_database_id: '',
+    },
+    supabase: {
+      url: 'https://demo.supabase.co',
+      anon_key: 'anon-key-publica',
+      orders_table: 'seguradoras_orders',
+      insurers_table: 'seguradoras_insurers',
+      state_table: 'gestor_sync_state',
+    },
+    last_status: 'connected',
+  };
+
+  const cloudOnline = resolveSeguradorasCloudStatus({
+    cloudConfig: supabaseCfg,
+    online: true,
+    outboxCount: 0,
+  });
+  assert.equal(cloudOnline.syncedToCloud, true);
+  assert.equal(cloudOnline.label, 'Sincronizado na Nuvem');
+
+  const offlineStatus = resolveSeguradorasCloudStatus({
+    cloudConfig: supabaseCfg,
+    online: false,
+    outboxCount: 1,
+  });
+  assert.equal(offlineStatus.syncedToCloud, false);
+  assert.equal(offlineStatus.label, 'Salvo Localmente (Modo Offline / Sem Nuvem)');
+
+  const disabledStatus = resolveSeguradorasCloudStatus({
+    cloudConfig: { ...supabaseCfg, provider: 'none', enabled: false },
+    online: true,
+    outboxCount: 0,
+  });
+  assert.equal(disabledStatus.syncedToCloud, false);
+  assert.equal(disabledStatus.label, 'Salvo Localmente (Modo Offline / Sem Nuvem)');
+});
+
+test('7) Catálogo pré-cadastrado contém as 19 Associações (incl. Força Car, Atlas, Bem Car, Auto 7) e 11 Seguradoras', () => {
+  const associacoes = DEFAULT_INSURERS_SEED.filter((i) => i.entity_type === 'Associação');
+  const seguradoras = DEFAULT_INSURERS_SEED.filter((i) => i.entity_type === 'Seguradora');
+
+  assert.equal(associacoes.length, 19);
+  assert.equal(seguradoras.length, 11);
+
+  const expectedAssociacoes = [
+    'Zeus Proteção Veicular',
+    'BR Motos',
+    'Ative Motos',
+    'Protecar',
+    'Força Car',
+    'Atlas',
+    'Bem Car',
+    'Auto 7',
+    'APVS Brasil',
+    'Proauto',
+    'Avap',
+    'Uniauto',
+    'Lion Proteção Veicular',
+    'AGV Brasil',
+    'América Proteção Veicular',
+    'Solidy Proteção Veicular',
+    'Líder Proteção Veicular',
+    'Prime Proteção Veicular',
+    'Segurauto',
+  ];
+  for (const name of expectedAssociacoes) {
+    assert.ok(
+      associacoes.some((a) => a.name === name),
+      `Associação ausente no seed: ${name}`
+    );
+    assert.equal(inferEntityTypeFromName(name), 'Associação');
+  }
+
+  const expectedSeguradoras = [
+    'Porto Seguro',
+    'Azul Seguros',
+    'Itaú Seguros',
+    'Tokio Marine',
+    'Suhai Seguradora',
+    'Allianz',
+    'Mapfre',
+    'Bradesco Seguros',
+    'HDI Seguros',
+    'Liberty / Yelum',
+    'Zurich',
+  ];
+  for (const name of expectedSeguradoras) {
+    assert.ok(
+      seguradoras.some((s) => s.name === name),
+      `Seguradora ausente no seed: ${name}`
+    );
+    assert.equal(inferEntityTypeFromName(name), 'Seguradora');
+  }
+
+  assert.equal(sanitizeInsurerEntityType('Associação', 'Qualquer Nome'), 'Associação');
+  assert.equal(sanitizeInsurerEntityType('Seguradora', 'Força Car'), 'Seguradora');
+  assert.equal(sanitizeInsurerEntityType(undefined, 'Força Car'), 'Associação');
+  assert.equal(sanitizeInsurerEntityType(undefined, 'Bradesco Seguros'), 'Seguradora');
+});
+
+test('8) Filtro por Tipo (Associação vs Seguradora), texto WhatsApp e preservação de insurer_type no merge', () => {
+  const assocOrder = makeOrder({
+    id: 'os-assoc',
+    os_number: '5001',
+    plate: 'QWE-1R23',
+    insurer_name: 'Força Car',
+    insurer_type: 'Associação',
+  });
+  const segOrder = makeOrder({
+    id: 'os-seg',
+    os_number: '5002',
+    plate: 'RTY-4U56',
+    insurer_name: 'Bradesco Seguros',
+    insurer_type: 'Seguradora',
+  });
+
+  const onlyAssoc = filterInsurerOrders([assocOrder, segOrder], { insurerType: 'Associação' });
+  assert.equal(onlyAssoc.length, 1);
+  assert.equal(onlyAssoc[0].id, 'os-assoc');
+
+  const onlySeg = filterInsurerOrders([assocOrder, segOrder], { insurerType: 'Seguradora' });
+  assert.equal(onlySeg.length, 1);
+  assert.equal(onlySeg[0].id, 'os-seg');
+
+  const assocWhatsApp = buildGroupWhatsAppText(assocOrder);
+  assert.match(assocWhatsApp, /\*ENTRADA DE MOTO — ASSOCIAÇÃO\*/);
+  assert.match(assocWhatsApp, /\*Associação:\* Força Car/);
+
+  const segWhatsApp = buildGroupWhatsAppText(segOrder);
+  assert.match(segWhatsApp, /\*ENTRADA DE MOTO — SEGURADORA\*/);
+  assert.match(segWhatsApp, /\*Seguradora:\* Bradesco Seguros/);
+
+  const merged = mergeImportedInsurerOrders(
+    [assocOrder],
+    [
+      makeOrder({
+        id: 'os-assoc',
+        os_number: '5001',
+        plate: 'QWE-1R23',
+        insurer_name: 'Força Car',
+        insurer_type: undefined,
+        updated_at: '2026-12-15T14:00:00.000Z',
+      }),
+      makeOrder({
+        id: 'os-atlas',
+        os_number: '5003',
+        plate: 'UIO-7P89',
+        insurer_name: 'Atlas',
+        insurer_type: undefined,
+      }),
+    ]
+  );
+
+  const mergedAssoc = merged.mergedOrders.find((o) => o.os_number === '5001')!;
+  assert.equal(mergedAssoc.insurer_type, 'Associação');
+  const mergedAtlas = merged.mergedOrders.find((o) => o.os_number === '5003')!;
+  assert.equal(mergedAtlas.insurer_type, 'Associação');
+});
+

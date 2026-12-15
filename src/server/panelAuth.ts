@@ -68,7 +68,7 @@ function constantTimeCompareStrings(a: string, b: string): boolean {
   return crypto.timingSafeEqual(hashA, hashB);
 }
 
-function verifyScryptHash(password: string, storedHash: string): boolean {
+export function verifyScryptHash(password: string, storedHash: string): boolean {
   const parts = storedHash.split(':');
   if (parts.length !== 2) return false;
   const [salt, expectedHex] = parts;
@@ -327,10 +327,23 @@ export function verifyPanelToken(rawToken?: string | null): boolean {
   }
 }
 
+export interface AdminTokenClaims {
+  scope: 'admin_access';
+  role: 'admin' | 'consultant';
+  consultantId?: number;
+  username?: string;
+  displayName?: string;
+  consultantVer?: number;
+  ver: number;
+  iat: number;
+  exp: number;
+}
+
 export function issueAdminPasswordToken(): string {
   const now = Date.now();
-  const payloadObj = {
+  const payloadObj: AdminTokenClaims = {
     scope: 'admin_access',
+    role: 'admin',
     ver: cachedSessionVersion,
     iat: now,
     exp: now + ADMIN_TOKEN_TTL_MS,
@@ -343,12 +356,38 @@ export function issueAdminPasswordToken(): string {
   return `${payloadB64}.${sigB64}`;
 }
 
-export function verifyAdminPasswordToken(rawToken?: string | null): boolean {
-  if (!rawToken || typeof rawToken !== 'string') return false;
+export function issueConsultantToken(consultant: {
+  id: number;
+  username: string;
+  displayName: string;
+  sessionVersion: number;
+}): string {
+  const now = Date.now();
+  const payloadObj: AdminTokenClaims = {
+    scope: 'admin_access',
+    role: 'consultant',
+    consultantId: consultant.id,
+    username: consultant.username,
+    displayName: consultant.displayName,
+    consultantVer: consultant.sessionVersion,
+    ver: cachedSessionVersion,
+    iat: now,
+    exp: now + ADMIN_TOKEN_TTL_MS,
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
+  const sigB64 = crypto
+    .createHmac('sha256', getSigningSecret())
+    .update(payloadB64)
+    .digest('base64url');
+  return `${payloadB64}.${sigB64}`;
+}
+
+export function decodeAdminOrConsultantToken(rawToken?: string | null): AdminTokenClaims | null {
+  if (!rawToken || typeof rawToken !== 'string') return null;
   const parts = rawToken.trim().split('.');
-  if (parts.length !== 2) return false;
+  if (parts.length !== 2) return null;
   const [payloadB64, sigB64] = parts;
-  if (!payloadB64 || !sigB64) return false;
+  if (!payloadB64 || !sigB64) return null;
 
   const expectedSig = crypto
     .createHmac('sha256', getSigningSecret())
@@ -359,26 +398,55 @@ export function verifyAdminPasswordToken(rawToken?: string | null): boolean {
   try {
     actualSig = Buffer.from(sigB64, 'base64url');
   } catch {
-    return false;
+    return null;
   }
 
   if (actualSig.length !== expectedSig.length || !crypto.timingSafeEqual(actualSig, expectedSig)) {
-    return false;
+    return null;
   }
 
   try {
     const decoded = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
       scope?: unknown;
+      role?: unknown;
+      consultantId?: unknown;
+      username?: unknown;
+      displayName?: unknown;
+      consultantVer?: unknown;
       ver?: unknown;
+      iat?: unknown;
       exp?: unknown;
     };
-    if (decoded.scope !== 'admin_access') return false;
-    if (typeof decoded.exp !== 'number' || decoded.exp <= Date.now()) return false;
-    if (typeof decoded.ver === 'number' && decoded.ver !== cachedSessionVersion) return false;
-    return true;
+    if (decoded.scope !== 'admin_access') return null;
+    if (typeof decoded.exp !== 'number' || decoded.exp <= Date.now()) return null;
+
+    const role = decoded.role === 'consultant' ? 'consultant' : 'admin';
+    if (role === 'admin' && typeof decoded.ver === 'number' && decoded.ver !== cachedSessionVersion) {
+      return null;
+    }
+    if (role === 'consultant' && (typeof decoded.username !== 'string' || !decoded.username)) {
+      return null;
+    }
+
+    return {
+      scope: 'admin_access',
+      role,
+      consultantId: typeof decoded.consultantId === 'number' ? decoded.consultantId : undefined,
+      username: typeof decoded.username === 'string' ? decoded.username : undefined,
+      displayName: typeof decoded.displayName === 'string' ? decoded.displayName : undefined,
+      consultantVer: typeof decoded.consultantVer === 'number' ? decoded.consultantVer : undefined,
+      ver: typeof decoded.ver === 'number' ? decoded.ver : cachedSessionVersion,
+      iat: typeof decoded.iat === 'number' ? decoded.iat : Date.now(),
+      exp: decoded.exp,
+    };
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function verifyAdminPasswordToken(rawToken?: string | null): boolean {
+  const claims = decodeAdminOrConsultantToken(rawToken);
+  return Boolean(claims && claims.role === 'admin');
 }
 
 export function parseCookieHeader(cookieHeader?: string): Record<string, string> {
@@ -416,7 +484,7 @@ export function extractPanelTokenFromRequest(req: Request): string {
 
 export function setPanelSessionCookie(res: Response, token: string): void {
   const maxAgeSec = Math.floor(PANEL_TOKEN_TTL_MS / 1000);
-  res.setHeader(
+  res.append(
     'Set-Cookie',
     `${PANEL_SESSION_COOKIE_NAME}=${encodeURIComponent(
       token
@@ -425,7 +493,7 @@ export function setPanelSessionCookie(res: Response, token: string): void {
 }
 
 export function clearPanelSessionCookie(res: Response): void {
-  res.setHeader(
+  res.append(
     'Set-Cookie',
     `${PANEL_SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`
   );
@@ -438,7 +506,7 @@ export function extractAdminCookieFromRequest(req: Request): string {
 
 export function setAdminSessionCookie(res: Response, token: string): void {
   const maxAgeSec = Math.floor(ADMIN_TOKEN_TTL_MS / 1000);
-  res.setHeader(
+  res.append(
     'Set-Cookie',
     `${ADMIN_SESSION_COOKIE_NAME}=${encodeURIComponent(
       token
@@ -447,7 +515,7 @@ export function setAdminSessionCookie(res: Response, token: string): void {
 }
 
 export function clearAdminSessionCookie(res: Response): void {
-  res.setHeader(
+  res.append(
     'Set-Cookie',
     `${ADMIN_SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned`
   );

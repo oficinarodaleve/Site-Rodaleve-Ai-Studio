@@ -306,11 +306,38 @@ export interface PublicTrackingConfig {
   };
 }
 
+export type CloudSyncProvider = 'none' | 'firebase' | 'supabase';
+
+export interface CloudSyncConfig {
+  provider: CloudSyncProvider;
+  enabled: boolean;
+  sync_gestor_config: boolean;
+  sync_analytics: boolean;
+  firebase: {
+    api_key: string;
+    auth_domain: string;
+    project_id: string;
+    app_id: string;
+    firestore_database_id: string;
+  };
+  supabase: {
+    url: string;
+    anon_key: string;
+    orders_table: string;
+    insurers_table: string;
+    state_table: string;
+  };
+  last_tested_at?: string;
+  last_status?: 'connected' | 'offline' | 'unconfigured' | 'error';
+  last_status_message?: string;
+}
+
 export interface IntegrationsData {
   google_maps: GoogleMapsIntegration;
   microwork: MicroWorkConfig;
   custom_integrations: CustomIntegration[];
   tracking_pixels?: TrackingPixelsAdminConfig;
+  cloud_sync?: CloudSyncConfig;
 }
 
 export type TextAlignOption = 'left' | 'center' | 'right';
@@ -522,9 +549,91 @@ export interface PublicBootstrapData {
   panel_modules?: PublicPanelSeoConfig | null;
 }
 
+export type UserRole = 'superadmin' | 'admin' | 'consultant';
+
 export interface AdminUser {
   id: number;
   email: string;
   name: string;
-  role: string;
+  role: UserRole | string;
+  username?: string;
 }
+
+export interface ConsultantProfile {
+  id: number;
+  username: string;
+  display_name: string;
+  active: boolean;
+  must_change_password?: boolean;
+  last_login_at?: string;
+  created_at?: string;
+  updated_at: string;
+}
+
+export type InsurerEntityType = 'Associação' | 'Seguradora';
+
+export interface InsurerCompany {
+  id: string;
+  name: string;
+  entity_type: InsurerEntityType;
+  phone?: string;
+  notes?: string;
+  active: boolean;
+  sort_order: number;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export type InsurerOsGeneralStatus = 'Em Aberto' | 'Pendente' | 'Fechado';
+
+export type VistoriaComplementarStatus =
+  | 'Não necessária'
+  | 'Aguardando solicitação'
+  | 'Solicitada — Aguardando autorização'
+  | 'Autorizada'
+  | 'Negada';
+
+export type InsurerChecklistStepKey =
+  | 'moto_chegou_foto_grupo'
+  | 'orcamento_realizado'
+  | 'vistoria_inicial'
+  | 'conferencia_aprovacao_vistoria'
+  | 'reserva_lancada_acompanhamento'
+  | 'pecas_chegaram_servico_pronto'
+  | 'cliente_avisado_pagamento_retirada';
+
+export interface InsurerChecklistStepState {
+  completed: boolean;
+  completed_by: string;
+  completed_at: string;
+  notes?: string;
+}
+
+export type InsurerChecklistMap = Partial<Record<InsurerChecklistStepKey, InsurerChecklistStepState>>;
+
+export interface InsurerOrder {
+  id: string;
+  os_number: string;
+  plate: string;
+  bike_model: string;
+  customer_name: string;
+  whatsapp: string;
+  insurer_name: string;
+  insurer_type?: InsurerEntityType;
+  consultant_username: string;
+  consultant_name: string;
+  status: InsurerOsGeneralStatus;
+  vistoria_status: VistoriaComplementarStatus;
+  notes?: string;
+  checklist: InsurerChecklistMap;
+  closed_at?: string;
+  created_at: string;
+  updated_at: string;
+  updated_by?: string;
+}
+
+export interface SeguradorasBackupData {
+  insurers: InsurerCompany[];
+  orders: InsurerOrder[];
+}
+

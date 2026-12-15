@@ -15,6 +15,11 @@ import {
   normalizeCanonicalPartCode,
 } from '../server/seedData.ts';
 import { normalizeCalculatorSettings } from '../utils/revisionCalculator.ts';
+import {
+  DEFAULT_CLOUD_SYNC_CONFIG,
+  normalizeCloudSyncConfig,
+} from '../utils/bootstrapNormalize.ts';
+import type { CloudSyncConfig } from '../types.ts';
 import { db } from './index.ts';
 import {
   admins,
@@ -586,6 +591,14 @@ async function runInitialSeedIfEmpty(): Promise<void> {
             active: 1,
             updatedAt: nowIso,
           },
+          {
+            key: 'cloud_sync',
+            name: 'Sincronização Compartilhada na Nuvem',
+            configJson: JSON.stringify(DEFAULT_CLOUD_SYNC_CONFIG),
+            secretValue: '',
+            active: 0,
+            updatedAt: nowIso,
+          },
         ])
         .onConflictDoNothing();
     }
@@ -901,6 +914,41 @@ export async function getAdminTrackingPixelsConfig() {
     },
     google_search_console: pub.google_search_console,
   };
+}
+
+export async function getCloudSyncConfig(): Promise<CloudSyncConfig> {
+  const row = await getIntegrationRow('cloud_sync');
+  if (!row?.configJson) return normalizeCloudSyncConfig(null);
+  try {
+    return normalizeCloudSyncConfig(JSON.parse(row.configJson));
+  } catch {
+    return normalizeCloudSyncConfig(null);
+  }
+}
+
+export async function saveCloudSyncConfig(raw: unknown): Promise<CloudSyncConfig> {
+  await ensureDatabaseSeeded();
+  const normalized = normalizeCloudSyncConfig(raw);
+  const nowIso = new Date().toISOString();
+  await db
+    .insert(integrations)
+    .values({
+      key: 'cloud_sync',
+      name: 'Sincronização Compartilhada na Nuvem',
+      configJson: JSON.stringify(normalized),
+      secretValue: '',
+      active: normalized.enabled ? 1 : 0,
+      updatedAt: nowIso,
+    })
+    .onConflictDoUpdate({
+      target: integrations.key,
+      set: {
+        configJson: JSON.stringify(normalized),
+        active: normalized.enabled ? 1 : 0,
+        updatedAt: nowIso,
+      },
+    });
+  return normalized;
 }
 
 export async function listAllModelsOrdered() {

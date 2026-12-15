@@ -140,7 +140,9 @@ export function isRestrictedTelemetryPath(
     path === '/box' ||
     path.startsWith('/box/') ||
     path === '/relatorio' ||
-    path.startsWith('/relatorio/')
+    path.startsWith('/relatorio/') ||
+    path === '/seguradoras' ||
+    path.startsWith('/seguradoras/')
   ) {
     return true;
   }
@@ -164,7 +166,8 @@ export function isAdminTelemetryBlocked(): boolean {
     }
     const hasAdminToken = Boolean(window.localStorage?.getItem('rodaleve_admin_token'));
     const hasAdminHint = window.localStorage?.getItem('rodaleve_admin_hint') === '1';
-    if (hasAdminToken || hasAdminHint) {
+    const hasConsultantHint = window.localStorage?.getItem('rodaleve_consultant_hint') === '1';
+    if (hasAdminToken || hasAdminHint || hasConsultantHint) {
       return true;
     }
   } catch {

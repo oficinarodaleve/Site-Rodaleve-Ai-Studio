@@ -3,21 +3,23 @@ import type { DecodedIdToken } from 'firebase-admin/auth';
 import { findAuthorizedAdminByEmail, getOrCreateUser } from '../db/repository.ts';
 import { adminAuth } from '../lib/firebase-admin.ts';
 import {
+  decodeAdminOrConsultantToken,
   ensurePanelSessionVersionLoaded,
   extractAdminCookieFromRequest,
   extractBearerFromRequest,
   isSameOriginOrCustomHeader,
-  verifyAdminPasswordToken,
 } from '../server/panelAuth.ts';
+import { findConsultantByUsername } from '../server/seguradoras.ts';
 
 export interface AuthRequest extends Request {
   user?: DecodedIdToken;
-  adminAuthMethod?: 'firebase' | 'password';
+  adminAuthMethod?: 'firebase' | 'password' | 'consultant';
   adminUser?: {
     id: number;
     email: string;
     name: string;
     role: string;
+    username?: string;
   };
 }
 
@@ -34,6 +36,34 @@ const PASSWORD_ADMIN_USER = {
   role: 'admin',
 };
 
+async function attachClaimsIfValid(
+  req: AuthRequest,
+  token: string
+): Promise<'ok' | 'invalid' | 'revoked_consultant'> {
+  const claims = decodeAdminOrConsultantToken(token);
+  if (!claims) return 'invalid';
+
+  if (claims.role === 'consultant') {
+    const row = claims.username ? await findConsultantByUsername(claims.username) : null;
+    if (!row || row.active !== 1 || row.sessionVersion !== claims.consultantVer) {
+      return 'revoked_consultant';
+    }
+    req.adminAuthMethod = 'consultant';
+    req.adminUser = {
+      id: row.id,
+      email: `${row.username}@rodaleve.local`,
+      name: row.displayName,
+      role: 'consultant',
+      username: row.username,
+    };
+    return 'ok';
+  }
+
+  req.adminAuthMethod = 'password';
+  req.adminUser = { ...PASSWORD_ADMIN_USER };
+  return 'ok';
+}
+
 export const requireAuth = async (
   req: AuthRequest,
   res: Response,
@@ -42,29 +72,38 @@ export const requireAuth = async (
   await ensurePanelSessionVersionLoaded();
 
   const bearerToken = extractBearerFromRequest(req);
-  if (bearerToken && verifyAdminPasswordToken(bearerToken)) {
-    req.adminAuthMethod = 'password';
-    req.adminUser = { ...PASSWORD_ADMIN_USER };
-    next();
-    return;
+  if (bearerToken) {
+    const tokenCheck = await attachClaimsIfValid(req, bearerToken);
+    if (tokenCheck === 'ok') {
+      next();
+      return;
+    }
+    if (tokenCheck === 'revoked_consultant') {
+      drainIncomingBody(req);
+      res.status(401).json({
+        error: 'Sessão do consultor expirada ou desativada. Entre novamente.',
+      });
+      return;
+    }
   }
 
   if (!bearerToken) {
     const cookieToken = extractAdminCookieFromRequest(req);
-    if (cookieToken && verifyAdminPasswordToken(cookieToken)) {
-      const method = req.method.toUpperCase();
-      if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !isSameOriginOrCustomHeader(req)) {
-        drainIncomingBody(req);
-        res.status(403).json({
-          code: 'CSRF_CHECK_FAILED',
-          error: 'Origem da requisição não autorizada.',
-        });
+    if (cookieToken) {
+      const cookieCheck = await attachClaimsIfValid(req, cookieToken);
+      if (cookieCheck === 'ok') {
+        const method = req.method.toUpperCase();
+        if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !isSameOriginOrCustomHeader(req)) {
+          drainIncomingBody(req);
+          res.status(403).json({
+            code: 'CSRF_CHECK_FAILED',
+            error: 'Origem da requisição não autorizada.',
+          });
+          return;
+        }
+        next();
         return;
       }
-      req.adminAuthMethod = 'password';
-      req.adminUser = { ...PASSWORD_ADMIN_USER };
-      next();
-      return;
     }
 
     drainIncomingBody(req);
@@ -104,4 +143,140 @@ export const requireAuth = async (
     drainIncomingBody(req);
     res.status(401).json({ error: 'Sessão expirada ou inválida. Entre novamente com Google ou senha.' });
   }
+};
+
+export const requireAdminOnly = (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  if (!req.adminUser) {
+    drainIncomingBody(req);
+    res.status(401).json({ error: 'Não autorizado. Faça login para continuar.' });
+    return;
+  }
+  if (req.adminUser.role === 'consultant') {
+    drainIncomingBody(req);
+    res.status(403).json({
+      code: 'ADMIN_ONLY',
+      error:
+        'Acesso restrito a administradores. Consultores não têm permissão para alterar configurações do site.',
+    });
+    return;
+  }
+  next();
+};
+
+export async function tryResolveAuthenticatedStaff(
+  req: AuthRequest
+): Promise<{
+  user: NonNullable<AuthRequest['adminUser']>;
+  viaCookie: boolean;
+} | null> {
+  await ensurePanelSessionVersionLoaded();
+
+  const bearerToken = extractBearerFromRequest(req);
+  if (bearerToken) {
+    const tokenCheck = await attachClaimsIfValid(req, bearerToken);
+    if (tokenCheck === 'ok' && req.adminUser) {
+      return { user: req.adminUser, viaCookie: false };
+    }
+    try {
+      const decodedToken = await adminAuth.verifyIdToken(bearerToken);
+      const email = (decodedToken.email || '').trim().toLowerCase();
+      const displayName = typeof decodedToken.name === 'string' ? decodedToken.name : '';
+      const adminRecord = await findAuthorizedAdminByEmail(email);
+      if (adminRecord) {
+        req.user = decodedToken;
+        req.adminAuthMethod = 'firebase';
+        req.adminUser = {
+          id: adminRecord.id,
+          email: adminRecord.email,
+          name: displayName || adminRecord.name,
+          role: adminRecord.role,
+        };
+        return { user: req.adminUser, viaCookie: false };
+      }
+    } catch {
+      // Ignore invalid Firebase token here
+    }
+  }
+
+  const cookieToken = extractAdminCookieFromRequest(req);
+  if (cookieToken) {
+    const cookieCheck = await attachClaimsIfValid(req, cookieToken);
+    if (cookieCheck === 'ok' && req.adminUser) {
+      return { user: req.adminUser, viaCookie: true };
+    }
+  }
+
+  return null;
+}
+
+export const requirePanelOrStaffAuth = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  const {
+    isPanelLockEnabled,
+    verifyPanelToken,
+    extractPanelCookieFromRequest,
+  } = await import('../server/panelAuth.ts');
+
+  await ensurePanelSessionVersionLoaded();
+  const lockEnabled = await isPanelLockEnabled();
+  if (!lockEnabled) {
+    next();
+    return;
+  }
+
+  const bearerToken = extractBearerFromRequest(req);
+  if (bearerToken && verifyPanelToken(bearerToken)) {
+    next();
+    return;
+  }
+
+  const panelCookie = extractPanelCookieFromRequest(req);
+  if (panelCookie && verifyPanelToken(panelCookie)) {
+    const method = req.method.toUpperCase();
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !isSameOriginOrCustomHeader(req)) {
+      drainIncomingBody(req);
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(403).json({
+        code: 'CSRF_CHECK_FAILED',
+        error: 'Origem da requisição não autorizada.',
+      });
+      return;
+    }
+    next();
+    return;
+  }
+
+  const staff = await tryResolveAuthenticatedStaff(req);
+  if (staff) {
+    const method = req.method.toUpperCase();
+    if (
+      staff.viaCookie &&
+      ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) &&
+      !isSameOriginOrCustomHeader(req)
+    ) {
+      drainIncomingBody(req);
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(403).json({
+        code: 'CSRF_CHECK_FAILED',
+        error: 'Origem da requisição não autorizada.',
+      });
+      return;
+    }
+    next();
+    return;
+  }
+
+  drainIncomingBody(req);
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(401).json({
+    code: 'PANEL_AUTH_REQUIRED',
+    error: 'Acesso bloqueado. Faça login ou digite a senha do painel para continuar.',
+  });
 };

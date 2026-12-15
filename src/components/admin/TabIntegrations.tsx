@@ -2,6 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   CheckCircle2,
+  Cloud,
+  Copy,
+  Database,
   Eye,
   EyeOff,
   Lock,
@@ -11,8 +14,20 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import { CustomIntegration, IntegrationsData, TrackingPixelsAdminConfig } from '../../types';
+import {
+  CloudSyncConfig,
+  CloudSyncProvider,
+  CustomIntegration,
+  IntegrationsData,
+  TrackingPixelsAdminConfig,
+} from '../../types';
+import { connectedFirebaseSummary } from '../../lib/firebase';
 import { adminFetch } from '../../utils/adminAuth';
+import {
+  DEFAULT_CLOUD_SYNC_CONFIG,
+  normalizeCloudSyncConfig,
+} from '../../utils/bootstrapNormalize';
+import { SUPABASE_SEGURADORAS_SQL } from '../../utils/cloudSync';
 import { saveGestorDraftCache } from '../../utils/gestorBackup';
 import {
   extractGoogleSiteVerificationCode,
@@ -160,6 +175,32 @@ export function TabIntegrations({
     incomingTp.google_search_console?.verification_code || ''
   );
 
+  const initialCloudSync = normalizeCloudSyncConfig(integrations.cloud_sync);
+  const [cloudProvider, setCloudProvider] = useState<CloudSyncProvider>(initialCloudSync.provider);
+  const [cloudEnabled, setCloudEnabled] = useState(initialCloudSync.enabled);
+  const [cloudSyncConfig, setCloudSyncConfig] = useState(initialCloudSync.sync_gestor_config);
+  const [cloudSyncAnalytics, setCloudSyncAnalytics] = useState(initialCloudSync.sync_analytics);
+  const [cloudFbApiKey, setCloudFbApiKey] = useState(initialCloudSync.firebase.api_key);
+  const [cloudFbAuthDomain, setCloudFbAuthDomain] = useState(initialCloudSync.firebase.auth_domain);
+  const [cloudFbProjectId, setCloudFbProjectId] = useState(initialCloudSync.firebase.project_id);
+  const [cloudFbAppId, setCloudFbAppId] = useState(initialCloudSync.firebase.app_id);
+  const [cloudFbDbId, setCloudFbDbId] = useState(initialCloudSync.firebase.firestore_database_id);
+  const [cloudSbUrl, setCloudSbUrl] = useState(initialCloudSync.supabase.url);
+  const [cloudSbAnonKey, setCloudSbAnonKey] = useState(initialCloudSync.supabase.anon_key);
+  const [cloudSbOrdersTable, setCloudSbOrdersTable] = useState(
+    initialCloudSync.supabase.orders_table
+  );
+  const [cloudSbInsurersTable, setCloudSbInsurersTable] = useState(
+    initialCloudSync.supabase.insurers_table
+  );
+  const [cloudSbStateTable, setCloudSbStateTable] = useState(initialCloudSync.supabase.state_table);
+  const [showSbKey, setShowSbKey] = useState(false);
+  const [showSupabaseSql, setShowSupabaseSql] = useState(false);
+  const [testingCloud, setTestingCloud] = useState(false);
+  const [cloudTestFeedback, setCloudTestFeedback] = useState<{ ok: boolean; msg: string } | null>(
+    null
+  );
+
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -192,6 +233,22 @@ export function TabIntegrations({
     setTpTtEnabled(tp.tiktok_pixel.enabled);
     setTpTtId(tp.tiktok_pixel.pixel_id);
     setTpGscVerification(tp.google_search_console?.verification_code || '');
+
+    const cs = normalizeCloudSyncConfig(integrations.cloud_sync);
+    setCloudProvider(cs.provider);
+    setCloudEnabled(cs.enabled);
+    setCloudSyncConfig(cs.sync_gestor_config);
+    setCloudSyncAnalytics(cs.sync_analytics);
+    setCloudFbApiKey(cs.firebase.api_key);
+    setCloudFbAuthDomain(cs.firebase.auth_domain);
+    setCloudFbProjectId(cs.firebase.project_id);
+    setCloudFbAppId(cs.firebase.app_id);
+    setCloudFbDbId(cs.firebase.firestore_database_id);
+    setCloudSbUrl(cs.supabase.url);
+    setCloudSbAnonKey(cs.supabase.anon_key);
+    setCloudSbOrdersTable(cs.supabase.orders_table);
+    setCloudSbInsurersTable(cs.supabase.insurers_table);
+    setCloudSbStateTable(cs.supabase.state_table);
   }, [integrations]);
 
   const extractedGscCode = useMemo(
@@ -248,8 +305,53 @@ export function TabIntegrations({
     [currentTrackingState, tpGscVerification]
   );
 
+  const currentCloudSyncState: CloudSyncConfig = useMemo(() => {
+    const base = normalizeCloudSyncConfig(integrations.cloud_sync);
+    return {
+      provider: cloudProvider,
+      enabled: cloudProvider === 'none' ? false : cloudEnabled,
+      sync_gestor_config: cloudSyncConfig,
+      sync_analytics: cloudSyncAnalytics,
+      firebase: {
+        api_key: cloudFbApiKey.trim(),
+        auth_domain: cloudFbAuthDomain.trim(),
+        project_id: cloudFbProjectId.trim(),
+        app_id: cloudFbAppId.trim(),
+        firestore_database_id: cloudFbDbId.trim(),
+      },
+      supabase: {
+        url: cloudSbUrl.trim(),
+        anon_key: cloudSbAnonKey.trim(),
+        orders_table: cloudSbOrdersTable.trim() || DEFAULT_CLOUD_SYNC_CONFIG.supabase.orders_table,
+        insurers_table:
+          cloudSbInsurersTable.trim() || DEFAULT_CLOUD_SYNC_CONFIG.supabase.insurers_table,
+        state_table: cloudSbStateTable.trim() || DEFAULT_CLOUD_SYNC_CONFIG.supabase.state_table,
+      },
+      last_tested_at: base.last_tested_at,
+      last_status: base.last_status,
+      last_status_message: base.last_status_message,
+    };
+  }, [
+    integrations.cloud_sync,
+    cloudProvider,
+    cloudEnabled,
+    cloudSyncConfig,
+    cloudSyncAnalytics,
+    cloudFbApiKey,
+    cloudFbAuthDomain,
+    cloudFbProjectId,
+    cloudFbAppId,
+    cloudFbDbId,
+    cloudSbUrl,
+    cloudSbAnonKey,
+    cloudSbOrdersTable,
+    cloudSbInsurersTable,
+    cloudSbStateTable,
+  ]);
+
   const isDirty = useMemo(() => {
     const baseTp = integrations.tracking_pixels || DEFAULT_TRACKING_PIXELS;
+    const baseCs = normalizeCloudSyncConfig(integrations.cloud_sync);
     return (
       mapsActive !== integrations.google_maps.active ||
       mapsKey.trim() !== (integrations.google_maps.custom_api_key || '').trim() ||
@@ -280,7 +382,13 @@ export function TabIntegrations({
       tpTtId.trim().toUpperCase() !== baseTp.tiktok_pixel.pixel_id ||
       tpTtNewToken.trim().length > 0 ||
       tpTtClearToken ||
-      tpGscVerification.trim() !== (baseTp.google_search_console?.verification_code || '')
+      tpGscVerification.trim() !== (baseTp.google_search_console?.verification_code || '') ||
+      currentCloudSyncState.provider !== baseCs.provider ||
+      currentCloudSyncState.enabled !== baseCs.enabled ||
+      currentCloudSyncState.sync_gestor_config !== baseCs.sync_gestor_config ||
+      currentCloudSyncState.sync_analytics !== baseCs.sync_analytics ||
+      JSON.stringify(currentCloudSyncState.firebase) !== JSON.stringify(baseCs.firebase) ||
+      JSON.stringify(currentCloudSyncState.supabase) !== JSON.stringify(baseCs.supabase)
     );
   }, [
     mapsActive,
@@ -311,6 +419,7 @@ export function TabIntegrations({
     tpTtNewToken,
     tpTtClearToken,
     tpGscVerification,
+    currentCloudSyncState,
   ]);
 
   useEffect(() => {
@@ -353,6 +462,7 @@ export function TabIntegrations({
         verification_code: extractedGscCode,
       },
     },
+    cloud_sync: currentCloudSyncState,
   });
 
   useEffect(() => {
@@ -402,6 +512,7 @@ export function TabIntegrations({
     mwFreq,
     customItems,
     currentTrackingState,
+    currentCloudSyncState,
     tpMetaNewCapi,
     tpMetaClearCapi,
     tpTtNewToken,
@@ -530,6 +641,69 @@ export function TabIntegrations({
     ]);
     setNewIntName('');
     setNewIntValue('');
+  };
+
+  const handleUseConnectedFirebase = () => {
+    setCloudProvider('firebase');
+    setCloudEnabled(true);
+    setCloudFbApiKey(connectedFirebaseSummary.api_key);
+    setCloudFbAuthDomain(connectedFirebaseSummary.auth_domain);
+    setCloudFbProjectId(connectedFirebaseSummary.project_id);
+    setCloudFbAppId(connectedFirebaseSummary.app_id);
+    setCloudFbDbId(connectedFirebaseSummary.firestore_database_id);
+    setCloudTestFeedback({
+      ok: true,
+      msg: 'Credenciais do Firebase Firestore conectado preenchidas! Clique em Testar Conexão Nuvem ou Salvar.',
+    });
+  };
+
+  const handleCopySupabaseSql = async () => {
+    try {
+      await navigator.clipboard.writeText(SUPABASE_SEGURADORAS_SQL);
+      onToast('success', 'Script SQL do Supabase copiado para a área de transferência.');
+    } catch {
+      onToast('error', 'Não foi possível copiar o SQL automaticamente.');
+    }
+  };
+
+  const handleTestCloudConnection = async () => {
+    setTestingCloud(true);
+    setCloudTestFeedback(null);
+    try {
+      const res = await adminFetch('/api/admin/integrations/test-cloud', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cloud_sync: currentCloudSyncState }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        message?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        setCloudTestFeedback({
+          ok: false,
+          msg: data.message || data.error || `Falha ao testar banco em nuvem (HTTP ${res.status}).`,
+        });
+        return;
+      }
+      setCloudTestFeedback({
+        ok: Boolean(data.ok),
+        msg:
+          data.message ||
+          (data.ok
+            ? 'Conexão compartilhada em nuvem validada com sucesso.'
+            : 'Não foi possível validar o banco em nuvem.'),
+      });
+      await onSaved();
+    } catch {
+      setCloudTestFeedback({
+        ok: false,
+        msg: 'Erro de rede ao testar conexão com a nuvem.',
+      });
+    } finally {
+      setTestingCloud(false);
+    }
   };
 
   return (
@@ -1293,6 +1467,333 @@ export function TabIntegrations({
             </li>
           </ul>
         </div>
+      </div>
+
+      {/* Card 5: Sincronização Compartilhada na Nuvem (Seguradoras & Gestor) */}
+      <div className="glass-card rounded-2xl border p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand-text">
+              <Cloud className="h-4.5 w-4.5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-ink">
+                Sincronização Compartilhada na Nuvem (Seguradoras & Gestor)
+              </h2>
+              <p className="mt-0.5 text-xs text-ink-muted">
+                Conecte Firebase Firestore ou Supabase para sincronizar em tempo real OS de Seguradoras, consultores e configurações entre todos os dispositivos.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={cloudEnabled && cloudProvider !== 'none'}
+            disabled={cloudProvider === 'none'}
+            onClick={() => setCloudEnabled((prev) => !prev)}
+            className={`rounded-full px-4 py-1.5 text-xs font-bold transition-colors disabled:opacity-50 ${
+              cloudEnabled && cloudProvider !== 'none'
+                ? 'bg-brand text-on-brand'
+                : 'bg-surface-neutral text-ink-muted'
+            }`}
+          >
+            {cloudEnabled && cloudProvider !== 'none' ? 'Nuvem Ativa' : 'Desativada'}
+          </button>
+        </div>
+
+        {/* Seletor de provedor */}
+        <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+          {(
+            [
+              {
+                id: 'none',
+                title: 'Desativado (Local / Servidor)',
+                desc: 'Usa banco do servidor + cache offline no navegador',
+              },
+              {
+                id: 'firebase',
+                title: 'Firebase Firestore',
+                desc: 'Sincronização em tempo real via Firestore',
+              },
+              {
+                id: 'supabase',
+                title: 'Supabase (REST / Realtime)',
+                desc: 'Cole a URL do projeto e chave pública anon',
+              },
+            ] as const
+          ).map((opt) => {
+            const active = cloudProvider === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  setCloudProvider(opt.id);
+                  if (opt.id !== 'none') setCloudEnabled(true);
+                  else setCloudEnabled(false);
+                }}
+                className={`cursor-pointer rounded-xl border p-3 text-left transition-all ${
+                  active
+                    ? 'border-brand bg-brand-soft/60 shadow-xs'
+                    : 'border-border bg-surface hover:border-brand/40'
+                }`}
+              >
+                <p className="text-xs font-bold text-ink">{opt.title}</p>
+                <p className="mt-0.5 text-[11px] text-ink-muted">{opt.desc}</p>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Opções de escopo compartilhado */}
+        {cloudProvider !== 'none' && (
+          <div className="mt-4 flex flex-wrap gap-4 rounded-xl border border-border bg-surface p-3.5 text-xs">
+            <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-ink">
+              <input
+                type="checkbox"
+                checked={cloudSyncConfig}
+                onChange={(e) => setCloudSyncConfig(e.target.checked)}
+                className="h-4 w-4 rounded accent-brand"
+              />
+              Espelhar configurações do Gestor (SEO, preços, modelos)
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-ink">
+              <input
+                type="checkbox"
+                checked={cloudSyncAnalytics}
+                onChange={(e) => setCloudSyncAnalytics(e.target.checked)}
+                className="h-4 w-4 rounded accent-brand"
+              />
+              Sincronizar telemetria de Cliques & Origem
+            </label>
+          </div>
+        )}
+
+        {/* Campos Firebase Firestore */}
+        {cloudProvider === 'firebase' && (
+          <div className="mt-4 space-y-3 rounded-xl border border-border bg-surface p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-ink">
+                <Database className="h-4 w-4 text-brand-text" />
+                Credenciais Públicas do Firebase Firestore
+              </div>
+              {connectedFirebaseSummary.project_id && (
+                <button
+                  type="button"
+                  onClick={handleUseConnectedFirebase}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-brand/30 bg-brand-soft px-3 py-1.5 text-[11px] font-bold text-brand-text hover:opacity-90"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Usar Firebase Conectado ({connectedFirebaseSummary.project_id})
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold text-ink">Project ID</label>
+                <input
+                  type="text"
+                  value={cloudFbProjectId}
+                  onChange={(e) => setCloudFbProjectId(e.target.value)}
+                  placeholder="meu-projeto-firebase"
+                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-ink">
+                  Firestore Database ID
+                </label>
+                <input
+                  type="text"
+                  value={cloudFbDbId}
+                  onChange={(e) => setCloudFbDbId(e.target.value)}
+                  placeholder="(default) ou ID do banco"
+                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-ink">Web API Key</label>
+                <input
+                  type="text"
+                  value={cloudFbApiKey}
+                  onChange={(e) => setCloudFbApiKey(e.target.value)}
+                  placeholder="AIzaSy..."
+                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-ink">Auth Domain</label>
+                <input
+                  type="text"
+                  value={cloudFbAuthDomain}
+                  onChange={(e) => setCloudFbAuthDomain(e.target.value)}
+                  placeholder="meu-projeto.firebaseapp.com"
+                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-ink">App ID</label>
+                <input
+                  type="text"
+                  value={cloudFbAppId}
+                  onChange={(e) => setCloudFbAppId(e.target.value)}
+                  placeholder="1:123456:web:abcdef"
+                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Campos Supabase */}
+        {cloudProvider === 'supabase' && (
+          <div className="mt-4 space-y-3 rounded-xl border border-border bg-surface p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-ink">
+                <Database className="h-4 w-4 text-brand-text" />
+                Configuração do Projeto Supabase
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSupabaseSql((v) => !v)}
+                className="text-[11px] font-bold text-brand-text hover:underline"
+              >
+                {showSupabaseSql ? 'Ocultar SQL das tabelas' : 'Ver SQL para criar tabelas no Supabase'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-ink">
+                  URL do Projeto Supabase
+                </label>
+                <input
+                  type="url"
+                  value={cloudSbUrl}
+                  onChange={(e) => setCloudSbUrl(e.target.value)}
+                  placeholder="https://seu-projeto.supabase.co"
+                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-ink">
+                  Chave Pública (anon public key)
+                </label>
+                <div className="mt-1 flex items-center gap-2">
+                  <input
+                    type={showSbKey ? 'text' : 'password'}
+                    value={cloudSbAnonKey}
+                    onChange={(e) => setCloudSbAnonKey(e.target.value)}
+                    placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                    className="flex-1 rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowSbKey((v) => !v)}
+                    aria-label="Mostrar ou ocultar chave Supabase"
+                    className="rounded-xl border border-border bg-card p-2 text-ink-muted hover:bg-surface-neutral hover:text-ink"
+                  >
+                    {showSbKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-ink">Tabela de OS</label>
+                <input
+                  type="text"
+                  value={cloudSbOrdersTable}
+                  onChange={(e) => setCloudSbOrdersTable(e.target.value)}
+                  placeholder="seguradoras_orders"
+                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-ink">
+                  Tabela de Seguradoras
+                </label>
+                <input
+                  type="text"
+                  value={cloudSbInsurersTable}
+                  onChange={(e) => setCloudSbInsurersTable(e.target.value)}
+                  placeholder="seguradoras_insurers"
+                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-ink">
+                  Tabela de Estado do Gestor
+                </label>
+                <input
+                  type="text"
+                  value={cloudSbStateTable}
+                  onChange={(e) => setCloudSbStateTable(e.target.value)}
+                  placeholder="gestor_sync_state"
+                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {showSupabaseSql && (
+              <div className="rounded-xl border border-border bg-card p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-ink">
+                    Script SQL para criar as tabelas no Supabase
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopySupabaseSql()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2.5 py-1 text-[11px] font-bold text-ink hover:bg-surface-neutral"
+                  >
+                    <Copy className="h-3 w-3" />
+                    Copiar SQL
+                  </button>
+                </div>
+                <pre className="max-h-48 overflow-auto rounded-lg bg-surface-neutral p-2.5 font-mono text-[10px] leading-relaxed text-ink">
+                  {SUPABASE_SEGURADORAS_SQL}
+                </pre>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Botão de Teste e Status */}
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={testingCloud || cloudProvider === 'none'}
+            onClick={() => void handleTestCloudConnection()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-card px-4 py-2 text-xs font-bold text-ink hover:bg-surface-neutral disabled:opacity-50"
+          >
+            <ShieldCheck className="h-4 w-4 text-brand-text" />
+            {testingCloud ? 'Testando Nuvem...' : 'Testar Conexão Nuvem'}
+          </button>
+
+          {integrations.cloud_sync?.last_tested_at && (
+            <span className="text-[11px] text-ink-muted">
+              Último teste: {formatDateTimeBR(integrations.cloud_sync.last_tested_at)}
+            </span>
+          )}
+        </div>
+
+        {(cloudTestFeedback || integrations.cloud_sync?.last_status_message) && (
+          <div
+            className={`mt-3 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+              cloudTestFeedback
+                ? cloudTestFeedback.ok
+                  ? 'border-emerald-300 bg-emerald-50/70 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200'
+                  : 'border-brand/30 bg-brand-soft text-brand-text'
+                : integrations.cloud_sync?.last_status === 'connected'
+                  ? 'border-border bg-surface-neutral text-ink'
+                  : 'border-brand/30 bg-brand-soft text-brand-text'
+            }`}
+          >
+            {cloudTestFeedback?.msg || integrations.cloud_sync?.last_status_message}
+          </div>
+        )}
       </div>
 
       <p className="text-center text-xs text-ink-muted">

@@ -1,4 +1,5 @@
-import {
+import type {
+  CloudSyncConfig,
   CustomIntegration,
   FaqItem,
   IntegrationsData,
@@ -12,10 +13,10 @@ import {
   SeoSettings,
   TrackingPixelsAdminConfig,
   UnitLocation,
-} from '../types';
-import { normalizeCalculatorSettings } from './revisionCalculator';
-import { parseModel360Images } from './model360';
-import { normalizePublicPanelSeoConfig } from './panelModuleConfig';
+} from '../types.ts';
+import { normalizeCalculatorSettings } from './revisionCalculator.ts';
+import { parseModel360Images } from './model360.ts';
+import { normalizePublicPanelSeoConfig } from './panelModuleConfig.ts';
 
 export const DEFAULT_SEO_FALLBACK: SeoSettings = {
   meta_title: 'Rodaleve Honda – Tabela de Manutenção e Revisões',
@@ -77,6 +78,82 @@ export const DEFAULT_TRACKING_PIXELS_FALLBACK: TrackingPixelsAdminConfig = {
     verification_code: '',
   },
 };
+
+export const DEFAULT_CLOUD_SYNC_CONFIG: CloudSyncConfig = {
+  provider: 'none',
+  enabled: false,
+  sync_gestor_config: true,
+  sync_analytics: true,
+  firebase: {
+    api_key: '',
+    auth_domain: '',
+    project_id: '',
+    app_id: '',
+    firestore_database_id: '',
+  },
+  supabase: {
+    url: '',
+    anon_key: '',
+    orders_table: 'seguradoras_orders',
+    insurers_table: 'seguradoras_insurers',
+    state_table: 'gestor_sync_state',
+  },
+  last_tested_at: '',
+  last_status: 'unconfigured',
+  last_status_message: '',
+};
+
+export function normalizeCloudSyncConfig(raw: unknown): CloudSyncConfig {
+  const r = (raw && typeof raw === 'object' && !Array.isArray(raw)
+    ? raw
+    : {}) as Partial<CloudSyncConfig>;
+  const provider =
+    r.provider === 'firebase' || r.provider === 'supabase' ? r.provider : 'none';
+  const fb = (r.firebase && typeof r.firebase === 'object' ? r.firebase : {}) as Partial<
+    CloudSyncConfig['firebase']
+  >;
+  const sb = (r.supabase && typeof r.supabase === 'object' ? r.supabase : {}) as Partial<
+    CloudSyncConfig['supabase']
+  >;
+  const cleanTable = (val: unknown, fallback: string) => {
+    const cleaned = String(val || '')
+      .trim()
+      .replace(/[^a-zA-Z0-9_]/g, '')
+      .slice(0, 64);
+    return cleaned || fallback;
+  };
+
+  return {
+    provider,
+    enabled: Boolean(r.enabled) && provider !== 'none',
+    sync_gestor_config: r.sync_gestor_config !== false,
+    sync_analytics: r.sync_analytics !== false,
+    firebase: {
+      api_key: String(fb.api_key || '').trim().slice(0, 180),
+      auth_domain: String(fb.auth_domain || '').trim().slice(0, 180),
+      project_id: String(fb.project_id || '').trim().slice(0, 120),
+      app_id: String(fb.app_id || '').trim().slice(0, 180),
+      firestore_database_id: String(fb.firestore_database_id || '').trim().slice(0, 180),
+    },
+    supabase: {
+      url: String(sb.url || '').trim().replace(/\/+$/, '').slice(0, 260),
+      anon_key: String(sb.anon_key || '').trim().slice(0, 500),
+      orders_table: cleanTable(sb.orders_table, 'seguradoras_orders'),
+      insurers_table: cleanTable(sb.insurers_table, 'seguradoras_insurers'),
+      state_table: cleanTable(sb.state_table, 'gestor_sync_state'),
+    },
+    last_tested_at: typeof r.last_tested_at === 'string' ? r.last_tested_at : '',
+    last_status:
+      r.last_status === 'connected' ||
+      r.last_status === 'offline' ||
+      r.last_status === 'error' ||
+      r.last_status === 'unconfigured'
+        ? r.last_status
+        : 'unconfigured',
+    last_status_message:
+      typeof r.last_status_message === 'string' ? r.last_status_message.slice(0, 300) : '',
+  };
+}
 
 function asArray<T>(val: unknown): T[] {
   return Array.isArray(val) ? (val.filter((item) => item && typeof item === 'object') as T[]) : [];
@@ -408,6 +485,7 @@ export function normalizeIntegrationsData(raw: unknown): IntegrationsData {
         ),
       },
     },
+    cloud_sync: normalizeCloudSyncConfig(r.cloud_sync),
   };
 }
 

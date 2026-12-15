@@ -1,0 +1,257 @@
+{
+  "entities": {
+    "AdminUserDoc": {
+      "title": "AdminUserDoc",
+      "description": "Authorized Rodaleve administrator account record for Firestore RBAC.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified administrator email address.",
+          "maxLength": 180
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name.",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["superadmin", "admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "name", "role", "createdAt", "updatedAt"]
+    },
+    "SeguradoraOrderDoc": {
+      "title": "SeguradoraOrderDoc",
+      "description": "Insurance workshop service order (OS de Seguradora) with 7-step checklist map.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "os_number": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "plate": {
+          "type": "string",
+          "maxLength": 12
+        },
+        "bike_model": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "customer_name": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "whatsapp": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "insurer_name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "insurer_type": {
+          "type": "string",
+          "enum": ["Associação", "Seguradora"]
+        },
+        "consultant_username": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "consultant_name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Em Aberto", "Pendente", "Fechado"]
+        },
+        "vistoria_status": {
+          "type": "string",
+          "enum": [
+            "Não necessária",
+            "Aguardando solicitação",
+            "Solicitada — Aguardando autorização",
+            "Autorizada",
+            "Negada"
+          ]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "checklist": {
+          "type": "object",
+          "description": "Native Firestore Map of 7-step checklist items."
+        },
+        "closed_at": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "updated_by": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "os_number",
+        "plate",
+        "customer_name",
+        "insurer_name",
+        "insurer_type",
+        "status",
+        "vistoria_status",
+        "checklist",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SeguradoraInsurerDoc": {
+      "title": "SeguradoraInsurerDoc",
+      "description": "Insurance company catalog item.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "entity_type": {
+          "type": "string",
+          "enum": ["Associação", "Seguradora"]
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "sort_order": {
+          "type": "number"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "entity_type", "active", "sort_order", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "GestorSyncStateDoc": {
+      "title": "GestorSyncStateDoc",
+      "description": "Shared cloud snapshot for Gestor Rodaleve non-secret settings and telemetry summary.",
+      "type": "object",
+      "properties": {
+        "state_key": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "payload": {
+          "type": "object"
+        },
+        "updated_by": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["state_key", "payload", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "ConnectionCheckDoc": {
+      "title": "ConnectionCheckDoc",
+      "description": "Lightweight Firestore connectivity verification document.",
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "maxLength": 32
+        }
+      },
+      "required": ["status"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUserDoc" },
+      "description": "Authorized Rodaleve administrator profiles."
+    },
+    "/seguradoras_orders/{orderId}": {
+      "schema": { "$ref": "#/entities/SeguradoraOrderDoc" },
+      "description": "Restricted insurer service orders synced across authorized devices."
+    },
+    "/seguradoras_insurers/{insurerId}": {
+      "schema": { "$ref": "#/entities/SeguradoraInsurerDoc" },
+      "description": "Restricted insurer catalog entries."
+    },
+    "/gestor_sync_state/{stateId}": {
+      "schema": { "$ref": "#/entities/GestorSyncStateDoc" },
+      "description": "Shared Gestor Rodaleve non-secret configuration snapshot."
+    },
+    "/test/connection": {
+      "schema": { "$ref": "#/entities/ConnectionCheckDoc" },
+      "description": "Single-document endpoint for startup getDocFromServer connectivity checks."
+    }
+  }
+}

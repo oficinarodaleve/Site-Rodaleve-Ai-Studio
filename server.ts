@@ -14,6 +14,7 @@ import {
   ensureDatabaseSeeded,
   getAdminTrackingPixelsConfig,
   getCalculatorSettings,
+  getCloudSyncConfig,
   getIntegrationRow,
   getLastPriceSync,
   getPublicTrackingConfig,
@@ -29,6 +30,7 @@ import {
   listSegmentsOrdered,
   listVisibleModelsOrdered,
   maskSecret,
+  saveCloudSyncConfig,
   upsertSettingValue,
 } from './src/db/repository.ts';
 import { isValidModel3dInput, normalizeModel3dInput } from './src/utils/model3d.ts';
@@ -73,7 +75,13 @@ import {
   siteSettings,
   uploadedFiles,
 } from './src/db/schema.ts';
-import { type AuthRequest, requireAuth } from './src/middleware/auth.ts';
+import {
+  type AuthRequest,
+  requireAdminOnly,
+  requireAuth,
+  requirePanelOrStaffAuth,
+  tryResolveAuthenticatedStaff,
+} from './src/middleware/auth.ts';
 import {
   DEFAULT_MICROWORK_BASE_URL,
   DEFAULT_MICROWORK_COMPANY_ID,
@@ -110,6 +118,7 @@ import {
   isRateLimited,
   isSameOriginOrCustomHeader,
   issueAdminPasswordToken,
+  issueConsultantToken,
   issuePanelToken,
   recordAdminFailedAttempt,
   recordFailedAttempt,
@@ -127,6 +136,30 @@ import {
   getStoredPanelSecrets,
   saveAdminPanelModulesConfig,
 } from './src/server/panelConfig.ts';
+import {
+  adminSetConsultantActive,
+  adminUpdateConsultantPassword,
+  changeOwnConsultantPassword,
+  deleteInsurer,
+  deleteInsurerOrder,
+  ensureInsurerCatalogEntry,
+  exportSeguradorasBackupData,
+  getSeguradorasState,
+  listInsurersOrdered,
+  mergeInsurerOrdersInDb,
+  restoreSeguradorasInsideTx,
+  upsertInsurer,
+  upsertInsurerOrder,
+  verifyConsultantLogin,
+} from './src/server/seguradoras.ts';
+import { normalizeCloudSyncConfig } from './src/utils/bootstrapNormalize.ts';
+import {
+  deleteSupabaseSeguradorasOrder,
+  upsertSupabaseGestorState,
+  upsertSupabaseInsurers,
+  upsertSupabaseSeguradorasOrders,
+  validateSafeCloudHttpUrl,
+} from './src/utils/cloudSync.ts';
 import {
   appendJsonParamsToUrl,
   clampTimeoutMs,
@@ -513,7 +546,62 @@ app.get('/googlefeed0c0c9ebc374e.html', (_req, res) => {
     .send('google-site-verification: googlefeed0c0c9ebc374e.html');
 });
 
-// Auth endpoints (Firebase Authentication + Senha Única compartilhada com BOX e Relatório)
+// SSE clients & non-blocking cloud mirror helpers for Seguradoras & Gestor Sync
+const seguradorasSseClients = new Set<Response>();
+
+function broadcastSeguradorasEvent(payload: Record<string, unknown>): void {
+  const serialized = `event: seguradoras\ndata: ${JSON.stringify({
+    ...payload,
+    timestamp: new Date().toISOString(),
+  })}\n\n`;
+  for (const clientRes of Array.from(seguradorasSseClients)) {
+    try {
+      clientRes.write(serialized);
+    } catch {
+      seguradorasSseClients.delete(clientRes);
+    }
+  }
+}
+
+async function mirrorSeguradorasToCloud(opts: {
+  orders?: Array<Awaited<ReturnType<typeof upsertInsurerOrder>>>;
+  deletedOrderId?: string;
+  insurers?: Array<Awaited<ReturnType<typeof upsertInsurer>>>;
+}): Promise<void> {
+  try {
+    const cloudCfg = await getCloudSyncConfig();
+    if (!cloudCfg.enabled || cloudCfg.provider !== 'supabase') return;
+    if (opts.orders && opts.orders.length > 0) {
+      await upsertSupabaseSeguradorasOrders(cloudCfg, opts.orders);
+    }
+    if (opts.deletedOrderId) {
+      await deleteSupabaseSeguradorasOrder(cloudCfg, opts.deletedOrderId);
+    }
+    if (opts.insurers && opts.insurers.length > 0) {
+      await upsertSupabaseInsurers(cloudCfg, opts.insurers);
+    }
+  } catch (err) {
+    console.warn('[CloudSync] Falha ao espelhar Seguradoras na nuvem:', err);
+  }
+}
+
+async function mirrorGestorStateToCloud(
+  stateKey: string,
+  payload: Record<string, unknown>,
+  updatedBy = 'Gestor Rodaleve'
+): Promise<void> {
+  try {
+    const cloudCfg = await getCloudSyncConfig();
+    if (!cloudCfg.enabled || cloudCfg.provider !== 'supabase' || !cloudCfg.sync_gestor_config) {
+      return;
+    }
+    await upsertSupabaseGestorState(cloudCfg, stateKey, payload, updatedBy);
+  } catch (err) {
+    console.warn('[CloudSync] Falha ao espelhar estado do Gestor na nuvem:', err);
+  }
+}
+
+// Auth endpoints (Firebase Authentication + Senha Única + Login por Consultor)
 app.get('/api/auth/password-status', async (_req, res) => {
   try {
     const configured = await isPanelPasswordConfigured();
@@ -535,10 +623,13 @@ app.post('/api/auth/password-claim', async (req, res) => {
       return;
     }
     const adminToken = issueAdminPasswordToken();
+    const panelToken = issuePanelToken();
     setAdminSessionCookie(res, adminToken);
+    setPanelSessionCookie(res, panelToken);
     res.json({
       ok: true,
       token: adminToken,
+      panelToken,
       user: {
         id: 1,
         email: 'gestor@rodaleve.com.br',
@@ -587,10 +678,13 @@ app.post('/api/auth/password-login', async (req, res) => {
 
     clearAdminFailedAttempts(clientIp);
     const adminToken = issueAdminPasswordToken();
+    const panelToken = issuePanelToken();
     setAdminSessionCookie(res, adminToken);
+    setPanelSessionCookie(res, panelToken);
     res.json({
       ok: true,
       token: adminToken,
+      panelToken,
       user: {
         id: 1,
         email: 'gestor@rodaleve.com.br',
@@ -601,6 +695,92 @@ app.post('/api/auth/password-login', async (req, res) => {
   } catch (err) {
     console.error('Error in POST /api/auth/password-login:', err);
     res.status(500).json({ error: 'Falha ao autenticar com senha.' });
+  }
+});
+
+app.post('/api/auth/consultant-login', async (req, res) => {
+  const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+  if (isAdminRateLimited(clientIp)) {
+    res.status(429).json({
+      error: 'Muitas tentativas incorretas. Aguarde alguns minutos antes de tentar novamente.',
+    });
+    return;
+  }
+
+  try {
+    const username = typeof req.body?.username === 'string' ? req.body.username : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const result = await verifyConsultantLogin(username, password);
+    res.setHeader('Cache-Control', 'no-store');
+
+    if (!result.ok) {
+      if (result.status === 401) {
+        recordAdminFailedAttempt(clientIp);
+      }
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+
+    clearAdminFailedAttempts(clientIp);
+    const token = issueConsultantToken({
+      id: result.consultant.id,
+      username: result.consultant.username,
+      displayName: result.consultant.displayName,
+      sessionVersion: result.consultant.sessionVersion,
+    });
+    const panelToken = issuePanelToken();
+    setAdminSessionCookie(res, token);
+    setPanelSessionCookie(res, panelToken);
+
+    res.json({
+      ok: true,
+      token,
+      panelToken,
+      user: {
+        id: result.consultant.id,
+        email: `${result.consultant.username}@rodaleve.local`,
+        name: result.consultant.displayName,
+        role: 'consultant',
+        username: result.consultant.username,
+      },
+    });
+  } catch (err) {
+    console.error('Error in POST /api/auth/consultant-login:', err);
+    res.status(500).json({ error: 'Falha ao autenticar consultor.' });
+  }
+});
+
+app.post('/api/auth/consultant/change-password', requireAuth, async (req: AuthRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!req.adminUser || req.adminUser.role !== 'consultant' || !req.adminUser.username) {
+    res.status(403).json({ error: 'Endpoint exclusivo para consultores autenticados.' });
+    return;
+  }
+
+  try {
+    const currentPassword =
+      typeof req.body?.current_password === 'string' ? req.body.current_password : '';
+    const newPassword = typeof req.body?.new_password === 'string' ? req.body.new_password : '';
+    if (!currentPassword || !newPassword) {
+      res.status(400).json({ error: 'Informe a senha atual e a nova senha.' });
+      return;
+    }
+
+    const result = await changeOwnConsultantPassword(
+      req.adminUser.username,
+      currentPassword,
+      newPassword
+    );
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+
+    setAdminSessionCookie(res, result.token);
+    res.json({ ok: true, token: result.token, updatedAt: result.updatedAt });
+  } catch (err) {
+    console.error('Error in POST /api/auth/consultant/change-password:', err);
+    res.status(500).json({ error: 'Falha ao atualizar senha do consultor.' });
   }
 });
 
@@ -615,12 +795,17 @@ app.post('/api/auth/logout', (req, res) => {
     return;
   }
   clearAdminSessionCookie(res);
+  clearPanelSessionCookie(res);
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true });
 });
 
 app.get('/api/auth/me', requireAuth, (req: AuthRequest, res: Response) => {
   res.setHeader('Cache-Control', 'no-store');
+  if (req.adminAuthMethod === 'consultant') {
+    res.json({ user: req.adminUser, authMethod: 'consultant' });
+    return;
+  }
   if (req.adminAuthMethod === 'password') {
     const refreshedToken = issueAdminPasswordToken();
     setAdminSessionCookie(res, refreshedToken);
@@ -796,19 +981,21 @@ app.post('/api/analytics/track', async (req, res) => {
   }
 });
 
-// Autenticação por senha dos painéis (/box e /relatorio)
+// Autenticação por senha dos painéis (/box e /relatorio) ou sessão de Consultor/Administrador
 app.get('/api/panel/status', async (req, res) => {
   try {
-    const [configured, lockEnabled, panelModules] = await Promise.all([
+    const [configured, lockEnabled, panelModules, staffSession] = await Promise.all([
       isPanelPasswordConfigured(),
       isPanelLockEnabled(),
       getPublicPanelSeoConfig(),
+      tryResolveAuthenticatedStaff(req as AuthRequest),
     ]);
     const incomingToken = extractPanelTokenFromRequest(req);
     const tokenUnlocked = configured && verifyPanelToken(incomingToken);
-    const unlocked = !lockEnabled || tokenUnlocked;
+    const staffUnlocked = Boolean(staffSession?.user);
+    const unlocked = !lockEnabled || tokenUnlocked || staffUnlocked;
     res.setHeader('Cache-Control', 'no-store');
-    if (tokenUnlocked) {
+    if (tokenUnlocked || staffUnlocked) {
       const refreshedToken = issuePanelToken();
       setPanelSessionCookie(res, refreshedToken);
       res.json({
@@ -817,6 +1004,7 @@ app.get('/api/panel/status', async (req, res) => {
         lockEnabled,
         panelModules,
         token: refreshedToken,
+        ...(staffSession?.user ? { user: staffSession.user } : {}),
       });
       return;
     }
@@ -903,12 +1091,13 @@ app.post('/api/panel/logout', (req, res) => {
     return;
   }
   clearPanelSessionCookie(res);
+  clearAdminSessionCookie(res);
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true });
 });
 
 // Snapshot em cache (leitura não-destrutiva para evitar tela zerada se o MicroWork estiver ocupado/indisponível)
-app.get('/api/box/snapshot', requirePanelAuth, async (req, res) => {
+app.get('/api/box/snapshot', requirePanelOrStaffAuth, async (req, res) => {
   try {
     const requestedDate = typeof req.query.date === 'string' ? req.query.date.trim() : undefined;
     const snapshot = await getCachedBoxSnapshot(requestedDate);
@@ -924,7 +1113,7 @@ app.get('/api/box/snapshot', requirePanelAuth, async (req, res) => {
 });
 
 // Proxy backend seguro para consultar diretamente a grade de O.S. do MicroWork CLOUD DMS (/api/servico/os/grid/obtergrid)
-app.post('/api/box/sync', requirePanelAuth, async (req, res) => {
+app.post('/api/box/sync', requirePanelOrStaffAuth, async (req, res) => {
   try {
     const result = await fetchMicroWorkBoxOsGrid({
       date: req.body?.date ?? req.body?.data,
@@ -967,7 +1156,7 @@ app.post('/api/box/sync', requirePanelAuth, async (req, res) => {
 });
 
 // Lista dinâmica de consultores via MicroWork (/api/utilitario/pessoa/pesquisarpessoas) com cache e fallback seguro
-app.get('/api/box/consultores', requirePanelAuth, async (req, res) => {
+app.get('/api/box/consultores', requirePanelOrStaffAuth, async (req, res) => {
   try {
     const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
     const filtro = typeof req.query.filtro === 'string' ? req.query.filtro.trim().slice(0, 80) : '';
@@ -993,7 +1182,7 @@ app.get('/api/box/consultores', requirePanelAuth, async (req, res) => {
 });
 
 // Consulta sob demanda de detalhes completos de uma O.S. (ao abrir a gaveta lateral no /box)
-app.get('/api/box/os/:id', requirePanelAuth, async (req, res) => {
+app.get('/api/box/os/:id', requirePanelOrStaffAuth, async (req, res) => {
   try {
     const rawId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
     const numeroOsHint =
@@ -1027,7 +1216,7 @@ app.get('/api/box/os/:id', requirePanelAuth, async (req, res) => {
 });
 
 // Proxy backend seguro para consultar indicadores e faturamento da oficina (/relatorio) no MicroWork CLOUD DMS
-app.post('/api/relatorio/sync', requirePanelAuth, async (req, res) => {
+app.post('/api/relatorio/sync', requirePanelOrStaffAuth, async (req, res) => {
   try {
     const result = await fetchMicroWorkRelatorio({
       mes: req.body?.mes,
@@ -1108,7 +1297,7 @@ function getBoxFallbackConfig(): { syncUrl: string; anonKey: string } {
   return cachedBoxFallbackConfig;
 }
 
-app.post('/api/box/sync-fallback', requirePanelAuth, async (req, res) => {
+app.post('/api/box/sync-fallback', requirePanelOrStaffAuth, async (req, res) => {
   try {
     const triggerType = req.body?.trigger_type === 'manual' ? 'manual' : 'automatic';
     const { syncUrl, anonKey } = getBoxFallbackConfig();
@@ -1172,7 +1361,7 @@ function resolveAnalyticsPeriodStart(period: AnalyticsPeriod): Date | null {
   return null;
 }
 
-app.get('/api/admin/analytics/clicks', requireAuth, async (req: AuthRequest, res: Response) => {
+app.get('/api/admin/analytics/clicks', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
   try {
     const rawPeriod = typeof req.query.period === 'string' ? req.query.period.trim() : '30d';
     const period: AnalyticsPeriod =
@@ -1242,7 +1431,7 @@ app.get('/api/admin/analytics/clicks', requireAuth, async (req: AuthRequest, res
   }
 });
 
-app.delete('/api/admin/analytics/clicks', requireAuth, async (_req: AuthRequest, res: Response) => {
+app.delete('/api/admin/analytics/clicks', requireAuth, requireAdminOnly, async (_req: AuthRequest, res: Response) => {
   try {
     await db.delete(analyticsEvents);
     res.setHeader('Cache-Control', 'no-store');
@@ -1254,7 +1443,7 @@ app.delete('/api/admin/analytics/clicks', requireAuth, async (_req: AuthRequest,
 });
 
 // Admin Bootstrap
-app.get('/api/admin/bootstrap', requireAuth, async (_req: AuthRequest, res: Response) => {
+app.get('/api/admin/bootstrap', requireAuth, requireAdminOnly, async (_req: AuthRequest, res: Response) => {
   try {
     const [
       modelRows,
@@ -1271,6 +1460,7 @@ app.get('/api/admin/bootstrap', requireAuth, async (_req: AuthRequest, res: Resp
       mwRow,
       customRow,
       trackingPixels,
+      cloudSync,
       calculatorSettings,
       panelModules,
     ] = await Promise.all([
@@ -1288,6 +1478,7 @@ app.get('/api/admin/bootstrap', requireAuth, async (_req: AuthRequest, res: Resp
       getIntegrationRow('microwork'),
       getIntegrationRow('custom_integrations'),
       getAdminTrackingPixelsConfig(),
+      getCloudSyncConfig(),
       getCalculatorSettings(),
       getAdminPanelModulesConfig(),
     ]);
@@ -1402,6 +1593,7 @@ app.get('/api/admin/bootstrap', requireAuth, async (_req: AuthRequest, res: Resp
         },
         custom_integrations: customIntegrations,
         tracking_pixels: trackingPixels,
+        cloud_sync: cloudSync,
       },
       panel_modules: panelModules,
     });
@@ -1415,6 +1607,7 @@ app.get('/api/admin/bootstrap', requireAuth, async (_req: AuthRequest, res: Resp
 app.put(
   '/api/admin/revisions/:modelId/:revisionNumber',
   requireAuth,
+  requireAdminOnly,
   async (req: AuthRequest, res: Response) => {
     const modelId = Number(req.params.modelId);
     const revisionNumber = Number(req.params.revisionNumber);
@@ -1534,6 +1727,7 @@ app.put(
 app.put(
   '/api/admin/tmo/batch',
   requireAuth,
+  requireAdminOnly,
   async (req: AuthRequest, res: Response) => {
     const { entries } = req.body as {
       entries?: Array<{
@@ -1601,6 +1795,7 @@ app.put(
 app.put(
   '/api/admin/tmo/:modelId/:revisionNumber',
   requireAuth,
+  requireAdminOnly,
   async (req: AuthRequest, res: Response) => {
     const modelId = Number(req.params.modelId);
     const revisionNumber = Number(req.params.revisionNumber);
@@ -1658,6 +1853,7 @@ app.put(
 app.delete(
   '/api/admin/revisions/:modelId/:revisionNumber/parts',
   requireAuth,
+  requireAdminOnly,
   async (req: AuthRequest, res: Response) => {
     const modelId = Number(req.params.modelId);
     const revisionNumber = Number(req.params.revisionNumber);
@@ -1695,6 +1891,7 @@ app.delete(
 app.delete(
   '/api/admin/revisions/by-revision/:revisionNumber/parts',
   requireAuth,
+  requireAdminOnly,
   async (req: AuthRequest, res: Response) => {
     const revisionNumber = Number(req.params.revisionNumber);
     if (!Number.isFinite(revisionNumber) || revisionNumber < 1 || revisionNumber > 7) {
@@ -1717,7 +1914,7 @@ app.delete(
   }
 );
 
-app.post('/api/admin/revisions/clone', requireAuth, async (req: AuthRequest, res: Response) => {
+app.post('/api/admin/revisions/clone', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
   const { source_revision, target_revision } = req.body as {
     source_revision?: number;
     target_revision?: number;
@@ -1790,7 +1987,7 @@ app.post('/api/admin/revisions/clone', requireAuth, async (req: AuthRequest, res
 });
 
 // Aba 2: Preços e Peças
-app.post('/api/admin/parts', requireAuth, async (req: AuthRequest, res: Response) => {
+app.post('/api/admin/parts', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
   const {
     code,
     description,
@@ -1887,7 +2084,7 @@ app.post('/api/admin/parts', requireAuth, async (req: AuthRequest, res: Response
   }
 });
 
-app.put('/api/admin/parts/batch', requireAuth, async (req: AuthRequest, res: Response) => {
+app.put('/api/admin/parts/batch', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
   const { changes } = req.body as {
     changes: Array<{
       original_code: string;
@@ -2047,7 +2244,7 @@ app.put('/api/admin/parts/batch', requireAuth, async (req: AuthRequest, res: Res
   }
 });
 
-app.delete('/api/admin/parts/:code', requireAuth, async (req: AuthRequest, res: Response) => {
+app.delete('/api/admin/parts/:code', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
   try {
     await ensureDatabaseSeeded();
     const code = decodeURIComponent(req.params.code);
@@ -2059,7 +2256,7 @@ app.delete('/api/admin/parts/:code', requireAuth, async (req: AuthRequest, res: 
   }
 });
 
-app.post('/api/admin/prices/sync', requireAuth, async (_req: AuthRequest, res: Response) => {
+app.post('/api/admin/prices/sync', requireAuth, requireAdminOnly, async (_req: AuthRequest, res: Response) => {
   try {
     const result = await syncMicroWorkPrices(true);
     const partRows = await listPartsOrdered(true);
@@ -2084,11 +2281,11 @@ app.post('/api/admin/prices/sync', requireAuth, async (_req: AuthRequest, res: R
 });
 
 // Aba 3: Modelos e Fotos
-app.get('/api/admin/model-templates', requireAuth, (_req: AuthRequest, res: Response) => {
+app.get('/api/admin/model-templates', requireAuth, requireAdminOnly, (_req: AuthRequest, res: Response) => {
   res.json({ templates: UPCOMING_APRIL_2026_MODEL_TEMPLATES });
 });
 
-app.post('/api/admin/models', requireAuth, async (req: AuthRequest, res: Response) => {
+app.post('/api/admin/models', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
   const {
     name,
     segment_slug,
@@ -2205,7 +2402,7 @@ app.post('/api/admin/models', requireAuth, async (req: AuthRequest, res: Respons
   }
 });
 
-app.put('/api/admin/models/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+app.put('/api/admin/models/:id', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
   const id = Number(req.params.id);
   const {
     name,
@@ -2287,7 +2484,7 @@ app.put('/api/admin/models/:id', requireAuth, async (req: AuthRequest, res: Resp
   }
 });
 
-app.put('/api/admin/models/:id/labor', requireAuth, async (req: AuthRequest, res: Response) => {
+app.put('/api/admin/models/:id/labor', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
   const id = Number(req.params.id);
   if (!Number.isFinite(id) || id <= 0) {
     res.status(400).json({ error: 'ID de modelo inválido.' });
@@ -2325,7 +2522,7 @@ app.put('/api/admin/models/:id/labor', requireAuth, async (req: AuthRequest, res
   }
 });
 
-app.delete('/api/admin/models/:id/labor', requireAuth, async (req: AuthRequest, res: Response) => {
+app.delete('/api/admin/models/:id/labor', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
   const id = Number(req.params.id);
   if (!Number.isFinite(id) || id <= 0) {
     res.status(400).json({ error: 'ID de modelo inválido.' });
@@ -2352,7 +2549,7 @@ app.delete('/api/admin/models/:id/labor', requireAuth, async (req: AuthRequest, 
   }
 });
 
-app.delete('/api/admin/models/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+app.delete('/api/admin/models/:id', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
   try {
     await ensureDatabaseSeeded();
     const id = Number(req.params.id);
@@ -2365,7 +2562,7 @@ app.delete('/api/admin/models/:id', requireAuth, async (req: AuthRequest, res: R
 });
 
 // Aba 4: Perguntas Frequentes
-app.put('/api/admin/faqs', requireAuth, async (req: AuthRequest, res: Response) => {
+app.put('/api/admin/faqs', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
   const { faqs: incomingFaqs } = req.body as {
     faqs: Array<{ id?: number; question: string; answer: string }>;
   };
@@ -2399,7 +2596,7 @@ app.put('/api/admin/faqs', requireAuth, async (req: AuthRequest, res: Response) 
 });
 
 // Aba 5: Categorias e Abas
-app.put('/api/admin/categories', requireAuth, async (req: AuthRequest, res: Response) => {
+app.put('/api/admin/categories', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
   const { segments: incomingSegs, revision_tabs: incomingTabs } = req.body as {
     segments: Array<{ slug: string; name: string; visible: boolean }>;
     revision_tabs: Array<{
@@ -2461,7 +2658,7 @@ app.put('/api/admin/categories', requireAuth, async (req: AuthRequest, res: Resp
 });
 
 // Aba 6: SEO & Identidade + Domínio Oficial
-app.put('/api/admin/seo', requireAuth, async (req: AuthRequest, res: Response) => {
+app.put('/api/admin/seo', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
   const seoPayload = req.body;
   if (!seoPayload || typeof seoPayload !== 'object') {
     res.status(400).json({ error: 'Configurações de SEO inválidas.' });
@@ -2530,6 +2727,11 @@ app.put('/api/admin/seo', requireAuth, async (req: AuthRequest, res: Response) =
     }
 
     await upsertSettingValue('seo', JSON.stringify(mergedSeo));
+    void mirrorGestorStateToCloud(
+      'seo',
+      mergedSeo as unknown as Record<string, unknown>,
+      req.adminUser?.name || 'Gestor Rodaleve'
+    );
     res.json({ ok: true, seo: mergedSeo });
   } catch (err) {
     console.error('Error saving SEO settings:', err);
@@ -2538,7 +2740,7 @@ app.put('/api/admin/seo', requireAuth, async (req: AuthRequest, res: Response) =
 });
 
 // Verificador de Status DNS & HTTPS do Domínio Personalizado
-app.post('/api/admin/domain/check', requireAuth, async (req: AuthRequest, res: Response) => {
+app.post('/api/admin/domain/check', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
   const { domain, domain_type } = (req.body || {}) as {
     domain?: string;
     domain_type?: 'root' | 'subdomain';
@@ -2556,7 +2758,7 @@ app.post('/api/admin/domain/check', requireAuth, async (req: AuthRequest, res: R
 });
 
 // Cabeçalho e Logo do Gestor (atualização direta pelo topo do painel ou SEO)
-app.put('/api/admin/gestor-branding', requireAuth, async (req: AuthRequest, res: Response) => {
+app.put('/api/admin/gestor-branding', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
   const { gestor_logo_url, gestor_title, gestor_subtitle } = req.body as {
     gestor_logo_url?: string;
     gestor_title?: string;
@@ -2588,7 +2790,7 @@ app.put('/api/admin/gestor-branding', requireAuth, async (req: AuthRequest, res:
 });
 
 // Backup & Restore (Gestor)
-app.post('/api/admin/backup/restore', requireAuth, async (req: AuthRequest, res: Response) => {
+app.post('/api/admin/backup/restore', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
   const payload = req.body as Record<string, unknown>;
   if (!payload || typeof payload !== 'object') {
     res.status(400).json({ error: 'Arquivo de backup inválido.' });
@@ -3055,9 +3257,39 @@ app.post('/api/admin/backup/restore', requireAuth, async (req: AuthRequest, res:
               set: { configJson: cfg, updatedAt: nowIso },
             });
         }
+        if (ints.cloud_sync && typeof ints.cloud_sync === 'object') {
+          const normalizedCloud = normalizeCloudSyncConfig(ints.cloud_sync);
+          const cfg = JSON.stringify(normalizedCloud);
+          await tx
+            .insert(integrations)
+            .values({
+              key: 'cloud_sync',
+              name: 'Sincronização Compartilhada na Nuvem',
+              configJson: cfg,
+              secretValue: '',
+              active: normalizedCloud.enabled ? 1 : 0,
+              updatedAt: nowIso,
+            })
+            .onConflictDoUpdate({
+              target: integrations.key,
+              set: {
+                configJson: cfg,
+                active: normalizedCloud.enabled ? 1 : 0,
+                updatedAt: nowIso,
+              },
+            });
+        }
+      }
+
+      if (payload.seguradoras && typeof payload.seguradoras === 'object') {
+        await restoreSeguradorasInsideTx(
+          tx,
+          payload.seguradoras as Parameters<typeof restoreSeguradorasInsideTx>[1]
+        );
       }
     });
 
+    broadcastSeguradorasEvent({ type: 'orders_merged', actor: req.adminUser?.name || 'Admin' });
     res.json({ ok: true });
   } catch (err) {
     console.error('Error restoring backup:', err);
@@ -3115,7 +3347,7 @@ function addWorkspaceDirToZip(zip: JSZip, rootDir: string, currentDir: string): 
   }
 }
 
-app.post('/api/admin/export-site-zip', requireAuth, async (req: AuthRequest, res: Response) => {
+app.post('/api/admin/export-site-zip', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
   const rootDir = process.cwd();
   const zip = new JSZip();
 
@@ -3143,6 +3375,7 @@ app.post('/api/admin/export-site-zip', requireAuth, async (req: AuthRequest, res
       faqRows,
       seo,
       visualBuilder,
+      seguradorasData,
     ] = await Promise.all([
       listAllModelsOrdered(),
       listSegmentsOrdered(false),
@@ -3153,6 +3386,7 @@ app.post('/api/admin/export-site-zip', requireAuth, async (req: AuthRequest, res
       listFaqsOrdered(),
       getSeoSettings(),
       getVisualBuilderConfig(),
+      exportSeguradorasBackupData(),
     ]);
 
     zip.file(
@@ -3169,6 +3403,7 @@ app.post('/api/admin/export-site-zip', requireAuth, async (req: AuthRequest, res
           faqs: faqRows.map(formatFaqRow),
           seo,
           visual_builder: visualBuilder,
+          seguradoras: seguradorasData,
         },
         null,
         2
@@ -3236,7 +3471,7 @@ Pacote completo exportado com toda a estrutura do site (frontend React + Vite + 
 });
 
 // Visual Builder config persistence
-app.put('/api/admin/visual-builder', requireAuth, async (req: AuthRequest, res: Response) => {
+app.put('/api/admin/visual-builder', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
   const payload = req.body as Record<string, unknown>;
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     res.status(400).json({ error: 'Configuração do editor visual inválida.' });
@@ -3288,7 +3523,7 @@ app.put('/api/admin/visual-builder', requireAuth, async (req: AuthRequest, res: 
   }
 });
 
-app.delete('/api/admin/visual-builder', requireAuth, async (_req: AuthRequest, res: Response) => {
+app.delete('/api/admin/visual-builder', requireAuth, requireAdminOnly, async (_req: AuthRequest, res: Response) => {
   try {
     await deleteSettingKey('visual_builder');
     res.json({ ok: true });
@@ -3299,7 +3534,7 @@ app.delete('/api/admin/visual-builder', requireAuth, async (_req: AuthRequest, r
 });
 
 // Calculator settings persistence
-app.put('/api/admin/calculator-settings', requireAuth, async (req: AuthRequest, res: Response) => {
+app.put('/api/admin/calculator-settings', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
   const payload = req.body as Record<string, unknown>;
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     res.status(400).json({ error: 'Configurações da calculadora inválidas.' });
@@ -3318,6 +3553,7 @@ app.put('/api/admin/calculator-settings', requireAuth, async (req: AuthRequest, 
 app.delete(
   '/api/admin/calculator-settings',
   requireAuth,
+  requireAdminOnly,
   async (_req: AuthRequest, res: Response) => {
     try {
       await deleteSettingKey('calculator_settings');
@@ -3330,8 +3566,8 @@ app.delete(
 );
 
 // Aba 7: Integrações & APIs
-app.put('/api/admin/integrations', requireAuth, async (req: AuthRequest, res: Response) => {
-  const { google_maps, microwork, custom_integrations, tracking_pixels } = req.body as {
+app.put('/api/admin/integrations', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
+  const { google_maps, microwork, custom_integrations, tracking_pixels, cloud_sync } = req.body as {
     google_maps: { active: boolean; custom_api_key: string };
     microwork: {
       auto_sync_enabled: boolean;
@@ -3364,6 +3600,7 @@ app.put('/api/admin/integrations', requireAuth, async (req: AuthRequest, res: Re
         verification_code?: string;
       };
     };
+    cloud_sync?: unknown;
   };
 
   if (tracking_pixels) {
@@ -3587,11 +3824,18 @@ app.put('/api/admin/integrations', requireAuth, async (req: AuthRequest, res: Re
         });
     }
 
+    let savedCloudSync = await getCloudSyncConfig();
+    if (cloud_sync !== undefined) {
+      savedCloudSync = await saveCloudSyncConfig(cloud_sync);
+      broadcastSeguradorasEvent({ type: 'cloud_sync_updated', actor: req.adminUser?.name || 'Admin' });
+    }
+
     res.json({
       ok: true,
       has_token: Boolean(nextSecret || process.env.MICROWORK_TOKEN),
       token_masked: maskSecret(nextSecret || process.env.MICROWORK_TOKEN || ''),
       tracking_pixels: await getAdminTrackingPixelsConfig(),
+      cloud_sync: savedCloudSync,
     });
   } catch (err) {
     console.error('Error saving integrations:', err);
@@ -3599,7 +3843,7 @@ app.put('/api/admin/integrations', requireAuth, async (req: AuthRequest, res: Re
   }
 });
 
-app.post('/api/admin/integrations/test', requireAuth, async (req: AuthRequest, res: Response) => {
+app.post('/api/admin/integrations/test', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
   try {
     const { endpoint_url, schema, company_id, new_token } = req.body as {
       endpoint_url?: string;
@@ -3647,10 +3891,126 @@ app.post('/api/admin/integrations/test', requireAuth, async (req: AuthRequest, r
   }
 });
 
+app.post('/api/admin/integrations/test-cloud', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const incoming = (req.body as { cloud_sync?: unknown })?.cloud_sync;
+    const cfg = normalizeCloudSyncConfig(incoming ?? (await getCloudSyncConfig()));
+    const nowIso = new Date().toISOString();
+
+    if (cfg.provider === 'none') {
+      const saved = await saveCloudSyncConfig({
+        ...cfg,
+        enabled: false,
+        last_tested_at: nowIso,
+        last_status: 'unconfigured',
+        last_status_message: 'Sincronização em nuvem desativada (modo servidor/local).',
+      });
+      res.json({ ok: true, message: saved.last_status_message, cloud_sync: saved });
+      return;
+    }
+
+    if (cfg.provider === 'firebase') {
+      const hasAll = Boolean(
+        cfg.firebase.project_id.trim() &&
+          cfg.firebase.api_key.trim() &&
+          cfg.firebase.firestore_database_id.trim()
+      );
+      const saved = await saveCloudSyncConfig({
+        ...cfg,
+        last_tested_at: nowIso,
+        last_status: hasAll ? 'connected' : 'unconfigured',
+        last_status_message: hasAll
+          ? `Firebase Firestore pronto para sincronizar (${cfg.firebase.project_id}).`
+          : 'Preencha Project ID, Web API Key e Firestore Database ID.',
+      });
+      res.json({
+        ok: hasAll,
+        message: saved.last_status_message,
+        cloud_sync: saved,
+      });
+      return;
+    }
+
+    // Supabase test com proteção SSRF
+    const urlCheck = validateSafeCloudHttpUrl(cfg.supabase.url);
+    if (!urlCheck.ok) {
+      const saved = await saveCloudSyncConfig({
+        ...cfg,
+        last_tested_at: nowIso,
+        last_status: 'error',
+        last_status_message: urlCheck.error,
+      });
+      res.status(400).json({ ok: false, message: urlCheck.error, cloud_sync: saved });
+      return;
+    }
+
+    const anonKey = cfg.supabase.anon_key.trim();
+    if (!anonKey) {
+      const msg = 'Informe a chave pública anon do projeto Supabase.';
+      const saved = await saveCloudSyncConfig({
+        ...cfg,
+        last_tested_at: nowIso,
+        last_status: 'unconfigured',
+        last_status_message: msg,
+      });
+      res.status(400).json({ ok: false, message: msg, cloud_sync: saved });
+      return;
+    }
+
+    const table = encodeURIComponent(cfg.supabase.orders_table || 'seguradoras_orders');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    let ok = false;
+    let message = '';
+    try {
+      const resp = await fetch(`${urlCheck.origin}/rest/v1/${table}?select=id&limit=1`, {
+        method: 'GET',
+        headers: {
+          apikey: anonKey,
+          Authorization: `Bearer ${anonKey}`,
+        },
+        signal: controller.signal,
+      });
+      if (resp.ok) {
+        ok = true;
+        message = `Conexão validada com Supabase (${urlCheck.origin}, tabela ${cfg.supabase.orders_table}).`;
+      } else {
+        const bodyText = (await resp.text().catch(() => '')).slice(0, 180);
+        ok = false;
+        message =
+          resp.status === 404 || /relation .* does not exist/i.test(bodyText)
+            ? `Conexão com Supabase OK, mas a tabela "${cfg.supabase.orders_table}" ainda não foi criada. Execute o script SQL indicado.`
+            : `Supabase respondeu HTTP ${resp.status}. Verifique URL, chave anon e políticas RLS.`;
+      }
+    } catch (fetchErr) {
+      ok = false;
+      message =
+        fetchErr instanceof Error && fetchErr.name === 'AbortError'
+          ? 'Tempo limite excedido ao conectar ao Supabase.'
+          : 'Não foi possível conectar ao servidor Supabase informado.';
+    } finally {
+      clearTimeout(timer);
+    }
+
+    const saved = await saveCloudSyncConfig({
+      ...cfg,
+      last_tested_at: nowIso,
+      last_status: ok ? 'connected' : 'error',
+      last_status_message: message,
+    });
+    res.json({ ok, message, cloud_sync: saved });
+  } catch (err) {
+    console.error('Error in POST /api/admin/integrations/test-cloud:', err);
+    res.status(500).json({ ok: false, message: 'Falha ao testar banco em nuvem.' });
+  }
+});
+
 // Aba BOX & Relatório: Configurações, Acesso, Senha e SEO
 app.get(
   '/api/admin/box-relatorio-config',
   requireAuth,
+  requireAdminOnly,
   async (_req: AuthRequest, res: Response) => {
     try {
       res.setHeader('Cache-Control', 'no-store');
@@ -3666,6 +4026,7 @@ app.get(
 app.put(
   '/api/admin/box-relatorio-config',
   requireAuth,
+  requireAdminOnly,
   async (req: AuthRequest, res: Response) => {
     try {
       res.setHeader('Cache-Control', 'no-store');
@@ -3689,6 +4050,7 @@ app.put(
 app.post(
   '/api/admin/box-relatorio-config/password',
   requireAuth,
+  requireAdminOnly,
   async (req: AuthRequest, res: Response) => {
     try {
       res.setHeader('Cache-Control', 'no-store');
@@ -3764,6 +4126,7 @@ app.post(
 app.post(
   '/api/admin/box-relatorio-config/test',
   requireAuth,
+  requireAdminOnly,
   async (req: AuthRequest, res: Response) => {
     try {
       res.setHeader('Cache-Control', 'no-store');
@@ -3924,8 +4287,288 @@ app.post(
   }
 );
 
+// Módulo Restrito de Seguradoras (Acesso: Consultores + Administradores)
+app.get('/api/seguradoras/state', requireAuth, async (_req: AuthRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const [state, cloudSync] = await Promise.all([getSeguradorasState(), getCloudSyncConfig()]);
+    res.json({
+      ...state,
+      cloud_sync: cloudSync,
+    });
+  } catch (err) {
+    console.error('Error in GET /api/seguradoras/state:', err);
+    res.status(500).json({ error: 'Falha ao carregar dados de Seguradoras.' });
+  }
+});
+
+app.get('/api/seguradoras/events', requireAuth, (req: AuthRequest, res: Response) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  res.write(': connected\n\n');
+  seguradorasSseClients.add(res);
+
+  const keepAlive = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      clearInterval(keepAlive);
+      seguradorasSseClients.delete(res);
+    }
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    seguradorasSseClients.delete(res);
+  });
+});
+
+app.post('/api/seguradoras/insurers', requireAuth, async (req: AuthRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!req.adminUser) {
+    res.status(401).json({ error: 'Não autorizado.' });
+    return;
+  }
+  try {
+    const result = await ensureInsurerCatalogEntry({
+      name: typeof req.body?.name === 'string' ? req.body.name : '',
+      entity_type: typeof req.body?.entity_type === 'string' ? req.body.entity_type : undefined,
+    });
+    const insurersList = await listInsurersOrdered();
+    if (result.created) {
+      broadcastSeguradorasEvent({
+        type: 'insurers_updated',
+        actor: req.adminUser.name,
+      });
+      void mirrorSeguradorasToCloud({ insurers: insurersList });
+    }
+    res.json({
+      ok: true,
+      insurer: result.insurer,
+      created: result.created,
+      insurers: insurersList,
+    });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Falha ao cadastrar associação ou seguradora.',
+    });
+  }
+});
+
+app.post('/api/seguradoras/orders', requireAuth, async (req: AuthRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!req.adminUser) {
+    res.status(401).json({ error: 'Não autorizado.' });
+    return;
+  }
+  try {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+      string,
+      unknown
+    >;
+    const saved = await upsertInsurerOrder(body, req.adminUser);
+    const insurersList = await listInsurersOrdered();
+    broadcastSeguradorasEvent({
+      type: 'order_upsert',
+      orderId: saved.id,
+      actor: req.adminUser.name,
+    });
+    void mirrorSeguradorasToCloud({ orders: [saved], insurers: insurersList });
+    res.json({ ok: true, order: saved, insurers: insurersList });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Falha ao salvar OS de seguradora.';
+    res.status(400).json({ error: message });
+  }
+});
+
+app.put('/api/seguradoras/orders/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!req.adminUser) {
+    res.status(401).json({ error: 'Não autorizado.' });
+    return;
+  }
+  try {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
+      string,
+      unknown
+    >;
+    const saved = await upsertInsurerOrder(
+      { ...body, id: String(req.params.id || '') },
+      req.adminUser
+    );
+    const insurersList = await listInsurersOrdered();
+    broadcastSeguradorasEvent({
+      type: 'order_upsert',
+      orderId: saved.id,
+      actor: req.adminUser.name,
+    });
+    void mirrorSeguradorasToCloud({ orders: [saved], insurers: insurersList });
+    res.json({ ok: true, order: saved, insurers: insurersList });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Falha ao atualizar OS de seguradora.';
+    res.status(400).json({ error: message });
+  }
+});
+
+app.delete('/api/seguradoras/orders/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!req.adminUser) {
+    res.status(401).json({ error: 'Não autorizado.' });
+    return;
+  }
+  try {
+    const orderId = String(req.params.id || '').trim();
+    const result = await deleteInsurerOrder(orderId, req.adminUser);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    broadcastSeguradorasEvent({
+      type: 'order_delete',
+      orderId,
+      actor: req.adminUser.name,
+    });
+    void mirrorSeguradorasToCloud({ deletedOrderId: orderId });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('Error in DELETE /api/seguradoras/orders/:id:', err);
+    res.status(500).json({ error: 'Falha ao remover OS de seguradora.' });
+  }
+});
+
+app.post('/api/seguradoras/orders/merge', requireAuth, async (req: AuthRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!req.adminUser) {
+    res.status(401).json({ error: 'Não autorizado.' });
+    return;
+  }
+  try {
+    const incoming = Array.isArray(req.body?.orders)
+      ? req.body.orders
+      : Array.isArray(req.body)
+        ? req.body
+        : null;
+    if (!incoming) {
+      res.status(400).json({ error: 'Informe a lista de OS para mesclar.' });
+      return;
+    }
+    const result = await mergeInsurerOrdersInDb(incoming);
+    broadcastSeguradorasEvent({
+      type: 'orders_merged',
+      actor: req.adminUser.name,
+    });
+    void mirrorSeguradorasToCloud({ orders: result.mergedOrders });
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    console.error('Error in POST /api/seguradoras/orders/merge:', err);
+    res.status(500).json({ error: 'Falha ao mesclar OS importadas.' });
+  }
+});
+
+// Administração de Seguradoras e Consultores (Somente Administrador)
+app.post(
+  '/api/admin/seguradoras/insurers',
+  requireAuth,
+  requireAdminOnly,
+  async (req: AuthRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const insurer = await upsertInsurer({
+        id: typeof req.body?.id === 'string' ? req.body.id : undefined,
+        name: typeof req.body?.name === 'string' ? req.body.name : '',
+        entity_type: typeof req.body?.entity_type === 'string' ? req.body.entity_type : undefined,
+        phone: typeof req.body?.phone === 'string' ? req.body.phone : '',
+        notes: typeof req.body?.notes === 'string' ? req.body.notes : '',
+        active: req.body?.active !== false,
+        sort_order: req.body?.sort_order !== undefined ? Number(req.body.sort_order) : undefined,
+      });
+      const insurersList = await listInsurersOrdered();
+      broadcastSeguradorasEvent({
+        type: 'insurers_updated',
+        actor: req.adminUser?.name || 'Admin',
+      });
+      void mirrorSeguradorasToCloud({ insurers: insurersList });
+      res.json({ ok: true, insurer, insurers: insurersList });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Falha ao salvar seguradora.',
+      });
+    }
+  }
+);
+
+app.delete(
+  '/api/admin/seguradoras/insurers/:id',
+  requireAuth,
+  requireAdminOnly,
+  async (req: AuthRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      await deleteInsurer(String(req.params.id || ''));
+      const insurersList = await listInsurersOrdered();
+      broadcastSeguradorasEvent({
+        type: 'insurers_updated',
+        actor: req.adminUser?.name || 'Admin',
+      });
+      res.json({ ok: true, insurers: insurersList });
+    } catch (err) {
+      console.error('Error in DELETE /api/admin/seguradoras/insurers/:id:', err);
+      res.status(500).json({ error: 'Falha ao remover seguradora.' });
+    }
+  }
+);
+
+app.post(
+  '/api/admin/seguradoras/consultants/:username/password',
+  requireAuth,
+  requireAdminOnly,
+  async (req: AuthRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const result = await adminUpdateConsultantPassword(String(req.params.username || ''), {
+        resetToDefault: Boolean(req.body?.reset_to_default),
+        newPassword: typeof req.body?.new_password === 'string' ? req.body.new_password : '',
+      });
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.json({ ok: true, consultant: result.profile });
+    } catch (err) {
+      console.error('Error updating consultant password:', err);
+      res.status(500).json({ error: 'Falha ao atualizar senha do consultor.' });
+    }
+  }
+);
+
+app.post(
+  '/api/admin/seguradoras/consultants/:username/active',
+  requireAuth,
+  requireAdminOnly,
+  async (req: AuthRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const result = await adminSetConsultantActive(
+        String(req.params.username || ''),
+        Boolean(req.body?.active)
+      );
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.json({ ok: true, consultant: result.profile });
+    } catch (err) {
+      console.error('Error updating consultant status:', err);
+      res.status(500).json({ error: 'Falha ao alterar status do consultor.' });
+    }
+  }
+);
+
 // File upload for model photos, favicon, logo, og:image, gestor logo (persisted in Cloud SQL + disk cache)
-app.post('/api/upload', requireAuth, (req: AuthRequest, res: Response) => {
+app.post('/api/upload', requireAuth, requireAdminOnly, (req: AuthRequest, res: Response) => {
   upload.single('file')(req, res, (err: unknown) => {
     if (err) {
       if (err instanceof multer.MulterError) {
@@ -3959,7 +4602,7 @@ app.post('/api/upload', requireAuth, (req: AuthRequest, res: Response) => {
 });
 
 // Fallback JSON base64 upload when multipart/form-data is interrupted by proxy/browser
-app.post('/api/upload-base64', requireAuth, async (req: AuthRequest, res: Response) => {
+app.post('/api/upload-base64', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
   try {
     const { filename, mimeType, dataBase64 } = req.body as {
       filename?: string;
@@ -4196,7 +4839,10 @@ async function startServer() {
       const indexPath = path.join(distDir, 'index.html');
       try {
         let html = fs.readFileSync(indexPath, 'utf8');
-        const isBoxRoute = req.path.replace(/\/+$/, '') === '/box';
+        const normalizedPath = req.path.replace(/\/+$/, '');
+        const isBoxRoute = normalizedPath === '/box';
+        const isRelatorioRoute = normalizedPath === '/relatorio';
+        const isSeguradorasRoute = normalizedPath === '/seguradoras';
         if (isBoxRoute) {
           html = html.replace(/<title>[\s\S]*?<\/title>/i, '<title>BOX | Rodaleve</title>');
           html = upsertHtmlMeta(
@@ -4204,6 +4850,27 @@ async function startServer() {
             'name',
             'description',
             'BOX — Previsão e acompanhamento da oficina Rodaleve.'
+          );
+          html = upsertHtmlMeta(html, 'name', 'robots', 'noindex, nofollow');
+        } else if (isRelatorioRoute) {
+          html = html.replace(/<title>[\s\S]*?<\/title>/i, '<title>Oficina — Relatório | Rodaleve</title>');
+          html = upsertHtmlMeta(
+            html,
+            'name',
+            'description',
+            'Oficina Rodaleve — Performance da oficina, serviços e mercadorias.'
+          );
+          html = upsertHtmlMeta(html, 'name', 'robots', 'noindex, nofollow');
+        } else if (isSeguradorasRoute) {
+          html = html.replace(
+            /<title>[\s\S]*?<\/title>/i,
+            '<title>Seguradoras &amp; Associações | Rodaleve</title>'
+          );
+          html = upsertHtmlMeta(
+            html,
+            'name',
+            'description',
+            'Acesso restrito — Controle de OS de Seguradoras e Associações Rodaleve.'
           );
           html = upsertHtmlMeta(html, 'name', 'robots', 'noindex, nofollow');
         } else if (!req.path.startsWith('/gestor')) {

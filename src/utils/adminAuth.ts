@@ -9,6 +9,38 @@ export function setAdminToken(token: string | null): void {
   memoryToken = token;
 }
 
+export const ADMIN_HINT_KEY = 'rodaleve_admin_hint';
+export const CONSULTANT_HINT_KEY = 'rodaleve_consultant_hint';
+
+export function readStaffRoleHint(): 'admin' | 'consultant' | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    if (window.localStorage?.getItem(ADMIN_HINT_KEY) === '1') return 'admin';
+    if (window.localStorage?.getItem(CONSULTANT_HINT_KEY) === '1') return 'consultant';
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
+
+export function writeStaffRoleHint(role: 'admin' | 'consultant' | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (role === 'admin') {
+      window.localStorage?.setItem(ADMIN_HINT_KEY, '1');
+      window.localStorage?.removeItem(CONSULTANT_HINT_KEY);
+    } else if (role === 'consultant') {
+      window.localStorage?.removeItem(ADMIN_HINT_KEY);
+      window.localStorage?.setItem(CONSULTANT_HINT_KEY, '1');
+    } else {
+      window.localStorage?.removeItem(ADMIN_HINT_KEY);
+      window.localStorage?.removeItem(CONSULTANT_HINT_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function clearAdminToken(): void {
   memoryToken = null;
 }

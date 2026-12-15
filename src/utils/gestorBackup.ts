@@ -9,6 +9,7 @@ import {
   RevisionTab,
   RevisionTmo,
   Segment,
+  SeguradorasBackupData,
   SeoSettings,
   VisualBuilderConfig,
 } from '../types';
@@ -68,6 +69,7 @@ export interface GestorExportSource {
   integrations: IntegrationsData;
   calculator_settings?: CalculatorSettings | null;
   visual_builder?: Partial<VisualBuilderConfig> | null;
+  seguradoras?: SeguradorasBackupData | null;
   embedded_uploads?: Record<string, string>;
 }
 
@@ -88,6 +90,7 @@ export interface BackupRestorePayload {
   integrations?: Partial<IntegrationsData>;
   calculator_settings?: Partial<CalculatorSettings> | null;
   visual_builder?: Partial<VisualBuilderConfig> | null;
+  seguradoras?: Partial<SeguradorasBackupData> | null;
   embedded_uploads?: Record<string, string>;
 }
 
@@ -277,6 +280,7 @@ export function buildGestorBackupFiles(source: GestorExportSource): Record<strin
       value: /secret|token|webhook/i.test(c.name) ? '•••• (protegido)' : c.value,
     })),
     tracking_pixels: source.integrations.tracking_pixels,
+    cloud_sync: source.integrations.cloud_sync,
   };
 
   const visualBuilderData =
@@ -312,6 +316,7 @@ export function buildGestorBackupFiles(source: GestorExportSource): Record<strin
     integrations: integracoesSeguras,
     calculator_settings: source.calculator_settings ?? undefined,
     visual_builder: visualBuilderData,
+    seguradoras: source.seguradoras ?? undefined,
   };
 
   const configGestorJson = {
@@ -333,6 +338,7 @@ export function buildGestorBackupFiles(source: GestorExportSource): Record<strin
     revision_tmo: source.revision_tmo || [],
     faqs: source.faqs,
     visual_builder: visualBuilderData,
+    seguradoras: source.seguradoras ?? undefined,
     embedded_uploads:
       source.embedded_uploads && Object.keys(source.embedded_uploads).length > 0
         ? source.embedded_uploads
@@ -353,6 +359,14 @@ export function buildGestorBackupFiles(source: GestorExportSource): Record<strin
     models: source.models,
   };
 
+  const seguradorasJson = source.seguradoras
+    ? {
+        exported_at: exportedAt,
+        insurers: source.seguradoras.insurers,
+        orders: source.seguradoras.orders,
+      }
+    : undefined;
+
   return {
     'config-gestor.json': JSON.stringify(configGestorJson, null, 2),
     'site-config.json': JSON.stringify(siteConfigJson, null, 2),
@@ -364,6 +378,7 @@ export function buildGestorBackupFiles(source: GestorExportSource): Record<strin
     'seo-e-identidade.json': JSON.stringify(seoEIdentidadeJson, null, 2),
     'integracoes-e-apis.json': JSON.stringify(integracoesSeguras, null, 2),
     'site-conteudo-e-layout.json': JSON.stringify(siteConteudoELayoutJson, null, 2),
+    ...(seguradorasJson ? { 'seguradoras.json': JSON.stringify(seguradorasJson, null, 2) } : {}),
     'resumo-geral.json': JSON.stringify(resumoGeralJson, null, 2),
   };
 }
@@ -520,6 +535,8 @@ function validateAndSummarizePayload(
         ? raw.calculator_settings
         : undefined,
     visual_builder: mergedVisualBuilder,
+    seguradoras:
+      raw.seguradoras && typeof raw.seguradoras === 'object' ? raw.seguradoras : undefined,
     embedded_uploads:
       raw.embedded_uploads && typeof raw.embedded_uploads === 'object'
         ? raw.embedded_uploads
@@ -538,6 +555,9 @@ function validateAndSummarizePayload(
   if (payload.integrations) sections.push('Integrações, APIs & Pixels');
   if (payload.calculator_settings) sections.push('Calculadora de Revisões');
   if (payload.visual_builder) sections.push('Ordem dos Blocos, Layout e Editor HTML');
+  if (payload.seguradoras?.orders?.length || payload.seguradoras?.insurers?.length) {
+    sections.push(`Seguradoras (${payload.seguradoras.orders?.length || 0} OS)`);
+  }
   const embeddedCount = payload.embedded_uploads
     ? Object.keys(payload.embedded_uploads).length
     : 0;
@@ -687,6 +707,7 @@ export async function parseAndValidateBackupFile(file: File): Promise<ParsedBack
     const layout = await readJson<{ visual_builder?: VisualBuilderConfig | null }>(
       'site-conteudo-e-layout.json'
     );
+    const seguradorasFile = await readJson<Partial<SeguradorasBackupData>>('seguradoras.json');
 
     return validateAndSummarizePayload(
       {
@@ -701,6 +722,7 @@ export async function parseAndValidateBackupFile(file: File): Promise<ParsedBack
         seo: seo?.seo,
         integrations: ints || undefined,
         visual_builder: layout?.visual_builder,
+        seguradoras: seguradorasFile || undefined,
         embedded_uploads:
           Object.keys(zipEmbeddedUploads).length > 0 ? zipEmbeddedUploads : undefined,
       },

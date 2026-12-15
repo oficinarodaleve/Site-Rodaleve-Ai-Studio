@@ -1,6 +1,12 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { PublicBootstrapData, PublicPanelSeoConfig } from './types';
-import { adminFetch, clearAdminToken, getAdminToken } from './utils/adminAuth';
+import { AdminUser, PublicBootstrapData, PublicPanelSeoConfig } from './types';
+import {
+  adminFetch,
+  clearAdminToken,
+  getAdminToken,
+  readStaffRoleHint,
+  writeStaffRoleHint,
+} from './utils/adminAuth';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { PublicPage } from './components/PublicPage';
 import { PanelSeoHeadSync, SeoHeadSync } from './components/SeoHeadSync';
@@ -13,7 +19,7 @@ import {
   persistLanguage,
 } from './utils/i18n';
 
-import { onIdTokenChanged } from 'firebase/auth';
+import { onIdTokenChanged, signOut } from 'firebase/auth';
 import {
   clearPanelToken,
   fetchPanelStatus,
@@ -25,33 +31,26 @@ import {
 const AdminPanel = lazy(() =>
   import('./components/admin/AdminPanel').then((m) => ({ default: m.AdminPanel }))
 );
+const AdminLogin = lazy(() =>
+  import('./components/admin/AdminLogin').then((m) => ({ default: m.AdminLogin }))
+);
 const BoxPage = lazy(() => import('./components/box/BoxPage'));
 const RelatorioPage = lazy(() => import('./components/relatorio/RelatorioPage'));
+const SeguradorasPage = lazy(() => import('./components/seguradoras/SeguradorasPage'));
 const PanelLockScreen = lazy(() => import('./components/PanelLockScreen'));
 
 const BOOTSTRAP_CACHE_KEY = 'rodaleve_bootstrap_cache_v1';
-const ADMIN_HINT_KEY = 'rodaleve_admin_hint';
 
 function readAdminHint(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    return window.localStorage?.getItem(ADMIN_HINT_KEY) === '1';
-  } catch {
-    return false;
-  }
+  return readStaffRoleHint() === 'admin';
+}
+
+function readAnyStaffHint(): boolean {
+  return readStaffRoleHint() !== null;
 }
 
 function writeAdminHint(loggedIn: boolean): void {
-  if (typeof window === 'undefined') return;
-  try {
-    if (loggedIn) {
-      window.localStorage?.setItem(ADMIN_HINT_KEY, '1');
-    } else {
-      window.localStorage?.removeItem(ADMIN_HINT_KEY);
-    }
-  } catch {
-    // Ignore storage errors
-  }
+  writeStaffRoleHint(loggedIn ? 'admin' : null);
 }
 
 type InitialBootstrapState = {
@@ -163,6 +162,8 @@ export default function App() {
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState<boolean>(
     () => Boolean(getAdminToken()) || readAdminHint()
   );
+  const [authUser, setAuthUser] = useState<AdminUser | null>(null);
+  const [checkingStaffAuth, setCheckingStaffAuth] = useState<boolean>(false);
   const [panelUnlocked, setPanelUnlocked] = useState<boolean>(
     () => Boolean(getPanelToken()) || hasPanelUnlockedHint()
   );
@@ -259,28 +260,39 @@ export default function App() {
     return undefined;
   }, [initialBootstrap.source, loadPublicData]);
 
-  // Verifica e mantém a sessão administrativa Firebase sincronizada sem derrubar o usuário em falhas transitórias
+  // Verifica e mantém a sessão (Administrador ou Consultor) sincronizada entre rotas sem derrubar em falhas transitórias
   useEffect(() => {
     let active = true;
     let unsubscribeIdToken: (() => void) | undefined;
+    const normalizedPath = route.replace(/\/+$/, '');
+    const isSeguradorasPath = normalizedPath === '/seguradoras';
 
     const verifyAdminSession = async () => {
+      if (isSeguradorasPath && active) {
+        setCheckingStaffAuth(true);
+      }
       try {
         const { adminFetch, setAdminToken } = await import('./utils/adminAuth');
         const { auth } = await import('./lib/firebase');
         await auth.authStateReady();
         if (!active) return;
 
+        let hadFirebaseUser = Boolean(auth.currentUser);
         unsubscribeIdToken = onIdTokenChanged(auth, async (fbUser) => {
           if (!active) return;
           if (!fbUser) {
-            clearAdminToken();
-            writeAdminHint(false);
-            setIsAdminLoggedIn(false);
-            setIsEditMode(false);
-            setIsHtmlEditMode(false);
+            if (hadFirebaseUser) {
+              hadFirebaseUser = false;
+              clearAdminToken();
+              writeAdminHint(false);
+              setAuthUser(null);
+              setIsAdminLoggedIn(false);
+              setIsEditMode(false);
+              setIsHtmlEditMode(false);
+            }
             return;
           }
+          hadFirebaseUser = true;
           try {
             const freshToken = await fbUser.getIdToken();
             if (active) setAdminToken(freshToken);
@@ -292,28 +304,49 @@ export default function App() {
         const res = await adminFetch('/api/auth/me');
         if (!active) return;
         if (res.ok) {
-          const json = (await res.json().catch(() => ({}))) as { token?: string };
+          const json = (await res.json().catch(() => ({}))) as {
+            token?: string;
+            user?: AdminUser;
+          };
           if (json.token) {
             setAdminToken(json.token);
           }
-          writeAdminHint(true);
-          setIsAdminLoggedIn(true);
+          if (json.user) {
+            setAuthUser(json.user);
+            if (json.user.role === 'consultant') {
+              writeStaffRoleHint('consultant');
+              setIsAdminLoggedIn(false);
+              setIsEditMode(false);
+              setIsHtmlEditMode(false);
+            } else {
+              writeStaffRoleHint('admin');
+              setIsAdminLoggedIn(true);
+            }
+          }
         } else if (res.status === 401 || res.status === 403) {
           clearAdminToken();
-          writeAdminHint(false);
+          writeStaffRoleHint(null);
+          setAuthUser(null);
           setIsAdminLoggedIn(false);
           setIsEditMode(false);
           setIsHtmlEditMode(false);
         }
       } catch {
         // Nunca desloga automaticamente por falha temporária de rede ou do servidor
+      } finally {
+        if (active && isSeguradorasPath) {
+          setCheckingStaffAuth(false);
+        }
       }
     };
 
     const shouldVerifyImmediately =
       route.startsWith('/gestor') ||
+      normalizedPath === '/seguradoras' ||
+      normalizedPath === '/box' ||
+      normalizedPath === '/relatorio' ||
       Boolean(getAdminToken()) ||
-      readAdminHint() ||
+      readAnyStaffHint() ||
       (typeof window !== 'undefined' &&
         (window.location.search.includes('visual_editor=1') ||
           window.location.search.includes('html_editor=1')));
@@ -328,11 +361,11 @@ export default function App() {
     };
   }, [route]);
 
-  // Verifica sessão do painel (/box e /relatorio) via cookie HttpOnly de forma não destrutiva
+  // Verifica sessão do painel (/box e /relatorio) via cookie HttpOnly ou login de consultor/admin
   useEffect(() => {
     const normalized = route.replace(/\/+$/, '');
     const isPanelRoute = normalized === '/box' || normalized === '/relatorio';
-    if (!isPanelRoute && !hasPanelUnlockedHint()) return;
+    if (!isPanelRoute && !hasPanelUnlockedHint() && !readAnyStaffHint()) return;
 
     let active = true;
     void fetchPanelStatus()
@@ -341,6 +374,10 @@ export default function App() {
         setPanelUnlocked(status.unlocked);
         if (status.panelModules) {
           setPanelModulesStatus(status.panelModules);
+        }
+        if (status.user) {
+          setAuthUser(status.user);
+          setIsAdminLoggedIn(status.user.role !== 'consultant');
         }
       })
       .catch(() => {
@@ -371,7 +408,10 @@ export default function App() {
   useEffect(() => {
     const root = document.documentElement;
     const normalizedPath = route.replace(/\/+$/, '');
-    const isStandaloneLightRoute = normalizedPath === '/box' || normalizedPath === '/relatorio';
+    const isStandaloneLightRoute =
+      normalizedPath === '/box' ||
+      normalizedPath === '/relatorio' ||
+      normalizedPath === '/seguradoras';
     if (darkMode && !route.startsWith('/gestor') && !isStandaloneLightRoute) {
       root.classList.add('dark');
     } else {
@@ -387,7 +427,10 @@ export default function App() {
   useEffect(() => {
     const isGestorRoute = route.startsWith('/gestor');
     const normalizedPath = route.replace(/\/+$/, '');
-    const isStandaloneRoute = normalizedPath === '/box' || normalizedPath === '/relatorio';
+    const isStandaloneRoute =
+      normalizedPath === '/box' ||
+      normalizedPath === '/relatorio' ||
+      normalizedPath === '/seguradoras';
     const langMeta = LANGUAGE_META[language] || LANGUAGE_META.pt;
     document.documentElement.lang = isGestorRoute || isStandaloneRoute ? 'pt-BR' : langMeta.htmlLang;
   }, [language, route]);
@@ -466,6 +509,7 @@ export default function App() {
   const normalizedRoute = route.replace(/\/+$/, '');
   const isBox = normalizedRoute === '/box';
   const isRelatorio = normalizedRoute === '/relatorio';
+  const isSeguradoras = normalizedRoute === '/seguradoras';
   const panelLogoUrl =
     publicData?.visual_builder?.imageOverrides?.['site_logo'] ||
     publicData?.seo?.logo_url ||
@@ -489,19 +533,40 @@ export default function App() {
       });
   }, []);
 
-  const handlePanelLogout = useCallback(() => {
-    void logoutPanelSession().finally(() => {
-      setPanelUnlocked(false);
-    });
+  const handleStaffLogout = useCallback(async () => {
+    try {
+      await adminFetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // Garantir limpeza local mesmo se a rede falhar
+    }
+    await logoutPanelSession().catch(() => undefined);
+    try {
+      const { auth } = await import('./lib/firebase');
+      await signOut(auth).catch(() => undefined);
+    } catch {
+      // Ignore Firebase logout errors
+    }
+    clearAdminToken();
+    clearPanelToken();
+    writeStaffRoleHint(null);
+    setAuthUser(null);
+    setIsAdminLoggedIn(false);
+    setPanelUnlocked(false);
+    setIsEditMode(false);
+    setIsHtmlEditMode(false);
   }, []);
+
+  const handlePanelLogout = useCallback(() => {
+    void handleStaffLogout();
+  }, [handleStaffLogout]);
 
   const panelModules = panelModulesStatus || publicData?.panel_modules || null;
   const effectiveLockEnabled = panelModules?.lock_enabled !== false;
-  const isPanelUnlockedEffective = !effectiveLockEnabled || panelUnlocked;
+  const isPanelUnlockedEffective = !effectiveLockEnabled || panelUnlocked || Boolean(authUser);
 
   return (
     <>
-      {!isBox && !isRelatorio && !isGestor && (
+      {!isBox && !isRelatorio && !isSeguradoras && !isGestor && (
         <SeoHeadSync
           seo={publicData?.seo ?? null}
           faqs={publicData?.faqs ?? []}
@@ -519,7 +584,7 @@ export default function App() {
         />
       )}
 
-      {gmpQuotaExceeded && !isGestor && !isBox && !isRelatorio && (
+      {gmpQuotaExceeded && !isGestor && !isBox && !isRelatorio && !isSeguradoras && (
         <div className="sticky top-0 z-50 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-center text-xs text-amber-900 shadow-sm md:text-sm">
           <span>
             Google Maps Platform quota reached. If you are the app owner, visit{' '}
@@ -536,7 +601,44 @@ export default function App() {
         </div>
       )}
 
-      {isRelatorio ? (
+      {isSeguradoras ? (
+        <ErrorBoundary
+          screenName="Seguradoras & Associações | Rodaleve"
+          onReset={() => {
+            setError(null);
+          }}
+        >
+          <Suspense
+            fallback={
+              <div className="flex min-h-screen items-center justify-center bg-surface text-sm font-medium text-ink-muted">
+                Carregando Seguradoras &amp; Associações...
+              </div>
+            }
+          >
+            {checkingStaffAuth && !authUser ? (
+              <div className="flex min-h-screen items-center justify-center bg-surface text-sm text-ink-muted">
+                Verificando acesso...
+              </div>
+            ) : !authUser ? (
+              <AdminLogin
+                onSuccess={(loggedUser) => {
+                  setAuthUser(loggedUser);
+                  setIsAdminLoggedIn(loggedUser.role !== 'consultant');
+                  setPanelUnlocked(true);
+                }}
+                onBackToSite={() => navigate('/')}
+              />
+            ) : (
+              <SeguradorasPage
+                user={authUser}
+                logoUrl={panelLogoUrl}
+                onNavigate={navigate}
+                onLogout={handleStaffLogout}
+              />
+            )}
+          </Suspense>
+        </ErrorBoundary>
+      ) : isRelatorio ? (
         <ErrorBoundary
           screenName={panelModules?.relatorio_seo?.meta_title || 'Oficina — Relatório | Rodaleve'}
           onReset={() => {
@@ -553,11 +655,12 @@ export default function App() {
             {isPanelUnlockedEffective ? (
               <RelatorioPage
                 logoUrl={panelLogoUrl}
+                authUser={authUser}
                 isAdminLoggedIn={isAdminLoggedIn}
                 seoConfig={panelModules?.relatorio_seo}
                 onNavigate={navigate}
                 onPanelAuthExpired={handlePanelAuthExpired}
-                onLogoutPanel={effectiveLockEnabled ? handlePanelLogout : undefined}
+                onLogoutPanel={effectiveLockEnabled || authUser ? handlePanelLogout : undefined}
               />
             ) : (
               <PanelLockScreen
@@ -586,10 +689,11 @@ export default function App() {
             {isPanelUnlockedEffective ? (
               <BoxPage
                 logoUrl={panelLogoUrl}
+                authUser={authUser}
                 seoConfig={panelModules?.box_seo}
                 onNavigate={navigate}
                 onPanelAuthExpired={handlePanelAuthExpired}
-                onLogoutPanel={effectiveLockEnabled ? handlePanelLogout : undefined}
+                onLogoutPanel={effectiveLockEnabled || authUser ? handlePanelLogout : undefined}
               />
             ) : (
               <PanelLockScreen
@@ -620,7 +724,15 @@ export default function App() {
               onPublicDataChanged={loadPublicData}
               onOpenVisualEditor={enterEditMode}
               onOpenHtmlEditor={enterHtmlEditMode}
-              onAuthChange={setIsAdminLoggedIn}
+              onAuthChange={(loggedIn, u) => {
+                setAuthUser(loggedIn && u ? u : null);
+                setIsAdminLoggedIn(Boolean(loggedIn && u?.role !== 'consultant'));
+                if (loggedIn) {
+                  setPanelUnlocked(true);
+                } else {
+                  setPanelUnlocked(false);
+                }
+              }}
             />
           </Suspense>
         </ErrorBoundary>
@@ -656,7 +768,9 @@ export default function App() {
             darkMode={darkMode}
             onToggleDarkMode={() => setDarkMode((prev) => !prev)}
             onNavigate={navigate}
+            authUser={authUser}
             isAdminLoggedIn={isAdminLoggedIn}
+            onLogout={handleStaffLogout}
             isEditMode={isEditMode && isAdminLoggedIn}
             isHtmlEditMode={isHtmlEditMode && isAdminLoggedIn}
             onEnterEditMode={enterEditMode}

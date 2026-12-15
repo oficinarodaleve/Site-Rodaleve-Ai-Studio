@@ -1,0 +1,2787 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Building2,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ClipboardCheck,
+  Cloud,
+  CloudOff,
+  Copy,
+  Download,
+  ExternalLink,
+  FileSearch,
+  KeyRound,
+  MessageCircle,
+  Pencil,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Settings,
+  ShieldCheck,
+  Trash2,
+  Upload,
+  UserCheck,
+  Users,
+  Wrench,
+  X,
+} from 'lucide-react';
+import {
+  canUseFirestoreClientSync,
+  deleteOrderFromFirestore,
+  subscribeFirestoreOrders,
+  syncInsurerToFirestore,
+  syncOrderToFirestore,
+} from '../../lib/firestoreSync';
+import {
+  AdminUser,
+  CloudSyncConfig,
+  ConsultantProfile,
+  InsurerChecklistStepKey,
+  InsurerCompany,
+  InsurerEntityType,
+  InsurerOrder,
+  InsurerOsGeneralStatus,
+  MotoModel,
+  VistoriaComplementarStatus,
+} from '../../types';
+import { adminFetch, setAdminToken } from '../../utils/adminAuth';
+import {
+  fetchSupabaseSeguradorasOrders,
+  resolveSeguradorasCloudStatus,
+  upsertSupabaseSeguradorasOrders,
+} from '../../utils/cloudSync';
+import {
+  INSURER_CHECKLIST_STEPS,
+  INSURER_ENTITY_TYPE_OPTIONS,
+  INSURER_STATUS_OPTIONS,
+  MergeInsurerOrdersResult,
+  SeguradorasOutboxItem,
+  VISTORIA_STATUS_OPTIONS,
+  applyOutboxToOrders,
+  buildCustomerPickupWhatsAppMessage,
+  buildGroupWhatsAppText,
+  buildWhatsAppUrl,
+  computeInsurerKpis,
+  countCompletedSteps,
+  createClientOrderId,
+  enqueueSeguradorasOutboxItem,
+  filterInsurerOrders,
+  loadSeguradorasOfflineCache,
+  loadSeguradorasOutbox,
+  mergeImportedInsurerOrders,
+  normalizeInsurerNameKey,
+  normalizeOsNumber,
+  normalizePlate,
+  sanitizeInsurerEntityType,
+  saveSeguradorasOfflineCache,
+  saveSeguradorasOutbox,
+  toggleInsurerChecklistStep,
+} from '../../utils/seguradoras';
+
+interface TabSeguradorasProps {
+  user: AdminUser;
+  models?: MotoModel[];
+  cloudSyncConfig?: CloudSyncConfig;
+  onToast: (type: 'success' | 'error', msg: string) => void;
+}
+
+interface SeguradorasStatePayload {
+  insurers: InsurerCompany[];
+  orders: InsurerOrder[];
+  consultants: ConsultantProfile[];
+  cloud_sync?: CloudSyncConfig;
+}
+
+interface OrderFormState {
+  id?: string;
+  os_number: string;
+  plate: string;
+  bike_model: string;
+  customer_name: string;
+  whatsapp: string;
+  insurer_name: string;
+  insurer_type: InsurerEntityType;
+  consultant_username: string;
+  consultant_name: string;
+  status: InsurerOsGeneralStatus;
+  vistoria_status: VistoriaComplementarStatus;
+  notes: string;
+}
+
+function getEntityTypeBadgeClass(entityType: InsurerEntityType): string {
+  if (entityType === 'Associação') {
+    return 'border-sky-300/70 bg-sky-500/10 text-sky-700 dark:border-sky-700/60 dark:text-sky-300';
+  }
+  return 'border-violet-300/70 bg-violet-500/10 text-violet-700 dark:border-violet-700/60 dark:text-violet-300';
+}
+
+function formatDateTimePt(iso: string | undefined): string {
+  if (!iso) return '—';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '—';
+  return dt.toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function getStatusBadgeClass(status: InsurerOsGeneralStatus): string {
+  if (status === 'Fechado') {
+    return 'border-emerald-300/70 bg-emerald-500/10 text-emerald-700 dark:border-emerald-700/60 dark:text-emerald-300';
+  }
+  if (status === 'Pendente') {
+    return 'border-amber-300/70 bg-amber-500/10 text-amber-700 dark:border-amber-700/60 dark:text-amber-300';
+  }
+  return 'border-brand/30 bg-brand-soft text-brand-text';
+}
+
+function getVistoriaBadgeClass(status: VistoriaComplementarStatus): string {
+  if (status === 'Autorizada') {
+    return 'border-emerald-300/70 bg-emerald-500/10 text-emerald-700 dark:border-emerald-700/60 dark:text-emerald-300';
+  }
+  if (status === 'Solicitada — Aguardando autorização') {
+    return 'border-amber-300/70 bg-amber-500/10 text-amber-700 dark:border-amber-700/60 dark:text-amber-300';
+  }
+  if (status === 'Aguardando solicitação') {
+    return 'border-sky-300/70 bg-sky-500/10 text-sky-700 dark:border-sky-700/60 dark:text-sky-300';
+  }
+  if (status === 'Negada') {
+    return 'border-brand/30 bg-brand-soft text-brand-text';
+  }
+  return 'border-border bg-surface-neutral text-ink-muted';
+}
+
+export function TabSeguradoras({
+  user,
+  models = [],
+  cloudSyncConfig,
+  onToast,
+}: TabSeguradorasProps) {
+  const isConsultant = user.role === 'consultant';
+  const isAdmin = !isConsultant;
+
+  const [orders, setOrders] = useState<InsurerOrder[]>(() => {
+    const cached = loadSeguradorasOfflineCache();
+    const outbox = loadSeguradorasOutbox();
+    return cached ? applyOutboxToOrders(cached.orders, outbox) : [];
+  });
+  const [insurers, setInsurers] = useState<InsurerCompany[]>(
+    () => loadSeguradorasOfflineCache()?.insurers || []
+  );
+  const [consultants, setConsultants] = useState<ConsultantProfile[]>(() => {
+    const cached = loadSeguradorasOfflineCache()?.consultants || [];
+    return cached.map((c, idx) => ({
+      id: idx + 1,
+      username: c.username,
+      display_name: c.display_name,
+      active: c.active,
+      updated_at: '',
+    }));
+  });
+  const [serverCloudSync, setServerCloudSync] = useState<CloudSyncConfig | undefined>(
+    cloudSyncConfig
+  );
+  const [outbox, setOutbox] = useState<SeguradorasOutboxItem[]>(() => loadSeguradorasOutbox());
+  const [online, setOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [loading, setLoading] = useState<boolean>(true);
+  const [syncing, setSyncing] = useState<boolean>(false);
+  const [lastSyncError, setLastSyncError] = useState<string | null>(null);
+  const [expandedOrderIds, setExpandedOrderIds] = useState<Record<string, boolean>>({});
+
+  // Filtros e busca
+  const [search, setSearch] = useState('');
+  const [filterStatus, setFilterStatus] = useState('ALL');
+  const [filterInsurerType, setFilterInsurerType] = useState('ALL');
+  const [filterInsurer, setFilterInsurer] = useState('ALL');
+  const [filterVistoria, setFilterVistoria] = useState('ALL');
+  const [filterConsultant, setFilterConsultant] = useState('ALL');
+
+  // Modal Criar / Editar OS
+  const [orderModalOpen, setOrderModalOpen] = useState(false);
+  const [savingOrder, setSavingOrder] = useState(false);
+  const [insurerPickerOpen, setInsurerPickerOpen] = useState(false);
+  const [savingQuickInsurer, setSavingQuickInsurer] = useState(false);
+  const insurerPickerRef = useRef<HTMLDivElement | null>(null);
+  const [orderForm, setOrderForm] = useState<OrderFormState>({
+    os_number: '',
+    plate: '',
+    bike_model: '',
+    customer_name: '',
+    whatsapp: '',
+    insurer_name: '',
+    insurer_type: 'Associação',
+    consultant_username: '',
+    consultant_name: '',
+    status: 'Em Aberto',
+    vistoria_status: 'Não necessária',
+    notes: '',
+  });
+
+  // Modal Confirmar Exclusão de OS
+  const [orderToDelete, setOrderToDelete] = useState<InsurerOrder | null>(null);
+
+  // Importar / Mesclar JSON
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+  const [pendingMergePreview, setPendingMergePreview] = useState<{
+    fileName: string;
+    incomingOrders: unknown[];
+    preview: MergeInsurerOrdersResult;
+  } | null>(null);
+  const [mergingOrders, setMergingOrders] = useState(false);
+
+  // Modal Alterar Própria Senha (Consultor)
+  const [changePassOpen, setChangePassOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
+
+  // Modal Configurações de Seguradoras & Associações (Somente Admin)
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTypeFilter, setSettingsTypeFilter] = useState<'ALL' | InsurerEntityType>('ALL');
+  const [editingInsurerId, setEditingInsurerId] = useState<string | null>(null);
+  const [insurerName, setInsurerName] = useState('');
+  const [insurerEntityType, setInsurerEntityType] = useState<InsurerEntityType>('Associação');
+  const [insurerPhone, setInsurerPhone] = useState('');
+  const [insurerNotes, setInsurerNotes] = useState('');
+  const [savingInsurer, setSavingInsurer] = useState(false);
+  const [consultantPasswordDrafts, setConsultantPasswordDrafts] = useState<Record<string, string>>({});
+  const [busyConsultantAction, setBusyConsultantAction] = useState<string | null>(null);
+
+  const effectiveCloudConfig = serverCloudSync || cloudSyncConfig;
+
+  useEffect(() => {
+    if (cloudSyncConfig) {
+      setServerCloudSync(cloudSyncConfig);
+    }
+  }, [cloudSyncConfig]);
+
+  const persistLocalSnapshot = useCallback(
+    (
+      nextOrders: InsurerOrder[],
+      nextInsurers: InsurerCompany[],
+      nextConsultants: ConsultantProfile[]
+    ) => {
+      saveSeguradorasOfflineCache({
+        orders: nextOrders,
+        insurers: nextInsurers,
+        consultants: nextConsultants.map((c) => ({
+          username: c.username,
+          display_name: c.display_name,
+          active: c.active,
+        })),
+        cached_at: new Date().toISOString(),
+      });
+    },
+    []
+  );
+
+  const fetchServerState = useCallback(
+    async (opts?: { quiet?: boolean }) => {
+      if (!opts?.quiet) setSyncing(true);
+      try {
+        const res = await adminFetch('/api/seguradoras/state');
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const data = (await res.json()) as SeguradorasStatePayload;
+        const currentOutbox = loadSeguradorasOutbox();
+        const serverOrders = Array.isArray(data.orders) ? data.orders : [];
+        const mergedWithOutbox = applyOutboxToOrders(serverOrders, currentOutbox);
+        const nextInsurers = Array.isArray(data.insurers) ? data.insurers : [];
+        const nextConsultants = Array.isArray(data.consultants) ? data.consultants : [];
+
+        setOrders(mergedWithOutbox);
+        setInsurers(nextInsurers);
+        setConsultants(nextConsultants);
+        if (data.cloud_sync) {
+          setServerCloudSync(data.cloud_sync);
+        }
+        setLastSyncError(null);
+        persistLocalSnapshot(serverOrders, nextInsurers, nextConsultants);
+      } catch (err) {
+        if (!opts?.quiet) {
+          setLastSyncError(
+            err instanceof Error
+              ? `Servidor indisponível (${err.message}). Operando no modo local.`
+              : 'Servidor indisponível. Operando no modo local.'
+          );
+        }
+      } finally {
+        setLoading(false);
+        setSyncing(false);
+      }
+    },
+    [persistLocalSnapshot]
+  );
+
+  const flushOutbox = useCallback(async () => {
+    const pending = loadSeguradorasOutbox();
+    if (pending.length === 0) return;
+
+    const remaining: SeguradorasOutboxItem[] = [];
+    for (const item of pending) {
+      try {
+        if (item.type === 'upsert') {
+          const res = await adminFetch(
+            `/api/seguradoras/orders/${encodeURIComponent(item.order.id)}`,
+            {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(item.order),
+            }
+          );
+          if (!res.ok) {
+            if (res.status >= 400 && res.status < 500) {
+              continue;
+            }
+            remaining.push(item);
+          } else if (canUseFirestoreClientSync()) {
+            void syncOrderToFirestore(item.order).catch(() => {});
+          }
+        } else if (item.type === 'delete') {
+          const res = await adminFetch(
+            `/api/seguradoras/orders/${encodeURIComponent(item.order_id)}`,
+            { method: 'DELETE' }
+          );
+          if (!res.ok && res.status >= 500) {
+            remaining.push(item);
+          } else if (canUseFirestoreClientSync()) {
+            void deleteOrderFromFirestore(item.order_id).catch(() => {});
+          }
+        }
+      } catch {
+        remaining.push(item);
+      }
+    }
+
+    saveSeguradorasOutbox(remaining);
+    setOutbox(remaining);
+    if (remaining.length === 0) {
+      setLastSyncError(null);
+      await fetchServerState({ quiet: true });
+      if (
+        effectiveCloudConfig?.enabled &&
+        effectiveCloudConfig.provider === 'supabase'
+      ) {
+        const latestOrders = loadSeguradorasOfflineCache()?.orders || [];
+        void upsertSupabaseSeguradorasOrders(effectiveCloudConfig, latestOrders);
+      }
+      onToast('success', 'Alterações offline sincronizadas com sucesso.');
+    }
+  }, [effectiveCloudConfig, fetchServerState, onToast]);
+
+  // Carga inicial + listeners online/offline
+  useEffect(() => {
+    void fetchServerState();
+
+    const handleOnline = () => {
+      setOnline(true);
+      void flushOutbox();
+    };
+    const handleOffline = () => {
+      setOnline(false);
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [fetchServerState, flushOutbox]);
+
+  // Sincronização em tempo real via SSE do servidor
+  useEffect(() => {
+    if (!online || typeof EventSource === 'undefined') return;
+
+    let es: EventSource | null = null;
+    try {
+      es = new EventSource('/api/seguradoras/events', { withCredentials: true });
+      es.onmessage = () => {
+        void fetchServerState({ quiet: true });
+      };
+      es.onerror = () => {
+        // Reconexão gerenciada automaticamente pelo EventSource
+      };
+    } catch {
+      // Ignora em ambientes sem suporte a EventSource
+    }
+
+    return () => {
+      es?.close();
+    };
+  }, [fetchServerState, online]);
+
+  // Sincronização em tempo real via Firebase Firestore (quando ativo + Admin Google)
+  useEffect(() => {
+    if (
+      !online ||
+      !effectiveCloudConfig?.enabled ||
+      effectiveCloudConfig.provider !== 'firebase' ||
+      !canUseFirestoreClientSync()
+    ) {
+      return;
+    }
+
+    const unsubscribe = subscribeFirestoreOrders(
+      (firestoreOrders) => {
+        if (firestoreOrders.length === 0) return;
+        const currentOutbox = loadSeguradorasOutbox();
+        setOrders((prev) => {
+          const merged = mergeImportedInsurerOrders(prev, firestoreOrders).mergedOrders;
+          return applyOutboxToOrders(merged, currentOutbox);
+        });
+      },
+      () => {
+        // Falhas eventuais de snapshot mantêm estado local e servidor intactos
+      }
+    );
+
+    return () => unsubscribe();
+  }, [effectiveCloudConfig, online]);
+
+  // Sincronização periódica com Supabase (quando configurado e ativo)
+  useEffect(() => {
+    if (
+      !online ||
+      !effectiveCloudConfig?.enabled ||
+      effectiveCloudConfig.provider !== 'supabase'
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const pullSupabase = async () => {
+      const remoteOrders = await fetchSupabaseSeguradorasOrders(effectiveCloudConfig);
+      if (cancelled || !remoteOrders || remoteOrders.length === 0) return;
+      const currentOutbox = loadSeguradorasOutbox();
+      setOrders((prev) => {
+        const merged = mergeImportedInsurerOrders(prev, remoteOrders).mergedOrders;
+        return applyOutboxToOrders(merged, currentOutbox);
+      });
+    };
+
+    void pullSupabase();
+    const interval = window.setInterval(() => {
+      void pullSupabase();
+    }, 18000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, [effectiveCloudConfig, online]);
+
+  const cloudStatus = useMemo(
+    () =>
+      resolveSeguradorasCloudStatus({
+        cloudConfig: effectiveCloudConfig,
+        online,
+        outboxCount: outbox.length,
+        lastSyncError,
+      }),
+    [effectiveCloudConfig, lastSyncError, online, outbox.length]
+  );
+
+  const kpis = useMemo(() => computeInsurerKpis(orders), [orders]);
+
+  const filteredOrders = useMemo(
+    () =>
+      filterInsurerOrders(orders, {
+        search,
+        status: filterStatus,
+        insurerType: filterInsurerType,
+        insurer: filterInsurer,
+        vistoriaStatus: filterVistoria,
+        consultant: filterConsultant,
+      }),
+    [filterConsultant, filterInsurer, filterInsurerType, filterStatus, filterVistoria, orders, search]
+  );
+
+  const activeInsurers = useMemo(
+    () => insurers.filter((i) => i.active),
+    [insurers]
+  );
+
+  const groupedActiveInsurers = useMemo(() => {
+    const associations = activeInsurers.filter(
+      (i) => sanitizeInsurerEntityType(i.entity_type, i.name) === 'Associação'
+    );
+    const seguradoras = activeInsurers.filter(
+      (i) => sanitizeInsurerEntityType(i.entity_type, i.name) === 'Seguradora'
+    );
+    return { associations, seguradoras };
+  }, [activeInsurers]);
+
+  const groupedFilterInsurers = useMemo(() => {
+    const associations = insurers.filter(
+      (i) => sanitizeInsurerEntityType(i.entity_type, i.name) === 'Associação'
+    );
+    const seguradoras = insurers.filter(
+      (i) => sanitizeInsurerEntityType(i.entity_type, i.name) === 'Seguradora'
+    );
+    return { associations, seguradoras };
+  }, [insurers]);
+
+  useEffect(() => {
+    if (!insurerPickerOpen) return;
+    const handleOutside = (ev: MouseEvent) => {
+      if (
+        insurerPickerRef.current &&
+        !insurerPickerRef.current.contains(ev.target as Node)
+      ) {
+        setInsurerPickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [insurerPickerOpen]);
+
+  const persistOrderMutation = useCallback(
+    async (candidate: InsurerOrder, isNew: boolean) => {
+      const nextOrders = [
+        candidate,
+        ...orders.filter((o) => o.id !== candidate.id),
+      ].sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
+
+      setOrders(nextOrders);
+      persistLocalSnapshot(nextOrders, insurers, consultants);
+
+      try {
+        const endpoint = isNew
+          ? '/api/seguradoras/orders'
+          : `/api/seguradoras/orders/${encodeURIComponent(candidate.id)}`;
+        const method = isNew ? 'POST' : 'PUT';
+        const res = await adminFetch(endpoint, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(candidate),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          order?: InsurerOrder;
+          insurers?: InsurerCompany[];
+          error?: string;
+        };
+        if (!res.ok || !data.order) {
+          if (res.status >= 400 && res.status < 500) {
+            throw new Error(data.error || 'Não foi possível salvar a OS.');
+          }
+          throw new Error('SERVER_UNAVAILABLE');
+        }
+
+        const saved = data.order;
+        const nextInsurers = Array.isArray(data.insurers) ? data.insurers : insurers;
+        if (Array.isArray(data.insurers)) {
+          setInsurers(data.insurers);
+        }
+        setOrders((prev) => {
+          const syncedList = [saved, ...prev.filter((o) => o.id !== saved.id)].sort((a, b) =>
+            (b.updated_at || '').localeCompare(a.updated_at || '')
+          );
+          persistLocalSnapshot(syncedList, nextInsurers, consultants);
+          return syncedList;
+        });
+        setLastSyncError(null);
+
+        if (
+          effectiveCloudConfig?.enabled &&
+          effectiveCloudConfig.provider === 'firebase' &&
+          canUseFirestoreClientSync()
+        ) {
+          void syncOrderToFirestore(saved).catch(() => {});
+        }
+        return { synced: true, order: saved };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (msg && msg !== 'SERVER_UNAVAILABLE' && !/fetch|network/i.test(msg)) {
+          await fetchServerState({ quiet: true });
+          throw err;
+        }
+        const nextOutbox = enqueueSeguradorasOutboxItem({
+          id: createClientOrderId(),
+          type: 'upsert',
+          order: candidate,
+          queued_at: new Date().toISOString(),
+        });
+        setOutbox(nextOutbox);
+        setLastSyncError('Alteração salva localmente aguardando reconexão.');
+        return { synced: false, order: candidate };
+      }
+    },
+    [consultants, effectiveCloudConfig, fetchServerState, insurers, orders, persistLocalSnapshot]
+  );
+
+  const openNewOrderModal = () => {
+    const defaultConsultant = isConsultant
+      ? { username: user.username || '', name: user.name }
+      : consultants.find((c) => c.active)
+        ? {
+            username: consultants.find((c) => c.active)!.username,
+            name: consultants.find((c) => c.active)!.display_name,
+          }
+        : { username: '', name: user.name };
+
+    const firstEntity = activeInsurers[0] || insurers[0];
+    setOrderForm({
+      os_number: '',
+      plate: '',
+      bike_model: '',
+      customer_name: '',
+      whatsapp: '',
+      insurer_name: firstEntity?.name || 'Zeus Proteção Veicular',
+      insurer_type: sanitizeInsurerEntityType(firstEntity?.entity_type, firstEntity?.name),
+      consultant_username: defaultConsultant.username,
+      consultant_name: defaultConsultant.name,
+      status: 'Em Aberto',
+      vistoria_status: 'Não necessária',
+      notes: '',
+    });
+    setInsurerPickerOpen(false);
+    setOrderModalOpen(true);
+  };
+
+  const openEditOrderModal = (order: InsurerOrder) => {
+    setOrderForm({
+      id: order.id,
+      os_number: order.os_number,
+      plate: order.plate,
+      bike_model: order.bike_model,
+      customer_name: order.customer_name,
+      whatsapp: order.whatsapp,
+      insurer_name: order.insurer_name,
+      insurer_type: sanitizeInsurerEntityType(order.insurer_type, order.insurer_name),
+      consultant_username: order.consultant_username,
+      consultant_name: order.consultant_name,
+      status: order.status,
+      vistoria_status: order.vistoria_status,
+      notes: order.notes || '',
+    });
+    setInsurerPickerOpen(false);
+    setOrderModalOpen(true);
+  };
+
+  const handleQuickRegisterInsurer = async (nameRaw: string, entityType: InsurerEntityType) => {
+    const cleanName = nameRaw.trim();
+    if (!cleanName) {
+      onToast('error', 'Digite o nome da associação ou seguradora.');
+      return;
+    }
+    setSavingQuickInsurer(true);
+    try {
+      const res = await adminFetch('/api/seguradoras/insurers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: cleanName, entity_type: entityType }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        insurer?: InsurerCompany;
+        insurers?: InsurerCompany[];
+        created?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !data.insurer) {
+        throw new Error(data.error || 'Falha ao cadastrar item.');
+      }
+      if (Array.isArray(data.insurers)) {
+        setInsurers(data.insurers);
+        persistLocalSnapshot(orders, data.insurers, consultants);
+      }
+      setOrderForm((f) => ({
+        ...f,
+        insurer_name: data.insurer!.name,
+        insurer_type: data.insurer!.entity_type,
+      }));
+      setInsurerPickerOpen(false);
+      onToast(
+        'success',
+        data.created
+          ? `${data.insurer.entity_type} "${data.insurer.name}" cadastrada e selecionada!`
+          : `${data.insurer.entity_type} "${data.insurer.name}" selecionada.`
+      );
+    } catch {
+      // Fallback local caso offline
+      const localItem: InsurerCompany = {
+        id: `local-${Date.now().toString(36)}`,
+        name: cleanName,
+        entity_type: entityType,
+        active: true,
+        sort_order: entityType === 'Associação' ? 45 : 65,
+      };
+      const existsLocal = insurers.find(
+        (i) => normalizeInsurerNameKey(i.name) === normalizeInsurerNameKey(cleanName)
+      );
+      if (!existsLocal) {
+        const nextList = [...insurers, localItem];
+        setInsurers(nextList);
+        persistLocalSnapshot(orders, nextList, consultants);
+      }
+      setOrderForm((f) => ({
+        ...f,
+        insurer_name: existsLocal ? existsLocal.name : cleanName,
+        insurer_type: existsLocal ? existsLocal.entity_type : entityType,
+      }));
+      setInsurerPickerOpen(false);
+      onToast('success', `${entityType} "${cleanName}" selecionada (será salva ao sincronizar).`);
+    } finally {
+      setSavingQuickInsurer(false);
+    }
+  };
+
+  const handleSaveOrderForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const osNum = normalizeOsNumber(orderForm.os_number);
+    const plate = normalizePlate(orderForm.plate);
+    const customer = orderForm.customer_name.trim();
+
+    if (!osNum && !plate) {
+      onToast('error', 'Informe ao menos o Nº da OS ou a Placa da moto.');
+      return;
+    }
+    if (!customer) {
+      onToast('error', 'Informe o nome do cliente.');
+      return;
+    }
+
+    setSavingOrder(true);
+    try {
+      const nowIso = new Date().toISOString();
+      const existing = orderForm.id ? orders.find((o) => o.id === orderForm.id) : undefined;
+      const isNew = !existing;
+      const resolvedConsultantUsername = isConsultant
+        ? user.username || existing?.consultant_username || ''
+        : orderForm.consultant_username;
+      const matchedConsultant = consultants.find(
+        (c) => c.username === resolvedConsultantUsername
+      );
+      const resolvedConsultantName = isConsultant
+        ? user.name
+        : matchedConsultant?.display_name || orderForm.consultant_name || user.name;
+
+      const insurerCleanName = orderForm.insurer_name.trim() || 'Porto Seguro';
+      const candidate: InsurerOrder = {
+        id: existing?.id || createClientOrderId(),
+        os_number: osNum,
+        plate,
+        bike_model: orderForm.bike_model.trim(),
+        customer_name: customer,
+        whatsapp: orderForm.whatsapp.trim(),
+        insurer_name: insurerCleanName,
+        insurer_type: sanitizeInsurerEntityType(orderForm.insurer_type, insurerCleanName),
+        consultant_username: resolvedConsultantUsername,
+        consultant_name: resolvedConsultantName,
+        status: orderForm.status,
+        vistoria_status: orderForm.vistoria_status,
+        notes: orderForm.notes.trim(),
+        checklist: existing?.checklist || {},
+        closed_at:
+          orderForm.status === 'Fechado'
+            ? existing?.closed_at || nowIso
+            : existing?.closed_at || '',
+        created_at: existing?.created_at || nowIso,
+        updated_at: nowIso,
+        updated_by: user.name,
+      };
+
+      const result = await persistOrderMutation(candidate, isNew);
+      setOrderModalOpen(false);
+      setExpandedOrderIds((prev) => ({ ...prev, [result.order.id]: true }));
+      onToast(
+        'success',
+        result.synced
+          ? isNew
+            ? 'OS de Seguradora criada e sincronizada.'
+            : 'OS de Seguradora atualizada.'
+          : 'OS salva localmente (será sincronizada ao reconectar).'
+      );
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : 'Erro ao salvar OS.');
+    } finally {
+      setSavingOrder(false);
+    }
+  };
+
+  const handleToggleChecklistStep = async (
+    order: InsurerOrder,
+    stepKey: InsurerChecklistStepKey,
+    nextChecked: boolean
+  ) => {
+    const updated = toggleInsurerChecklistStep(order, stepKey, nextChecked, user.name);
+    try {
+      const result = await persistOrderMutation(updated, false);
+      if (stepKey === 'cliente_avisado_pagamento_retirada' && nextChecked) {
+        onToast(
+          'success',
+          result.synced
+            ? 'Etapa 7 concluída e OS fechada automaticamente!'
+            : 'Etapa 7 marcada e OS fechada localmente (pendente de envio).'
+        );
+      }
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : 'Falha ao atualizar etapa.');
+    }
+  };
+
+  const handleInlineVistoriaChange = async (
+    order: InsurerOrder,
+    nextVistoria: VistoriaComplementarStatus
+  ) => {
+    const updated: InsurerOrder = {
+      ...order,
+      vistoria_status: nextVistoria,
+      updated_at: new Date().toISOString(),
+      updated_by: user.name,
+    };
+    try {
+      const result = await persistOrderMutation(updated, false);
+      onToast(
+        'success',
+        result.synced
+          ? `Vistoria complementar atualizada para "${nextVistoria}".`
+          : 'Vistoria salva localmente.'
+      );
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : 'Erro ao atualizar vistoria.');
+    }
+  };
+
+  const handleCopyText = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      onToast('success', `${label} copiado para a área de transferência!`);
+    } catch {
+      onToast('error', 'Não foi possível copiar automaticamente.');
+    }
+  };
+
+  const handleTriggerStep7WhatsApp = async (order: InsurerOrder) => {
+    const updated = toggleInsurerChecklistStep(
+      order,
+      'cliente_avisado_pagamento_retirada',
+      true,
+      user.name
+    );
+    try {
+      await persistOrderMutation(updated, false);
+      onToast('success', 'Etapa 7 marcada como concluída e OS fechada automaticamente.');
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : 'Falha ao concluir etapa 7.');
+    }
+  };
+
+  const handleConfirmDeleteOrder = async () => {
+    if (!orderToDelete) return;
+    const target = orderToDelete;
+    setOrderToDelete(null);
+
+    const prevOrders = orders;
+    const nextOrders = orders.filter((o) => o.id !== target.id);
+    setOrders(nextOrders);
+    persistLocalSnapshot(nextOrders, insurers, consultants);
+
+    try {
+      const res = await adminFetch(`/api/seguradoras/orders/${encodeURIComponent(target.id)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (res.status >= 400 && res.status < 500) {
+          setOrders(prevOrders);
+          persistLocalSnapshot(prevOrders, insurers, consultants);
+          onToast('error', data.error || 'Sem permissão para excluir esta OS.');
+          return;
+        }
+        throw new Error('SERVER_UNAVAILABLE');
+      }
+      if (
+        effectiveCloudConfig?.enabled &&
+        effectiveCloudConfig.provider === 'firebase' &&
+        canUseFirestoreClientSync()
+      ) {
+        void deleteOrderFromFirestore(target.id).catch(() => {});
+      }
+      onToast('success', 'OS de seguradora removida.');
+    } catch {
+      const nextOutbox = enqueueSeguradorasOutboxItem({
+        id: createClientOrderId(),
+        type: 'delete',
+        order_id: target.id,
+        queued_at: new Date().toISOString(),
+      });
+      setOutbox(nextOutbox);
+      onToast('success', 'Exclusão registrada localmente (será sincronizada ao reconectar).');
+    }
+  };
+
+  const handleExportOrdersJson = () => {
+    const payload = {
+      exported_at: new Date().toISOString(),
+      exported_by: user.name,
+      insurers,
+      orders,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const stamp = new Date().toISOString().slice(0, 10);
+    a.download = `rodaleve-seguradoras-os-${stamp}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    onToast('success', `${orders.length} OS exportadas em JSON com histórico das etapas.`);
+  };
+
+  const handleSelectMergeFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const rawText = await file.text();
+      const parsed = JSON.parse(rawText) as unknown;
+      const incomingOrders = Array.isArray(parsed)
+        ? parsed
+        : parsed &&
+            typeof parsed === 'object' &&
+            Array.isArray((parsed as { orders?: unknown[] }).orders)
+          ? (parsed as { orders: unknown[] }).orders
+          : null;
+
+      if (!incomingOrders) {
+        onToast('error', 'Arquivo JSON inválido. Esperado uma lista de OS ou objeto com "orders".');
+        return;
+      }
+
+      const preview = mergeImportedInsurerOrders(orders, incomingOrders);
+      setPendingMergePreview({
+        fileName: file.name,
+        incomingOrders,
+        preview,
+      });
+    } catch {
+      onToast('error', 'Não foi possível ler o arquivo JSON selecionado.');
+    }
+  };
+
+  const handleConfirmMergeImport = async () => {
+    if (!pendingMergePreview) return;
+    setMergingOrders(true);
+    try {
+      const res = await adminFetch('/api/seguradoras/orders/merge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orders: pendingMergePreview.incomingOrders }),
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (res.status >= 400 && res.status < 500) {
+          throw new Error(data.error || 'Erro ao mesclar OS.');
+        }
+        throw new Error('SERVER_UNAVAILABLE');
+      }
+      const result = (await res.json()) as MergeInsurerOrdersResult;
+      setOrders(result.mergedOrders);
+      persistLocalSnapshot(result.mergedOrders, insurers, consultants);
+      setPendingMergePreview(null);
+      onToast(
+        'success',
+        `Mesclagem concluída: ${result.addedCount} nova(s), ${result.updatedCount} atualizada(s)${
+          result.skippedOtherConsultants > 0
+            ? `, ${result.skippedOtherConsultants} protegida(s) de outro consultor.`
+            : '.'
+        }`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg && msg !== 'SERVER_UNAVAILABLE' && !/fetch|network/i.test(msg)) {
+        onToast('error', msg);
+      } else {
+        // Mesclagem local de contingência caso offline
+        const localMerge = pendingMergePreview.preview;
+        setOrders(localMerge.mergedOrders);
+        persistLocalSnapshot(localMerge.mergedOrders, insurers, consultants);
+        let nextOutbox = loadSeguradorasOutbox();
+        for (const item of localMerge.mergedOrders) {
+          nextOutbox = enqueueSeguradorasOutboxItem({
+            id: createClientOrderId(),
+            type: 'upsert',
+            order: item,
+            queued_at: new Date().toISOString(),
+          });
+        }
+        setOutbox(nextOutbox);
+        setPendingMergePreview(null);
+        onToast(
+          'success',
+          `Mesclagem aplicada offline (${localMerge.addedCount} novas, ${localMerge.updatedCount} atualizadas). Será sincronizada ao reconectar.`
+        );
+      }
+    } finally {
+      setMergingOrders(false);
+    }
+  };
+
+  // Alteração de própria senha pelo consultor
+  const handleChangeOwnPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentPassword || newPassword.trim().length < 6) {
+      onToast('error', 'Informe a senha atual e a nova senha com pelo menos 6 caracteres.');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      onToast('error', 'A confirmação da nova senha não coincide.');
+      return;
+    }
+
+    setSavingPassword(true);
+    try {
+      const res = await adminFetch('/api/auth/consultant/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          current_password: currentPassword,
+          new_password: newPassword,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        token?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(data.error || 'Erro ao atualizar senha.');
+      }
+      if (data.token) {
+        setAdminToken(data.token);
+      }
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setChangePassOpen(false);
+      onToast('success', 'Sua senha de consultor foi atualizada com sucesso!');
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : 'Erro ao atualizar senha.');
+    } finally {
+      setSavingPassword(false);
+    }
+  };
+
+  // Admin: CRUD de Seguradoras & Associações
+  const handleSaveInsurer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!insurerName.trim()) {
+      onToast('error', 'Informe o nome da associação ou seguradora.');
+      return;
+    }
+    setSavingInsurer(true);
+    try {
+      const res = await adminFetch('/api/admin/seguradoras/insurers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: editingInsurerId || undefined,
+          name: insurerName.trim(),
+          entity_type: insurerEntityType,
+          phone: insurerPhone.trim(),
+          notes: insurerNotes.trim(),
+          active: true,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        insurer?: InsurerCompany;
+        insurers?: InsurerCompany[];
+        error?: string;
+      };
+      if (!res.ok || !data.insurers) {
+        throw new Error(data.error || 'Falha ao salvar associação ou seguradora.');
+      }
+      setInsurers(data.insurers);
+      persistLocalSnapshot(orders, data.insurers, consultants);
+      if (
+        data.insurer &&
+        effectiveCloudConfig?.enabled &&
+        effectiveCloudConfig.provider === 'firebase' &&
+        canUseFirestoreClientSync()
+      ) {
+        void syncInsurerToFirestore(data.insurer).catch(() => {});
+      }
+      setEditingInsurerId(null);
+      setInsurerName('');
+      setInsurerPhone('');
+      setInsurerNotes('');
+      onToast('success', `${insurerEntityType} salva com sucesso.`);
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : 'Erro ao salvar item.');
+    } finally {
+      setSavingInsurer(false);
+    }
+  };
+
+  const handleToggleInsurerActive = async (insurer: InsurerCompany) => {
+    try {
+      const res = await adminFetch('/api/admin/seguradoras/insurers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: insurer.id,
+          name: insurer.name,
+          entity_type: insurer.entity_type,
+          phone: insurer.phone || '',
+          notes: insurer.notes || '',
+          active: !insurer.active,
+          sort_order: insurer.sort_order,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        insurers?: InsurerCompany[];
+        error?: string;
+      };
+      if (!res.ok || !data.insurers) throw new Error(data.error || 'Erro ao alterar status.');
+      setInsurers(data.insurers);
+      persistLocalSnapshot(orders, data.insurers, consultants);
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : 'Erro ao alterar item.');
+    }
+  };
+
+  const handleDeleteInsurer = async (id: string) => {
+    try {
+      const res = await adminFetch(`/api/admin/seguradoras/insurers/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        insurers?: InsurerCompany[];
+        error?: string;
+      };
+      if (!res.ok || !data.insurers) throw new Error(data.error || 'Erro ao remover seguradora.');
+      setInsurers(data.insurers);
+      persistLocalSnapshot(orders, data.insurers, consultants);
+      onToast('success', 'Seguradora removida.');
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : 'Erro ao excluir seguradora.');
+    }
+  };
+
+  const handleAdminConsultantPassword = async (
+    username: string,
+    opts: { resetToDefault?: boolean }
+  ) => {
+    const newPass = consultantPasswordDrafts[username] || '';
+    if (!opts.resetToDefault && newPass.trim().length < 6) {
+      onToast('error', 'Digite uma senha com pelo menos 6 caracteres para definir.');
+      return;
+    }
+    setBusyConsultantAction(username);
+    try {
+      const res = await adminFetch(
+        `/api/admin/seguradoras/consultants/${encodeURIComponent(username)}/password`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(
+            opts.resetToDefault
+              ? { reset_to_default: true }
+              : { new_password: newPass.trim() }
+          ),
+        }
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        consultant?: ConsultantProfile;
+        error?: string;
+      };
+      if (!res.ok || !data.consultant) {
+        throw new Error(data.error || 'Falha ao atualizar senha do consultor.');
+      }
+      setConsultants((prev) =>
+        prev.map((c) => (c.username === username ? data.consultant! : c))
+      );
+      setConsultantPasswordDrafts((prev) => ({ ...prev, [username]: '' }));
+      onToast(
+        'success',
+        opts.resetToDefault
+          ? `Senha de ${data.consultant.display_name} redefinida para a senha padrão (rodaleve2*).`
+          : `Senha de ${data.consultant.display_name} atualizada com sucesso.`
+      );
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : 'Erro ao atualizar consultor.');
+    } finally {
+      setBusyConsultantAction(null);
+    }
+  };
+
+  const handleToggleConsultantActive = async (profile: ConsultantProfile) => {
+    setBusyConsultantAction(profile.username);
+    try {
+      const res = await adminFetch(
+        `/api/admin/seguradoras/consultants/${encodeURIComponent(profile.username)}/active`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ active: !profile.active }),
+        }
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        consultant?: ConsultantProfile;
+        error?: string;
+      };
+      if (!res.ok || !data.consultant) {
+        throw new Error(data.error || 'Erro ao alterar acesso do consultor.');
+      }
+      setConsultants((prev) =>
+        prev.map((c) => (c.username === profile.username ? data.consultant! : c))
+      );
+      onToast(
+        'success',
+        `${data.consultant.display_name} ${data.consultant.active ? 'ativado(a)' : 'desativado(a)'}.`
+      );
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : 'Erro ao alterar status.');
+    } finally {
+      setBusyConsultantAction(null);
+    }
+  };
+
+  const hasActiveFilters =
+    Boolean(search.trim()) ||
+    filterStatus !== 'ALL' ||
+    filterInsurerType !== 'ALL' ||
+    filterInsurer !== 'ALL' ||
+    filterVistoria !== 'ALL' ||
+    filterConsultant !== 'ALL';
+
+  const modelSuggestions = useMemo(
+    () => models.map((m) => m.name).filter(Boolean),
+    [models]
+  );
+
+  const pickerFilteredOptions = useMemo(() => {
+    const q = normalizeInsurerNameKey(orderForm.insurer_name);
+    const list = activeInsurers.filter((item) => {
+      if (!q) return true;
+      return normalizeInsurerNameKey(item.name).includes(q);
+    });
+    return {
+      associations: list.filter(
+        (i) => sanitizeInsurerEntityType(i.entity_type, i.name) === 'Associação'
+      ),
+      seguradoras: list.filter(
+        (i) => sanitizeInsurerEntityType(i.entity_type, i.name) === 'Seguradora'
+      ),
+      exactMatch: insurers.some(
+        (i) => normalizeInsurerNameKey(i.name) === normalizeInsurerNameKey(orderForm.insurer_name)
+      ),
+    };
+  }, [activeInsurers, insurers, orderForm.insurer_name]);
+
+  const settingsCatalogStats = useMemo(() => {
+    const assocCount = insurers.filter(
+      (i) => sanitizeInsurerEntityType(i.entity_type, i.name) === 'Associação'
+    ).length;
+    const segCount = insurers.filter(
+      (i) => sanitizeInsurerEntityType(i.entity_type, i.name) === 'Seguradora'
+    ).length;
+    const visibleList = insurers.filter((i) => {
+      if (settingsTypeFilter === 'ALL') return true;
+      return sanitizeInsurerEntityType(i.entity_type, i.name) === settingsTypeFilter;
+    });
+    return { assocCount, segCount, visibleList };
+  }, [insurers, settingsTypeFilter]);
+
+  return (
+    <div className="space-y-5">
+      {/* Cabeçalho Glass Board + Indicador de Nuvem + Ações */}
+      <div className="glass-card rounded-2xl border p-5">
+        <div className="flex flex-col justify-between gap-4 xl:flex-row xl:items-center">
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="font-display text-2xl font-bold text-ink">
+                Seguradoras &amp; Associações · Controle de OS
+              </h1>
+              <span className="glass-pill inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold text-ink">
+                <UserCheck className="h-3.5 w-3.5 text-brand-text" />
+                {user.name}
+                <span className="text-[11px] font-semibold text-ink-muted">
+                  ({isConsultant ? 'Consultor' : 'Administrador'})
+                </span>
+              </span>
+
+              {/* Indicador claro de status na nuvem */}
+              <span
+                title={cloudStatus.detail}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${
+                  cloudStatus.syncedToCloud
+                    ? 'border-emerald-300/70 bg-emerald-500/10 text-emerald-700 dark:border-emerald-700/60 dark:text-emerald-300'
+                    : 'border-amber-300/70 bg-amber-500/10 text-amber-800 dark:border-amber-700/60 dark:text-amber-300'
+                }`}
+              >
+                {cloudStatus.syncedToCloud ? (
+                  <Cloud className="h-3.5 w-3.5" />
+                ) : (
+                  <CloudOff className="h-3.5 w-3.5" />
+                )}
+                {cloudStatus.label}
+                {outbox.length > 0 && (
+                  <span className="ml-1 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] tabular-nums">
+                    {outbox.length} pendente(s)
+                  </span>
+                )}
+              </span>
+            </div>
+            <p className="mt-1.5 text-xs text-ink-muted">{cloudStatus.detail}</p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={() => {
+                void flushOutbox().then(() => fetchServerState());
+              }}
+              className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+              Sincronizar
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportOrdersJson}
+              className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text"
+            >
+              <Download className="h-3.5 w-3.5 text-brand-text" />
+              Exportar OS (JSON)
+            </button>
+
+            <input
+              ref={importInputRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={handleSelectMergeFile}
+            />
+            <button
+              type="button"
+              onClick={() => importInputRef.current?.click()}
+              className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text"
+            >
+              <Upload className="h-3.5 w-3.5 text-ink-muted" />
+              Mesclar / Importar OS
+            </button>
+
+            {isConsultant && (
+              <button
+                type="button"
+                onClick={() => setChangePassOpen(true)}
+                className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text"
+              >
+                <KeyRound className="h-3.5 w-3.5 text-brand-text" />
+                Alterar minha senha
+              </button>
+            )}
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text"
+              >
+                <Settings className="h-3.5 w-3.5 text-brand-text" />
+                Config. Seguradoras &amp; Associações
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={openNewOrderModal}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-xs font-bold text-on-brand shadow-sm transition-colors hover:bg-brand-hover"
+            >
+              <Plus className="h-4 w-4" />
+              Nova OS (Seg. / Assoc.)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* 4 Cards de Resumo KPI (tabular-nums) */}
+      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="glass-card rounded-2xl border p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+              OS em Aberto
+            </span>
+            <Wrench className="h-4 w-4 text-brand-text" />
+          </div>
+          <p className="mt-2 font-display text-3xl font-extrabold text-ink tabular-nums">
+            {kpis.openCount}
+          </p>
+          <p className="mt-1 text-[11px] text-ink-muted">
+            Em atendimento ou aguardando peças/etapas
+          </p>
+        </div>
+
+        <div className="glass-card rounded-2xl border p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+              OS Pendentes
+            </span>
+            <AlertTriangle className="h-4 w-4 text-amber-500" />
+          </div>
+          <p className="mt-2 font-display text-3xl font-extrabold text-ink tabular-nums">
+            {kpis.pendingCount}
+          </p>
+          <p className="mt-1 text-[11px] text-ink-muted">
+            Aguardando aprovação, resposta ou complemento
+          </p>
+        </div>
+
+        <div className="glass-card rounded-2xl border p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+              Vistoria Complementar
+            </span>
+            <FileSearch className="h-4 w-4 text-amber-500" />
+          </div>
+          <div className="mt-2 flex items-baseline gap-3">
+            <div>
+              <span className="font-display text-2xl font-extrabold text-amber-600 dark:text-amber-300 tabular-nums">
+                {kpis.vistoriaSolicitadaCount}
+              </span>
+              <span className="ml-1 text-[11px] font-semibold text-ink-muted">
+                Solicitada(s)
+              </span>
+            </div>
+            <span className="text-border">·</span>
+            <div>
+              <span className="font-display text-2xl font-extrabold text-emerald-600 dark:text-emerald-300 tabular-nums">
+                {kpis.vistoriaAutorizadaCount}
+              </span>
+              <span className="ml-1 text-[11px] font-semibold text-ink-muted">
+                Autorizada(s)
+              </span>
+            </div>
+          </div>
+          <p className="mt-1 text-[11px] text-ink-muted tabular-nums">
+            {kpis.vistoriaAguardandoSolicitacaoCount} aguardando solicitação ·{' '}
+            {kpis.vistoriaNegadaCount} negada(s)
+          </p>
+        </div>
+
+        <div className="glass-card rounded-2xl border p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+              OS Fechadas
+            </span>
+            <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+          </div>
+          <p className="mt-2 font-display text-3xl font-extrabold text-ink tabular-nums">
+            {kpis.closedCount}
+          </p>
+          <p className="mt-1 text-[11px] text-ink-muted tabular-nums">
+            De {kpis.total} OS registradas no módulo
+          </p>
+        </div>
+      </div>
+
+      {/* Barra de Busca e Filtros */}
+      <div className="glass-card rounded-2xl border p-4">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-7">
+          <div className="relative xl:col-span-2">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar por placa, nº OS, cliente, moto, associação/seguradora ou consultor..."
+              className="w-full rounded-xl border border-border bg-card py-2 pl-9 pr-3 text-xs text-ink placeholder:text-ink-muted focus:border-brand focus:outline-none"
+            />
+          </div>
+
+          <select
+            value={filterStatus}
+            onChange={(e) => setFilterStatus(e.target.value)}
+            aria-label="Filtrar por status"
+            className="rounded-xl border border-border bg-card px-3 py-2 text-xs font-medium text-ink focus:border-brand focus:outline-none"
+          >
+            <option value="ALL">Todos os status</option>
+            {INSURER_STATUS_OPTIONS.map((st) => (
+              <option key={st} value={st}>
+                {st}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={filterInsurerType}
+            onChange={(e) => {
+              setFilterInsurerType(e.target.value);
+              setFilterInsurer('ALL');
+            }}
+            aria-label="Filtrar por tipo Associação ou Seguradora"
+            className="rounded-xl border border-border bg-card px-3 py-2 text-xs font-medium text-ink focus:border-brand focus:outline-none"
+          >
+            <option value="ALL">Tipo: Associação / Seguradora</option>
+            {INSURER_ENTITY_TYPE_OPTIONS.map((tp) => (
+              <option key={tp} value={tp}>
+                {tp}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={filterInsurer}
+            onChange={(e) => setFilterInsurer(e.target.value)}
+            aria-label="Filtrar por associação ou seguradora"
+            className="rounded-xl border border-border bg-card px-3 py-2 text-xs font-medium text-ink focus:border-brand focus:outline-none"
+          >
+            <option value="ALL">Todas as empresas</option>
+            {(filterInsurerType === 'ALL' || filterInsurerType === 'Associação') &&
+              groupedFilterInsurers.associations.length > 0 && (
+                <optgroup label="Associações (Vitória da Conquista & Região)">
+                  {groupedFilterInsurers.associations.map((ins) => (
+                    <option key={ins.id} value={ins.name}>
+                      {ins.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+            {(filterInsurerType === 'ALL' || filterInsurerType === 'Seguradora') &&
+              groupedFilterInsurers.seguradoras.length > 0 && (
+                <optgroup label="Seguradoras">
+                  {groupedFilterInsurers.seguradoras.map((ins) => (
+                    <option key={ins.id} value={ins.name}>
+                      {ins.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+          </select>
+
+          <select
+            value={filterVistoria}
+            onChange={(e) => setFilterVistoria(e.target.value)}
+            aria-label="Filtrar por vistoria complementar"
+            className="rounded-xl border border-border bg-card px-3 py-2 text-xs font-medium text-ink focus:border-brand focus:outline-none"
+          >
+            <option value="ALL">Vistoria complementar (todas)</option>
+            {VISTORIA_STATUS_OPTIONS.map((v) => (
+              <option key={v} value={v}>
+                {v}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={filterConsultant}
+            onChange={(e) => setFilterConsultant(e.target.value)}
+            aria-label="Filtrar por consultor"
+            className="rounded-xl border border-border bg-card px-3 py-2 text-xs font-medium text-ink focus:border-brand focus:outline-none"
+          >
+            <option value="ALL">Todos os consultores</option>
+            {consultants.map((c) => (
+              <option key={c.username} value={c.username}>
+                {c.display_name}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+          <span className="tabular-nums">
+            Exibindo <strong>{filteredOrders.length}</strong> de <strong>{orders.length}</strong> OS
+          </span>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setFilterStatus('ALL');
+                setFilterInsurerType('ALL');
+                setFilterInsurer('ALL');
+                setFilterVistoria('ALL');
+                setFilterConsultant('ALL');
+              }}
+              className="cursor-pointer font-semibold text-brand-text hover:underline"
+            >
+              Limpar filtros
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Lista de OS de Seguradoras */}
+      {loading && orders.length === 0 ? (
+        <div className="glass-card rounded-2xl border py-12 text-center text-sm text-ink-muted">
+          Carregando Ordens de Serviço de Seguradoras...
+        </div>
+      ) : filteredOrders.length === 0 ? (
+        <div className="glass-card rounded-2xl border p-10 text-center">
+          <ShieldCheck className="mx-auto h-10 w-10 text-brand-text/70" />
+          <h3 className="mt-3 font-display text-base font-bold text-ink">
+            Nenhuma OS de seguradora encontrada
+          </h3>
+          <p className="mt-1 text-xs text-ink-muted">
+            {hasActiveFilters
+              ? 'Ajuste os filtros acima para visualizar outros atendimentos.'
+              : 'Clique em "+ Nova OS Seguradora" para iniciar o acompanhamento das 7 etapas.'}
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-3.5">
+          {filteredOrders.map((order) => {
+            const completedCount = countCompletedSteps(order.checklist);
+            const isExpanded = Boolean(expandedOrderIds[order.id]);
+            const canDelete =
+              isAdmin ||
+              !order.consultant_username ||
+              order.consultant_username === user.username;
+            const groupText = buildGroupWhatsAppText(order);
+            const customerMessage = buildCustomerPickupWhatsAppMessage(order);
+            const customerWaUrl = buildWhatsAppUrl(order.whatsapp, customerMessage);
+
+            return (
+              <div
+                key={order.id}
+                className="glass-card overflow-hidden rounded-2xl border transition-all"
+              >
+                {/* Resumo do Card */}
+                <div className="p-4 sm:p-5">
+                  <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-lg border border-border bg-surface px-2.5 py-0.5 font-mono text-xs font-extrabold text-ink tabular-nums">
+                          OS {order.os_number || 'S/N'}
+                        </span>
+                        {order.plate && (
+                          <span className="rounded-lg border border-border bg-surface-neutral px-2.5 py-0.5 font-mono text-xs font-bold uppercase text-ink">
+                            {order.plate}
+                          </span>
+                        )}
+                        <span
+                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${getStatusBadgeClass(
+                            order.status
+                          )}`}
+                        >
+                          {order.status}
+                        </span>
+                        <span
+                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${getVistoriaBadgeClass(
+                            order.vistoria_status
+                          )}`}
+                        >
+                          Vistoria: {order.vistoria_status}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                        <span className="font-bold text-ink">{order.customer_name}</span>
+                        {order.bike_model && (
+                          <span className="text-ink-muted">{order.bike_model}</span>
+                        )}
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
+                          <Building2 className="h-3.5 w-3.5 text-brand-text" />
+                          <span>{order.insurer_name}</span>
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${getEntityTypeBadgeClass(
+                              sanitizeInsurerEntityType(order.insurer_type, order.insurer_name)
+                            )}`}
+                          >
+                            {sanitizeInsurerEntityType(order.insurer_type, order.insurer_name)}
+                          </span>
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-ink-muted">
+                          <UserCheck className="h-3.5 w-3.5" />
+                          Consultor:{' '}
+                          <strong className="text-ink">
+                            {order.consultant_name || order.consultant_username || 'Não definido'}
+                          </strong>
+                        </span>
+                        {order.whatsapp && (
+                          <span className="font-mono text-[11px] text-ink-muted">
+                            WhatsApp: {order.whatsapp}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] text-ink-muted">
+                        <span className="tabular-nums">
+                          Etapas: <strong className="text-ink">{completedCount}/7</strong>
+                        </span>
+                        <span>
+                          Atualizado em {formatDateTimePt(order.updated_at)}
+                          {order.updated_by ? ` por ${order.updated_by}` : ''}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {/* Barra compacta de 7 etapas */}
+                      <div
+                        className="mr-1 hidden items-center gap-1 sm:flex"
+                        aria-label={`${completedCount} de 7 etapas concluídas`}
+                      >
+                        {INSURER_CHECKLIST_STEPS.map((st) => {
+                          const done = Boolean(order.checklist?.[st.key]?.completed);
+                          return (
+                            <span
+                              key={st.key}
+                              title={`${st.number}. ${st.title}`}
+                              className={`h-2.5 w-5 rounded-full transition-colors ${
+                                done ? 'bg-emerald-500' : 'bg-border'
+                              }`}
+                            />
+                          );
+                        })}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedOrderIds((prev) => ({
+                            ...prev,
+                            [order.id]: !prev[order.id],
+                          }))
+                        }
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-bold text-ink transition-colors hover:border-brand/50 hover:text-brand-text"
+                      >
+                        <ClipboardCheck className="h-3.5 w-3.5 text-brand-text" />
+                        {isExpanded ? 'Ocultar Checklist' : `Checklist (${completedCount}/7)`}
+                        {isExpanded ? (
+                          <ChevronUp className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => openEditOrderModal(order)}
+                        title="Editar dados da OS"
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-ink hover:bg-surface-neutral"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        Editar
+                      </button>
+
+                      {canDelete && (
+                        <button
+                          type="button"
+                          onClick={() => setOrderToDelete(order)}
+                          title="Excluir OS"
+                          aria-label={`Excluir OS ${order.os_number || order.plate}`}
+                          className="inline-flex cursor-pointer items-center rounded-xl border border-border bg-card p-1.5 text-ink-muted hover:border-brand/40 hover:bg-brand-soft hover:text-brand-text"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Checklist Interativo de 7 Etapas */}
+                {isExpanded && (
+                  <div className="border-t border-border/70 bg-surface/50 p-4 sm:p-5">
+                    {order.notes && (
+                      <div className="mb-4 rounded-xl border border-border bg-card px-3.5 py-2.5 text-xs text-ink-muted">
+                        <strong className="text-ink">Observações:</strong> {order.notes}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 gap-2.5">
+                      {INSURER_CHECKLIST_STEPS.map((step) => {
+                        const state = order.checklist?.[step.key];
+                        const checked = Boolean(state?.completed);
+
+                        return (
+                          <div
+                            key={step.key}
+                            className={`flex flex-col justify-between gap-3 rounded-xl border p-3.5 transition-colors md:flex-row md:items-center ${
+                              checked
+                                ? 'border-emerald-300/60 bg-emerald-500/5'
+                                : 'border-border bg-card/85'
+                            }`}
+                          >
+                            <label className="flex flex-1 cursor-pointer items-start gap-3">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) =>
+                                  void handleToggleChecklistStep(order, step.key, e.target.checked)
+                                }
+                                className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded accent-brand"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-xs font-bold text-ink">
+                                    {step.number}. {step.title}
+                                  </span>
+                                  {checked && state?.completed_by && (
+                                    <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                                      Concluído por {state.completed_by} em{' '}
+                                      {formatDateTimePt(state.completed_at)}
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="mt-0.5 text-[11px] text-ink-muted">
+                                  {step.description}
+                                </p>
+                              </div>
+                            </label>
+
+                            {/* Ações específicas por etapa */}
+                            {step.key === 'moto_chegou_foto_grupo' && (
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyText(groupText, 'Texto para o grupo')}
+                                className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 self-start rounded-xl border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-ink transition-colors hover:border-brand/50 hover:text-brand-text md:self-center"
+                              >
+                                <Copy className="h-3.5 w-3.5 text-brand-text" />
+                                Copiar texto para grupo WhatsApp
+                              </button>
+                            )}
+
+                            {step.key === 'conferencia_aprovacao_vistoria' && (
+                              <div className="flex shrink-0 flex-col gap-1 sm:flex-row sm:items-center">
+                                <span className="text-[11px] font-semibold text-ink-muted">
+                                  Vistoria complementar:
+                                </span>
+                                <select
+                                  value={order.vistoria_status}
+                                  onChange={(e) =>
+                                    void handleInlineVistoriaChange(
+                                      order,
+                                      e.target.value as VistoriaComplementarStatus
+                                    )
+                                  }
+                                  className="rounded-xl border border-border bg-surface px-2.5 py-1.5 text-xs font-semibold text-ink focus:border-brand focus:outline-none"
+                                >
+                                  {VISTORIA_STATUS_OPTIONS.map((v) => (
+                                    <option key={v} value={v}>
+                                      {v}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+
+                            {step.key === 'cliente_avisado_pagamento_retirada' && (
+                              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleCopyText(
+                                      customerMessage,
+                                      'Mensagem de pagamento/retirada'
+                                    )
+                                  }
+                                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-ink hover:bg-surface-neutral"
+                                >
+                                  <Copy className="h-3.5 w-3.5" />
+                                  Copiar aviso
+                                </button>
+                                <a
+                                  href={customerWaUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={() => void handleTriggerStep7WhatsApp(order)}
+                                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-emerald-700"
+                                >
+                                  <MessageCircle className="h-3.5 w-3.5" />
+                                  Avisar cliente no WhatsApp
+                                  <ExternalLink className="h-3 w-3" />
+                                </a>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Modal Criar / Editar OS de Seguradora */}
+      {orderModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
+          onClick={() => !savingOrder && setOrderModalOpen(false)}
+        >
+          <div
+            className="glass-card max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl border p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-border/70 pb-3">
+              <h3 className="font-display text-lg font-bold text-ink">
+                {orderForm.id
+                  ? 'Editar OS · Seguradora / Associação'
+                  : 'Nova OS · Seguradora / Associação'}
+              </h3>
+              <button
+                type="button"
+                disabled={savingOrder}
+                onClick={() => setOrderModalOpen(false)}
+                className="rounded-lg p-1 text-ink-muted hover:bg-surface-neutral hover:text-ink"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void handleSaveOrderForm(e)} className="mt-4 space-y-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold text-ink">Nº da OS</label>
+                  <input
+                    type="text"
+                    value={orderForm.os_number}
+                    onChange={(e) =>
+                      setOrderForm((f) => ({ ...f, os_number: e.target.value }))
+                    }
+                    placeholder="Ex.: 48219"
+                    className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-ink">Placa</label>
+                  <input
+                    type="text"
+                    value={orderForm.plate}
+                    onChange={(e) =>
+                      setOrderForm((f) => ({ ...f, plate: e.target.value.toUpperCase() }))
+                    }
+                    placeholder="Ex.: ABC1D23"
+                    className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs uppercase text-ink focus:border-brand focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Seletor com busca rápida + cadastro dinâmico de Associação ou Seguradora */}
+              <div ref={insurerPickerRef} className="relative rounded-xl border border-border bg-surface p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-ink">
+                    Associação ou Seguradora *
+                  </label>
+                  <div className="inline-flex rounded-lg border border-border bg-card p-0.5">
+                    {INSURER_ENTITY_TYPE_OPTIONS.map((tp) => {
+                      const activeType = orderForm.insurer_type === tp;
+                      return (
+                        <button
+                          key={tp}
+                          type="button"
+                          onClick={() =>
+                            setOrderForm((f) => ({ ...f, insurer_type: tp }))
+                          }
+                          className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                            activeType
+                              ? tp === 'Associação'
+                                ? 'bg-sky-600 text-white'
+                                : 'bg-brand text-on-brand'
+                              : 'text-ink-muted hover:text-ink'
+                          }`}
+                        >
+                          {tp}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="relative mt-2">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted" />
+                  <input
+                    type="text"
+                    value={orderForm.insurer_name}
+                    onFocus={() => setInsurerPickerOpen(true)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const exact = insurers.find(
+                        (i) => normalizeInsurerNameKey(i.name) === normalizeInsurerNameKey(val)
+                      );
+                      setOrderForm((f) => ({
+                        ...f,
+                        insurer_name: val,
+                        insurer_type: exact ? exact.entity_type : f.insurer_type,
+                      }));
+                      setInsurerPickerOpen(true);
+                    }}
+                    placeholder="Buscar na lista ou digitar nova associação / seguradora..."
+                    className="w-full rounded-xl border border-border bg-card py-2 pl-9 pr-24 text-xs font-semibold text-ink focus:border-brand focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setInsurerPickerOpen((o) => !o)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer rounded-lg border border-border bg-surface px-2 py-1 text-[11px] font-semibold text-ink-muted hover:text-ink"
+                  >
+                    {insurerPickerOpen ? 'Fechar' : 'Ver lista'}
+                  </button>
+                </div>
+
+                {orderForm.insurer_name.trim() && !pickerFilteredOptions.exactMatch && (
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-brand/30 bg-brand-soft/60 px-3 py-2 text-[11px]">
+                    <span className="text-ink">
+                      Nova empresa: <strong>{orderForm.insurer_name.trim()}</strong> ({orderForm.insurer_type})
+                    </span>
+                    <button
+                      type="button"
+                      disabled={savingQuickInsurer}
+                      onClick={() =>
+                        void handleQuickRegisterInsurer(
+                          orderForm.insurer_name,
+                          orderForm.insurer_type
+                        )
+                      }
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-brand px-2.5 py-1 text-[11px] font-bold text-on-brand hover:bg-brand-hover disabled:opacity-60"
+                    >
+                      <Plus className="h-3 w-3" />
+                      {savingQuickInsurer
+                        ? 'Salvando...'
+                        : `Cadastrar como ${orderForm.insurer_type}`}
+                    </button>
+                  </div>
+                )}
+
+                {insurerPickerOpen && (
+                  <div className="mt-2 max-h-56 overflow-y-auto rounded-xl border border-border bg-card p-2 shadow-lg">
+                    {pickerFilteredOptions.associations.length === 0 &&
+                    pickerFilteredOptions.seguradoras.length === 0 ? (
+                      <p className="px-2 py-2 text-[11px] text-ink-muted">
+                        Nenhum cadastro encontrado para "{orderForm.insurer_name}". Use o botão acima ou salve a OS para cadastrar automaticamente.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {pickerFilteredOptions.associations.length > 0 && (
+                          <div>
+                            <p className="px-2 py-1 text-[10px] font-extrabold uppercase tracking-wider text-sky-700 dark:text-sky-300">
+                              Associações (Vitória da Conquista &amp; Região)
+                            </p>
+                            <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+                              {pickerFilteredOptions.associations.map((item) => (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setOrderForm((f) => ({
+                                      ...f,
+                                      insurer_name: item.name,
+                                      insurer_type: 'Associação',
+                                    }));
+                                    setInsurerPickerOpen(false);
+                                  }}
+                                  className={`flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                                    normalizeInsurerNameKey(orderForm.insurer_name) ===
+                                    normalizeInsurerNameKey(item.name)
+                                      ? 'bg-sky-500/15 font-bold text-sky-700 dark:text-sky-300'
+                                      : 'text-ink hover:bg-surface-neutral'
+                                  }`}
+                                >
+                                  <span className="truncate">{item.name}</span>
+                                  <span className="ml-2 shrink-0 text-[10px] font-semibold text-sky-600 dark:text-sky-300">
+                                    Assoc.
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {pickerFilteredOptions.seguradoras.length > 0 && (
+                          <div>
+                            <p className="px-2 py-1 text-[10px] font-extrabold uppercase tracking-wider text-violet-700 dark:text-violet-300">
+                              Seguradoras
+                            </p>
+                            <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+                              {pickerFilteredOptions.seguradoras.map((item) => (
+                                <button
+                                  key={item.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setOrderForm((f) => ({
+                                      ...f,
+                                      insurer_name: item.name,
+                                      insurer_type: 'Seguradora',
+                                    }));
+                                    setInsurerPickerOpen(false);
+                                  }}
+                                  className={`flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                                    normalizeInsurerNameKey(orderForm.insurer_name) ===
+                                    normalizeInsurerNameKey(item.name)
+                                      ? 'bg-violet-500/15 font-bold text-violet-700 dark:text-violet-300'
+                                      : 'text-ink hover:bg-surface-neutral'
+                                  }`}
+                                >
+                                  <span className="truncate">{item.name}</span>
+                                  <span className="ml-2 shrink-0 text-[10px] font-semibold text-violet-600 dark:text-violet-300">
+                                    Seg.
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold text-ink">
+                    Modelo da Motocicleta
+                  </label>
+                  <input
+                    type="text"
+                    list="rodaleve-moto-models-list"
+                    value={orderForm.bike_model}
+                    onChange={(e) =>
+                      setOrderForm((f) => ({ ...f, bike_model: e.target.value }))
+                    }
+                    placeholder="Ex.: Honda CG 160 Titan"
+                    className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
+                  />
+                  <datalist id="rodaleve-moto-models-list">
+                    {modelSuggestions.map((name) => (
+                      <option key={name} value={name} />
+                    ))}
+                  </datalist>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-ink">
+                    Consultor Responsável
+                  </label>
+                  {isConsultant ? (
+                    <input
+                      type="text"
+                      value={user.name}
+                      disabled
+                      className="mt-1 w-full rounded-xl border border-border bg-surface-neutral px-3 py-2 text-xs font-bold text-ink opacity-85"
+                    />
+                  ) : (
+                    <select
+                      value={orderForm.consultant_username}
+                      onChange={(e) => {
+                        const uname = e.target.value;
+                        const found = consultants.find((c) => c.username === uname);
+                        setOrderForm((f) => ({
+                          ...f,
+                          consultant_username: uname,
+                          consultant_name: found?.display_name || user.name,
+                        }));
+                      }}
+                      className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
+                    >
+                      <option value="">Administrador ({user.name})</option>
+                      {consultants.map((c) => (
+                        <option key={c.username} value={c.username}>
+                          {c.display_name} ({c.username})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold text-ink">
+                    Nome do Cliente *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={orderForm.customer_name}
+                    onChange={(e) =>
+                      setOrderForm((f) => ({ ...f, customer_name: e.target.value }))
+                    }
+                    placeholder="Nome completo"
+                    className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-ink">
+                    WhatsApp do Cliente
+                  </label>
+                  <input
+                    type="tel"
+                    value={orderForm.whatsapp}
+                    onChange={(e) =>
+                      setOrderForm((f) => ({ ...f, whatsapp: e.target.value }))
+                    }
+                    placeholder="(75) 99999-9999"
+                    className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold text-ink">Status da OS</label>
+                  <select
+                    value={orderForm.status}
+                    onChange={(e) =>
+                      setOrderForm((f) => ({
+                        ...f,
+                        status: e.target.value as InsurerOsGeneralStatus,
+                      }))
+                    }
+                    className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
+                  >
+                    {INSURER_STATUS_OPTIONS.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-ink">
+                    Vistoria Complementar
+                  </label>
+                  <select
+                    value={orderForm.vistoria_status}
+                    onChange={(e) =>
+                      setOrderForm((f) => ({
+                        ...f,
+                        vistoria_status: e.target.value as VistoriaComplementarStatus,
+                      }))
+                    }
+                    className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
+                  >
+                    {VISTORIA_STATUS_OPTIONS.map((v) => (
+                      <option key={v} value={v}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-ink">Observações</label>
+                <textarea
+                  rows={3}
+                  value={orderForm.notes}
+                  onChange={(e) => setOrderForm((f) => ({ ...f, notes: e.target.value }))}
+                  placeholder="Anotações sobre peças pendentes, sinistro, autorização parcial..."
+                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 border-t border-border/70 pt-4">
+                <button
+                  type="button"
+                  disabled={savingOrder}
+                  onClick={() => setOrderModalOpen(false)}
+                  className="rounded-xl border border-border bg-card px-4 py-2 text-xs font-semibold text-ink hover:bg-surface-neutral"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingOrder}
+                  className="rounded-xl bg-brand px-5 py-2 text-xs font-bold text-on-brand hover:bg-brand-hover disabled:opacity-60"
+                >
+                  {savingOrder ? 'Salvando...' : orderForm.id ? 'Salvar Alterações' : 'Criar OS'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Confirmar Exclusão */}
+      {orderToDelete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs">
+          <div className="glass-card w-full max-w-md rounded-2xl border p-6 shadow-2xl">
+            <h3 className="font-display text-base font-bold text-ink">Excluir OS de Seguradora</h3>
+            <p className="mt-2 text-xs leading-relaxed text-ink-muted">
+              Tem certeza que deseja remover a OS{' '}
+              <strong className="text-ink">
+                {orderToDelete.os_number || orderToDelete.plate}
+              </strong>{' '}
+              ({orderToDelete.customer_name})? Esta ação não pode ser desfeita.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setOrderToDelete(null)}
+                className="rounded-xl border border-border bg-card px-4 py-2 text-xs font-semibold text-ink hover:bg-surface-neutral"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmDeleteOrder()}
+                className="rounded-xl bg-brand px-4 py-2 text-xs font-bold text-on-brand hover:bg-brand-hover"
+              >
+                Confirmar Exclusão
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Prévia de Mesclagem / Importação */}
+      {pendingMergePreview && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs">
+          <div className="glass-card w-full max-w-lg rounded-2xl border p-6 shadow-2xl">
+            <h3 className="font-display text-base font-bold text-ink">
+              Mesclar OS Importadas
+            </h3>
+            <p className="mt-1 text-xs text-ink-muted">
+              Arquivo: <strong className="text-ink">{pendingMergePreview.fileName}</strong>
+            </p>
+
+            <div className="mt-4 grid grid-cols-3 gap-2.5 text-center">
+              <div className="rounded-xl border border-border bg-surface p-3">
+                <p className="font-display text-xl font-extrabold text-emerald-600 tabular-nums">
+                  {pendingMergePreview.preview.addedCount}
+                </p>
+                <p className="text-[11px] font-semibold text-ink-muted">Novas OS</p>
+              </div>
+              <div className="rounded-xl border border-border bg-surface p-3">
+                <p className="font-display text-xl font-extrabold text-ink tabular-nums">
+                  {pendingMergePreview.preview.updatedCount}
+                </p>
+                <p className="text-[11px] font-semibold text-ink-muted">Atualizadas</p>
+              </div>
+              <div className="rounded-xl border border-border bg-surface p-3">
+                <p className="font-display text-xl font-extrabold text-amber-600 tabular-nums">
+                  {pendingMergePreview.preview.skippedOtherConsultants}
+                </p>
+                <p className="text-[11px] font-semibold text-ink-muted">Protegidas (outro consultor)</p>
+              </div>
+            </div>
+
+            {pendingMergePreview.preview.skippedRecords.length > 0 && (
+              <div className="mt-3 rounded-xl border border-amber-300/60 bg-amber-500/10 p-3 text-[11px] text-amber-900 dark:text-amber-200">
+                <p className="font-bold">Registros preservados sem sobrescrever:</p>
+                <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                  {pendingMergePreview.preview.skippedRecords.slice(0, 5).map((r, i) => (
+                    <li key={i}>
+                      OS {r.os_number || r.plate} — pertencente a {r.owner}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={mergingOrders}
+                onClick={() => setPendingMergePreview(null)}
+                className="rounded-xl border border-border bg-card px-4 py-2 text-xs font-semibold text-ink hover:bg-surface-neutral"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={mergingOrders}
+                onClick={() => void handleConfirmMergeImport()}
+                className="rounded-xl bg-brand px-4 py-2 text-xs font-bold text-on-brand hover:bg-brand-hover disabled:opacity-60"
+              >
+                {mergingOrders ? 'Mesclando...' : 'Aplicar Mesclagem'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Alterar Própria Senha (Consultor) */}
+      {changePassOpen && isConsultant && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
+          onClick={() => !savingPassword && setChangePassOpen(false)}
+        >
+          <div
+            className="glass-card w-full max-w-md rounded-2xl border p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-border/70 pb-3">
+              <h3 className="font-display text-base font-bold text-ink">
+                Alterar Minha Senha ({user.name})
+              </h3>
+              <button
+                type="button"
+                onClick={() => setChangePassOpen(false)}
+                className="rounded-lg p-1 text-ink-muted hover:bg-surface-neutral hover:text-ink"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void handleChangeOwnPassword(e)} className="mt-4 space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-ink">Senha atual</label>
+                <input
+                  type="password"
+                  required
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-ink">
+                  Nova senha (mín. 6 caracteres)
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-ink">
+                  Confirmar nova senha
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={confirmNewPassword}
+                  onChange={(e) => setConfirmNewPassword(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setChangePassOpen(false)}
+                  className="rounded-xl border border-border bg-card px-4 py-2 text-xs font-semibold text-ink hover:bg-surface-neutral"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingPassword}
+                  className="rounded-xl bg-brand px-4 py-2 text-xs font-bold text-on-brand hover:bg-brand-hover disabled:opacity-60"
+                >
+                  {savingPassword ? 'Salvando...' : 'Atualizar Senha'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Configurações de Seguradoras & Consultores (Somente Administrador) */}
+      {settingsOpen && isAdmin && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
+          onClick={() => setSettingsOpen(false)}
+        >
+          <div
+            className="glass-card max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl border p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-border/70 pb-3">
+              <div>
+                <h3 className="font-display text-lg font-bold text-ink">
+                  Configurações de Seguradoras &amp; Consultores
+                </h3>
+                <p className="text-xs text-ink-muted">
+                  Gerencie o catálogo de seguradoras e as credenciais de acesso dos consultores.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                className="rounded-lg p-1 text-ink-muted hover:bg-surface-neutral hover:text-ink"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Seção 1: Usuários / Consultores */}
+            <div className="mt-5 space-y-3">
+              <div className="flex items-center gap-2">
+                <Users className="h-4 w-4 text-brand-text" />
+                <h4 className="text-sm font-bold text-ink">Consultores Cadastrados</h4>
+              </div>
+
+              <div className="space-y-2.5">
+                {consultants.map((profile) => {
+                  const busyRow = busyConsultantAction === profile.username;
+                  return (
+                    <div
+                      key={profile.username}
+                      className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-surface p-3.5 sm:flex-row sm:items-center"
+                    >
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-ink">
+                            {profile.display_name}
+                          </span>
+                          <span className="rounded border border-border bg-card px-2 py-0.5 font-mono text-[11px] text-ink-muted">
+                            {profile.username}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              profile.active
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-brand-soft text-brand-text'
+                            }`}
+                          >
+                            {profile.active ? 'Ativo' : 'Bloqueado'}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-ink-muted">
+                          Último login:{' '}
+                          {profile.last_login_at
+                            ? formatDateTimePt(profile.last_login_at)
+                            : 'Nunca acessou'}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="password"
+                          value={consultantPasswordDrafts[profile.username] || ''}
+                          onChange={(e) =>
+                            setConsultantPasswordDrafts((prev) => ({
+                              ...prev,
+                              [profile.username]: e.target.value,
+                            }))
+                          }
+                          placeholder="Nova senha (mín. 6)"
+                          className="w-36 rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs text-ink focus:border-brand focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={busyRow}
+                          onClick={() =>
+                            void handleAdminConsultantPassword(profile.username, {
+                              resetToDefault: false,
+                            })
+                          }
+                          className="rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-ink hover:border-brand/50 disabled:opacity-50"
+                        >
+                          Definir
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyRow}
+                          onClick={() =>
+                            void handleAdminConsultantPassword(profile.username, {
+                              resetToDefault: true,
+                            })
+                          }
+                          title="Redefinir senha para o padrão inicial (rodaleve2*)"
+                          className="inline-flex items-center gap-1 rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-brand-text hover:bg-brand-soft disabled:opacity-50"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          Reset rodaleve2*
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyRow}
+                          onClick={() => void handleToggleConsultantActive(profile)}
+                          className="rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-ink-muted hover:text-ink disabled:opacity-50"
+                        >
+                          {profile.active ? 'Desativar' : 'Ativar'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Seção 2: Cadastro de Associações & Seguradoras */}
+            <div className="mt-6 space-y-3 border-t border-border/70 pt-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Building2 className="h-4 w-4 text-brand-text" />
+                  <h4 className="text-sm font-bold text-ink">
+                    Cadastro de Associações &amp; Seguradoras
+                  </h4>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setSettingsTypeFilter('ALL')}
+                    className={`cursor-pointer rounded-full border px-2.5 py-1 ${
+                      settingsTypeFilter === 'ALL'
+                        ? 'border-brand/40 bg-brand-soft text-brand-text'
+                        : 'border-border bg-surface text-ink-muted'
+                    }`}
+                  >
+                    Todas ({insurers.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSettingsTypeFilter('Associação')}
+                    className={`cursor-pointer rounded-full border px-2.5 py-1 ${
+                      settingsTypeFilter === 'Associação'
+                        ? 'border-sky-400 bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                        : 'border-border bg-surface text-ink-muted'
+                    }`}
+                  >
+                    Associações ({settingsCatalogStats.assocCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSettingsTypeFilter('Seguradora')}
+                    className={`cursor-pointer rounded-full border px-2.5 py-1 ${
+                      settingsTypeFilter === 'Seguradora'
+                        ? 'border-violet-400 bg-violet-500/15 text-violet-700 dark:text-violet-300'
+                        : 'border-border bg-surface text-ink-muted'
+                    }`}
+                  >
+                    Seguradoras ({settingsCatalogStats.segCount})
+                  </button>
+                </div>
+              </div>
+
+              <form
+                onSubmit={(e) => void handleSaveInsurer(e)}
+                className="grid grid-cols-1 gap-2.5 rounded-xl border border-border bg-surface p-3.5 sm:grid-cols-5"
+              >
+                <input
+                  type="text"
+                  value={insurerName}
+                  onChange={(e) => setInsurerName(e.target.value)}
+                  placeholder="Nome da associação ou seguradora"
+                  className="rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none sm:col-span-2"
+                />
+                <select
+                  value={insurerEntityType}
+                  onChange={(e) => setInsurerEntityType(e.target.value as InsurerEntityType)}
+                  aria-label="Tipo da empresa"
+                  className="rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink focus:border-brand focus:outline-none"
+                >
+                  {INSURER_ENTITY_TYPE_OPTIONS.map((tp) => (
+                    <option key={tp} value={tp}>
+                      {tp}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={insurerPhone}
+                  onChange={(e) => setInsurerPhone(e.target.value)}
+                  placeholder="Telefone / Central"
+                  className="rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
+                />
+                <div className="flex items-center gap-2">
+                  <button
+                    type="submit"
+                    disabled={savingInsurer}
+                    className="flex-1 cursor-pointer rounded-xl bg-brand px-3 py-2 text-xs font-bold text-on-brand hover:bg-brand-hover disabled:opacity-60"
+                  >
+                    {editingInsurerId ? 'Atualizar' : 'Adicionar'}
+                  </button>
+                  {editingInsurerId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingInsurerId(null);
+                        setInsurerName('');
+                        setInsurerEntityType('Associação');
+                        setInsurerPhone('');
+                        setInsurerNotes('');
+                      }}
+                      className="rounded-xl border border-border bg-card px-2.5 py-2 text-xs text-ink-muted"
+                    >
+                      Cancelar
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  value={insurerNotes}
+                  onChange={(e) => setInsurerNotes(e.target.value)}
+                  placeholder="Observações / fluxo de vistoria (opcional)"
+                  className="rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none sm:col-span-5"
+                />
+              </form>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {settingsCatalogStats.visibleList.map((ins) => {
+                  const typeLabel = sanitizeInsurerEntityType(ins.entity_type, ins.name);
+                  return (
+                    <div
+                      key={ins.id}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <p className="truncate font-bold text-ink">{ins.name}</p>
+                          <span
+                            className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-bold ${getEntityTypeBadgeClass(
+                              typeLabel
+                            )}`}
+                          >
+                            {typeLabel}
+                          </span>
+                        </div>
+                        {(ins.phone || ins.notes) && (
+                          <p className="truncate text-[11px] text-ink-muted">
+                            {[ins.phone, ins.notes].filter(Boolean).join(' · ')}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingInsurerId(ins.id);
+                            setInsurerName(ins.name);
+                            setInsurerEntityType(typeLabel);
+                            setInsurerPhone(ins.phone || '');
+                            setInsurerNotes(ins.notes || '');
+                          }}
+                          className="rounded-lg border border-border px-2 py-1 text-[11px] font-semibold text-ink hover:bg-surface-neutral"
+                        >
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleInsurerActive(ins)}
+                          className={`rounded-lg border px-2 py-1 text-[11px] font-semibold ${
+                            ins.active
+                              ? 'border-emerald-300/70 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                              : 'border-border bg-surface-neutral text-ink-muted'
+                          }`}
+                        >
+                          {ins.active ? 'Ativa' : 'Inativa'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteInsurer(ins.id)}
+                          aria-label={`Excluir ${ins.name}`}
+                          className="rounded-lg p-1 text-ink-muted hover:bg-brand-soft hover:text-brand-text"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

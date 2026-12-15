@@ -19,6 +19,7 @@ import {
   HelpCircle,
   Image as ImageIcon,
   LayoutGrid,
+  LogOut,
   MapPin,
   Moon,
   Move,
@@ -27,12 +28,14 @@ import {
   Search,
   ShieldCheck,
   Sun,
+  UserCheck,
   Wrench,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import {
+  AdminUser,
   CalculatorContextForWhatsApp,
   CustomBlockVariant,
   EditableTextEntry,
@@ -154,7 +157,9 @@ interface PublicPageProps {
   darkMode: boolean;
   onToggleDarkMode: () => void;
   onNavigate: (path: string) => void;
+  authUser?: AdminUser | null;
   isAdminLoggedIn: boolean;
+  onLogout?: () => Promise<void> | void;
   isEditMode: boolean;
   isHtmlEditMode?: boolean;
   onEnterEditMode: () => void;
@@ -323,7 +328,9 @@ export function PublicPage({
   darkMode,
   onToggleDarkMode,
   onNavigate,
+  authUser,
   isAdminLoggedIn,
+  onLogout,
   isEditMode,
   isHtmlEditMode = false,
   onEnterEditMode,
@@ -334,6 +341,8 @@ export function PublicPage({
   onPublicDataChanged,
 }: PublicPageProps) {
   const activeHtmlEditMode = Boolean(isHtmlEditMode && isAdminLoggedIn && !isEditMode);
+  const isStaffLoggedIn = Boolean(isAdminLoggedIn || authUser);
+  const isConsultant = Boolean(authUser?.role === 'consultant' && !isAdminLoggedIn);
   const dict = UI_TRANSLATIONS[language];
   const [activeNav, setActiveNav] = useState<'revisoes' | 'calculadora' | 'faq' | 'unidades'>(
     'revisoes'
@@ -5031,7 +5040,7 @@ export function PublicPage({
         >
           <div
             className={`mx-auto flex w-full max-w-7xl items-center justify-between gap-2 px-4 sm:h-16 sm:gap-4 sm:px-6 lg:px-8 ${
-              isAdminLoggedIn ? 'min-h-16 flex-wrap py-2 sm:flex-nowrap sm:py-0' : 'h-16'
+              isStaffLoggedIn ? 'min-h-16 flex-wrap py-2 sm:flex-nowrap sm:py-0' : 'h-16'
             }`}
           >
             <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
@@ -5161,7 +5170,7 @@ export function PublicPage({
                         onCommit={handleCommitText}
                       />
                     </button>
-                    {isAdminLoggedIn && (
+                    {isStaffLoggedIn && (
                       <>
                         <a
                           href="/box"
@@ -5184,6 +5193,17 @@ export function PublicPage({
                           className="whitespace-nowrap border-b-2 border-transparent py-5 text-sm font-semibold text-ink-muted transition-colors hover:text-ink"
                         >
                           Relatório
+                        </a>
+                        <a
+                          href="/seguradoras"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            if (isEditMode) return;
+                            onNavigate('/seguradoras');
+                          }}
+                          className="whitespace-nowrap border-b-2 border-transparent py-5 text-sm font-semibold text-ink-muted transition-colors hover:text-ink"
+                        >
+                          Seguradoras
                         </a>
                       </>
                     )}
@@ -5265,11 +5285,30 @@ export function PublicPage({
                   <span className="sm:hidden md:inline lg:hidden">Gestor</span>
                 </button>
               )}
+              {isConsultant && authUser && (
+                <div className="inline-flex shrink-0 items-center gap-1.5">
+                  <span className="hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface-neutral px-3 py-2 text-xs font-bold text-ink">
+                    <UserCheck className="h-3.5 w-3.5 shrink-0 text-brand-text" />
+                    <span>{authUser.name}</span>
+                  </span>
+                  {onLogout && (
+                    <button
+                      type="button"
+                      onClick={() => void onLogout()}
+                      title="Sair da sessão do consultor"
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-border bg-card px-3 py-2 text-xs font-semibold text-ink-muted transition-colors hover:border-brand hover:text-brand-text"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      <span>Sair</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
           {/* Navegação mobile compacta dentro do header glass */}
-          <nav className="flex items-center justify-around border-t border-border px-2 md:hidden">
+          <nav className="flex items-center justify-around overflow-x-auto no-scrollbar border-t border-border px-2 md:hidden">
             <button
               type="button"
               onClick={() => handleNavClick('revisoes')}
@@ -5318,7 +5357,7 @@ export function PublicPage({
               {getLocalizedContent('nav_units').entry?.text ||
                 getLocalizedContent('nav_units').defaultText}
             </button>
-            {isAdminLoggedIn && (
+            {isStaffLoggedIn && (
               <>
                 <a
                   href="/box"
@@ -5341,6 +5380,17 @@ export function PublicPage({
                   className="whitespace-nowrap border-b-2 border-transparent px-1.5 py-2 text-xs font-semibold text-ink-muted transition-colors hover:text-ink"
                 >
                   Relatório
+                </a>
+                <a
+                  href="/seguradoras"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    if (isEditMode) return;
+                    onNavigate('/seguradoras');
+                  }}
+                  className="whitespace-nowrap border-b-2 border-transparent px-1.5 py-2 text-xs font-semibold text-ink-muted transition-colors hover:text-ink"
+                >
+                  Seguradoras
                 </a>
               </>
             )}
@@ -5549,8 +5599,8 @@ export function PublicPage({
         </Suspense>
       )}
 
-      {/* Botão flutuante discreto visível EXCLUSIVAMENTE para o administrador autenticado */}
-      {isAdminLoggedIn && !isEditMode && !activeHtmlEditMode && (
+      {/* Barra flutuante discreta de acesso rápido (visível EXCLUSIVAMENTE para usuários autenticados) */}
+      {isStaffLoggedIn && !isEditMode && !activeHtmlEditMode && (
         <div className="fixed bottom-24 right-5 z-40 flex flex-wrap items-center justify-end gap-2">
           <a
             href="/box"
@@ -5572,31 +5622,45 @@ export function PublicPage({
           >
             Relatório
           </a>
-          <button
-            type="button"
-            onClick={() => onNavigate('/gestor')}
-            className="rounded-full border border-border bg-card/95 px-3.5 py-2 text-xs font-semibold text-ink shadow-md backdrop-blur transition-colors hover:bg-surface"
+          <a
+            href="/seguradoras"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate('/seguradoras');
+            }}
+            className="rounded-full border border-border bg-card/95 px-3.5 py-2 text-xs font-semibold text-ink shadow-md backdrop-blur transition-colors hover:border-brand hover:bg-brand-soft hover:text-brand-text"
           >
-            Gestor
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              onEnterHtmlEditMode ? onEnterHtmlEditMode() : onNavigate('/?html_editor=1')
-            }
-            className="inline-flex items-center gap-1.5 rounded-full border border-brand/40 bg-brand-soft px-3.5 py-2 text-xs font-bold text-brand-text shadow-md backdrop-blur transition-colors hover:bg-brand hover:text-on-brand"
-          >
-            <Code2 className="h-3.5 w-3.5" />
-            Editar HTML na Página
-          </button>
-          <button
-            type="button"
-            onClick={onEnterEditMode}
-            className="inline-flex items-center gap-1.5 rounded-full bg-ink px-4 py-2 text-xs font-bold text-on-ink shadow-lg backdrop-blur transition-all hover:bg-brand hover:text-on-brand"
-          >
-            <Paintbrush className="h-3.5 w-3.5" />
-            Editar Site Visualmente
-          </button>
+            Seguradoras
+          </a>
+          {isAdminLoggedIn && (
+            <>
+              <button
+                type="button"
+                onClick={() => onNavigate('/gestor')}
+                className="rounded-full border border-border bg-card/95 px-3.5 py-2 text-xs font-semibold text-ink shadow-md backdrop-blur transition-colors hover:bg-surface"
+              >
+                Gestor
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onEnterHtmlEditMode ? onEnterHtmlEditMode() : onNavigate('/?html_editor=1')
+                }
+                className="inline-flex items-center gap-1.5 rounded-full border border-brand/40 bg-brand-soft px-3.5 py-2 text-xs font-bold text-brand-text shadow-md backdrop-blur transition-colors hover:bg-brand hover:text-on-brand"
+              >
+                <Code2 className="h-3.5 w-3.5" />
+                Editar HTML na Página
+              </button>
+              <button
+                type="button"
+                onClick={onEnterEditMode}
+                className="inline-flex items-center gap-1.5 rounded-full bg-ink px-4 py-2 text-xs font-bold text-on-ink shadow-lg backdrop-blur transition-all hover:bg-brand hover:text-on-brand"
+              >
+                <Paintbrush className="h-3.5 w-3.5" />
+                Editar Site Visualmente
+              </button>
+            </>
+          )}
         </div>
       )}
 

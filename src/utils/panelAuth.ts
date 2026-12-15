@@ -40,7 +40,7 @@ export function clearPanelToken(): void {
   setPanelUnlockedHint(false);
 }
 
-import type { PublicPanelSeoConfig } from '../types';
+import type { AdminUser, PublicPanelSeoConfig } from '../types';
 
 export interface PanelStatusResponse {
   configured: boolean;
@@ -48,6 +48,7 @@ export interface PanelStatusResponse {
   lockEnabled?: boolean;
   panelModules?: PublicPanelSeoConfig;
   token?: string;
+  user?: AdminUser;
 }
 
 export async function fetchPanelStatus(): Promise<PanelStatusResponse> {

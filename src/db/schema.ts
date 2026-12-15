@@ -179,3 +179,50 @@ export const revisionTmoRelations = relations(revisionTmo, ({ one }) => ({
     references: [models.id],
   }),
 }));
+
+export const consultants = pgTable('consultants', {
+  id: serial('id').primaryKey(),
+  username: text('username').notNull().unique(),
+  displayName: text('display_name').notNull(),
+  passwordHash: text('password_hash').notNull(),
+  active: integer('active').notNull().default(1),
+  sessionVersion: integer('session_version').notNull().default(1),
+  mustChangePassword: integer('must_change_password').notNull().default(0),
+  lastLoginAt: text('last_login_at').notNull().default(''),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const insurers = pgTable('insurers', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull().unique(),
+  entityType: text('entity_type').notNull().default('Seguradora'),
+  phone: text('phone').notNull().default(''),
+  notes: text('notes').notNull().default(''),
+  active: integer('active').notNull().default(1),
+  sortOrder: integer('sort_order').notNull().default(0),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const insurerOrders = pgTable('insurer_orders', {
+  id: text('id').primaryKey(),
+  osNumber: text('os_number').notNull(),
+  plate: text('plate').notNull(),
+  bikeModel: text('bike_model').notNull().default(''),
+  customerName: text('customer_name').notNull(),
+  whatsapp: text('whatsapp').notNull().default(''),
+  insurerName: text('insurer_name').notNull(),
+  insurerType: text('insurer_type').notNull().default('Seguradora'),
+  consultantUsername: text('consultant_username').notNull(),
+  consultantName: text('consultant_name').notNull(),
+  status: text('status').notNull().default('Em Aberto'),
+  vistoriaStatus: text('vistoria_status').notNull().default('Não necessária'),
+  notes: text('notes').notNull().default(''),
+  checklistJson: text('checklist_json').notNull().default('{}'),
+  closedAt: text('closed_at').notNull().default(''),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+  updatedBy: text('updated_by').notNull().default(''),
+});
+

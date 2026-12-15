@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowLeft,
   BarChart3,
   Bike,
   Calculator,
@@ -24,8 +23,10 @@ import {
   Plug,
   RotateCcw,
   Save,
+  ShieldCheck,
   Tags,
   Upload,
+  UserCheck,
   Wrench,
   X,
   XCircle,
@@ -33,23 +34,32 @@ import {
 import {
   AdminUser,
   CalculatorSettings,
+  CloudSyncConfig,
   FaqItem,
   IntegrationsData,
   MotoModel,
   PanelModulesAdminConfig,
   Part,
   PriceSyncLogResult,
+  PublicBootstrapData,
   RevisionPart,
   RevisionTab,
   RevisionTmo,
   Segment,
+  SeguradorasBackupData,
   SeoSettings,
   UpcomingModelTemplate,
   VisualBuilderConfig,
 } from '../../types';
 import { signOut } from 'firebase/auth';
 import { auth } from '../../lib/firebase';
-import { adminFetch, clearAdminToken, uploadAdminImageFile } from '../../utils/adminAuth';
+import {
+  adminFetch,
+  clearAdminToken,
+  uploadAdminImageFile,
+  writeStaffRoleHint,
+} from '../../utils/adminAuth';
+import { clearPanelToken } from '../../utils/panelAuth';
 import {
   ParsedBackupResult,
   collectEmbeddedUploads,
@@ -84,6 +94,7 @@ import { TabLabor } from './TabLabor';
 import { TabModelsPhotos } from './TabModelsPhotos';
 import { TabPricesParts } from './TabPricesParts';
 import { TabRevisions } from './TabRevisions';
+import { TabSeguradoras } from './TabSeguradoras';
 import { TabSeoIdentity } from './TabSeoIdentity';
 
 type GestorTab =
@@ -98,6 +109,7 @@ type GestorTab =
   | 'dominio'
   | 'integracoes'
   | 'box_relatorio'
+  | 'seguradoras'
   | 'editor_html'
   | 'cliques_origem';
 
@@ -123,7 +135,7 @@ interface AdminPanelProps {
   onPublicDataChanged: () => Promise<void>;
   onOpenVisualEditor: () => void;
   onOpenHtmlEditor?: () => void;
-  onAuthChange?: (loggedIn: boolean) => void;
+  onAuthChange?: (loggedIn: boolean, user?: AdminUser) => void;
 }
 
 const DEFAULT_GESTOR_LOGO = '/rodaleve-gestor-logo.svg';
@@ -142,6 +154,7 @@ const TABS: Array<{ id: GestorTab; label: string; icon: React.ComponentType<{ cl
   { id: 'dominio', label: 'Domínio', icon: Link2 },
   { id: 'integracoes', label: 'Integrações & API', icon: Plug },
   { id: 'box_relatorio', label: 'BOX & Relatório', icon: Monitor },
+  { id: 'seguradoras', label: 'Seguradoras & Associações', icon: ShieldCheck },
   { id: 'editor_html', label: 'Editor HTML', icon: Code2 },
   { id: 'cliques_origem', label: 'Cliques & Origem', icon: BarChart3 },
 ];
@@ -257,6 +270,7 @@ export function AdminPanel({
       const tabParam = new URLSearchParams(window.location.search).get('tab');
       if (tabParam === 'dominio') return 'dominio';
       if (tabParam === 'box_relatorio') return 'box_relatorio';
+      if (tabParam === 'seguradoras') return 'seguradoras';
       if (tabParam === 'editor_html') return 'editor_html';
       if (tabParam === 'cliques_origem') return 'cliques_origem';
     }
@@ -352,6 +366,59 @@ export function AdminPanel({
     }
   }, [onAuthChange]);
 
+  const loadBootstrapForUser = useCallback(
+    async (targetUser: AdminUser) => {
+      if (targetUser.role === 'consultant') {
+        setBootstrapError(null);
+        try {
+          const [pubRes, segRes] = await Promise.all([
+            fetchWithRetry(() => fetch('/api/public/bootstrap'), 2, 400),
+            adminFetch('/api/seguradoras/state').catch(() => null),
+          ]);
+          if (!pubRes.ok) {
+            setBootstrapError(
+              `Não foi possível carregar os dados do painel (HTTP ${pubRes.status}). Tente novamente.`
+            );
+            return;
+          }
+          const pub = (await pubRes.json()) as Partial<PublicBootstrapData>;
+          let cloudSync: CloudSyncConfig | undefined;
+          if (segRes && segRes.ok) {
+            const segJson = (await segRes.json().catch(() => ({}))) as {
+              cloud_sync?: CloudSyncConfig;
+            };
+            cloudSync = segJson.cloud_sync;
+          }
+          setAdminData({
+            models: Array.isArray(pub.models) ? pub.models : [],
+            segments: Array.isArray(pub.segments) ? pub.segments : [],
+            revision_tabs: Array.isArray(pub.revision_tabs) ? pub.revision_tabs : [],
+            parts: Array.isArray(pub.parts) ? pub.parts : [],
+            revision_parts: [],
+            revision_tmo: [],
+            model_templates: [],
+            faqs: [],
+            seo: normalizeSeoSettings(pub.seo),
+            last_price_sync: String(pub.last_price_sync || ''),
+            last_price_sync_log: null,
+            integrations: normalizeIntegrationsData(
+              cloudSync ? { cloud_sync: cloudSync } : undefined
+            ),
+            calculator_settings: normalizeCalculatorSettings(pub.calculator_settings),
+            panel_modules: null,
+          });
+        } catch (err) {
+          console.error('[AdminPanel] Falha ao carregar catálogo para consultor:', err);
+          setBootstrapError('Falha de conexão ao carregar dados do painel.');
+        }
+        return;
+      }
+
+      await loadAdminBootstrap();
+    },
+    [loadAdminBootstrap]
+  );
+
   useEffect(() => {
     let active = true;
     let unsubscribeIdToken: (() => void) | undefined;
@@ -363,19 +430,24 @@ export function AdminPanel({
         await auth.authStateReady();
         if (!active) return;
 
+        let hadFirebaseUser = Boolean(auth.currentUser);
         unsubscribeIdToken = onIdTokenChanged(auth, async (fbUser) => {
           if (!active) return;
           if (!fbUser) {
-            clearAdminToken();
-            try {
-              window.localStorage?.removeItem('rodaleve_admin_hint');
-            } catch {
-              // Ignore storage errors
+            if (hadFirebaseUser) {
+              hadFirebaseUser = false;
+              clearAdminToken();
+              try {
+                window.localStorage?.removeItem('rodaleve_admin_hint');
+              } catch {
+                // Ignore storage errors
+              }
+              setUser(null);
+              onAuthChange?.(false);
             }
-            setUser(null);
-            onAuthChange?.(false);
             return;
           }
+          hadFirebaseUser = true;
           try {
             const freshToken = await fbUser.getIdToken();
             if (active) setAdminToken(freshToken);
@@ -391,14 +463,14 @@ export function AdminPanel({
           if (json.token) {
             setAdminToken(json.token);
           }
-          try {
-            window.localStorage?.setItem('rodaleve_admin_hint', '1');
-          } catch {
-            // Ignore storage errors
-          }
+          writeStaffRoleHint(json.user.role === 'consultant' ? 'consultant' : 'admin');
           setUser(json.user);
-          onAuthChange?.(true);
-          await loadAdminBootstrap();
+          onAuthChange?.(true, json.user);
+          if (json.user.role === 'consultant') {
+            onNavigate('/seguradoras');
+            return;
+          }
+          await loadBootstrapForUser(json.user);
         } else if (res.status === 401 || res.status === 403) {
           clearAdminToken();
           try {
@@ -428,7 +500,7 @@ export function AdminPanel({
       active = false;
       unsubscribeIdToken?.();
     };
-  }, [loadAdminBootstrap, onAuthChange]);
+  }, [loadBootstrapForUser, onAuthChange]);
 
   // Sync branding logo error reset whenever logo URL changes
   const activeGestorLogo = adminData?.seo?.gestor_logo_url ?? DEFAULT_GESTOR_LOGO;
@@ -451,8 +523,12 @@ export function AdminPanel({
   }, [autoSaveEnabled, tabDirty]);
 
   const handleSavedAndRefresh = useCallback(async () => {
+    if (user?.role === 'consultant') {
+      await loadBootstrapForUser(user);
+      return;
+    }
     await Promise.all([loadAdminBootstrap(), onPublicDataChanged()]);
-  }, [loadAdminBootstrap, onPublicDataChanged]);
+  }, [loadAdminBootstrap, loadBootstrapForUser, onPublicDataChanged, user]);
 
   const handleAutoSaveStart = useCallback(() => {
     setAutoSaveStatus('saving');
@@ -582,14 +658,32 @@ export function AdminPanel({
     return visualBuilder;
   }, []);
 
+  const fetchLatestSeguradorasBackup = useCallback(async (): Promise<SeguradorasBackupData | null> => {
+    try {
+      const segRes = await adminFetch('/api/seguradoras/state');
+      if (!segRes.ok) return null;
+      const segJson = (await segRes.json()) as Partial<SeguradorasBackupData>;
+      return {
+        insurers: Array.isArray(segJson.insurers) ? segJson.insurers : [],
+        orders: Array.isArray(segJson.orders) ? segJson.orders : [],
+      };
+    } catch {
+      return null;
+    }
+  }, []);
+
   const handleExportZip = async () => {
     if (!adminData) return;
     setExportingZip(true);
     try {
-      const visualBuilder = await fetchLatestVisualBuilder();
+      const [visualBuilder, seguradoras] = await Promise.all([
+        fetchLatestVisualBuilder(),
+        fetchLatestSeguradorasBackup(),
+      ]);
       const filename = await exportFullSiteZip({
         ...adminData,
         visual_builder: visualBuilder,
+        seguradoras,
       });
       showToast('success', `Estrutura completa do site exportada: ${filename}`);
     } catch (e) {
@@ -603,10 +697,14 @@ export function AdminPanel({
     if (!adminData) return;
     setExportingConfig(true);
     try {
-      const visualBuilder = await fetchLatestVisualBuilder();
+      const [visualBuilder, seguradoras] = await Promise.all([
+        fetchLatestVisualBuilder(),
+        fetchLatestSeguradorasBackup(),
+      ]);
       const source = {
         ...adminData,
         visual_builder: visualBuilder,
+        seguradoras,
       };
       const embeddedUploads = await collectEmbeddedUploads(source);
       const filename = exportGestorConfigJson({
@@ -645,10 +743,14 @@ export function AdminPanel({
     if (!adminData) return;
     setCreatingPreImportBackup(true);
     try {
-      const visualBuilder = await fetchLatestVisualBuilder();
+      const [visualBuilder, seguradoras] = await Promise.all([
+        fetchLatestVisualBuilder(),
+        fetchLatestSeguradorasBackup(),
+      ]);
       const source = {
         ...adminData,
         visual_builder: visualBuilder,
+        seguradoras,
       };
       const embeddedUploads = await collectEmbeddedUploads(source);
       const filename = exportGestorConfigJson({
@@ -710,11 +812,8 @@ export function AdminPanel({
     }
     await signOut(auth).catch(() => undefined);
     clearAdminToken();
-    try {
-      window.localStorage?.removeItem('rodaleve_admin_hint');
-    } catch {
-      // Ignore storage errors
-    }
+    clearPanelToken();
+    writeStaffRoleHint(null);
     setUser(null);
     setAdminData(null);
     onAuthChange?.(false);
@@ -733,16 +832,31 @@ export function AdminPanel({
       <AdminLogin
         onSuccess={async (loggedUser) => {
           setUser(loggedUser);
-          onAuthChange?.(true);
-          await loadAdminBootstrap();
+          onAuthChange?.(true, loggedUser);
+          if (loggedUser.role === 'consultant') {
+            onNavigate('/seguradoras');
+            return;
+          }
+          await loadBootstrapForUser(loggedUser);
         }}
         onBackToSite={() => onNavigate('/')}
       />
     );
   }
 
-  const isWideTab = activeTab === 'editor_html' || activeTab === 'box_relatorio';
-  const activeTabMeta = TABS.find((t) => t.id === activeTab) || TABS[0];
+  const isConsultant = user.role === 'consultant';
+  const visibleTabs = isConsultant
+    ? TABS.filter((t) => t.id === 'seguradoras' || t.id === 'precos')
+    : TABS;
+  const effectiveTab: GestorTab =
+    isConsultant && activeTab !== 'seguradoras' && activeTab !== 'precos'
+      ? 'seguradoras'
+      : activeTab;
+  const isWideTab =
+    effectiveTab === 'editor_html' ||
+    effectiveTab === 'box_relatorio' ||
+    effectiveTab === 'seguradoras';
+  const activeTabMeta = visibleTabs.find((t) => t.id === effectiveTab) || visibleTabs[0] || TABS[0];
 
   return (
     <div className="relative min-h-screen overflow-x-clip bg-surface text-ink">
@@ -804,15 +918,17 @@ export function AdminPanel({
                   </div>
                 )}
 
-                <button
-                  type="button"
-                  onClick={openBrandingModal}
-                  title="Trocar logo ou editar título do cabeçalho do Gestor"
-                  className="absolute inset-0 flex items-center justify-center gap-1 rounded-lg bg-ink/80 px-2 text-[11px] font-bold text-on-ink opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-visible:opacity-100"
-                >
-                  <Pencil className="h-3 w-3" />
-                  Editar
-                </button>
+                {!isConsultant && (
+                  <button
+                    type="button"
+                    onClick={openBrandingModal}
+                    title="Trocar logo ou editar título do cabeçalho do Gestor"
+                    className="absolute inset-0 flex items-center justify-center gap-1 rounded-lg bg-ink/80 px-2 text-[11px] font-bold text-on-ink opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-visible:opacity-100"
+                  >
+                    <Pencil className="h-3 w-3" />
+                    Editar
+                  </button>
+                )}
               </div>
 
               {/* Título e Subtítulo alinhados verticalmente ao centro */}
@@ -826,22 +942,29 @@ export function AdminPanel({
               </div>
             </div>
 
+            {isConsultant && (
+              <span className="glass-pill inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold text-ink">
+                <UserCheck className="h-3.5 w-3.5 text-brand-text" />
+                {user.name} · Consultor
+              </span>
+            )}
+
             {/* Indicador discreto do estado do Auto-save / alterações pendentes */}
-            {autoSaveStatus === 'error' && autoSaveErrorMsg ? (
+            {!isConsultant && autoSaveStatus === 'error' && autoSaveErrorMsg ? (
               <span className="inline-flex items-center gap-1 rounded-full border border-brand/30 bg-brand-soft px-2.5 py-0.5 text-[11px] font-semibold text-brand-text">
                 <AlertTriangle className="h-3 w-3" />
                 {autoSaveErrorMsg}
               </span>
-            ) : !autoSaveEnabled && tabDirty ? (
+            ) : !isConsultant && !autoSaveEnabled && tabDirty ? (
               <span className="inline-flex items-center gap-1 rounded-full border border-brand/30 bg-brand-soft px-2.5 py-0.5 text-[11px] font-bold text-brand-text">
                 <AlertTriangle className="h-3 w-3" />
                 Alterações não salvas
               </span>
-            ) : autoSaveEnabled && (autoSaveStatus === 'saving' || tabDirty) ? (
+            ) : !isConsultant && autoSaveEnabled && (autoSaveStatus === 'saving' || tabDirty) ? (
               <span className="glass-pill inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold text-ink-muted">
                 Salvando...
               </span>
-            ) : autoSaveEnabled && lastAutoSavedAt ? (
+            ) : !isConsultant && autoSaveEnabled && lastAutoSavedAt ? (
               <span className="glass-pill hidden items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold text-ink sm:inline-flex">
                 <CheckCircle2 className="h-3 w-3 text-ink" />
                 Salvo automaticamente às {lastAutoSavedAt}
@@ -849,125 +972,103 @@ export function AdminPanel({
             ) : null}
           </div>
 
-          {/* Barra de ações superiores (mantendo todos os botões intactos) */}
+          {/* Barra de ações superiores + Navegação interna padrão */}
           <div className="flex flex-wrap items-center gap-2">
-            {/* 1. Toggle Auto-save */}
-            <ActionWithTooltip
-              id="tooltip-gestor-autosave"
-              text="Salva automaticamente qualquer alteração feita no Gestor. Clique para ligar ou desligar."
-            >
-              <button
-                type="button"
-                onClick={handleToggleAutoSave}
-                className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs font-bold transition-colors ${
-                  autoSaveEnabled
-                    ? 'border-brand/25 bg-brand-soft text-brand-text hover:opacity-90'
-                    : 'glass-pill text-ink-muted hover:text-ink'
-                }`}
-              >
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    autoSaveEnabled ? 'bg-brand' : 'bg-ink-muted'
-                  }`}
+            {!isConsultant && (
+              <>
+                {/* 1. Toggle Auto-save */}
+                <ActionWithTooltip
+                  id="tooltip-gestor-autosave"
+                  text="Salva automaticamente qualquer alteração feita no Gestor. Clique para ligar ou desligar."
+                >
+                  <button
+                    type="button"
+                    onClick={handleToggleAutoSave}
+                    className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                      autoSaveEnabled
+                        ? 'border-brand/25 bg-brand-soft text-brand-text hover:opacity-90'
+                        : 'glass-pill text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        autoSaveEnabled ? 'bg-brand' : 'bg-ink-muted'
+                      }`}
+                    />
+                    Auto-save: {autoSaveEnabled ? 'Ligado' : 'Desligado'}
+                  </button>
+                </ActionWithTooltip>
+
+                {/* 2. Exportar Site ZIP */}
+                <ActionWithTooltip
+                  id="tooltip-gestor-export-zip"
+                  text="Baixa um arquivo .ZIP completo com o site e as configurações para usar ou migrar em outras plataformas."
+                >
+                  <button
+                    type="button"
+                    disabled={!adminData || exportingZip}
+                    onClick={handleExportZip}
+                    className="glass-pill inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text disabled:opacity-50"
+                  >
+                    <Download className="h-3.5 w-3.5 text-brand-text" />
+                    {exportingZip ? 'Exportando site...' : 'Exportar Site ZIP'}
+                  </button>
+                </ActionWithTooltip>
+
+                {/* 3. Exportar Configurações (JSON leve) */}
+                <ActionWithTooltip
+                  id="tooltip-gestor-export-config"
+                  text="Baixa apenas as configurações salvas no Gestor (arquivo JSON) para backup rápido ou restauração."
+                >
+                  <button
+                    type="button"
+                    disabled={!adminData || exportingConfig}
+                    onClick={handleExportConfigJson}
+                    className="glass-pill inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text disabled:opacity-50"
+                  >
+                    <FileDown className="h-3.5 w-3.5 text-brand-text" />
+                    {exportingConfig ? 'Exportando...' : 'Exportar Configurações'}
+                  </button>
+                </ActionWithTooltip>
+
+                {/* 4. Importar */}
+                <input
+                  ref={importInputRef}
+                  type="file"
+                  accept=".json,.zip"
+                  className="hidden"
+                  onChange={handleSelectImportFile}
                 />
-                Auto-save: {autoSaveEnabled ? 'Ligado' : 'Desligado'}
-              </button>
-            </ActionWithTooltip>
+                <ActionWithTooltip
+                  id="tooltip-gestor-import"
+                  text="Carrega e restaura um arquivo de configurações exportado do Gestor para recuperar ou aplicar seus ajustes."
+                >
+                  <button
+                    type="button"
+                    disabled={importingBackup}
+                    onClick={() => importInputRef.current?.click()}
+                    className="glass-pill inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text disabled:opacity-50"
+                  >
+                    <Upload className="h-3.5 w-3.5 text-ink-muted" />
+                    {importingBackup ? 'Restaurando...' : 'Importar'}
+                  </button>
+                </ActionWithTooltip>
 
-            {/* 2. Exportar Site ZIP */}
-            <ActionWithTooltip
-              id="tooltip-gestor-export-zip"
-              text="Baixa um arquivo .ZIP completo com o site e as configurações para usar ou migrar em outras plataformas."
-            >
-              <button
-                type="button"
-                disabled={!adminData || exportingZip}
-                onClick={handleExportZip}
-                className="glass-pill inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text disabled:opacity-50"
-              >
-                <Download className="h-3.5 w-3.5 text-brand-text" />
-                {exportingZip ? 'Exportando site...' : 'Exportar Site ZIP'}
-              </button>
-            </ActionWithTooltip>
+                <button
+                  type="button"
+                  onClick={onOpenVisualEditor}
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-brand px-3.5 py-1.5 text-xs font-bold text-on-brand shadow-sm transition-colors hover:bg-brand-hover"
+                >
+                  <Paintbrush className="h-3.5 w-3.5" />
+                  Editar Site Visualmente
+                </button>
+              </>
+            )}
 
-            {/* 3. Exportar Configurações (JSON leve) */}
-            <ActionWithTooltip
-              id="tooltip-gestor-export-config"
-              text="Baixa apenas as configurações salvas no Gestor (arquivo JSON) para backup rápido ou restauração."
-            >
-              <button
-                type="button"
-                disabled={!adminData || exportingConfig}
-                onClick={handleExportConfigJson}
-                className="glass-pill inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text disabled:opacity-50"
-              >
-                <FileDown className="h-3.5 w-3.5 text-brand-text" />
-                {exportingConfig ? 'Exportando...' : 'Exportar Configurações'}
-              </button>
-            </ActionWithTooltip>
-
-            {/* 4. Importar */}
-            <input
-              ref={importInputRef}
-              type="file"
-              accept=".json,.zip"
-              className="hidden"
-              onChange={handleSelectImportFile}
-            />
-            <ActionWithTooltip
-              id="tooltip-gestor-import"
-              text="Carrega e restaura um arquivo de configurações exportado do Gestor para recuperar ou aplicar seus ajustes."
-            >
-              <button
-                type="button"
-                disabled={importingBackup}
-                onClick={() => importInputRef.current?.click()}
-                className="glass-pill inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text disabled:opacity-50"
-              >
-                <Upload className="h-3.5 w-3.5 text-ink-muted" />
-                {importingBackup ? 'Restaurando...' : 'Importar'}
-              </button>
-            </ActionWithTooltip>
-
-            <button
-              type="button"
-              onClick={onOpenVisualEditor}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-brand px-3.5 py-1.5 text-xs font-bold text-on-brand shadow-sm transition-colors hover:bg-brand-hover"
-            >
-              <Paintbrush className="h-3.5 w-3.5" />
-              Editar Site Visualmente
-            </button>
-
-            <a
-              href="/box"
-              onClick={(e) => {
-                e.preventDefault();
-                onNavigate('/box');
-              }}
-              className="glass-pill inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:border-brand hover:bg-brand-soft hover:text-brand-text"
-            >
-              BOX
-            </a>
-
-            <a
-              href="/relatorio"
-              onClick={(e) => {
-                e.preventDefault();
-                onNavigate('/relatorio');
-              }}
-              className="glass-pill inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:border-brand hover:bg-brand-soft hover:text-brand-text"
-            >
-              Relatório
-            </a>
-
-            <button
-              type="button"
-              onClick={() => onNavigate('/')}
-              className="glass-pill inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-xs font-semibold text-ink transition-colors hover:border-brand hover:text-brand-text"
-            >
-              <ArrowLeft className="h-3.5 w-3.5 text-brand-text" />
-              Voltar para o site
-            </button>
+            <span className="glass-pill hidden items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold text-ink sm:inline-flex">
+              <ShieldCheck className="h-3.5 w-3.5 text-brand-text" />
+              <span>{user.name}</span>
+            </span>
 
             <button
               type="button"
@@ -978,6 +1079,67 @@ export function AdminPanel({
               Sair
             </button>
           </div>
+        </div>
+
+        {/* Faixa de navegação interna padronizada */}
+        <div className="border-t border-border/60 bg-white/35 backdrop-blur-xs">
+          <nav
+            aria-label="Navegação interna"
+            className="mx-auto flex max-w-[1680px] items-center gap-5 overflow-x-auto no-scrollbar px-4 py-1.5 text-xs font-medium text-ink-muted sm:px-6 sm:text-sm"
+          >
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/');
+              }}
+              className="whitespace-nowrap shrink-0 border-b-2 border-transparent py-1 transition-colors hover:text-ink"
+            >
+              Voltar para o Site (Tabela de Revisões)
+            </a>
+            <a
+              href="/box"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/box');
+              }}
+              className="whitespace-nowrap shrink-0 border-b-2 border-transparent py-1 transition-colors hover:text-ink"
+            >
+              BOX
+            </a>
+            <a
+              href="/relatorio"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/relatorio');
+              }}
+              className="whitespace-nowrap shrink-0 border-b-2 border-transparent py-1 transition-colors hover:text-ink"
+            >
+              Relatório
+            </a>
+            <a
+              href="/seguradoras"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/seguradoras');
+              }}
+              className="whitespace-nowrap shrink-0 border-b-2 border-transparent py-1 transition-colors hover:text-ink"
+            >
+              Seguradoras
+            </a>
+            {!isConsultant && (
+              <a
+                href="/gestor"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate('/gestor');
+                }}
+                className="whitespace-nowrap shrink-0 border-b-2 border-[#C8102E] py-1 font-semibold text-ink"
+              >
+                Ir para o Gestor
+              </a>
+            )}
+          </nav>
         </div>
       </header>
 
@@ -1005,9 +1167,9 @@ export function AdminPanel({
               </button>
             </div>
             <nav aria-label="Navegação do Gestor" className="mt-3 flex-1 space-y-1 overflow-y-auto pr-1">
-              {TABS.map((t) => {
+              {visibleTabs.map((t) => {
                 const Icon = t.icon;
-                const active = activeTab === t.id;
+                const active = effectiveTab === t.id;
                 return (
                   <button
                     key={t.id}
@@ -1071,9 +1233,9 @@ export function AdminPanel({
             aria-label="Módulos do Gestor Rodaleve"
             className="no-scrollbar flex-1 space-y-1 overflow-y-auto"
           >
-            {TABS.map((t) => {
+            {visibleTabs.map((t) => {
               const Icon = t.icon;
-              const active = activeTab === t.id;
+              const active = effectiveTab === t.id;
               return (
                 <button
                   key={t.id}
@@ -1123,7 +1285,7 @@ export function AdminPanel({
                 <p className="text-sm font-semibold text-brand-text">{bootstrapError}</p>
                 <button
                   type="button"
-                  onClick={loadAdminBootstrap}
+                  onClick={() => void loadBootstrapForUser(user)}
                   className="mt-4 rounded-xl bg-brand px-4 py-2 text-xs font-bold text-on-brand hover:bg-brand-hover"
                 >
                   Tentar novamente
@@ -1138,10 +1300,10 @@ export function AdminPanel({
             <ErrorBoundary
               compact
               screenName={`Gestor · ${activeTabMeta.label}`}
-              onReset={loadAdminBootstrap}
+              onReset={() => void loadBootstrapForUser(user)}
             >
             <React.Fragment key={restoreVersion}>
-              {activeTab === 'revisoes' && (
+              {!isConsultant && effectiveTab === 'revisoes' && (
                 <TabRevisions
                   models={adminData.models}
                   revisionTabs={adminData.revision_tabs}
@@ -1157,7 +1319,7 @@ export function AdminPanel({
                   onAutoSaveError={handleAutoSaveError}
                 />
               )}
-              {activeTab === 'calculadora' && (
+              {!isConsultant && effectiveTab === 'calculadora' && (
                 <TabCalculator
                   calculatorSettings={adminData.calculator_settings}
                   onSaved={handleSavedAndRefresh}
@@ -1169,7 +1331,7 @@ export function AdminPanel({
                   onAutoSaveError={handleAutoSaveError}
                 />
               )}
-              {activeTab === 'mao_de_obra' && (
+              {!isConsultant && effectiveTab === 'mao_de_obra' && (
                 <TabLabor
                   models={adminData.models}
                   revisionTabs={adminData.revision_tabs}
@@ -1183,7 +1345,7 @@ export function AdminPanel({
                   onAutoSaveError={handleAutoSaveError}
                 />
               )}
-              {activeTab === 'precos' && (
+              {effectiveTab === 'precos' && (
                 <TabPricesParts
                   parts={adminData.parts}
                   lastSync={adminData.last_price_sync}
@@ -1191,13 +1353,14 @@ export function AdminPanel({
                   onSaved={handleSavedAndRefresh}
                   onToast={showToast}
                   autoSaveEnabled={autoSaveEnabled}
+                  readOnly={isConsultant}
                   onDirtyChange={setTabDirty}
                   onAutoSaveStart={handleAutoSaveStart}
                   onAutoSaveComplete={handleAutoSaveComplete}
                   onAutoSaveError={handleAutoSaveError}
                 />
               )}
-              {activeTab === 'modelos' && (
+              {!isConsultant && effectiveTab === 'modelos' && (
                 <TabModelsPhotos
                   models={adminData.models}
                   segments={adminData.segments}
@@ -1211,7 +1374,7 @@ export function AdminPanel({
                   onAutoSaveError={handleAutoSaveError}
                 />
               )}
-              {activeTab === 'faqs' && (
+              {!isConsultant && effectiveTab === 'faqs' && (
                 <TabFaqs
                   faqs={adminData.faqs}
                   onSaved={handleSavedAndRefresh}
@@ -1223,7 +1386,7 @@ export function AdminPanel({
                   onAutoSaveError={handleAutoSaveError}
                 />
               )}
-              {activeTab === 'categorias' && (
+              {!isConsultant && effectiveTab === 'categorias' && (
                 <TabCategoriesTabs
                   segments={adminData.segments}
                   revisionTabs={adminData.revision_tabs}
@@ -1236,7 +1399,7 @@ export function AdminPanel({
                   onAutoSaveError={handleAutoSaveError}
                 />
               )}
-              {activeTab === 'seo' && (
+              {!isConsultant && effectiveTab === 'seo' && (
                 <TabSeoIdentity
                   seo={adminData.seo}
                   faqs={adminData.faqs}
@@ -1250,7 +1413,7 @@ export function AdminPanel({
                   onAutoSaveError={handleAutoSaveError}
                 />
               )}
-              {activeTab === 'dominio' && (
+              {!isConsultant && effectiveTab === 'dominio' && (
                 <TabDomain
                   seo={adminData.seo}
                   onSaved={handleSavedAndRefresh}
@@ -1264,7 +1427,7 @@ export function AdminPanel({
                   onAutoSaveError={handleAutoSaveError}
                 />
               )}
-              {activeTab === 'integracoes' && (
+              {!isConsultant && effectiveTab === 'integracoes' && (
                 <TabIntegrations
                   integrations={adminData.integrations}
                   onSaved={handleSavedAndRefresh}
@@ -1276,7 +1439,7 @@ export function AdminPanel({
                   onAutoSaveError={handleAutoSaveError}
                 />
               )}
-              {activeTab === 'box_relatorio' && (
+              {!isConsultant && effectiveTab === 'box_relatorio' && (
                 <TabBoxRelatorio
                   initialConfig={adminData.panel_modules}
                   onSaved={handleSavedAndRefresh}
@@ -1289,7 +1452,15 @@ export function AdminPanel({
                   onAutoSaveError={handleAutoSaveError}
                 />
               )}
-              {activeTab === 'editor_html' && (
+              {effectiveTab === 'seguradoras' && (
+                <TabSeguradoras
+                  user={user}
+                  models={adminData.models}
+                  cloudSyncConfig={adminData.integrations?.cloud_sync}
+                  onToast={showToast}
+                />
+              )}
+              {!isConsultant && effectiveTab === 'editor_html' && (
                 <TabHtmlEditor
                   models={adminData.models}
                   faqs={adminData.faqs}
@@ -1309,7 +1480,7 @@ export function AdminPanel({
                   onAutoSaveError={handleAutoSaveError}
                 />
               )}
-              {activeTab === 'cliques_origem' && (
+              {!isConsultant && effectiveTab === 'cliques_origem' && (
                 <TabClicksOrigin
                   models={adminData.models}
                   onToast={showToast}
