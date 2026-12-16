@@ -17,6 +17,7 @@ export const INSURER_STATUS_OPTIONS: readonly InsurerOsGeneralStatus[] = [
   'Em Aberto',
   'Pendente',
   'Fechado',
+  'Concluída',
 ] as const;
 
 export const VISTORIA_STATUS_OPTIONS: readonly VistoriaComplementarStatus[] = [
@@ -85,7 +86,15 @@ export const INSURER_CHECKLIST_STEPS: readonly InsurerChecklistStepDefinition[] 
     title: 'Cliente avisado para pagamento e retirada',
     shortTitle: 'Aviso & Fechamento',
     description:
-      'Enviar mensagem pronta no WhatsApp para pagamento/retirada e fechar automaticamente a OS.',
+      'Enviar mensagem pronta no WhatsApp para pagamento/retirada e registrar aviso ao cliente.',
+  },
+  {
+    key: 'veiculo_entregue',
+    number: 8,
+    title: 'Veículo já foi entregue',
+    shortTitle: 'Veículo entregue',
+    description:
+      'Confirmar que o veículo foi entregue ao cliente (registra data/hora, responsável e conclui automaticamente a OS).',
   },
 ] as const;
 
@@ -97,6 +106,11 @@ export const CONSULTANT_SEED_PROFILES: ReadonlyArray<{
   { username: 'kailanealmeida', display_name: 'Kailane Almeida' },
   { username: 'lazarovictor', display_name: 'Lazaro Victor' },
 ] as const;
+
+export const GESTOR_SEED_PROFILES: ReadonlyArray<{
+  username: string;
+  display_name: string;
+}> = [{ username: 'rafaelsertao', display_name: 'Rafael Sertão' }] as const;
 
 export const DEFAULT_INSURERS_SEED: ReadonlyArray<{
   id: string;
@@ -234,7 +248,9 @@ export function normalizeWhatsAppDigits(phone: string): string {
 }
 
 export function sanitizeInsurerStatus(raw: unknown): InsurerOsGeneralStatus {
-  if (raw === 'Pendente' || raw === 'Fechado' || raw === 'Em Aberto') return raw;
+  if (raw === 'Pendente' || raw === 'Fechado' || raw === 'Concluída' || raw === 'Em Aberto') {
+    return raw;
+  }
   return 'Em Aberto';
 }
 
@@ -287,11 +303,18 @@ export function countCompletedSteps(checklist: InsurerChecklistMap | undefined):
   return count;
 }
 
+export function areAllChecklistStepsCompleted(
+  checklist: InsurerChecklistMap | undefined
+): boolean {
+  return countCompletedSteps(checklist) === INSURER_CHECKLIST_STEPS.length;
+}
+
 export interface InsurerKpis {
   total: number;
   openCount: number;
   pendingCount: number;
   closedCount: number;
+  completedCount: number;
   vistoriaTotalTracked: number;
   vistoriaAguardandoSolicitacaoCount: number;
   vistoriaSolicitadaCount: number;
@@ -303,6 +326,7 @@ export function computeInsurerKpis(orders: InsurerOrder[]): InsurerKpis {
   let openCount = 0;
   let pendingCount = 0;
   let closedCount = 0;
+  let completedCount = 0;
   let vistoriaAguardandoSolicitacaoCount = 0;
   let vistoriaSolicitadaCount = 0;
   let vistoriaAutorizadaCount = 0;
@@ -312,6 +336,7 @@ export function computeInsurerKpis(orders: InsurerOrder[]): InsurerKpis {
     if (order.status === 'Em Aberto') openCount += 1;
     else if (order.status === 'Pendente') pendingCount += 1;
     else if (order.status === 'Fechado') closedCount += 1;
+    else if (order.status === 'Concluída') completedCount += 1;
 
     if (order.vistoria_status === 'Aguardando solicitação') {
       vistoriaAguardandoSolicitacaoCount += 1;
@@ -329,6 +354,7 @@ export function computeInsurerKpis(orders: InsurerOrder[]): InsurerKpis {
     openCount,
     pendingCount,
     closedCount,
+    completedCount,
     vistoriaTotalTracked:
       vistoriaAguardandoSolicitacaoCount +
       vistoriaSolicitadaCount +
@@ -436,11 +462,18 @@ export function toggleInsurerChecklistStep(
   let nextStatus: InsurerOsGeneralStatus = order.status;
   let nextClosedAt = order.closed_at || '';
 
-  if (stepKey === 'cliente_avisado_pagamento_retirada' && completed) {
+  if (areAllChecklistStepsCompleted(nextChecklist)) {
+    nextStatus = 'Concluída';
+    if (!nextClosedAt) {
+      nextClosedAt = nowIso;
+    }
+  } else if (stepKey === 'cliente_avisado_pagamento_retirada' && completed) {
     nextStatus = 'Fechado';
     if (!nextClosedAt) {
       nextClosedAt = nowIso;
     }
+  } else if (!completed && order.status === 'Concluída') {
+    nextStatus = nextChecklist.cliente_avisado_pagamento_retirada?.completed ? 'Fechado' : 'Em Aberto';
   }
 
   return {
@@ -542,6 +575,11 @@ export function mergeImportedInsurerOrders(
 
     const nowIso = new Date().toISOString();
     const insurerNameClean = String(item.insurer_name || 'Porto Seguro').trim();
+    const candidateChecklist = sanitizeChecklistMap(item.checklist);
+    const candidateAllDone = areAllChecklistStepsCompleted(candidateChecklist);
+    const candidateStatus: InsurerOsGeneralStatus = candidateAllDone
+      ? 'Concluída'
+      : sanitizeInsurerStatus(item.status);
     const candidate: InsurerOrder = {
       id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : createClientOrderId(),
       os_number: osNumber,
@@ -553,11 +591,16 @@ export function mergeImportedInsurerOrders(
       insurer_type: sanitizeInsurerEntityType(item.insurer_type, insurerNameClean),
       consultant_username: normalizeConsultantUsername(String(item.consultant_username || '')),
       consultant_name: String(item.consultant_name || '').trim(),
-      status: sanitizeInsurerStatus(item.status),
+      status: candidateStatus,
       vistoria_status: sanitizeVistoriaStatus(item.vistoria_status),
       notes: typeof item.notes === 'string' ? item.notes.trim() : '',
-      checklist: sanitizeChecklistMap(item.checklist),
-      closed_at: typeof item.closed_at === 'string' ? item.closed_at : '',
+      checklist: candidateChecklist,
+      closed_at:
+        typeof item.closed_at === 'string' && item.closed_at
+          ? item.closed_at
+          : candidateAllDone
+            ? nowIso
+            : '',
       created_at: typeof item.created_at === 'string' && item.created_at ? item.created_at : nowIso,
       updated_at: typeof item.updated_at === 'string' && item.updated_at ? item.updated_at : nowIso,
       updated_by: typeof item.updated_by === 'string' ? item.updated_by : '',
@@ -618,6 +661,13 @@ export function mergeImportedInsurerOrders(
       mergedInsurerName
     );
 
+    const mergedAllCompleted = areAllChecklistStepsCompleted(mergedChecklist);
+    const finalMergedStatus: InsurerOsGeneralStatus = mergedAllCompleted
+      ? 'Concluída'
+      : mergedChecklist.cliente_avisado_pagamento_retirada?.completed && mergedStatus !== 'Concluída'
+        ? 'Fechado'
+        : mergedStatus;
+
     working[existingIdx] = {
       ...existing,
       os_number: candidate.os_number || existing.os_number,
@@ -631,13 +681,11 @@ export function mergeImportedInsurerOrders(
       insurer_type: mergedInsurerType,
       consultant_username: existing.consultant_username || candidate.consultant_username,
       consultant_name: existing.consultant_name || candidate.consultant_name,
-      status: mergedChecklist.cliente_avisado_pagamento_retirada?.completed
-        ? 'Fechado'
-        : mergedStatus,
+      status: finalMergedStatus,
       vistoria_status: isIncomingNewer ? candidate.vistoria_status : existing.vistoria_status,
       notes: isIncomingNewer ? candidate.notes || existing.notes : existing.notes,
       checklist: mergedChecklist,
-      closed_at: candidate.closed_at || existing.closed_at,
+      closed_at: candidate.closed_at || existing.closed_at || (mergedAllCompleted ? nowIso : ''),
       updated_at: isIncomingNewer ? candidate.updated_at : existing.updated_at,
       updated_by: isIncomingNewer ? candidate.updated_by || existing.updated_by : existing.updated_by,
     };
@@ -679,6 +727,18 @@ export type SeguradorasOutboxItem =
       id: string;
       type: 'delete';
       order_id: string;
+      queued_at: string;
+    }
+  | {
+      id: string;
+      type: 'insurer_upsert';
+      insurer: InsurerCompany;
+      queued_at: string;
+    }
+  | {
+      id: string;
+      type: 'insurer_delete';
+      insurer_id: string;
       queued_at: string;
     };
 
@@ -732,14 +792,18 @@ export function saveSeguradorasOutbox(items: SeguradorasOutboxItem[]): void {
   }
 }
 
+function getOutboxTargetKey(item: SeguradorasOutboxItem): string {
+  if (item.type === 'upsert') return `order:${item.order.id}`;
+  if (item.type === 'delete') return `order:${item.order_id}`;
+  if (item.type === 'insurer_upsert') return `insurer:${item.insurer.id}`;
+  return `insurer:${item.insurer_id}`;
+}
+
 export function enqueueSeguradorasOutboxItem(item: SeguradorasOutboxItem): SeguradorasOutboxItem[] {
   const current = loadSeguradorasOutbox();
-  const targetOrderId = item.type === 'upsert' ? item.order.id : item.order_id;
-  // Substitui operações anteriores da mesma OS na fila mantendo ordem cronológica
-  const filtered = current.filter((existing) => {
-    const id = existing.type === 'upsert' ? existing.order.id : existing.order_id;
-    return id !== targetOrderId;
-  });
+  const targetKey = getOutboxTargetKey(item);
+  // Substitui operações anteriores da mesma entidade na fila mantendo ordem cronológica
+  const filtered = current.filter((existing) => getOutboxTargetKey(existing) !== targetKey);
   const next = [...filtered, item];
   saveSeguradorasOutbox(next);
   return next;
@@ -760,5 +824,23 @@ export function applyOutboxToOrders(
   }
   return Array.from(map.values()).sort((a, b) =>
     (b.updated_at || '').localeCompare(a.updated_at || '')
+  );
+}
+
+export function applyOutboxToInsurers(
+  serverInsurers: InsurerCompany[],
+  outbox: SeguradorasOutboxItem[]
+): InsurerCompany[] {
+  if (!outbox.length) return serverInsurers;
+  const map = new Map(serverInsurers.map((i) => [i.id, i]));
+  for (const item of outbox) {
+    if (item.type === 'insurer_upsert') {
+      map.set(item.insurer.id, item.insurer);
+    } else if (item.type === 'insurer_delete') {
+      map.delete(item.insurer_id);
+    }
+  }
+  return Array.from(map.values()).sort(
+    (a, b) => (a.sort_order - b.sort_order) || a.name.localeCompare(b.name, 'pt-BR')
   );
 }

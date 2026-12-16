@@ -59,23 +59,30 @@ export async function fetchPanelStatus(): Promise<PanelStatusResponse> {
   if (inMemoryPanelToken) {
     headers.Authorization = `Bearer ${inMemoryPanelToken}`;
   }
-  const res = await fetch('/api/panel/status', {
-    headers,
-    credentials: 'include',
-  });
-  if (!res.ok) {
-    throw new Error('Não foi possível verificar o bloqueio de acesso do painel.');
-  }
-  const data = (await res.json()) as PanelStatusResponse;
-  if (data.unlocked) {
-    if (data.token) {
-      setPanelToken(data.token);
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 8000) : null;
+  try {
+    const res = await fetch('/api/panel/status', {
+      headers,
+      credentials: 'include',
+      signal: controller?.signal,
+    });
+    if (!res.ok) {
+      throw new Error('Não foi possível verificar o bloqueio de acesso do painel.');
     }
-    setPanelUnlockedHint(true);
-  } else {
-    clearPanelToken();
+    const data = (await res.json()) as PanelStatusResponse;
+    if (data.unlocked) {
+      if (data.token) {
+        setPanelToken(data.token);
+      }
+      setPanelUnlockedHint(true);
+    } else {
+      clearPanelToken();
+    }
+    return data;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
   }
-  return data;
 }
 
 export async function unlockPanelWithPassword(password: string): Promise<{

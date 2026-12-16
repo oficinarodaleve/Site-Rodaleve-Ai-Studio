@@ -1,6 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { signInWithPopup, signOut } from 'firebase/auth';
-import { ArrowLeft, Eye, EyeOff, KeyRound, Lock, ShieldCheck, UserCheck, Users } from 'lucide-react';
+import {
+  ArrowLeft,
+  Briefcase,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Lock,
+  ShieldCheck,
+  UserCheck,
+  Users,
+} from 'lucide-react';
 import { auth, googleAuthProvider } from '../../lib/firebase';
 import { ensureFirestoreAdminDoc } from '../../lib/firestoreSync';
 import { AdminUser } from '../../types';
@@ -11,19 +21,60 @@ import {
   writeStaffRoleHint,
 } from '../../utils/adminAuth';
 import { setPanelToken, setPanelUnlockedHint } from '../../utils/panelAuth';
-import { CONSULTANT_SEED_PROFILES } from '../../utils/seguradoras';
+import { CONSULTANT_SEED_PROFILES, GESTOR_SEED_PROFILES } from '../../utils/seguradoras';
 
 interface AdminLoginProps {
+  logoUrl?: string;
   onSuccess: (user: AdminUser) => void | Promise<void>;
   onBackToSite: () => void;
 }
 
-type LoginProfileMode = 'consultant' | 'admin';
+type LoginProfileMode = 'consultant' | 'gestor' | 'admin';
 
 const CUSTOM_USERNAME_OPTION = '__CUSTOM__';
+const DEFAULT_RODALEVE_LOGO_SRC = '/rodaleve-gestor-logo.svg';
 
-export function AdminLogin({ onSuccess, onBackToSite }: AdminLoginProps) {
+function resolveSafeLogoSrc(rawUrl?: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return DEFAULT_RODALEVE_LOGO_SRC;
+  if (trimmed.startsWith('/') || trimmed.startsWith('data:image/')) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // Fallback para logo padrão
+  }
+  return DEFAULT_RODALEVE_LOGO_SRC;
+}
+
+function readCachedBootstrapLogo(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const raw = window.localStorage?.getItem('rodaleve_bootstrap_cache_v1');
+    if (!raw) return '';
+    const parsed = JSON.parse(raw) as {
+      visual_builder?: { imageOverrides?: Record<string, string> };
+      seo?: { logo_url?: string; gestor_logo_url?: string };
+    } | null;
+    return (
+      parsed?.visual_builder?.imageOverrides?.['site_logo'] ||
+      parsed?.seo?.logo_url ||
+      parsed?.seo?.gestor_logo_url ||
+      ''
+    );
+  } catch {
+    return '';
+  }
+}
+
+export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps) {
   const [loginMode, setLoginMode] = useState<LoginProfileMode>('consultant');
+  const [serverLogoUrl, setServerLogoUrl] = useState<string>(() => readCachedBootstrapLogo());
+  const [logoImgFailed, setLogoImgFailed] = useState(false);
 
   // Estado de login do Administrador
   const [loadingGoogle, setLoadingGoogle] = useState(false);
@@ -43,15 +94,36 @@ export function AdminLogin({ onSuccess, onBackToSite }: AdminLoginProps) {
   const [showConsultantPassword, setShowConsultantPassword] = useState(false);
   const [loadingConsultant, setLoadingConsultant] = useState(false);
 
+  // Estado de login do Gestor
+  const [selectedGestor, setSelectedGestor] = useState<string>(
+    GESTOR_SEED_PROFILES[0]?.username || 'rafaelsertao'
+  );
+  const [customGestorUsername, setCustomGestorUsername] = useState('');
+  const [gestorPassword, setGestorPassword] = useState('');
+  const [showGestorPassword, setShowGestorPassword] = useState(false);
+  const [loadingGestor, setLoadingGestor] = useState(false);
+
   const [error, setError] = useState<string | null>(null);
+
+  const resolvedLogoSrc = useMemo(
+    () => resolveSafeLogoSrc(logoUrl || serverLogoUrl),
+    [logoUrl, serverLogoUrl]
+  );
+
+  useEffect(() => {
+    setLogoImgFailed(false);
+  }, [resolvedLogoSrc]);
 
   useEffect(() => {
     let active = true;
     void fetch('/api/auth/password-status', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : { configured: true }))
-      .then((data: { configured?: boolean }) => {
+      .then((data: { configured?: boolean; logoUrl?: string }) => {
         if (!active) return;
         setPasswordConfigured(data.configured !== false);
+        if (typeof data.logoUrl === 'string' && data.logoUrl.trim()) {
+          setServerLogoUrl(data.logoUrl.trim());
+        }
       })
       .catch(() => {
         if (active) setPasswordConfigured(true);
@@ -128,6 +200,68 @@ export function AdminLogin({ onSuccess, onBackToSite }: AdminLoginProps) {
       setError('Erro de conexão ao autenticar consultor. Tente novamente.');
     } finally {
       setLoadingConsultant(false);
+    }
+  };
+
+  const handleGestorSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    const username =
+      selectedGestor === CUSTOM_USERNAME_OPTION
+        ? customGestorUsername.trim().toLowerCase()
+        : selectedGestor;
+
+    if (!username) {
+      setError('Selecione ou digite o nome de usuário do gestor.');
+      return;
+    }
+    if (!gestorPassword.trim()) {
+      setError('Digite a senha do gestor.');
+      return;
+    }
+
+    setLoadingGestor(true);
+    try {
+      const res = await fetch('/api/auth/gestor-login', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: JSON.stringify({
+          username,
+          password: gestorPassword,
+        }),
+      });
+
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        token?: string;
+        panelToken?: string;
+        user?: AdminUser;
+        error?: string;
+      };
+
+      if (!res.ok || !data.user) {
+        setError(data.error || 'Usuário ou senha de gestor inválidos.');
+        return;
+      }
+
+      if (data.token) {
+        setAdminToken(data.token);
+      }
+      if (data.panelToken) {
+        setPanelToken(data.panelToken);
+        setPanelUnlockedHint(true);
+      }
+      writeStaffRoleHint('gestor');
+      await onSuccess(data.user);
+    } catch {
+      setError('Erro de conexão ao autenticar gestor. Tente novamente.');
+    } finally {
+      setLoadingGestor(false);
     }
   };
 
@@ -212,11 +346,7 @@ export function AdminLogin({ onSuccess, onBackToSite }: AdminLoginProps) {
 
       if (!res.ok || !data.user) {
         clearAdminToken();
-        try {
-          window.localStorage?.removeItem('rodaleve_admin_hint');
-        } catch {
-          // Ignore storage errors
-        }
+        writeStaffRoleHint(null);
         await signOut(auth).catch(() => {});
         setError(
           data.error ||
@@ -253,26 +383,68 @@ export function AdminLogin({ onSuccess, onBackToSite }: AdminLoginProps) {
     }
   };
 
-  const busy = loadingGoogle || loadingPassword || loadingConsultant;
+  const busy = loadingGoogle || loadingPassword || loadingConsultant || loadingGestor;
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-surface px-4 py-12">
-      <div className="glass-card w-full max-w-md rounded-2xl border p-8 shadow-sm">
-        <div className="text-center">
-          <p className="font-display text-2xl font-extrabold uppercase tracking-tight">
-            <span className="text-ink">RODALEVE </span>
-            <span className="text-brand-text">GESTOR</span>
-          </p>
-          <p className="mt-1.5 text-sm text-ink-muted">
-            Acesso restrito para Consultores de Seguradoras e Administradores
+    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-surface px-4 py-12">
+      {/* Halos suaves para profundidade Glass Board */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden">
+        <div
+          className="absolute -top-28 -left-24 h-[420px] w-[420px] rounded-full"
+          style={{
+            background: 'radial-gradient(circle, rgba(218,37,29,0.07) 0%, rgba(218,37,29,0) 70%)',
+            filter: 'blur(64px)',
+          }}
+        />
+        <div
+          className="absolute -bottom-28 -right-24 h-[460px] w-[460px] rounded-full"
+          style={{
+            background: 'radial-gradient(circle, rgba(148,163,184,0.14) 0%, rgba(148,163,184,0) 72%)',
+            filter: 'blur(72px)',
+          }}
+        />
+      </div>
+
+      <div className="glass-card relative z-10 w-full max-w-md rounded-2xl border p-8 shadow-sm">
+        <div className="flex flex-col items-center text-center">
+          {resolvedLogoSrc && !logoImgFailed ? (
+            <img
+              src={resolvedLogoSrc}
+              alt="Rodaleve Honda"
+              referrerPolicy="no-referrer"
+              onError={() => setLogoImgFailed(true)}
+              className="mx-auto h-auto max-h-14 w-auto max-w-[220px] select-none object-contain"
+            />
+          ) : (
+            <div className="mx-auto flex items-center justify-center gap-2.5 select-none">
+              <div
+                aria-hidden="true"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand"
+              >
+                <span className="font-display text-xl font-black leading-none tracking-tight text-on-brand">
+                  R
+                </span>
+              </div>
+              <div className="flex flex-col text-left leading-none">
+                <span className="font-display text-2xl font-black tracking-tight text-brand-text">
+                  RODALEVE
+                </span>
+                <span className="mt-1 text-[9px] font-bold uppercase tracking-widest text-ink-muted">
+                  CONCESSIONÁRIA HONDA
+                </span>
+              </div>
+            </div>
+          )}
+          <p className="mt-3 text-sm text-ink-muted">
+            Acesso restrito para Consultores, Gestores e Administradores
           </p>
         </div>
 
-        {/* Seletor de Perfil */}
+        {/* Seletor de Perfil (3 Abas: Consultor | Gestor | Administrador) */}
         <div
           role="tablist"
           aria-label="Perfil de acesso"
-          className="mt-6 grid grid-cols-2 gap-1.5 rounded-xl border border-border bg-surface-neutral p-1"
+          className="mt-6 grid grid-cols-3 gap-1 rounded-xl border border-border bg-surface-neutral p-1"
         >
           <button
             type="button"
@@ -280,14 +452,29 @@ export function AdminLogin({ onSuccess, onBackToSite }: AdminLoginProps) {
             aria-selected={loginMode === 'consultant'}
             disabled={busy}
             onClick={() => handleModeSwitch('consultant')}
-            className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-all ${
+            className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-bold transition-all ${
               loginMode === 'consultant'
                 ? 'bg-card text-brand-text shadow-xs'
                 : 'text-ink-muted hover:text-ink'
             }`}
           >
-            <Users className="h-3.5 w-3.5" />
-            Consultor
+            <Users className="h-3.5 w-3.5 shrink-0" />
+            <span>Consultor</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={loginMode === 'gestor'}
+            disabled={busy}
+            onClick={() => handleModeSwitch('gestor')}
+            className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-bold transition-all ${
+              loginMode === 'gestor'
+                ? 'bg-card text-brand-text shadow-xs'
+                : 'text-ink-muted hover:text-ink'
+            }`}
+          >
+            <Briefcase className="h-3.5 w-3.5 shrink-0" />
+            <span>Gestor</span>
           </button>
           <button
             type="button"
@@ -295,14 +482,14 @@ export function AdminLogin({ onSuccess, onBackToSite }: AdminLoginProps) {
             aria-selected={loginMode === 'admin'}
             disabled={busy}
             onClick={() => handleModeSwitch('admin')}
-            className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition-all ${
+            className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-bold transition-all ${
               loginMode === 'admin'
                 ? 'bg-card text-brand-text shadow-xs'
                 : 'text-ink-muted hover:text-ink'
             }`}
           >
-            <ShieldCheck className="h-3.5 w-3.5" />
-            Administrador
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+            <span>Administrador</span>
           </button>
         </div>
 
@@ -321,7 +508,7 @@ export function AdminLogin({ onSuccess, onBackToSite }: AdminLoginProps) {
                   <div>
                     <p className="font-bold text-ink">Painel de Seguradoras &amp; Atendimento</p>
                     <p className="mt-0.5">
-                      Acesse com seu usuário individual para abrir OS de seguradoras, acompanhar vistorias e consultar preços de peças.
+                      Acesse com seu usuário individual para abrir OS de seguradoras, acompanhar suas vistorias e consultar BOX e Relatório.
                     </p>
                   </div>
                 </div>
@@ -398,6 +585,93 @@ export function AdminLogin({ onSuccess, onBackToSite }: AdminLoginProps) {
               >
                 <UserCheck className="h-4 w-4" />
                 {loadingConsultant ? 'Entrando...' : 'Entrar como Consultor'}
+              </button>
+            </form>
+          ) : loginMode === 'gestor' ? (
+            <form onSubmit={(e) => void handleGestorSubmit(e)} className="space-y-3.5">
+              <div className="rounded-xl border border-border bg-surface-neutral p-3.5 text-xs leading-relaxed text-ink-muted">
+                <div className="flex items-start gap-2.5">
+                  <Briefcase className="mt-0.5 h-4 w-4 shrink-0 text-brand-text" />
+                  <div>
+                    <p className="font-bold text-ink">Painel Gerencial da Oficina</p>
+                    <p className="mt-0.5">
+                      Acompanhe o BOX, Relatórios e o status de todos os consultores em Seguradoras &amp; Associações.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-ink">
+                  Gestor responsável
+                </label>
+                <select
+                  value={selectedGestor}
+                  disabled={busy}
+                  onChange={(e) => setSelectedGestor(e.target.value)}
+                  className="w-full rounded-xl border border-border bg-surface px-3.5 py-2.5 text-sm font-medium text-ink focus:border-brand focus:outline-none disabled:opacity-60"
+                >
+                  {GESTOR_SEED_PROFILES.map((profile) => (
+                    <option key={profile.username} value={profile.username}>
+                      {profile.display_name} ({profile.username})
+                    </option>
+                  ))}
+                  <option value={CUSTOM_USERNAME_OPTION}>Outro usuário gestor...</option>
+                </select>
+              </div>
+
+              {selectedGestor === CUSTOM_USERNAME_OPTION && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-ink">
+                    Usuário
+                  </label>
+                  <input
+                    type="text"
+                    value={customGestorUsername}
+                    onChange={(e) => setCustomGestorUsername(e.target.value)}
+                    autoComplete="username"
+                    disabled={busy}
+                    placeholder="Ex.: rafaelsertao"
+                    className="w-full rounded-xl border border-border bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted/70 focus:border-brand focus:outline-none disabled:opacity-60"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-ink">Senha</label>
+                <div className="relative">
+                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
+                  <input
+                    type={showGestorPassword ? 'text' : 'password'}
+                    value={gestorPassword}
+                    onChange={(e) => setGestorPassword(e.target.value)}
+                    autoComplete="current-password"
+                    disabled={busy}
+                    placeholder="Digite sua senha de gestor"
+                    className="w-full rounded-xl border border-border bg-surface py-2.5 pl-9 pr-10 text-sm text-ink placeholder:text-ink-muted/70 focus:border-brand focus:outline-none disabled:opacity-60"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowGestorPassword((v) => !v)}
+                    aria-label="Mostrar ou ocultar senha"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer text-ink-muted hover:text-ink"
+                  >
+                    {showGestorPassword ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-sm font-bold text-on-brand transition-colors hover:bg-brand-hover disabled:opacity-60"
+              >
+                <Briefcase className="h-4 w-4" />
+                {loadingGestor ? 'Entrando...' : 'Entrar como Gestor'}
               </button>
             </form>
           ) : (

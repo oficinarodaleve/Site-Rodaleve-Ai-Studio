@@ -282,6 +282,34 @@ export async function upsertSupabaseInsurers(
   }
 }
 
+export async function deleteSupabaseInsurer(
+  config: CloudSyncConfig,
+  insurerId: string
+): Promise<boolean> {
+  if (!config.enabled || config.provider !== 'supabase' || !insurerId) return false;
+  const urlCheck = validateSafeCloudHttpUrl(config.supabase.url);
+  if (!urlCheck.ok || !config.supabase.anon_key.trim()) return false;
+
+  const table = encodeURIComponent(config.supabase.insurers_table || 'seguradoras_insurers');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7000);
+  try {
+    const res = await fetch(
+      `${urlCheck.origin}/rest/v1/${table}?id=eq.${encodeURIComponent(insurerId)}`,
+      {
+        method: 'DELETE',
+        headers: buildSupabaseHeaders(config.supabase.anon_key),
+        signal: controller.signal,
+      }
+    );
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function upsertSupabaseGestorState(
   config: CloudSyncConfig,
   stateKey: string,

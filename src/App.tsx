@@ -271,10 +271,15 @@ export default function App() {
       if (isSeguradorasPath && active) {
         setCheckingStaffAuth(true);
       }
+      const maxCheckTimer = isSeguradorasPath
+        ? window.setTimeout(() => {
+            if (active) setCheckingStaffAuth(false);
+          }, 6500)
+        : null;
       try {
-        const { adminFetch, setAdminToken } = await import('./utils/adminAuth');
+        const { adminFetch, setAdminToken, waitForAuthReadySafe } = await import('./utils/adminAuth');
         const { auth } = await import('./lib/firebase');
-        await auth.authStateReady();
+        await waitForAuthReadySafe(1500);
         if (!active) return;
 
         let hadFirebaseUser = Boolean(auth.currentUser);
@@ -301,7 +306,11 @@ export default function App() {
           }
         });
 
-        const res = await adminFetch('/api/auth/me');
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const fetchTimeout = controller ? window.setTimeout(() => controller.abort(), 5000) : null;
+        const res = await adminFetch('/api/auth/me', { signal: controller?.signal }).finally(() => {
+          if (fetchTimeout !== null) window.clearTimeout(fetchTimeout);
+        });
         if (!active) return;
         if (res.ok) {
           const json = (await res.json().catch(() => ({}))) as {
@@ -313,8 +322,8 @@ export default function App() {
           }
           if (json.user) {
             setAuthUser(json.user);
-            if (json.user.role === 'consultant') {
-              writeStaffRoleHint('consultant');
+            if (json.user.role === 'consultant' || json.user.role === 'gestor') {
+              writeStaffRoleHint(json.user.role);
               setIsAdminLoggedIn(false);
               setIsEditMode(false);
               setIsHtmlEditMode(false);
@@ -334,6 +343,7 @@ export default function App() {
       } catch {
         // Nunca desloga automaticamente por falha temporária de rede ou do servidor
       } finally {
+        if (maxCheckTimer !== null) window.clearTimeout(maxCheckTimer);
         if (active && isSeguradorasPath) {
           setCheckingStaffAuth(false);
         }
@@ -377,7 +387,7 @@ export default function App() {
         }
         if (status.user) {
           setAuthUser(status.user);
-          setIsAdminLoggedIn(status.user.role !== 'consultant');
+          setIsAdminLoggedIn(status.user.role !== 'consultant' && status.user.role !== 'gestor');
         }
       })
       .catch(() => {
@@ -560,6 +570,14 @@ export default function App() {
     void handleStaffLogout();
   }, [handleStaffLogout]);
 
+  const handleAdminAuthChange = useCallback((loggedIn: boolean, u?: AdminUser) => {
+    setAuthUser(loggedIn && u ? u : null);
+    setIsAdminLoggedIn(
+      Boolean(loggedIn && u?.role !== 'consultant' && u?.role !== 'gestor')
+    );
+    setPanelUnlocked(Boolean(loggedIn));
+  }, []);
+
   const panelModules = panelModulesStatus || publicData?.panel_modules || null;
   const effectiveLockEnabled = panelModules?.lock_enabled !== false;
   const isPanelUnlockedEffective = !effectiveLockEnabled || panelUnlocked || Boolean(authUser);
@@ -621,9 +639,12 @@ export default function App() {
               </div>
             ) : !authUser ? (
               <AdminLogin
+                logoUrl={panelLogoUrl}
                 onSuccess={(loggedUser) => {
                   setAuthUser(loggedUser);
-                  setIsAdminLoggedIn(loggedUser.role !== 'consultant');
+                  setIsAdminLoggedIn(
+                    loggedUser.role !== 'consultant' && loggedUser.role !== 'gestor'
+                  );
                   setPanelUnlocked(true);
                 }}
                 onBackToSite={() => navigate('/')}
@@ -720,19 +741,12 @@ export default function App() {
             }
           >
             <AdminPanel
+              logoUrl={panelLogoUrl}
               onNavigate={navigate}
               onPublicDataChanged={loadPublicData}
               onOpenVisualEditor={enterEditMode}
               onOpenHtmlEditor={enterHtmlEditMode}
-              onAuthChange={(loggedIn, u) => {
-                setAuthUser(loggedIn && u ? u : null);
-                setIsAdminLoggedIn(Boolean(loggedIn && u?.role !== 'consultant'));
-                if (loggedIn) {
-                  setPanelUnlocked(true);
-                } else {
-                  setPanelUnlocked(false);
-                }
-              }}
+              onAuthChange={handleAdminAuthChange}
             />
           </Suspense>
         </ErrorBoundary>

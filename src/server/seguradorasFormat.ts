@@ -8,6 +8,7 @@ export function consultantRowToProfile(
     id: row.id,
     username: row.username,
     display_name: row.displayName,
+    role: row.role === 'gestor' ? 'gestor' : 'consultant',
     active: row.active === 1,
     must_change_password: row.mustChangePassword === 1,
     last_login_at: row.lastLoginAt || '',

@@ -109,6 +109,7 @@ import {
   clearAdminSessionCookie,
   clearFailedAttempts,
   clearPanelSessionCookie,
+  ensurePanelSessionVersionLoaded,
   extractAdminCookieFromRequest,
   extractBearerFromRequest,
   extractPanelTokenFromRequest,
@@ -154,12 +155,14 @@ import {
 } from './src/server/seguradoras.ts';
 import { normalizeCloudSyncConfig } from './src/utils/bootstrapNormalize.ts';
 import {
+  deleteSupabaseInsurer,
   deleteSupabaseSeguradorasOrder,
   upsertSupabaseGestorState,
   upsertSupabaseInsurers,
   upsertSupabaseSeguradorasOrders,
   validateSafeCloudHttpUrl,
 } from './src/utils/cloudSync.ts';
+import { normalizeConsultantUsername } from './src/utils/seguradoras.ts';
 import {
   appendJsonParamsToUrl,
   clampTimeoutMs,
@@ -567,6 +570,7 @@ async function mirrorSeguradorasToCloud(opts: {
   orders?: Array<Awaited<ReturnType<typeof upsertInsurerOrder>>>;
   deletedOrderId?: string;
   insurers?: Array<Awaited<ReturnType<typeof upsertInsurer>>>;
+  deletedInsurerId?: string;
 }): Promise<void> {
   try {
     const cloudCfg = await getCloudSyncConfig();
@@ -579,6 +583,9 @@ async function mirrorSeguradorasToCloud(opts: {
     }
     if (opts.insurers && opts.insurers.length > 0) {
       await upsertSupabaseInsurers(cloudCfg, opts.insurers);
+    }
+    if (opts.deletedInsurerId) {
+      await deleteSupabaseInsurer(cloudCfg, opts.deletedInsurerId);
     }
   } catch (err) {
     console.warn('[CloudSync] Falha ao espelhar Seguradoras na nuvem:', err);
@@ -604,9 +611,18 @@ async function mirrorGestorStateToCloud(
 // Auth endpoints (Firebase Authentication + Senha Única + Login por Consultor)
 app.get('/api/auth/password-status', async (_req, res) => {
   try {
-    const configured = await isPanelPasswordConfigured();
+    const [configured, seo, visualBuilder] = await Promise.all([
+      isPanelPasswordConfigured(),
+      getSeoSettings().catch(() => null),
+      getVisualBuilderConfig().catch(() => null),
+    ]);
+    const logoUrl =
+      visualBuilder?.imageOverrides?.['site_logo'] ||
+      seo?.logo_url ||
+      seo?.gestor_logo_url ||
+      '/rodaleve-gestor-logo.svg';
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ configured });
+    res.json({ configured, logoUrl });
   } catch (err) {
     console.error('Error in GET /api/auth/password-status:', err);
     res.status(500).json({ error: 'Falha ao verificar status da senha única.' });
@@ -615,6 +631,7 @@ app.get('/api/auth/password-status', async (_req, res) => {
 
 app.post('/api/auth/password-claim', async (req, res) => {
   try {
+    await ensurePanelSessionVersionLoaded();
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     const result = await claimInitialPanelPassword(password);
     res.setHeader('Cache-Control', 'no-store');
@@ -708,9 +725,10 @@ app.post('/api/auth/consultant-login', async (req, res) => {
   }
 
   try {
+    await ensurePanelSessionVersionLoaded();
     const username = typeof req.body?.username === 'string' ? req.body.username : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    const result = await verifyConsultantLogin(username, password);
+    const result = await verifyConsultantLogin(username, password, 'consultant');
     res.setHeader('Cache-Control', 'no-store');
 
     if (!result.ok) {
@@ -727,6 +745,7 @@ app.post('/api/auth/consultant-login', async (req, res) => {
       username: result.consultant.username,
       displayName: result.consultant.displayName,
       sessionVersion: result.consultant.sessionVersion,
+      role: 'consultant',
     });
     const panelToken = issuePanelToken();
     setAdminSessionCookie(res, token);
@@ -750,10 +769,68 @@ app.post('/api/auth/consultant-login', async (req, res) => {
   }
 });
 
+app.post('/api/auth/gestor-login', async (req, res) => {
+  const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+  if (isAdminRateLimited(clientIp)) {
+    res.status(429).json({
+      error: 'Muitas tentativas incorretas. Aguarde alguns minutos antes de tentar novamente.',
+    });
+    return;
+  }
+
+  try {
+    await ensurePanelSessionVersionLoaded();
+    const username = typeof req.body?.username === 'string' ? req.body.username : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const result = await verifyConsultantLogin(username, password, 'gestor');
+    res.setHeader('Cache-Control', 'no-store');
+
+    if (!result.ok) {
+      if (result.status === 401) {
+        recordAdminFailedAttempt(clientIp);
+      }
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+
+    clearAdminFailedAttempts(clientIp);
+    const token = issueConsultantToken({
+      id: result.consultant.id,
+      username: result.consultant.username,
+      displayName: result.consultant.displayName,
+      sessionVersion: result.consultant.sessionVersion,
+      role: 'gestor',
+    });
+    const panelToken = issuePanelToken();
+    setAdminSessionCookie(res, token);
+    setPanelSessionCookie(res, panelToken);
+
+    res.json({
+      ok: true,
+      token,
+      panelToken,
+      user: {
+        id: result.consultant.id,
+        email: `${result.consultant.username}@rodaleve.local`,
+        name: result.consultant.displayName,
+        role: 'gestor',
+        username: result.consultant.username,
+      },
+    });
+  } catch (err) {
+    console.error('Error in POST /api/auth/gestor-login:', err);
+    res.status(500).json({ error: 'Falha ao autenticar gestor.' });
+  }
+});
+
 app.post('/api/auth/consultant/change-password', requireAuth, async (req: AuthRequest, res: Response) => {
   res.setHeader('Cache-Control', 'no-store');
-  if (!req.adminUser || req.adminUser.role !== 'consultant' || !req.adminUser.username) {
-    res.status(403).json({ error: 'Endpoint exclusivo para consultores autenticados.' });
+  if (
+    !req.adminUser ||
+    (req.adminUser.role !== 'consultant' && req.adminUser.role !== 'gestor') ||
+    !req.adminUser.username
+  ) {
+    res.status(403).json({ error: 'Endpoint exclusivo para consultores e gestores autenticados.' });
     return;
   }
 
@@ -780,7 +857,7 @@ app.post('/api/auth/consultant/change-password', requireAuth, async (req: AuthRe
     res.json({ ok: true, token: result.token, updatedAt: result.updatedAt });
   } catch (err) {
     console.error('Error in POST /api/auth/consultant/change-password:', err);
-    res.status(500).json({ error: 'Falha ao atualizar senha do consultor.' });
+    res.status(500).json({ error: 'Falha ao atualizar senha.' });
   }
 });
 
@@ -802,8 +879,8 @@ app.post('/api/auth/logout', (req, res) => {
 
 app.get('/api/auth/me', requireAuth, (req: AuthRequest, res: Response) => {
   res.setHeader('Cache-Control', 'no-store');
-  if (req.adminAuthMethod === 'consultant') {
-    res.json({ user: req.adminUser, authMethod: 'consultant' });
+  if (req.adminAuthMethod === 'consultant' || req.adminAuthMethod === 'gestor') {
+    res.json({ user: req.adminUser, authMethod: req.adminAuthMethod });
     return;
   }
   if (req.adminAuthMethod === 'password') {
@@ -1022,6 +1099,7 @@ app.get('/api/panel/status', async (req, res) => {
 
 app.post('/api/panel/claim', async (req, res) => {
   try {
+    await ensurePanelSessionVersionLoaded();
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     const result = await claimInitialPanelPassword(password);
     res.setHeader('Cache-Control', 'no-store');
@@ -4288,10 +4366,15 @@ app.post(
 );
 
 // Módulo Restrito de Seguradoras (Acesso: Consultores + Administradores)
-app.get('/api/seguradoras/state', requireAuth, async (_req: AuthRequest, res: Response) => {
+app.get('/api/seguradoras/state', requireAuth, async (req: AuthRequest, res: Response) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
-    const [state, cloudSync] = await Promise.all([getSeguradorasState(), getCloudSyncConfig()]);
+    const consultantScope =
+      req.adminUser?.role === 'consultant' ? req.adminUser.username : undefined;
+    const [state, cloudSync] = await Promise.all([
+      getSeguradorasState(consultantScope),
+      getCloudSyncConfig(),
+    ]);
     res.json({
       ...state,
       cloud_sync: cloudSync,
@@ -4380,7 +4463,7 @@ app.post('/api/seguradoras/orders', requireAuth, async (req: AuthRequest, res: R
     res.json({ ok: true, order: saved, insurers: insurersList });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Falha ao salvar OS de seguradora.';
-    res.status(400).json({ error: message });
+    res.status(message.includes('responsabilidade') ? 403 : 400).json({ error: message });
   }
 });
 
@@ -4409,7 +4492,7 @@ app.put('/api/seguradoras/orders/:id', requireAuth, async (req: AuthRequest, res
     res.json({ ok: true, order: saved, insurers: insurersList });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Falha ao atualizar OS de seguradora.';
-    res.status(400).json({ error: message });
+    res.status(message.includes('responsabilidade') ? 403 : 400).json({ error: message });
   }
 });
 
@@ -4461,7 +4544,15 @@ app.post('/api/seguradoras/orders/merge', requireAuth, async (req: AuthRequest, 
       actor: req.adminUser.name,
     });
     void mirrorSeguradorasToCloud({ orders: result.mergedOrders });
-    res.json({ ok: true, ...result });
+    const scopedOrders =
+      req.adminUser.role === 'consultant' && req.adminUser.username
+        ? result.mergedOrders.filter(
+            (o) =>
+              normalizeConsultantUsername(o.consultant_username) ===
+              normalizeConsultantUsername(req.adminUser!.username || '')
+          )
+        : result.mergedOrders;
+    res.json({ ok: true, ...result, mergedOrders: scopedOrders });
   } catch (err) {
     console.error('Error in POST /api/seguradoras/orders/merge:', err);
     res.status(500).json({ error: 'Falha ao mesclar OS importadas.' });
@@ -4507,12 +4598,14 @@ app.delete(
   async (req: AuthRequest, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
-      await deleteInsurer(String(req.params.id || ''));
+      const insurerId = String(req.params.id || '').trim();
+      await deleteInsurer(insurerId);
       const insurersList = await listInsurersOrdered();
       broadcastSeguradorasEvent({
         type: 'insurers_updated',
         actor: req.adminUser?.name || 'Admin',
       });
+      void mirrorSeguradorasToCloud({ deletedInsurerId: insurerId });
       res.json({ ok: true, insurers: insurersList });
     } catch (err) {
       console.error('Error in DELETE /api/admin/seguradoras/insurers/:id:', err);

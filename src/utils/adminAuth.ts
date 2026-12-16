@@ -10,12 +10,14 @@ export function setAdminToken(token: string | null): void {
 }
 
 export const ADMIN_HINT_KEY = 'rodaleve_admin_hint';
+export const GESTOR_HINT_KEY = 'rodaleve_gestor_hint';
 export const CONSULTANT_HINT_KEY = 'rodaleve_consultant_hint';
 
-export function readStaffRoleHint(): 'admin' | 'consultant' | null {
+export function readStaffRoleHint(): 'admin' | 'gestor' | 'consultant' | null {
   if (typeof window === 'undefined') return null;
   try {
     if (window.localStorage?.getItem(ADMIN_HINT_KEY) === '1') return 'admin';
+    if (window.localStorage?.getItem(GESTOR_HINT_KEY) === '1') return 'gestor';
     if (window.localStorage?.getItem(CONSULTANT_HINT_KEY) === '1') return 'consultant';
   } catch {
     // Ignore storage errors
@@ -23,17 +25,24 @@ export function readStaffRoleHint(): 'admin' | 'consultant' | null {
   return null;
 }
 
-export function writeStaffRoleHint(role: 'admin' | 'consultant' | null): void {
+export function writeStaffRoleHint(role: 'admin' | 'gestor' | 'consultant' | null): void {
   if (typeof window === 'undefined') return;
   try {
     if (role === 'admin') {
       window.localStorage?.setItem(ADMIN_HINT_KEY, '1');
+      window.localStorage?.removeItem(GESTOR_HINT_KEY);
+      window.localStorage?.removeItem(CONSULTANT_HINT_KEY);
+    } else if (role === 'gestor') {
+      window.localStorage?.removeItem(ADMIN_HINT_KEY);
+      window.localStorage?.setItem(GESTOR_HINT_KEY, '1');
       window.localStorage?.removeItem(CONSULTANT_HINT_KEY);
     } else if (role === 'consultant') {
       window.localStorage?.removeItem(ADMIN_HINT_KEY);
+      window.localStorage?.removeItem(GESTOR_HINT_KEY);
       window.localStorage?.setItem(CONSULTANT_HINT_KEY, '1');
     } else {
       window.localStorage?.removeItem(ADMIN_HINT_KEY);
+      window.localStorage?.removeItem(GESTOR_HINT_KEY);
       window.localStorage?.removeItem(CONSULTANT_HINT_KEY);
     }
   } catch {
@@ -45,6 +54,42 @@ export function clearAdminToken(): void {
   memoryToken = null;
 }
 
+function raceWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | undefined> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(undefined);
+      }
+    }, timeoutMs);
+    promise
+      .then((val) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(val);
+        }
+      })
+      .catch(() => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(undefined);
+        }
+      });
+  });
+}
+
+export async function waitForAuthReadySafe(timeoutMs = 1500): Promise<void> {
+  try {
+    const { auth } = await import('../lib/firebase');
+    await raceWithTimeout(auth.authStateReady(), timeoutMs);
+  } catch {
+    // Nunca bloqueia o carregamento do painel se o Firebase Auth falhar ou demorar no iframe
+  }
+}
+
 export async function adminFetch(
   input: RequestInfo | URL,
   init: RequestInit = {}
@@ -53,14 +98,20 @@ export async function adminFetch(
   try {
     const { auth } = await import('../lib/firebase');
     if (auth.currentUser) {
-      token = await auth.currentUser.getIdToken();
-      memoryToken = token;
+      const fresh = await raceWithTimeout(auth.currentUser.getIdToken(), 2000);
+      if (fresh) {
+        token = fresh;
+        memoryToken = fresh;
+      }
     }
   } catch {
     // Mantém token atual em memória caso a atualização falhe
   }
 
   const headers = new Headers(init.headers);
+  if (!headers.has('X-Requested-With')) {
+    headers.set('X-Requested-With', 'XMLHttpRequest');
+  }
   if (token && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);
   }

@@ -56,7 +56,10 @@ import { auth } from '../../lib/firebase';
 import {
   adminFetch,
   clearAdminToken,
+  getAdminToken,
+  readStaffRoleHint,
   uploadAdminImageFile,
+  waitForAuthReadySafe,
   writeStaffRoleHint,
 } from '../../utils/adminAuth';
 import { clearPanelToken } from '../../utils/panelAuth';
@@ -131,6 +134,7 @@ interface AdminBootstrap {
 }
 
 interface AdminPanelProps {
+  logoUrl?: string;
   onNavigate: (path: string) => void;
   onPublicDataChanged: () => Promise<void>;
   onOpenVisualEditor: () => void;
@@ -141,6 +145,35 @@ interface AdminPanelProps {
 const DEFAULT_GESTOR_LOGO = '/rodaleve-gestor-logo.svg';
 const DEFAULT_GESTOR_TITLE = 'Gestor Rodaleve';
 const DEFAULT_GESTOR_SUBTITLE = 'Tabela de manutenção e revisões';
+const ADMIN_BOOTSTRAP_CACHE_KEY = 'rodaleve_gestor_admin_cache_v1';
+
+function saveAdminBootstrapCache(data: AdminBootstrap): void {
+  try {
+    window.localStorage?.setItem(ADMIN_BOOTSTRAP_CACHE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignora falha de armazenamento local
+  }
+}
+
+function loadAdminBootstrapCache(): AdminBootstrap | null {
+  try {
+    const raw = window.localStorage?.getItem(ADMIN_BOOTSTRAP_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<AdminBootstrap> | null;
+    if (!parsed || !Array.isArray(parsed.models)) return null;
+    return parsed as AdminBootstrap;
+  } catch {
+    return null;
+  }
+}
+
+function clearAdminBootstrapCache(): void {
+  try {
+    window.localStorage?.removeItem(ADMIN_BOOTSTRAP_CACHE_KEY);
+  } catch {
+    // Ignora falha de armazenamento local
+  }
+}
 
 const TABS: Array<{ id: GestorTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'revisoes', label: 'Revisões', icon: Wrench },
@@ -257,6 +290,7 @@ function ActionWithTooltip({ id, text, children }: ActionTooltipProps) {
 }
 
 export function AdminPanel({
+  logoUrl,
   onNavigate,
   onPublicDataChanged,
   onOpenVisualEditor,
@@ -309,6 +343,11 @@ export function AdminPanel({
   const [logoImgFailed, setLogoImgFailed] = useState(false);
   const brandingFileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const onAuthChangeRef = useRef(onAuthChange);
+  const onNavigateRef = useRef(onNavigate);
+  onAuthChangeRef.current = onAuthChange;
+  onNavigateRef.current = onNavigate;
+
   const showToast = useCallback((type: 'success' | 'error', msg: string) => {
     setToast({ type, msg });
     setTimeout(() => {
@@ -328,7 +367,7 @@ export function AdminPanel({
           // Ignore storage errors
         }
         setUser(null);
-        onAuthChange?.(false);
+        onAuthChangeRef.current?.(false);
         return;
       }
       if (!res.ok) {
@@ -360,15 +399,20 @@ export function AdminPanel({
           raw?.panel_modules && typeof raw.panel_modules === 'object' ? raw.panel_modules : null,
       };
       setAdminData(normalized);
+      saveAdminBootstrapCache(normalized);
     } catch (err) {
       console.error('[AdminPanel] Falha ao carregar /api/admin/bootstrap:', err);
+      const cached = loadAdminBootstrapCache();
+      if (cached) {
+        setAdminData((prev) => prev || cached);
+      }
       setBootstrapError('Falha de conexão ao carregar os dados do gestor.');
     }
-  }, [onAuthChange]);
+  }, []);
 
   const loadBootstrapForUser = useCallback(
     async (targetUser: AdminUser) => {
-      if (targetUser.role === 'consultant') {
+      if (targetUser.role === 'consultant' || targetUser.role === 'gestor') {
         setBootstrapError(null);
         try {
           const [pubRes, segRes] = await Promise.all([
@@ -422,12 +466,15 @@ export function AdminPanel({
   useEffect(() => {
     let active = true;
     let unsubscribeIdToken: (() => void) | undefined;
+    const maxWaitTimer = window.setTimeout(() => {
+      if (active) setCheckingAuth(false);
+    }, 6500);
 
     (async () => {
       try {
         const { onIdTokenChanged } = await import('firebase/auth');
         const { setAdminToken } = await import('../../utils/adminAuth');
-        await auth.authStateReady();
+        await waitForAuthReadySafe(1500);
         if (!active) return;
 
         let hadFirebaseUser = Boolean(auth.currentUser);
@@ -443,7 +490,7 @@ export function AdminPanel({
                 // Ignore storage errors
               }
               setUser(null);
-              onAuthChange?.(false);
+              onAuthChangeRef.current?.(false);
             }
             return;
           }
@@ -456,51 +503,72 @@ export function AdminPanel({
           }
         });
 
-        const res = await adminFetch('/api/auth/me');
+        const res = await fetchWithRetry(
+          async () => {
+            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timeoutId = controller ? setTimeout(() => controller.abort(), 5000) : null;
+            try {
+              return await adminFetch('/api/auth/me', { signal: controller?.signal });
+            } finally {
+              if (timeoutId) clearTimeout(timeoutId);
+            }
+          },
+          1,
+          300
+        );
         if (!active) return;
         if (res.ok) {
           const json = (await res.json()) as { user: AdminUser; token?: string };
           if (json.token) {
             setAdminToken(json.token);
           }
-          writeStaffRoleHint(json.user.role === 'consultant' ? 'consultant' : 'admin');
+          writeStaffRoleHint(
+            json.user.role === 'consultant'
+              ? 'consultant'
+              : json.user.role === 'gestor'
+              ? 'gestor'
+              : 'admin'
+          );
           setUser(json.user);
-          onAuthChange?.(true, json.user);
-          if (json.user.role === 'consultant') {
-            onNavigate('/seguradoras');
+          setCheckingAuth(false);
+          onAuthChangeRef.current?.(true, json.user);
+          if (json.user.role === 'consultant' || json.user.role === 'gestor') {
+            onNavigateRef.current('/seguradoras');
             return;
           }
-          await loadBootstrapForUser(json.user);
+          void loadBootstrapForUser(json.user);
         } else if (res.status === 401 || res.status === 403) {
           clearAdminToken();
-          try {
-            window.localStorage?.removeItem('rodaleve_admin_hint');
-          } catch {
-            // Ignore storage errors
-          }
-          onAuthChange?.(false);
+          clearAdminBootstrapCache();
+          writeStaffRoleHint(null);
+          setCheckingAuth(false);
+          onAuthChangeRef.current?.(false);
         } else {
+          setCheckingAuth(false);
           setBootstrapError(
             `Não foi possível validar sua sessão (HTTP ${res.status}). Tente recarregar sem sair.`
           );
         }
       } catch {
-        if (active && auth.currentUser) {
+        const staffHint = readStaffRoleHint();
+        if (active && (auth.currentUser || staffHint || getAdminToken())) {
           setBootstrapError('Falha temporária de conexão ao validar sessão. Tente novamente.');
         } else if (active) {
           clearAdminToken();
-          onAuthChange?.(false);
+          onAuthChangeRef.current?.(false);
         }
       } finally {
+        window.clearTimeout(maxWaitTimer);
         if (active) setCheckingAuth(false);
       }
     })();
 
     return () => {
       active = false;
+      window.clearTimeout(maxWaitTimer);
       unsubscribeIdToken?.();
     };
-  }, [loadBootstrapForUser, onAuthChange]);
+  }, [loadBootstrapForUser]);
 
   // Sync branding logo error reset whenever logo URL changes
   const activeGestorLogo = adminData?.seo?.gestor_logo_url ?? DEFAULT_GESTOR_LOGO;
@@ -523,7 +591,7 @@ export function AdminPanel({
   }, [autoSaveEnabled, tabDirty]);
 
   const handleSavedAndRefresh = useCallback(async () => {
-    if (user?.role === 'consultant') {
+    if (user?.role === 'consultant' || user?.role === 'gestor') {
       await loadBootstrapForUser(user);
       return;
     }
@@ -813,6 +881,7 @@ export function AdminPanel({
     await signOut(auth).catch(() => undefined);
     clearAdminToken();
     clearPanelToken();
+    clearAdminBootstrapCache();
     writeStaffRoleHint(null);
     setUser(null);
     setAdminData(null);
@@ -830,10 +899,11 @@ export function AdminPanel({
   if (!user) {
     return (
       <AdminLogin
+        logoUrl={logoUrl}
         onSuccess={async (loggedUser) => {
           setUser(loggedUser);
           onAuthChange?.(true, loggedUser);
-          if (loggedUser.role === 'consultant') {
+          if (loggedUser.role === 'consultant' || loggedUser.role === 'gestor') {
             onNavigate('/seguradoras');
             return;
           }
@@ -844,7 +914,7 @@ export function AdminPanel({
     );
   }
 
-  const isConsultant = user.role === 'consultant';
+  const isConsultant = user.role === 'consultant' || user.role === 'gestor';
   const visibleTabs = isConsultant
     ? TABS.filter((t) => t.id === 'seguradoras' || t.id === 'precos')
     : TABS;

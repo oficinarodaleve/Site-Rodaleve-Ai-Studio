@@ -38,6 +38,7 @@ export function SeguradorasPage({
   onLogout,
 }: SeguradorasPageProps) {
   const isConsultant = user.role === 'consultant';
+  const isGestor = user.role === 'gestor';
   const [models, setModels] = useState<MotoModel[]>([]);
   const [cloudSyncConfig, setCloudSyncConfig] = useState<CloudSyncConfig | undefined>(undefined);
   const [logoImgFailed, setLogoImgFailed] = useState(false);
@@ -199,7 +200,7 @@ export function SeguradorasPage({
             >
               Seguradoras
             </a>
-            {!isConsultant && (
+            {!isConsultant && !isGestor && (
               <a
                 href="/gestor"
                 onClick={(e) => {
@@ -216,13 +217,17 @@ export function SeguradorasPage({
           {/* Direita: Usuário logado + Sair */}
           <div className="flex items-center gap-2.5 shrink-0">
             <span className="glass-pill inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold text-ink">
-              {isConsultant ? (
+              {isConsultant || isGestor ? (
                 <UserCheck className="h-3.5 w-3.5 text-brand-text" />
               ) : (
                 <ShieldCheck className="h-3.5 w-3.5 text-brand-text" />
               )}
               <span>{user.name}</span>
-              {isConsultant && <span className="text-ink-muted font-medium">· Consultor</span>}
+              {isGestor ? (
+                <span className="text-ink-muted font-medium">· Gestor</span>
+              ) : isConsultant ? (
+                <span className="text-ink-muted font-medium">· Consultor</span>
+              ) : null}
             </span>
 
             <button

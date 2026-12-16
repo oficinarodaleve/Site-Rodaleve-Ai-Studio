@@ -39,7 +39,7 @@
     },
     "SeguradoraOrderDoc": {
       "title": "SeguradoraOrderDoc",
-      "description": "Insurance workshop service order (OS de Seguradora) with 7-step checklist map.",
+      "description": "Insurance workshop service order (OS de Seguradora) with 8-step checklist map.",
       "type": "object",
       "properties": {
         "id": {
@@ -85,7 +85,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["Em Aberto", "Pendente", "Fechado"]
+          "enum": ["Em Aberto", "Pendente", "Fechado", "Concluída"]
         },
         "vistoria_status": {
           "type": "string",
@@ -103,7 +103,7 @@
         },
         "checklist": {
           "type": "object",
-          "description": "Native Firestore Map of 7-step checklist items."
+          "description": "Native Firestore Map of 8-step checklist items."
         },
         "closed_at": {
           "type": "string",

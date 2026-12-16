@@ -448,7 +448,7 @@ export function BoxPage({
   onNavigate,
   onLogoutPanel,
 }: BoxPageProps) {
-  const isConsultant = authUser?.role === "consultant";
+  const hideGestorNav = authUser?.role === "consultant" || authUser?.role === "gestor";
   const [ordens, setOrdens] = useState<OrdemServico[]>([]);
   const [consultoresCatalog, setConsultoresCatalog] = useState<BoxConsultorItem[]>(() =>
     getFallbackConsultoresList()
@@ -1402,7 +1402,7 @@ export function BoxPage({
           >
             Seguradoras
           </a>
-          {!isConsultant && (
+          {!hideGestorNav && (
             <a
               href="/gestor"
               onClick={(e) => {

@@ -79,7 +79,7 @@ export function canUseFirestoreClientSync(): boolean {
 export async function ensureFirestoreAdminDoc(user: AdminUser): Promise<void> {
   const fbUser = auth.currentUser;
   if (!fbUser || !fbUser.emailVerified || !fbUser.email) return;
-  if (user.role === 'consultant') return;
+  if (user.role === 'consultant' || user.role === 'gestor') return;
 
   const uid = sanitizeFirestoreId(fbUser.uid, 'admin');
   const path = `admins/${uid}`;

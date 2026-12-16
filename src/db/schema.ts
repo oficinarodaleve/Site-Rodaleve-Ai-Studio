@@ -184,6 +184,7 @@ export const consultants = pgTable('consultants', {
   id: serial('id').primaryKey(),
   username: text('username').notNull().unique(),
   displayName: text('display_name').notNull(),
+  role: text('role').notNull().default('consultant'),
   passwordHash: text('password_hash').notNull(),
   active: integer('active').notNull().default(1),
   sessionVersion: integer('session_version').notNull().default(1),

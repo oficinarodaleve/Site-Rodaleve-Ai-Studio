@@ -549,7 +549,7 @@ export interface PublicBootstrapData {
   panel_modules?: PublicPanelSeoConfig | null;
 }
 
-export type UserRole = 'superadmin' | 'admin' | 'consultant';
+export type UserRole = 'superadmin' | 'admin' | 'gestor' | 'consultant';
 
 export interface AdminUser {
   id: number;
@@ -563,6 +563,7 @@ export interface ConsultantProfile {
   id: number;
   username: string;
   display_name: string;
+  role?: 'consultant' | 'gestor';
   active: boolean;
   must_change_password?: boolean;
   last_login_at?: string;
@@ -584,7 +585,7 @@ export interface InsurerCompany {
   updated_at?: string;
 }
 
-export type InsurerOsGeneralStatus = 'Em Aberto' | 'Pendente' | 'Fechado';
+export type InsurerOsGeneralStatus = 'Em Aberto' | 'Pendente' | 'Fechado' | 'Concluída';
 
 export type VistoriaComplementarStatus =
   | 'Não necessária'
@@ -600,7 +601,8 @@ export type InsurerChecklistStepKey =
   | 'conferencia_aprovacao_vistoria'
   | 'reserva_lancada_acompanhamento'
   | 'pecas_chegaram_servico_pronto'
-  | 'cliente_avisado_pagamento_retirada';
+  | 'cliente_avisado_pagamento_retirada'
+  | 'veiculo_entregue';
 
 export interface InsurerChecklistStepState {
   completed: boolean;

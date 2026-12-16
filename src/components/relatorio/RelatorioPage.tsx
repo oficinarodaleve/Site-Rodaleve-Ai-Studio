@@ -232,7 +232,7 @@ export function RelatorioPage({
   onNavigate,
   onLogoutPanel,
 }: RelatorioPageProps) {
-  const isConsultant = authUser?.role === "consultant";
+  const hideGestorNav = authUser?.role === "consultant" || authUser?.role === "gestor";
   const [filters, setFilters] = useState<RelatorioFilters>(() => createDefaultRelatorioFilters());
   const [draftFilters, setDraftFilters] = useState<RelatorioFilters>(() => createDefaultRelatorioFilters());
   const [reportData, setReportData] = useState<RelatorioPayload>(() =>
@@ -547,7 +547,7 @@ export function RelatorioPage({
             >
               Seguradoras
             </a>
-            {!isConsultant && (
+            {!hideGestorNav && (
               <a
                 href="/gestor"
                 onClick={(e) => {

@@ -13,21 +13,45 @@ import { siteSettings } from '../db/schema.ts';
 const PANEL_HASH_SETTING_KEY = 'panel_access_password_hash';
 const PANEL_PASSWORD_UPDATED_AT_KEY = 'panel_access_password_updated_at';
 const PANEL_SESSION_VERSION_KEY = 'panel_access_session_version';
+const PANEL_SIGNING_SECRET_KEY = 'panel_access_signing_secret';
 const PANEL_LOCK_CONFIG_KEY = 'panel_box_relatorio_config';
 const PANEL_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const ADMIN_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 export const PANEL_SESSION_COOKIE_NAME = 'rodaleve_panel_session';
 export const ADMIN_SESSION_COOKIE_NAME = 'rodaleve_admin_session';
 
-// Chave de assinatura HMAC mantida exclusivamente em memória (ou PANEL_SESSION_SECRET do ambiente)
+// Chave de assinatura HMAC mantida em memória e persistida no banco (ou PANEL_SESSION_SECRET do ambiente)
 const EPHEMERAL_SIGNING_SECRET = crypto.randomBytes(32).toString('hex');
+let persistedSigningSecret = '';
+let signingSecretLoaded = false;
 
 let cachedSessionVersion = 1;
 let sessionVersionLoaded = false;
 
 function getSigningSecret(): string {
   const envSecret = process.env.PANEL_SESSION_SECRET?.trim();
-  return envSecret || EPHEMERAL_SIGNING_SECRET;
+  return envSecret || persistedSigningSecret || EPHEMERAL_SIGNING_SECRET;
+}
+
+async function ensurePersistedSigningSecretLoaded(): Promise<void> {
+  if (signingSecretLoaded || process.env.PANEL_SESSION_SECRET?.trim()) {
+    signingSecretLoaded = true;
+    return;
+  }
+  try {
+    const existing = await getSettingValue(PANEL_SIGNING_SECRET_KEY);
+    if (existing && existing.trim().length >= 32) {
+      persistedSigningSecret = existing.trim();
+      signingSecretLoaded = true;
+      return;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    await upsertSettingValue(PANEL_SIGNING_SECRET_KEY, generated);
+    persistedSigningSecret = generated;
+    signingSecretLoaded = true;
+  } catch {
+    // Fallback em memória caso banco esteja indisponível na inicialização
+  }
 }
 
 function getEnvPanelPassword(): string {
@@ -40,6 +64,7 @@ export function normalizePanelAccessTitle(raw: unknown, fallback: string): strin
 }
 
 async function getCurrentSessionVersion(): Promise<number> {
+  await ensurePersistedSigningSecretLoaded();
   if (sessionVersionLoaded) return cachedSessionVersion;
   try {
     const raw = await getSettingValue(PANEL_SESSION_VERSION_KEY);
@@ -329,7 +354,7 @@ export function verifyPanelToken(rawToken?: string | null): boolean {
 
 export interface AdminTokenClaims {
   scope: 'admin_access';
-  role: 'admin' | 'consultant';
+  role: 'admin' | 'gestor' | 'consultant';
   consultantId?: number;
   username?: string;
   displayName?: string;
@@ -361,11 +386,14 @@ export function issueConsultantToken(consultant: {
   username: string;
   displayName: string;
   sessionVersion: number;
+  role?: 'consultant' | 'gestor';
 }): string {
   const now = Date.now();
+  const resolvedRole: 'consultant' | 'gestor' =
+    consultant.role === 'gestor' ? 'gestor' : 'consultant';
   const payloadObj: AdminTokenClaims = {
     scope: 'admin_access',
-    role: 'consultant',
+    role: resolvedRole,
     consultantId: consultant.id,
     username: consultant.username,
     displayName: consultant.displayName,
@@ -420,11 +448,19 @@ export function decodeAdminOrConsultantToken(rawToken?: string | null): AdminTok
     if (decoded.scope !== 'admin_access') return null;
     if (typeof decoded.exp !== 'number' || decoded.exp <= Date.now()) return null;
 
-    const role = decoded.role === 'consultant' ? 'consultant' : 'admin';
+    const role: AdminTokenClaims['role'] =
+      decoded.role === 'consultant'
+        ? 'consultant'
+        : decoded.role === 'gestor'
+          ? 'gestor'
+          : 'admin';
     if (role === 'admin' && typeof decoded.ver === 'number' && decoded.ver !== cachedSessionVersion) {
       return null;
     }
-    if (role === 'consultant' && (typeof decoded.username !== 'string' || !decoded.username)) {
+    if (
+      (role === 'consultant' || role === 'gestor') &&
+      (typeof decoded.username !== 'string' || !decoded.username)
+    ) {
       return null;
     }
 

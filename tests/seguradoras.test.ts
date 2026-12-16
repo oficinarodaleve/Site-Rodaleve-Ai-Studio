@@ -8,14 +8,19 @@ import {
   verifyAdminPasswordToken,
   verifyScryptHash,
 } from '../src/server/panelAuth.ts';
-import type { CloudSyncConfig, InsurerOrder } from '../src/types.ts';
+import type { CloudSyncConfig, InsurerCompany, InsurerOrder } from '../src/types.ts';
 import {
   resolveSeguradorasCloudStatus,
   validateSafeCloudHttpUrl,
 } from '../src/utils/cloudSync.ts';
 import {
   DEFAULT_INSURERS_SEED,
+  GESTOR_SEED_PROFILES,
+  INSURER_CHECKLIST_STEPS,
+  INSURER_STATUS_OPTIONS,
+  applyOutboxToInsurers,
   applyOutboxToOrders,
+  areAllChecklistStepsCompleted,
   buildCustomerPickupWhatsAppMessage,
   buildGroupWhatsAppText,
   buildWhatsAppUrl,
@@ -112,49 +117,97 @@ test('2) KPIs e filtros do módulo Seguradoras', () => {
     }),
   ];
 
-  const kpis = computeInsurerKpis(list);
-  assert.equal(kpis.total, 3);
+  const concludedOrder = makeOrder({
+    id: 'os-4',
+    os_number: '104',
+    plate: 'JKL-8M90',
+    status: 'Concluída',
+    vistoria_status: 'Autorizada',
+    insurer_name: 'Porto Seguro',
+    consultant_username: 'anacaroline',
+    consultant_name: 'Ana Caroline',
+  });
+  const listWithConcluded = [...list, concludedOrder];
+
+  const kpis = computeInsurerKpis(listWithConcluded);
+  assert.equal(kpis.total, 4);
   assert.equal(kpis.openCount, 1);
   assert.equal(kpis.pendingCount, 1);
   assert.equal(kpis.closedCount, 1);
+  assert.equal(kpis.completedCount, 1);
   assert.equal(kpis.vistoriaSolicitadaCount, 1);
-  assert.equal(kpis.vistoriaAutorizadaCount, 1);
+  assert.equal(kpis.vistoriaAutorizadaCount, 2);
   assert.equal(kpis.vistoriaAguardandoSolicitacaoCount, 1);
 
-  assert.equal(filterInsurerOrders(list, { search: 'abc1d23' }).length, 1);
-  assert.equal(filterInsurerOrders(list, { search: '102' })[0].id, 'os-2');
-  assert.equal(filterInsurerOrders(list, { consultant: 'lazarovictor' })[0].id, 'os-3');
-  assert.equal(filterInsurerOrders(list, { status: 'Pendente' })[0].id, 'os-2');
+  assert.equal(INSURER_STATUS_OPTIONS.includes('Concluída'), true);
+  assert.equal(filterInsurerOrders(listWithConcluded, { search: 'abc1d23' }).length, 1);
+  assert.equal(filterInsurerOrders(listWithConcluded, { search: '102' })[0].id, 'os-2');
+  assert.equal(filterInsurerOrders(listWithConcluded, { consultant: 'lazarovictor' })[0].id, 'os-3');
+  assert.equal(filterInsurerOrders(listWithConcluded, { status: 'Pendente' })[0].id, 'os-2');
+  assert.equal(filterInsurerOrders(listWithConcluded, { status: 'Concluída' })[0].id, 'os-4');
   assert.equal(
-    filterInsurerOrders(list, { vistoriaStatus: 'Solicitada — Aguardando autorização' })[0].id,
+    filterInsurerOrders(listWithConcluded, { vistoriaStatus: 'Solicitada — Aguardando autorização' })[0].id,
     'os-1'
   );
 });
 
-test('3) Checklist de 7 etapas grava auditoria e Etapa 7 fecha a OS automaticamente', () => {
-  const initial = makeOrder({ status: 'Em Aberto' });
-  const step1 = toggleInsurerChecklistStep(
-    initial,
+test('3) Checklist de 8 etapas grava auditoria, Etapa 7 fecha e 8/8 conclui a OS automaticamente', () => {
+  assert.equal(INSURER_CHECKLIST_STEPS.length, 8);
+  assert.equal(INSURER_CHECKLIST_STEPS[7].key, 'veiculo_entregue');
+  assert.equal(INSURER_CHECKLIST_STEPS[7].title, 'Veículo já foi entregue');
+
+  let current = makeOrder({ status: 'Em Aberto' });
+  current = toggleInsurerChecklistStep(
+    current,
     'moto_chegou_foto_grupo',
     true,
     'Ana Caroline',
     '2026-12-15T11:00:00.000Z'
   );
-  assert.equal(step1.checklist.moto_chegou_foto_grupo?.completed, true);
-  assert.equal(step1.checklist.moto_chegou_foto_grupo?.completed_by, 'Ana Caroline');
-  assert.equal(step1.status, 'Em Aberto');
+  assert.equal(current.checklist.moto_chegou_foto_grupo?.completed, true);
+  assert.equal(current.checklist.moto_chegou_foto_grupo?.completed_by, 'Ana Caroline');
+  assert.equal(current.status, 'Em Aberto');
 
-  const step7 = toggleInsurerChecklistStep(
-    step1,
+  current = toggleInsurerChecklistStep(
+    current,
     'cliente_avisado_pagamento_retirada',
     true,
     'Ana Caroline',
     '2026-12-15T15:30:00.000Z'
   );
-  assert.equal(step7.checklist.cliente_avisado_pagamento_retirada?.completed, true);
-  assert.equal(step7.status, 'Fechado');
-  assert.equal(step7.closed_at, '2026-12-15T15:30:00.000Z');
-  assert.equal(step7.updated_by, 'Ana Caroline');
+  assert.equal(current.checklist.cliente_avisado_pagamento_retirada?.completed, true);
+  assert.equal(current.status, 'Fechado');
+  assert.equal(current.closed_at, '2026-12-15T15:30:00.000Z');
+  assert.equal(current.updated_by, 'Ana Caroline');
+
+  // Conclui as etapas restantes até completar 8/8
+  for (const step of INSURER_CHECKLIST_STEPS) {
+    if (!current.checklist[step.key]?.completed) {
+      current = toggleInsurerChecklistStep(
+        current,
+        step.key,
+        true,
+        'Ana Caroline',
+        '2026-12-15T17:00:00.000Z'
+      );
+    }
+  }
+  assert.equal(areAllChecklistStepsCompleted(current.checklist), true);
+  assert.equal(current.checklist.veiculo_entregue?.completed, true);
+  assert.equal(current.checklist.veiculo_entregue?.completed_by, 'Ana Caroline');
+  assert.equal(current.checklist.veiculo_entregue?.completed_at, '2026-12-15T17:00:00.000Z');
+  assert.equal(current.status, 'Concluída');
+
+  // Desmarcar etapa 8 reverte Concluída -> Fechado (já que etapa 7 está concluída)
+  const reverted = toggleInsurerChecklistStep(
+    current,
+    'veiculo_entregue',
+    false,
+    'Ana Caroline',
+    '2026-12-15T17:05:00.000Z'
+  );
+  assert.equal(areAllChecklistStepsCompleted(reverted.checklist), false);
+  assert.equal(reverted.status, 'Fechado');
 });
 
 test('4) Mensagens de WhatsApp para grupo (Etapa 1) e cliente (Etapa 7)', () => {
@@ -267,6 +320,23 @@ test('6) Fila offline (outbox), validação SSRF e badge de status na nuvem', ()
     outbox
   );
   assert.equal(combined[0].customer_name, 'Offline Editado');
+
+  const ins1: InsurerCompany = {
+    id: 'nova-assoc-offline',
+    name: 'Nova Assoc Offline',
+    entity_type: 'Associação',
+    active: true,
+    sort_order: 40,
+  };
+  const outboxWithInsurer = enqueueSeguradorasOutboxItem({
+    id: 'q-ins-1',
+    type: 'insurer_upsert',
+    insurer: ins1,
+    queued_at: '2026-12-15T12:05:00.000Z',
+  });
+  const mergedInsurers = applyOutboxToInsurers([], outboxWithInsurer);
+  assert.equal(mergedInsurers.length, 1);
+  assert.equal(mergedInsurers[0].name, 'Nova Assoc Offline');
   saveSeguradorasOutbox([]);
 
   assert.equal(validateSafeCloudHttpUrl('http://127.0.0.1:5432').ok, false);
@@ -441,4 +511,29 @@ test('8) Filtro por Tipo (Associação vs Seguradora), texto WhatsApp e preserva
   const mergedAtlas = merged.mergedOrders.find((o) => o.os_number === '5003')!;
   assert.equal(mergedAtlas.insurer_type, 'Associação');
 });
+
+test('9) Perfil Gestor (Rafael Sertão) possui seed dedicado e token com papel gestor distinto de admin', () => {
+  assert.equal(GESTOR_SEED_PROFILES.length, 1);
+  assert.equal(GESTOR_SEED_PROFILES[0].username, 'rafaelsertao');
+  assert.equal(GESTOR_SEED_PROFILES[0].display_name, 'Rafael Sertão');
+
+  const gestorHash = hashPassword('rodaleve0*');
+  assert.equal(verifyScryptHash('rodaleve0*', gestorHash), true);
+  assert.equal(verifyScryptHash('rodaleve2*', gestorHash), false);
+
+  const gestorToken = issueConsultantToken({
+    id: 99,
+    username: 'rafaelsertao',
+    displayName: 'Rafael Sertão',
+    sessionVersion: 1,
+    role: 'gestor',
+  });
+  const decoded = decodeAdminOrConsultantToken(gestorToken);
+  assert.ok(decoded);
+  assert.equal(decoded!.role, 'gestor');
+  assert.equal(decoded!.username, 'rafaelsertao');
+  assert.equal(decoded!.displayName, 'Rafael Sertão');
+  assert.equal(verifyAdminPasswordToken(gestorToken), false);
+});
+
 

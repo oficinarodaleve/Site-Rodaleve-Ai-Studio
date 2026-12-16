@@ -13,7 +13,7 @@ import { findConsultantByUsername } from '../server/seguradoras.ts';
 
 export interface AuthRequest extends Request {
   user?: DecodedIdToken;
-  adminAuthMethod?: 'firebase' | 'password' | 'consultant';
+  adminAuthMethod?: 'firebase' | 'password' | 'consultant' | 'gestor';
   adminUser?: {
     id: number;
     email: string;
@@ -43,17 +43,18 @@ async function attachClaimsIfValid(
   const claims = decodeAdminOrConsultantToken(token);
   if (!claims) return 'invalid';
 
-  if (claims.role === 'consultant') {
+  if (claims.role === 'consultant' || claims.role === 'gestor') {
     const row = claims.username ? await findConsultantByUsername(claims.username) : null;
     if (!row || row.active !== 1 || row.sessionVersion !== claims.consultantVer) {
       return 'revoked_consultant';
     }
-    req.adminAuthMethod = 'consultant';
+    const resolvedRole = row.role === 'gestor' ? 'gestor' : 'consultant';
+    req.adminAuthMethod = resolvedRole;
     req.adminUser = {
       id: row.id,
       email: `${row.username}@rodaleve.local`,
       name: row.displayName,
-      role: 'consultant',
+      role: resolvedRole,
       username: row.username,
     };
     return 'ok';
@@ -81,7 +82,7 @@ export const requireAuth = async (
     if (tokenCheck === 'revoked_consultant') {
       drainIncomingBody(req);
       res.status(401).json({
-        error: 'Sessão do consultor expirada ou desativada. Entre novamente.',
+        error: 'Sessão expirada ou desativada. Entre novamente.',
       });
       return;
     }
@@ -155,12 +156,12 @@ export const requireAdminOnly = (
     res.status(401).json({ error: 'Não autorizado. Faça login para continuar.' });
     return;
   }
-  if (req.adminUser.role === 'consultant') {
+  if (req.adminUser.role === 'consultant' || req.adminUser.role === 'gestor') {
     drainIncomingBody(req);
     res.status(403).json({
       code: 'ADMIN_ONLY',
       error:
-        'Acesso restrito a administradores. Consultores não têm permissão para alterar configurações do site.',
+        'Acesso restrito a administradores. Consultores e gestores não têm permissão para alterar configurações estruturais do site.',
     });
     return;
   }

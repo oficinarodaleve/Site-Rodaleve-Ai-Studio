@@ -81,7 +81,7 @@ service cloud.firestore {
         && data.insurer_type in ['Associação', 'Seguradora']
         && data.consultant_username is string && data.consultant_username.size() <= 80
         && data.consultant_name is string && data.consultant_name.size() <= 120
-        && data.status in ['Em Aberto', 'Pendente', 'Fechado']
+        && data.status in ['Em Aberto', 'Pendente', 'Fechado', 'Concluída']
         && data.vistoria_status in [
           'Não necessária',
           'Aguardando solicitação',
@@ -153,12 +153,12 @@ service cloud.firestore {
         && incoming().ownerUid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && (isAdmin() || incoming().status != 'Fechado');
+        && (isAdmin() || (incoming().status != 'Fechado' && incoming().status != 'Concluída'));
       allow update: if isValidId(orderId)
         && isVerifiedUser()
         && isValidSeguradoraOrder(incoming(), orderId)
         && (isAdmin() || existing().ownerUid == request.auth.uid)
-        && (isAdmin() || existing().status != 'Fechado')
+        && (isAdmin() || (existing().status != 'Fechado' && existing().status != 'Concluída'))
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time

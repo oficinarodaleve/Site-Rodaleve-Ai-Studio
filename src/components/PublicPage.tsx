@@ -343,6 +343,7 @@ export function PublicPage({
   const activeHtmlEditMode = Boolean(isHtmlEditMode && isAdminLoggedIn && !isEditMode);
   const isStaffLoggedIn = Boolean(isAdminLoggedIn || authUser);
   const isConsultant = Boolean(authUser?.role === 'consultant' && !isAdminLoggedIn);
+  const isGestor = Boolean(authUser?.role === 'gestor' && !isAdminLoggedIn);
   const dict = UI_TRANSLATIONS[language];
   const [activeNav, setActiveNav] = useState<'revisoes' | 'calculadora' | 'faq' | 'unidades'>(
     'revisoes'
@@ -5285,17 +5286,18 @@ export function PublicPage({
                   <span className="sm:hidden md:inline lg:hidden">Gestor</span>
                 </button>
               )}
-              {isConsultant && authUser && (
+              {(isConsultant || isGestor) && authUser && (
                 <div className="inline-flex shrink-0 items-center gap-1.5">
                   <span className="hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface-neutral px-3 py-2 text-xs font-bold text-ink">
                     <UserCheck className="h-3.5 w-3.5 shrink-0 text-brand-text" />
                     <span>{authUser.name}</span>
+                    {isGestor && <span className="font-semibold text-ink-muted">· Gestor</span>}
                   </span>
                   {onLogout && (
                     <button
                       type="button"
                       onClick={() => void onLogout()}
-                      title="Sair da sessão do consultor"
+                      title={isGestor ? 'Sair da sessão do gestor' : 'Sair da sessão do consultor'}
                       className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-border bg-card px-3 py-2 text-xs font-semibold text-ink-muted transition-colors hover:border-brand hover:text-brand-text"
                     >
                       <LogOut className="h-3.5 w-3.5" />

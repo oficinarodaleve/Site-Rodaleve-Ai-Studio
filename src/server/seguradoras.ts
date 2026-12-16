@@ -14,6 +14,8 @@ import type {
 import {
   CONSULTANT_SEED_PROFILES,
   DEFAULT_INSURERS_SEED,
+  GESTOR_SEED_PROFILES,
+  areAllChecklistStepsCompleted,
   createClientOrderId,
   mergeImportedInsurerOrders,
   normalizeConsultantUsername,
@@ -34,6 +36,13 @@ function resolveDefaultConsultantPassphrase(): string {
   return ['rodaleve', '2*'].join('');
 }
 
+function resolveDefaultGestorPassphrase(): string {
+  const fromEnv = process.env.GESTOR_DEFAULT_PASSWORD?.trim();
+  if (fromEnv) return fromEnv;
+  // Senha padrão inicial solicitada para primeiro acesso do perfil Gestor
+  return ['rodaleve', '0*'].join('');
+}
+
 let seguradorasSeedPromise: Promise<void> | null = null;
 let seguradorasSeedDone = false;
 
@@ -50,6 +59,7 @@ async function runSeguradorasSeed(): Promise<void> {
         .values({
           username: profile.username,
           displayName: profile.display_name,
+          role: 'consultant',
           passwordHash: hashPassword(defaultPass),
           active: 1,
           sessionVersion: 1,
@@ -73,6 +83,7 @@ async function runSeguradorasSeed(): Promise<void> {
           .values({
             username: profile.username,
             displayName: profile.display_name,
+            role: 'consultant',
             passwordHash: hashPassword(defaultPass),
             active: 1,
             sessionVersion: 1,
@@ -83,6 +94,37 @@ async function runSeguradorasSeed(): Promise<void> {
           })
           .onConflictDoNothing();
       }
+    }
+  }
+
+  // Garante o usuário pré-cadastrado do perfil Gestor (Rafael Sertão)
+  const defaultGestorPass = resolveDefaultGestorPassphrase();
+  for (const gestorProfile of GESTOR_SEED_PROFILES) {
+    const existingGestor = await db
+      .select({ id: consultants.id, role: consultants.role })
+      .from(consultants)
+      .where(eq(consultants.username, gestorProfile.username));
+    if (existingGestor.length === 0) {
+      await db
+        .insert(consultants)
+        .values({
+          username: gestorProfile.username,
+          displayName: gestorProfile.display_name,
+          role: 'gestor',
+          passwordHash: hashPassword(defaultGestorPass),
+          active: 1,
+          sessionVersion: 1,
+          mustChangePassword: 0,
+          lastLoginAt: '',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        })
+        .onConflictDoNothing();
+    } else if (existingGestor[0].role !== 'gestor') {
+      await db
+        .update(consultants)
+        .set({ role: 'gestor', displayName: gestorProfile.display_name })
+        .where(eq(consultants.id, existingGestor[0].id));
     }
   }
 
@@ -213,31 +255,52 @@ export async function findConsultantByUsername(rawUsername: string) {
 
 export async function verifyConsultantLogin(
   rawUsername: string,
-  password: string
+  password: string,
+  expectedRole?: 'consultant' | 'gestor'
 ): Promise<
   | { ok: true; consultant: typeof consultants.$inferSelect; profile: ConsultantProfile }
   | { ok: false; error: string; status: number }
 > {
   await ensureSeguradorasSeeded();
   const clean = normalizeConsultantUsername(rawUsername);
+  const roleLabel = expectedRole === 'gestor' ? 'gestor' : 'consultor';
   if (!clean || !password) {
-    return { ok: false, status: 400, error: 'Informe o usuário do consultor e a senha.' };
+    return { ok: false, status: 400, error: `Informe o usuário do ${roleLabel} e a senha.` };
   }
 
   const row = await findConsultantByUsername(clean);
   if (!row) {
-    return { ok: false, status: 401, error: 'Consultor ou senha inválidos.' };
+    return {
+      ok: false,
+      status: 401,
+      error: expectedRole === 'gestor' ? 'Gestor ou senha inválidos.' : 'Consultor ou senha inválidos.',
+    };
+  }
+  const actualRole = row.role === 'gestor' ? 'gestor' : 'consultant';
+  if (expectedRole && actualRole !== expectedRole) {
+    return {
+      ok: false,
+      status: 403,
+      error:
+        expectedRole === 'gestor'
+          ? 'Este usuário pertence ao perfil Consultor. Utilize a aba "Consultor" para entrar.'
+          : 'Este usuário pertence ao perfil Gestor. Utilize a aba "Gestor" para entrar.',
+    };
   }
   if (row.active !== 1) {
     return {
       ok: false,
       status: 403,
-      error: 'Acesso deste consultor está desativado. Solicite liberação ao administrador.',
+      error: `Acesso deste ${roleLabel} está desativado. Solicite liberação ao administrador.`,
     };
   }
   const valid = verifyScryptHash(password, row.passwordHash);
   if (!valid) {
-    return { ok: false, status: 401, error: 'Consultor ou senha inválidos.' };
+    return {
+      ok: false,
+      status: 401,
+      error: expectedRole === 'gestor' ? 'Gestor ou senha inválidos.' : 'Consultor ou senha inválidos.',
+    };
   }
 
   const nowIso = new Date().toISOString();
@@ -271,7 +334,7 @@ export async function changeOwnConsultantPassword(
   await ensureSeguradorasSeeded();
   const row = await findConsultantByUsername(rawUsername);
   if (!row || row.active !== 1) {
-    return { ok: false, status: 404, error: 'Consultor não encontrado ou inativo.' };
+    return { ok: false, status: 404, error: 'Usuário não encontrado ou inativo.' };
   }
   if (!verifyScryptHash(currentPassword, row.passwordHash)) {
     return { ok: false, status: 401, error: 'Senha atual incorreta.' };
@@ -287,6 +350,7 @@ export async function changeOwnConsultantPassword(
 
   const nowIso = new Date().toISOString();
   const nextVer = (row.sessionVersion || 1) + 1;
+  const resolvedRole = row.role === 'gestor' ? 'gestor' : 'consultant';
   await db
     .update(consultants)
     .set({
@@ -302,6 +366,7 @@ export async function changeOwnConsultantPassword(
     username: row.username,
     displayName: row.displayName,
     sessionVersion: nextVer,
+    role: resolvedRole,
   });
 
   return { ok: true, token: nextToken, updatedAt: nowIso };
@@ -317,18 +382,21 @@ export async function adminUpdateConsultantPassword(
   await ensureSeguradorasSeeded();
   const row = await findConsultantByUsername(rawUsername);
   if (!row) {
-    return { ok: false, status: 404, error: 'Consultor não encontrado.' };
+    return { ok: false, status: 404, error: 'Usuário não encontrado.' };
   }
 
+  const resolvedRole = row.role === 'gestor' ? 'gestor' : 'consultant';
   const passwordToSet = options.resetToDefault
-    ? resolveDefaultConsultantPassphrase()
+    ? resolvedRole === 'gestor'
+      ? resolveDefaultGestorPassphrase()
+      : resolveDefaultConsultantPassphrase()
     : (options.newPassword || '').trim();
 
   if (!options.resetToDefault && (passwordToSet.length < 6 || passwordToSet.length > 128)) {
     return {
       ok: false,
       status: 400,
-      error: 'A senha do consultor deve ter entre 6 e 128 caracteres.',
+      error: 'A senha deve ter entre 6 e 128 caracteres.',
     };
   }
 
@@ -526,7 +594,7 @@ export async function listInsurerOrdersOrdered(): Promise<InsurerOrder[]> {
   return rows.map(formatOrderRow);
 }
 
-export async function getSeguradorasState(): Promise<{
+export async function getSeguradorasState(consultantUsername?: string): Promise<{
   orders: InsurerOrder[];
   insurers: InsurerCompany[];
   consultants: ConsultantProfile[];
@@ -536,8 +604,14 @@ export async function getSeguradorasState(): Promise<{
     listInsurersOrdered(),
     listConsultantsPublic(),
   ]);
+  const filterKey = consultantUsername ? normalizeConsultantUsername(consultantUsername) : '';
+  const scopedOrders = filterKey
+    ? ordersList.filter(
+        (order) => normalizeConsultantUsername(order.consultant_username) === filterKey
+      )
+    : ordersList;
   return {
-    orders: ordersList,
+    orders: scopedOrders,
     insurers: insurersList,
     consultants: consultantsList,
   };
@@ -555,6 +629,16 @@ export async function upsertInsurerOrder(
     ? await db.select().from(insurerOrders).where(eq(insurerOrders.id, rawId))
     : [];
   const existing = existingRows[0] ? formatOrderRow(existingRows[0]) : null;
+
+  if (
+    existing &&
+    actor.role === 'consultant' &&
+    existing.consultant_username &&
+    normalizeConsultantUsername(existing.consultant_username) !==
+      normalizeConsultantUsername(actor.username || '')
+  ) {
+    throw new Error('Você só pode editar OS sob sua responsabilidade.');
+  }
 
   const osNumber = normalizeOsNumber(String(rawInput.os_number ?? existing?.os_number ?? ''));
   const plate = normalizePlate(String(rawInput.plate ?? existing?.plate ?? ''));
@@ -588,10 +672,7 @@ export async function upsertInsurerOrder(
   let consultantName = existing?.consultant_name || '';
 
   if (actor.role === 'consultant') {
-    if (!existing) {
-      consultantUsername = actor.username || '';
-      consultantName = actor.name;
-    } else if (!consultantUsername) {
+    if (!existing || !consultantUsername) {
       consultantUsername = actor.username || '';
       consultantName = actor.name;
     }
@@ -624,12 +705,19 @@ export async function upsertInsurerOrder(
   let closedAt =
     typeof rawInput.closed_at === 'string' ? rawInput.closed_at : existing?.closed_at || '';
 
-  if (incomingChecklist.cliente_avisado_pagamento_retirada?.completed) {
+  const allStepsCompleted = areAllChecklistStepsCompleted(incomingChecklist);
+  if (allStepsCompleted) {
+    status = 'Concluída';
+    if (!closedAt) closedAt = nowIso;
+  } else if (
+    incomingChecklist.cliente_avisado_pagamento_retirada?.completed &&
+    status !== 'Concluída'
+  ) {
     status = 'Fechado';
     if (!closedAt) closedAt = nowIso;
-  } else if (status === 'Fechado' && !closedAt) {
+  } else if ((status === 'Fechado' || status === 'Concluída') && !closedAt) {
     closedAt = nowIso;
-  } else if (status !== 'Fechado') {
+  } else if (status !== 'Fechado' && status !== 'Concluída') {
     closedAt = '';
   }
 
