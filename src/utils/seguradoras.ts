@@ -247,6 +247,79 @@ export function normalizeWhatsAppDigits(phone: string): string {
   return digits;
 }
 
+export function getTodayIsoDateLocal(referenceDate = new Date()): string {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Bahia',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(referenceDate);
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const d = parts.find((p) => p.type === 'day')?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch {
+    // Fallback para data local do ambiente
+  }
+  const y = referenceDate.getFullYear();
+  const m = String(referenceDate.getMonth() + 1).padStart(2, '0');
+  const d = String(referenceDate.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function sanitizeOpenedAtDate(raw: unknown, fallbackIso?: string): string {
+  const tryExtract = (val: unknown): string => {
+    if (typeof val !== 'string') return '';
+    const trimmed = val.trim();
+    if (!trimmed) return '';
+    const match = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed);
+    if (!match) return '';
+    const dateStr = match[1];
+    const [year, month, day] = dateStr.split('-').map(Number);
+    if (!year || !month || !day || month < 1 || month > 12 || day < 1 || day > 31) {
+      return '';
+    }
+    const check = new Date(Date.UTC(year, month - 1, day));
+    if (
+      check.getUTCFullYear() !== year ||
+      check.getUTCMonth() + 1 !== month ||
+      check.getUTCDate() !== day
+    ) {
+      return '';
+    }
+    return dateStr;
+  };
+
+  return tryExtract(raw) || tryExtract(fallbackIso) || '';
+}
+
+export function formatDatePtBr(isoDate?: string): string {
+  const clean = sanitizeOpenedAtDate(isoDate);
+  if (!clean) return '—';
+  const [y, m, d] = clean.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+export function splitFullName(fullName: string): { firstName: string; lastName: string } {
+  const parts = String(fullName || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return { firstName: '', lastName: '' };
+  if (parts.length === 1) return { firstName: parts[0], lastName: '' };
+  return { firstName: parts[0], lastName: parts.slice(1).join(' ') };
+}
+
+export function getDefaultPasswordLabelForUser(username: string, role?: string): string {
+  const key = normalizeConsultantUsername(username);
+  if (role === 'gestor' || key === 'rafaelsertao') return 'rodaleve0*';
+  if (key === 'anacaroline') return 'rodaleve1*';
+  if (key === 'lazarovictor') return 'rodaleve2*';
+  if (key === 'kailanealmeida') return 'rodaleve3*';
+  return 'rodaleve2*';
+}
+
 export function sanitizeInsurerStatus(raw: unknown): InsurerOsGeneralStatus {
   if (raw === 'Pendente' || raw === 'Fechado' || raw === 'Concluída' || raw === 'Em Aberto') {
     return raw;
@@ -595,6 +668,10 @@ export function mergeImportedInsurerOrders(
       vistoria_status: sanitizeVistoriaStatus(item.vistoria_status),
       notes: typeof item.notes === 'string' ? item.notes.trim() : '',
       checklist: candidateChecklist,
+      opened_at: sanitizeOpenedAtDate(
+        item.opened_at,
+        typeof item.created_at === 'string' ? item.created_at : nowIso
+      ),
       closed_at:
         typeof item.closed_at === 'string' && item.closed_at
           ? item.closed_at
@@ -685,6 +762,9 @@ export function mergeImportedInsurerOrders(
       vistoria_status: isIncomingNewer ? candidate.vistoria_status : existing.vistoria_status,
       notes: isIncomingNewer ? candidate.notes || existing.notes : existing.notes,
       checklist: mergedChecklist,
+      opened_at:
+        (isIncomingNewer ? candidate.opened_at || existing.opened_at : existing.opened_at || candidate.opened_at) ||
+        sanitizeOpenedAtDate(existing.created_at),
       closed_at: candidate.closed_at || existing.closed_at || (mergedAllCompleted ? nowIso : ''),
       updated_at: isIncomingNewer ? candidate.updated_at : existing.updated_at,
       updated_by: isIncomingNewer ? candidate.updated_by || existing.updated_by : existing.updated_by,
@@ -712,7 +792,16 @@ let memoryOutbox: SeguradorasOutboxItem[] = [];
 export interface SeguradorasOfflineCache {
   orders: InsurerOrder[];
   insurers: InsurerCompany[];
-  consultants: Array<{ username: string; display_name: string; active: boolean }>;
+  consultants: Array<{
+    username: string;
+    display_name: string;
+    first_name?: string;
+    last_name?: string;
+    whatsapp?: string;
+    avatar_url?: string;
+    role?: 'consultant' | 'gestor';
+    active: boolean;
+  }>;
   cached_at: string;
 }
 

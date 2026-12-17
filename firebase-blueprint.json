@@ -105,6 +105,11 @@
           "type": "object",
           "description": "Native Firestore Map of 8-step checklist items."
         },
+        "opened_at": {
+          "type": "string",
+          "description": "ISO calendar date (YYYY-MM-DD) when the service order was opened.",
+          "maxLength": 20
+        },
         "closed_at": {
           "type": "string",
           "maxLength": 60

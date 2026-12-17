@@ -4,12 +4,14 @@ import { AdminUser, CloudSyncConfig, MotoModel, PublicBootstrapData } from '../.
 import { adminFetch } from '../../utils/adminAuth';
 import { fetchWithRetry } from '../../utils/bootstrapNormalize';
 import { TabSeguradoras } from '../admin/TabSeguradoras';
+import { StaffProfileModal } from './StaffProfileModal';
 
 export interface SeguradorasPageProps {
   user: AdminUser;
   logoUrl?: string;
   onNavigate: (path: string) => void;
   onLogout: () => Promise<void> | void;
+  onUserUpdated?: (user: AdminUser) => void;
 }
 
 const DEFAULT_RODALEVE_LOGO_SRC = '/rodaleve-gestor-logo.svg';
@@ -36,12 +38,15 @@ export function SeguradorasPage({
   logoUrl,
   onNavigate,
   onLogout,
+  onUserUpdated,
 }: SeguradorasPageProps) {
   const isConsultant = user.role === 'consultant';
   const isGestor = user.role === 'gestor';
+  const canEditOwnProfile = isConsultant || isGestor;
   const [models, setModels] = useState<MotoModel[]>([]);
   const [cloudSyncConfig, setCloudSyncConfig] = useState<CloudSyncConfig | undefined>(undefined);
   const [logoImgFailed, setLogoImgFailed] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   const resolvedLogoSrc = useMemo(() => resolveSafeLogoSrc(logoUrl), [logoUrl]);
@@ -214,21 +219,39 @@ export function SeguradorasPage({
             )}
           </nav>
 
-          {/* Direita: Usuário logado + Sair */}
+          {/* Direita: Usuário logado (clicável para Meu Perfil) + Sair */}
           <div className="flex items-center gap-2.5 shrink-0">
-            <span className="glass-pill inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold text-ink">
-              {isConsultant || isGestor ? (
-                <UserCheck className="h-3.5 w-3.5 text-brand-text" />
-              ) : (
+            {canEditOwnProfile ? (
+              <button
+                type="button"
+                onClick={() => setProfileModalOpen(true)}
+                title="Abrir Meu Perfil (foto, nome, WhatsApp e senha)"
+                className="glass-pill inline-flex cursor-pointer items-center gap-2 rounded-full border py-1 pl-1.5 pr-3 text-xs font-bold text-ink transition-colors hover:border-brand/50 hover:bg-white/95"
+              >
+                {user.avatar_url ? (
+                  <img
+                    src={user.avatar_url}
+                    alt={user.name}
+                    className="h-6 w-6 rounded-full border border-border/80 object-cover"
+                  />
+                ) : (
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-brand-soft text-brand-text">
+                    <UserCheck className="h-3.5 w-3.5" />
+                  </span>
+                )}
+                <span>{user.name}</span>
+                {isGestor ? (
+                  <span className="font-medium text-ink-muted">· Gestor</span>
+                ) : (
+                  <span className="font-medium text-ink-muted">· Perfil</span>
+                )}
+              </button>
+            ) : (
+              <span className="glass-pill inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold text-ink">
                 <ShieldCheck className="h-3.5 w-3.5 text-brand-text" />
-              )}
-              <span>{user.name}</span>
-              {isGestor ? (
-                <span className="text-ink-muted font-medium">· Gestor</span>
-              ) : isConsultant ? (
-                <span className="text-ink-muted font-medium">· Consultor</span>
-              ) : null}
-            </span>
+                <span>{user.name}</span>
+              </span>
+            )}
 
             <button
               type="button"
@@ -249,8 +272,20 @@ export function SeguradorasPage({
           models={models}
           cloudSyncConfig={cloudSyncConfig}
           onToast={showToast}
+          onOpenProfile={canEditOwnProfile ? () => setProfileModalOpen(true) : undefined}
+          onUserUpdated={onUserUpdated}
         />
       </main>
+
+      {canEditOwnProfile && (
+        <StaffProfileModal
+          open={profileModalOpen}
+          onClose={() => setProfileModalOpen(false)}
+          user={user}
+          onUserUpdated={onUserUpdated}
+          onToast={showToast}
+        />
+      )}
 
       {toast && (
         <div

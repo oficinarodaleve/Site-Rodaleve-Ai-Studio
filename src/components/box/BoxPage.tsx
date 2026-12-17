@@ -1439,8 +1439,15 @@ export function BoxPage({
             ⤢
           </button>
           {authUser?.name && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 whitespace-nowrap">
-              {authUser.name}
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 py-1 pl-1.5 pr-2.5 text-xs font-semibold text-slate-700 whitespace-nowrap">
+              {authUser.avatar_url && (
+                <img
+                  src={authUser.avatar_url}
+                  alt={authUser.name}
+                  className="h-5 w-5 rounded-full object-cover border border-slate-200"
+                />
+              )}
+              <span>{authUser.name}</span>
             </span>
           )}
           {onLogoutPanel && (

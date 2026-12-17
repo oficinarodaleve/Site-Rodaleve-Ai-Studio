@@ -27,10 +27,15 @@ import {
   computeInsurerKpis,
   enqueueSeguradorasOutboxItem,
   filterInsurerOrders,
+  formatDatePtBr,
+  getDefaultPasswordLabelForUser,
+  getTodayIsoDateLocal,
   inferEntityTypeFromName,
   mergeImportedInsurerOrders,
   sanitizeInsurerEntityType,
+  sanitizeOpenedAtDate,
   saveSeguradorasOutbox,
+  splitFullName,
   toggleInsurerChecklistStep,
 } from '../src/utils/seguradoras.ts';
 
@@ -536,4 +541,55 @@ test('9) Perfil Gestor (Rafael Sertão) possui seed dedicado e token com papel g
   assert.equal(verifyAdminPasswordToken(gestorToken), false);
 });
 
+test('10) Data de abertura da OS (opened_at), splitFullName e senhas padrão individuais por usuário', () => {
+  assert.equal(getDefaultPasswordLabelForUser('anacaroline', 'consultant'), 'rodaleve1*');
+  assert.equal(getDefaultPasswordLabelForUser('lazarovictor', 'consultant'), 'rodaleve2*');
+  assert.equal(getDefaultPasswordLabelForUser('kailanealmeida', 'consultant'), 'rodaleve3*');
+  assert.equal(getDefaultPasswordLabelForUser('rafaelsertao', 'gestor'), 'rodaleve0*');
 
+  assert.deepEqual(splitFullName('Ana Caroline'), { firstName: 'Ana', lastName: 'Caroline' });
+  assert.deepEqual(splitFullName('Rafael Sertão Silva'), {
+    firstName: 'Rafael',
+    lastName: 'Sertão Silva',
+  });
+  assert.deepEqual(splitFullName('Lazaro'), { firstName: 'Lazaro', lastName: '' });
+
+  const today = getTodayIsoDateLocal();
+  assert.match(today, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(sanitizeOpenedAtDate('2026-11-05'), '2026-11-05');
+  assert.equal(sanitizeOpenedAtDate('2027-02-14T18:30:00.000Z'), '2027-02-14');
+  assert.equal(sanitizeOpenedAtDate('', '2026-12-01T09:00:00.000Z'), '2026-12-01');
+  assert.equal(formatDatePtBr('2026-11-05'), '05/11/2026');
+  assert.equal(formatDatePtBr('2026-12-01T14:20:00.000Z'), '01/12/2026');
+
+  const existing = [
+    makeOrder({
+      id: 'os-date-1',
+      os_number: '6001',
+      plate: 'XYZ-9K99',
+      opened_at: '2026-11-10',
+      consultant_username: 'anacaroline',
+      updated_at: '2026-12-15T10:00:00.000Z',
+    }),
+  ];
+  const incoming = [
+    makeOrder({
+      id: 'os-date-1',
+      os_number: '6001',
+      plate: 'XYZ-9K99',
+      opened_at: '2026-11-12',
+      consultant_username: 'anacaroline',
+      updated_at: '2026-12-16T10:00:00.000Z',
+    }),
+    makeOrder({
+      id: 'os-date-2',
+      os_number: '6002',
+      plate: 'MNO-2P34',
+      opened_at: '2026-10-20',
+      consultant_username: 'lazarovictor',
+    }),
+  ];
+  const merged = mergeImportedInsurerOrders(existing, incoming);
+  assert.equal(merged.mergedOrders.find((o) => o.os_number === '6001')?.opened_at, '2026-11-12');
+  assert.equal(merged.mergedOrders.find((o) => o.os_number === '6002')?.opened_at, '2026-10-20');
+});

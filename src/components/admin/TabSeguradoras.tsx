@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Building2,
+  Calendar,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -11,10 +12,13 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileSearch,
   KeyRound,
   MessageCircle,
   Pencil,
+  Phone,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -23,6 +27,7 @@ import {
   ShieldCheck,
   Trash2,
   Upload,
+  User,
   UserCheck,
   Users,
   Wrench,
@@ -47,7 +52,7 @@ import {
   MotoModel,
   VistoriaComplementarStatus,
 } from '../../types';
-import { adminFetch, setAdminToken } from '../../utils/adminAuth';
+import { adminFetch } from '../../utils/adminAuth';
 import {
   fetchSupabaseSeguradorasOrders,
   resolveSeguradorasCloudStatus,
@@ -73,6 +78,9 @@ import {
   createClientOrderId,
   enqueueSeguradorasOutboxItem,
   filterInsurerOrders,
+  formatDatePtBr,
+  getDefaultPasswordLabelForUser,
+  getTodayIsoDateLocal,
   loadSeguradorasOfflineCache,
   loadSeguradorasOutbox,
   mergeImportedInsurerOrders,
@@ -81,16 +89,20 @@ import {
   normalizeOsNumber,
   normalizePlate,
   sanitizeInsurerEntityType,
+  sanitizeOpenedAtDate,
   saveSeguradorasOfflineCache,
   saveSeguradorasOutbox,
   toggleInsurerChecklistStep,
 } from '../../utils/seguradoras';
+import { StaffProfileModal } from '../seguradoras/StaffProfileModal';
 
 interface TabSeguradorasProps {
   user: AdminUser;
   models?: MotoModel[];
   cloudSyncConfig?: CloudSyncConfig;
   onToast: (type: 'success' | 'error', msg: string) => void;
+  onOpenProfile?: () => void;
+  onUserUpdated?: (user: AdminUser) => void;
 }
 
 interface SeguradorasStatePayload {
@@ -104,6 +116,7 @@ interface OrderFormState {
   id?: string;
   os_number: string;
   plate: string;
+  opened_at: string;
   bike_model: string;
   customer_name: string;
   whatsapp: string;
@@ -170,11 +183,13 @@ export function TabSeguradoras({
   models = [],
   cloudSyncConfig,
   onToast,
+  onOpenProfile,
+  onUserUpdated,
 }: TabSeguradorasProps) {
   const isConsultant = user.role === 'consultant';
   const isGestor = user.role === 'gestor';
   const isAdmin = !isConsultant && !isGestor;
-  const canChangeOwnPassword = isConsultant || isGestor;
+  const canEditOwnProfile = isConsultant || isGestor;
 
   const [orders, setOrders] = useState<InsurerOrder[]>(() => {
     const cached = loadSeguradorasOfflineCache();
@@ -192,6 +207,11 @@ export function TabSeguradoras({
       id: idx + 1,
       username: c.username,
       display_name: c.display_name,
+      role: c.role,
+      first_name: c.first_name,
+      last_name: c.last_name,
+      whatsapp: c.whatsapp,
+      avatar_url: c.avatar_url,
       active: c.active,
       updated_at: '',
     }));
@@ -225,6 +245,7 @@ export function TabSeguradoras({
   const [orderForm, setOrderForm] = useState<OrderFormState>({
     os_number: '',
     plate: '',
+    opened_at: getTodayIsoDateLocal(),
     bike_model: '',
     customer_name: '',
     whatsapp: '',
@@ -249,12 +270,11 @@ export function TabSeguradoras({
   } | null>(null);
   const [mergingOrders, setMergingOrders] = useState(false);
 
-  // Modal Alterar Própria Senha (Consultor)
-  const [changePassOpen, setChangePassOpen] = useState(false);
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmNewPassword, setConfirmNewPassword] = useState('');
-  const [savingPassword, setSavingPassword] = useState(false);
+  // Fallback local do Modal Meu Perfil (caso renderizado fora da SeguradorasPage)
+  const [localProfileOpen, setLocalProfileOpen] = useState(false);
+
+  // Modal de Redefinição de Senhas de Consultores (para Gestor)
+  const [gestorPasswordsOpen, setGestorPasswordsOpen] = useState(false);
 
   // Modal Configurações de Seguradoras & Associações (Somente Admin)
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -266,6 +286,7 @@ export function TabSeguradoras({
   const [insurerNotes, setInsurerNotes] = useState('');
   const [savingInsurer, setSavingInsurer] = useState(false);
   const [consultantPasswordDrafts, setConsultantPasswordDrafts] = useState<Record<string, string>>({});
+  const [showDraftPasswords, setShowDraftPasswords] = useState<Record<string, boolean>>({});
   const [busyConsultantAction, setBusyConsultantAction] = useState<string | null>(null);
 
   const effectiveCloudConfig = serverCloudSync || cloudSyncConfig;
@@ -288,6 +309,11 @@ export function TabSeguradoras({
         consultants: nextConsultants.map((c) => ({
           username: c.username,
           display_name: c.display_name,
+          role: c.role,
+          first_name: c.first_name,
+          last_name: c.last_name,
+          whatsapp: c.whatsapp,
+          avatar_url: c.avatar_url,
           active: c.active,
         })),
         cached_at: new Date().toISOString(),
@@ -714,6 +740,7 @@ export function TabSeguradoras({
     setOrderForm({
       os_number: '',
       plate: '',
+      opened_at: getTodayIsoDateLocal(),
       bike_model: '',
       customer_name: '',
       whatsapp: '',
@@ -734,6 +761,8 @@ export function TabSeguradoras({
       id: order.id,
       os_number: order.os_number,
       plate: order.plate,
+      opened_at:
+        sanitizeOpenedAtDate(order.opened_at, order.created_at) || getTodayIsoDateLocal(),
       bike_model: order.bike_model,
       customer_name: order.customer_name,
       whatsapp: order.whatsapp,
@@ -847,10 +876,14 @@ export function TabSeguradoras({
         : matchedConsultant?.display_name || orderForm.consultant_name || user.name;
 
       const insurerCleanName = orderForm.insurer_name.trim() || 'Porto Seguro';
+      const resolvedOpenedAt =
+        sanitizeOpenedAtDate(orderForm.opened_at, existing?.created_at) ||
+        getTodayIsoDateLocal();
       const candidate: InsurerOrder = {
         id: existing?.id || createClientOrderId(),
         os_number: osNum,
         plate,
+        opened_at: resolvedOpenedAt,
         bike_model: orderForm.bike_model.trim(),
         customer_name: customer,
         whatsapp: orderForm.whatsapp.trim(),
@@ -1126,51 +1159,6 @@ export function TabSeguradoras({
     }
   };
 
-  // Alteração de própria senha pelo consultor
-  const handleChangeOwnPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!currentPassword || newPassword.trim().length < 6) {
-      onToast('error', 'Informe a senha atual e a nova senha com pelo menos 6 caracteres.');
-      return;
-    }
-    if (newPassword !== confirmNewPassword) {
-      onToast('error', 'A confirmação da nova senha não coincide.');
-      return;
-    }
-
-    setSavingPassword(true);
-    try {
-      const res = await adminFetch('/api/auth/consultant/change-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          current_password: currentPassword,
-          new_password: newPassword,
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        token?: string;
-        error?: string;
-      };
-      if (!res.ok) {
-        throw new Error(data.error || 'Erro ao atualizar senha.');
-      }
-      if (data.token) {
-        setAdminToken(data.token);
-      }
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmNewPassword('');
-      setChangePassOpen(false);
-      onToast('success', 'Sua senha foi atualizada com sucesso!');
-    } catch (err) {
-      onToast('error', err instanceof Error ? err.message : 'Erro ao atualizar senha.');
-    } finally {
-      setSavingPassword(false);
-    }
-  };
-
   // Admin: CRUD de Seguradoras & Associações (com contingência offline)
   const handleSaveInsurer = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1377,13 +1365,13 @@ export function TabSeguradoras({
   ) => {
     const newPass = consultantPasswordDrafts[username] || '';
     if (!opts.resetToDefault && newPass.trim().length < 6) {
-      onToast('error', 'Digite uma senha com pelo menos 6 caracteres para definir.');
+      onToast('error', 'Digite uma nova senha com pelo menos 6 caracteres para definir.');
       return;
     }
     setBusyConsultantAction(username);
     try {
       const res = await adminFetch(
-        `/api/admin/seguradoras/consultants/${encodeURIComponent(username)}/password`,
+        `/api/seguradoras/consultants/${encodeURIComponent(username)}/password`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1396,6 +1384,7 @@ export function TabSeguradoras({
       );
       const data = (await res.json().catch(() => ({}))) as {
         consultant?: ConsultantProfile;
+        default_label?: string;
         error?: string;
       };
       if (!res.ok || !data.consultant) {
@@ -1407,13 +1396,14 @@ export function TabSeguradoras({
       setConsultants(nextConsultants);
       persistLocalSnapshot(orders, insurers, nextConsultants);
       setConsultantPasswordDrafts((prev) => ({ ...prev, [username]: '' }));
+      const resolvedDefault =
+        data.default_label ||
+        getDefaultPasswordLabelForUser(data.consultant.username, data.consultant.role);
       onToast(
         'success',
         opts.resetToDefault
-          ? `Senha de ${data.consultant.display_name} redefinida para a senha padrão (${
-              data.consultant.role === 'gestor' ? 'rodaleve0*' : 'rodaleve2*'
-            }).`
-          : `Senha de ${data.consultant.display_name} atualizada com sucesso.`
+          ? `Senha de ${data.consultant.display_name} redefinida para a senha padrão (${resolvedDefault}).`
+          : `Nova senha de ${data.consultant.display_name} salva com sucesso! Já vale no próximo login.`
       );
     } catch (err) {
       onToast('error', err instanceof Error ? err.message : 'Erro ao atualizar consultor.');
@@ -1512,8 +1502,16 @@ export function TabSeguradoras({
               <h1 className="font-display text-2xl font-bold text-ink">
                 Seguradoras &amp; Associações · Controle de OS
               </h1>
-              <span className="glass-pill inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold text-ink">
-                <UserCheck className="h-3.5 w-3.5 text-brand-text" />
+              <span className="glass-pill inline-flex items-center gap-1.5 rounded-full border py-1 pl-1.5 pr-3 text-xs font-bold text-ink">
+                {user.avatar_url ? (
+                  <img
+                    src={user.avatar_url}
+                    alt={user.name}
+                    className="h-5 w-5 rounded-full border border-border/80 object-cover"
+                  />
+                ) : (
+                  <UserCheck className="h-3.5 w-3.5 text-brand-text" />
+                )}
                 {user.name}
                 <span className="text-[11px] font-semibold text-ink-muted">
                   ({isGestor ? 'Gestor' : isConsultant ? 'Consultor' : 'Administrador'})
@@ -1583,14 +1581,33 @@ export function TabSeguradoras({
               Mesclar / Importar OS
             </button>
 
-            {canChangeOwnPassword && (
+            {canEditOwnProfile && (
               <button
                 type="button"
-                onClick={() => setChangePassOpen(true)}
+                onClick={() => (onOpenProfile ? onOpenProfile() : setLocalProfileOpen(true))}
+                className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text"
+              >
+                {user.avatar_url ? (
+                  <img
+                    src={user.avatar_url}
+                    alt={user.name}
+                    className="h-4 w-4 rounded-full object-cover"
+                  />
+                ) : (
+                  <User className="h-3.5 w-3.5 text-brand-text" />
+                )}
+                Meu Perfil
+              </button>
+            )}
+
+            {isGestor && (
+              <button
+                type="button"
+                onClick={() => setGestorPasswordsOpen(true)}
                 className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text"
               >
                 <KeyRound className="h-3.5 w-3.5 text-brand-text" />
-                Alterar minha senha
+                Senhas dos Consultores
               </button>
             )}
 
@@ -1933,13 +1950,39 @@ export function TabSeguradoras({
                             {sanitizeInsurerEntityType(order.insurer_type, order.insurer_name)}
                           </span>
                         </span>
-                        <span className="inline-flex items-center gap-1 text-ink-muted">
-                          <UserCheck className="h-3.5 w-3.5" />
-                          Consultor:{' '}
-                          <strong className="text-ink">
-                            {order.consultant_name || order.consultant_username || 'Não definido'}
-                          </strong>
-                        </span>
+                        {(() => {
+                          const matchedConsultantProfile = consultants.find(
+                            (c) =>
+                              normalizeConsultantUsername(c.username) ===
+                              normalizeConsultantUsername(order.consultant_username)
+                          );
+                          const consultantAvatar =
+                            matchedConsultantProfile?.avatar_url ||
+                            (user.username &&
+                            normalizeConsultantUsername(user.username) ===
+                              normalizeConsultantUsername(order.consultant_username)
+                              ? user.avatar_url
+                              : '');
+                          return (
+                            <span className="inline-flex items-center gap-1.5 text-ink-muted">
+                              {consultantAvatar ? (
+                                <img
+                                  src={consultantAvatar}
+                                  alt={order.consultant_name || order.consultant_username}
+                                  className="h-4 w-4 rounded-full border border-border/80 object-cover"
+                                />
+                              ) : (
+                                <UserCheck className="h-3.5 w-3.5" />
+                              )}
+                              Consultor:{' '}
+                              <strong className="text-ink">
+                                {order.consultant_name ||
+                                  order.consultant_username ||
+                                  'Não definido'}
+                              </strong>
+                            </span>
+                          );
+                        })()}
                         {order.whatsapp && (
                           <span className="font-mono text-[11px] text-ink-muted">
                             WhatsApp: {order.whatsapp}
@@ -1948,6 +1991,13 @@ export function TabSeguradoras({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-3 text-[11px] text-ink-muted">
+                        <span className="inline-flex items-center gap-1 tabular-nums">
+                          <Calendar className="h-3 w-3 text-brand-text" />
+                          Abertura:{' '}
+                          <strong className="text-ink">
+                            {formatDatePtBr(order.opened_at || order.created_at)}
+                          </strong>
+                        </span>
                         <span className="tabular-nums">
                           Etapas:{' '}
                           <strong className="text-ink">
@@ -2188,7 +2238,7 @@ export function TabSeguradoras({
             </div>
 
             <form onSubmit={(e) => void handleSaveOrderForm(e)} className="mt-4 space-y-4">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
                   <label className="block text-xs font-semibold text-ink">Nº da OS</label>
                   <input
@@ -2211,6 +2261,20 @@ export function TabSeguradoras({
                     }
                     placeholder="Ex.: ABC1D23"
                     className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs uppercase text-ink focus:border-brand focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-ink">
+                    Data de Abertura da OS *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={orderForm.opened_at}
+                    onChange={(e) =>
+                      setOrderForm((f) => ({ ...f, opened_at: e.target.value }))
+                    }
+                    className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none"
                   />
                 </div>
               </div>
@@ -2651,84 +2715,164 @@ export function TabSeguradoras({
         </div>
       )}
 
-      {/* Modal Alterar Própria Senha (Consultor / Gestor) */}
-      {changePassOpen && canChangeOwnPassword && (
+      {/* Modal Meu Perfil (fallback local caso não gerenciado pela SeguradorasPage) */}
+      {canEditOwnProfile && !onOpenProfile && (
+        <StaffProfileModal
+          open={localProfileOpen}
+          onClose={() => setLocalProfileOpen(false)}
+          user={user}
+          onUserUpdated={onUserUpdated}
+          onToast={onToast}
+        />
+      )}
+
+      {/* Modal Redefinição de Senhas de Consultores (Perfil Gestor — sem exigir senha atual) */}
+      {gestorPasswordsOpen && isGestor && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
-          onClick={() => !savingPassword && setChangePassOpen(false)}
+          onClick={() => setGestorPasswordsOpen(false)}
         >
           <div
-            className="glass-card w-full max-w-md rounded-2xl border p-6 shadow-2xl"
+            className="glass-card max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border p-6 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-border/70 pb-3">
-              <h3 className="font-display text-base font-bold text-ink">
-                Alterar Minha Senha ({user.name})
-              </h3>
+              <div>
+                <h3 className="font-display text-lg font-bold text-ink">
+                  Redefinir Senhas dos Consultores
+                </h3>
+                <p className="text-xs text-ink-muted">
+                  Defina diretamente uma nova senha para qualquer consultor (sem precisar da senha atual) ou restaure a senha inicial padrão.
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => setChangePassOpen(false)}
-                className="rounded-lg p-1 text-ink-muted hover:bg-surface-neutral hover:text-ink"
+                onClick={() => setGestorPasswordsOpen(false)}
+                className="cursor-pointer rounded-lg p-1 text-ink-muted hover:bg-surface-neutral hover:text-ink"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <form onSubmit={(e) => void handleChangeOwnPassword(e)} className="mt-4 space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-ink">Senha atual</label>
-                <input
-                  type="password"
-                  required
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-ink">
-                  Nova senha (mín. 6 caracteres)
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-ink">
-                  Confirmar nova senha
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={confirmNewPassword}
-                  onChange={(e) => setConfirmNewPassword(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
-                />
-              </div>
+            <div className="mt-4 space-y-2.5">
+              {consultantOnlyProfiles.map((profile) => {
+                const busyRow = busyConsultantAction === profile.username;
+                const defaultPass = getDefaultPasswordLabelForUser(profile.username, 'consultant');
+                const showPass = Boolean(showDraftPasswords[profile.username]);
+                return (
+                  <div
+                    key={profile.username}
+                    className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-surface p-3.5 sm:flex-row sm:items-center"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      {profile.avatar_url ? (
+                        <img
+                          src={profile.avatar_url}
+                          alt={profile.display_name}
+                          className="h-10 w-10 shrink-0 rounded-full border border-border object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-soft text-xs font-extrabold text-brand-text">
+                          {profile.display_name.slice(0, 2).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-bold text-ink truncate">
+                            {profile.display_name}
+                          </span>
+                          <span className="rounded border border-border bg-card px-2 py-0.5 font-mono text-[11px] text-ink-muted">
+                            {profile.username}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              profile.active
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-brand-soft text-brand-text'
+                            }`}
+                          >
+                            {profile.active ? 'Ativo' : 'Bloqueado'}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
+                          {profile.whatsapp && (
+                            <span className="inline-flex items-center gap-1">
+                              <Phone className="h-3 w-3" /> {profile.whatsapp}
+                            </span>
+                          )}
+                          <span>
+                            Último login:{' '}
+                            {profile.last_login_at
+                              ? formatDateTimePt(profile.last_login_at)
+                              : 'Nunca acessou'}
+                          </span>
+                        </p>
+                      </div>
+                    </div>
 
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setChangePassOpen(false)}
-                  className="rounded-xl border border-border bg-card px-4 py-2 text-xs font-semibold text-ink hover:bg-surface-neutral"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingPassword}
-                  className="rounded-xl bg-brand px-4 py-2 text-xs font-bold text-on-brand hover:bg-brand-hover disabled:opacity-60"
-                >
-                  {savingPassword ? 'Salvando...' : 'Atualizar Senha'}
-                </button>
-              </div>
-            </form>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="relative">
+                        <input
+                          type={showPass ? 'text' : 'password'}
+                          value={consultantPasswordDrafts[profile.username] || ''}
+                          onChange={(e) =>
+                            setConsultantPasswordDrafts((prev) => ({
+                              ...prev,
+                              [profile.username]: e.target.value,
+                            }))
+                          }
+                          placeholder="Nova senha (mín. 6)"
+                          className="w-40 rounded-xl border border-border bg-card py-1.5 pl-2.5 pr-8 text-xs text-ink focus:border-brand focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setShowDraftPasswords((prev) => ({
+                              ...prev,
+                              [profile.username]: !prev[profile.username],
+                            }))
+                          }
+                          className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer text-ink-muted hover:text-ink"
+                          aria-label="Mostrar ou ocultar nova senha"
+                        >
+                          {showPass ? (
+                            <EyeOff className="h-3.5 w-3.5" />
+                          ) : (
+                            <Eye className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busyRow}
+                        onClick={() =>
+                          void handleAdminConsultantPassword(profile.username, {
+                            resetToDefault: false,
+                          })
+                        }
+                        className="cursor-pointer rounded-xl bg-brand px-3 py-1.5 text-xs font-bold text-on-brand transition-colors hover:bg-brand-hover disabled:opacity-50"
+                      >
+                        Definir
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyRow}
+                        onClick={() =>
+                          void handleAdminConsultantPassword(profile.username, {
+                            resetToDefault: true,
+                          })
+                        }
+                        title={`Redefinir senha para o padrão inicial (${defaultPass})`}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-brand-text hover:bg-brand-soft disabled:opacity-50"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Reset {defaultPass}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
@@ -2749,7 +2893,7 @@ export function TabSeguradoras({
                   Configurações de Seguradoras, Consultores &amp; Gestor
                 </h3>
                 <p className="text-xs text-ink-muted">
-                  Gerencie o catálogo de seguradoras e as credenciais de acesso dos consultores e gestores.
+                  Gerencie o catálogo de seguradoras e redefina diretamente as senhas dos consultores e gestores (sem precisar da senha atual).
                 </p>
               </div>
               <button
@@ -2771,50 +2915,94 @@ export function TabSeguradoras({
               <div className="space-y-2.5">
                 {consultantOnlyProfiles.map((profile) => {
                   const busyRow = busyConsultantAction === profile.username;
+                  const defaultPass = getDefaultPasswordLabelForUser(
+                    profile.username,
+                    'consultant'
+                  );
+                  const showPass = Boolean(showDraftPasswords[profile.username]);
                   return (
                     <div
                       key={profile.username}
                       className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-surface p-3.5 sm:flex-row sm:items-center"
                     >
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-ink">
-                            {profile.display_name}
-                          </span>
-                          <span className="rounded border border-border bg-card px-2 py-0.5 font-mono text-[11px] text-ink-muted">
-                            {profile.username}
-                          </span>
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                              profile.active
-                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                : 'bg-brand-soft text-brand-text'
-                            }`}
-                          >
-                            {profile.active ? 'Ativo' : 'Bloqueado'}
-                          </span>
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {profile.avatar_url ? (
+                          <img
+                            src={profile.avatar_url}
+                            alt={profile.display_name}
+                            className="h-9 w-9 shrink-0 rounded-full border border-border object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-soft text-xs font-extrabold text-brand-text">
+                            {profile.display_name.slice(0, 2).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-bold text-ink">
+                              {profile.display_name}
+                            </span>
+                            <span className="rounded border border-border bg-card px-2 py-0.5 font-mono text-[11px] text-ink-muted">
+                              {profile.username}
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                profile.active
+                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-brand-soft text-brand-text'
+                              }`}
+                            >
+                              {profile.active ? 'Ativo' : 'Bloqueado'}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
+                            {profile.whatsapp && (
+                              <span className="inline-flex items-center gap-1">
+                                <Phone className="h-3 w-3" /> {profile.whatsapp}
+                              </span>
+                            )}
+                            <span>
+                              Último login:{' '}
+                              {profile.last_login_at
+                                ? formatDateTimePt(profile.last_login_at)
+                                : 'Nunca acessou'}
+                            </span>
+                          </p>
                         </div>
-                        <p className="mt-0.5 text-[11px] text-ink-muted">
-                          Último login:{' '}
-                          {profile.last_login_at
-                            ? formatDateTimePt(profile.last_login_at)
-                            : 'Nunca acessou'}
-                        </p>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
-                        <input
-                          type="password"
-                          value={consultantPasswordDrafts[profile.username] || ''}
-                          onChange={(e) =>
-                            setConsultantPasswordDrafts((prev) => ({
-                              ...prev,
-                              [profile.username]: e.target.value,
-                            }))
-                          }
-                          placeholder="Nova senha (mín. 6)"
-                          className="w-36 rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs text-ink focus:border-brand focus:outline-none"
-                        />
+                        <div className="relative">
+                          <input
+                            type={showPass ? 'text' : 'password'}
+                            value={consultantPasswordDrafts[profile.username] || ''}
+                            onChange={(e) =>
+                              setConsultantPasswordDrafts((prev) => ({
+                                ...prev,
+                                [profile.username]: e.target.value,
+                              }))
+                            }
+                            placeholder="Nova senha (mín. 6)"
+                            className="w-40 rounded-xl border border-border bg-card py-1.5 pl-2.5 pr-8 text-xs text-ink focus:border-brand focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setShowDraftPasswords((prev) => ({
+                                ...prev,
+                                [profile.username]: !prev[profile.username],
+                              }))
+                            }
+                            className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer text-ink-muted hover:text-ink"
+                            aria-label="Mostrar ou ocultar nova senha"
+                          >
+                            {showPass ? (
+                              <EyeOff className="h-3.5 w-3.5" />
+                            ) : (
+                              <Eye className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </div>
                         <button
                           type="button"
                           disabled={busyRow}
@@ -2823,7 +3011,7 @@ export function TabSeguradoras({
                               resetToDefault: false,
                             })
                           }
-                          className="rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-ink hover:border-brand/50 disabled:opacity-50"
+                          className="cursor-pointer rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-ink hover:border-brand/50 disabled:opacity-50"
                         >
                           Definir
                         </button>
@@ -2835,17 +3023,17 @@ export function TabSeguradoras({
                               resetToDefault: true,
                             })
                           }
-                          title="Redefinir senha para o padrão inicial (rodaleve2*)"
-                          className="inline-flex items-center gap-1 rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-brand-text hover:bg-brand-soft disabled:opacity-50"
+                          title={`Redefinir senha para o padrão inicial (${defaultPass})`}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-brand-text hover:bg-brand-soft disabled:opacity-50"
                         >
                           <RotateCcw className="h-3 w-3" />
-                          Reset rodaleve2*
+                          Reset {defaultPass}
                         </button>
                         <button
                           type="button"
                           disabled={busyRow}
                           onClick={() => void handleToggleConsultantActive(profile)}
-                          className="rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-ink-muted hover:text-ink disabled:opacity-50"
+                          className="cursor-pointer rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-ink-muted hover:text-ink disabled:opacity-50"
                         >
                           {profile.active ? 'Desativar' : 'Ativar'}
                         </button>
@@ -2867,53 +3055,94 @@ export function TabSeguradoras({
                 <div className="space-y-2.5">
                   {gestorProfiles.map((profile) => {
                     const busyRow = busyConsultantAction === profile.username;
+                    const defaultPass = getDefaultPasswordLabelForUser(profile.username, 'gestor');
+                    const showPass = Boolean(showDraftPasswords[profile.username]);
                     return (
                       <div
                         key={profile.username}
                         className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-surface p-3.5 sm:flex-row sm:items-center"
                       >
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs font-bold text-ink">
-                              {profile.display_name}
-                            </span>
-                            <span className="rounded border border-border bg-card px-2 py-0.5 font-mono text-[11px] text-ink-muted">
-                              {profile.username}
-                            </span>
-                            <span className="rounded-full border border-sky-300/70 bg-sky-500/10 px-2 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300">
-                              Gestor
-                            </span>
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                profile.active
-                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                  : 'bg-brand-soft text-brand-text'
-                              }`}
-                            >
-                              {profile.active ? 'Ativo' : 'Bloqueado'}
-                            </span>
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {profile.avatar_url ? (
+                            <img
+                              src={profile.avatar_url}
+                              alt={profile.display_name}
+                              className="h-9 w-9 shrink-0 rounded-full border border-border object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-sky-500/15 text-xs font-extrabold text-sky-700">
+                              {profile.display_name.slice(0, 2).toUpperCase()}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs font-bold text-ink">
+                                {profile.display_name}
+                              </span>
+                              <span className="rounded border border-border bg-card px-2 py-0.5 font-mono text-[11px] text-ink-muted">
+                                {profile.username}
+                              </span>
+                              <span className="rounded-full border border-sky-300/70 bg-sky-500/10 px-2 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300">
+                                Gestor
+                              </span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  profile.active
+                                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                    : 'bg-brand-soft text-brand-text'
+                                }`}
+                              >
+                                {profile.active ? 'Ativo' : 'Bloqueado'}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
+                              {profile.whatsapp && (
+                                <span className="inline-flex items-center gap-1">
+                                  <Phone className="h-3 w-3" /> {profile.whatsapp}
+                                </span>
+                              )}
+                              <span>
+                                Último login:{' '}
+                                {profile.last_login_at
+                                  ? formatDateTimePt(profile.last_login_at)
+                                  : 'Nunca acessou'}
+                              </span>
+                            </p>
                           </div>
-                          <p className="mt-0.5 text-[11px] text-ink-muted">
-                            Último login:{' '}
-                            {profile.last_login_at
-                              ? formatDateTimePt(profile.last_login_at)
-                              : 'Nunca acessou'}
-                          </p>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
-                          <input
-                            type="password"
-                            value={consultantPasswordDrafts[profile.username] || ''}
-                            onChange={(e) =>
-                              setConsultantPasswordDrafts((prev) => ({
-                                ...prev,
-                                [profile.username]: e.target.value,
-                              }))
-                            }
-                            placeholder="Nova senha (mín. 6)"
-                            className="w-36 rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs text-ink focus:border-brand focus:outline-none"
-                          />
+                          <div className="relative">
+                            <input
+                              type={showPass ? 'text' : 'password'}
+                              value={consultantPasswordDrafts[profile.username] || ''}
+                              onChange={(e) =>
+                                setConsultantPasswordDrafts((prev) => ({
+                                  ...prev,
+                                  [profile.username]: e.target.value,
+                                }))
+                              }
+                              placeholder="Nova senha (mín. 6)"
+                              className="w-40 rounded-xl border border-border bg-card py-1.5 pl-2.5 pr-8 text-xs text-ink focus:border-brand focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setShowDraftPasswords((prev) => ({
+                                  ...prev,
+                                  [profile.username]: !prev[profile.username],
+                                }))
+                              }
+                              className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer text-ink-muted hover:text-ink"
+                              aria-label="Mostrar ou ocultar nova senha"
+                            >
+                              {showPass ? (
+                                <EyeOff className="h-3.5 w-3.5" />
+                              ) : (
+                                <Eye className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          </div>
                           <button
                             type="button"
                             disabled={busyRow}
@@ -2922,7 +3151,7 @@ export function TabSeguradoras({
                                 resetToDefault: false,
                               })
                             }
-                            className="rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-ink hover:border-brand/50 disabled:opacity-50"
+                            className="cursor-pointer rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-ink hover:border-brand/50 disabled:opacity-50"
                           >
                             Definir
                           </button>
@@ -2934,17 +3163,17 @@ export function TabSeguradoras({
                                 resetToDefault: true,
                               })
                             }
-                            title="Redefinir senha para o padrão inicial (rodaleve0*)"
-                            className="inline-flex items-center gap-1 rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-brand-text hover:bg-brand-soft disabled:opacity-50"
+                            title={`Redefinir senha para o padrão inicial (${defaultPass})`}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-brand-text hover:bg-brand-soft disabled:opacity-50"
                           >
                             <RotateCcw className="h-3 w-3" />
-                            Reset rodaleve0*
+                            Reset {defaultPass}
                           </button>
                           <button
                             type="button"
                             disabled={busyRow}
                             onClick={() => void handleToggleConsultantActive(profile)}
-                            className="rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-ink-muted hover:text-ink disabled:opacity-50"
+                            className="cursor-pointer rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-ink-muted hover:text-ink disabled:opacity-50"
                           >
                             {profile.active ? 'Desativar' : 'Ativar'}
                           </button>

@@ -198,6 +198,7 @@ export async function upsertSupabaseSeguradorasOrders(
           vistoria_status: o.vistoria_status,
           notes: o.notes || '',
           checklist: o.checklist || {},
+          opened_at: o.opened_at || '',
           closed_at: o.closed_at || '',
           created_at: o.created_at,
           updated_at: o.updated_at,
@@ -365,12 +366,14 @@ create table if not exists public.seguradoras_orders (
   vistoria_status text not null default 'Não necessária',
   notes text not null default '',
   checklist jsonb not null default '{}'::jsonb,
+  opened_at text not null default '',
   closed_at text not null default '',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   updated_by text not null default ''
 );
 alter table public.seguradoras_orders add column if not exists insurer_type text not null default 'Seguradora';
+alter table public.seguradoras_orders add column if not exists opened_at text not null default '';
 
 create table if not exists public.seguradoras_insurers (
   id text primary key,

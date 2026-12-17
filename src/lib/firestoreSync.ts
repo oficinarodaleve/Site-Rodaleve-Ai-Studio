@@ -22,6 +22,7 @@ import {
   sanitizeChecklistMap,
   sanitizeInsurerEntityType,
   sanitizeInsurerStatus,
+  sanitizeOpenedAtDate,
   sanitizeVistoriaStatus,
 } from '../utils/seguradoras';
 import { OperationType, auth, firestore, handleFirestoreError } from './firebase';
@@ -141,6 +142,7 @@ export async function syncOrderToFirestore(order: InsurerOrder): Promise<void> {
     vistoria_status: sanitizeVistoriaStatus(order.vistoria_status),
     notes: String(order.notes || '').trim().slice(0, 2000),
     checklist: normalizeChecklistForFirestore(order.checklist),
+    opened_at: sanitizeOpenedAtDate(order.opened_at, order.created_at),
     closed_at: String(order.closed_at || '').trim().slice(0, 60),
     updated_by: String(order.updated_by || fbUser.displayName || fbUser.email || 'Admin')
       .trim()
@@ -282,6 +284,7 @@ export function subscribeFirestoreOrders(
           vistoria_status: sanitizeVistoriaStatus(d.vistoria_status),
           notes: String(d.notes || ''),
           checklist: sanitizeChecklistMap(d.checklist),
+          opened_at: sanitizeOpenedAtDate(d.opened_at, createdIso),
           closed_at: String(d.closed_at || ''),
           created_at: createdIso,
           updated_at: updatedIso,

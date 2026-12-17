@@ -557,12 +557,20 @@ export interface AdminUser {
   name: string;
   role: UserRole | string;
   username?: string;
+  first_name?: string;
+  last_name?: string;
+  whatsapp?: string;
+  avatar_url?: string;
 }
 
 export interface ConsultantProfile {
   id: number;
   username: string;
   display_name: string;
+  first_name?: string;
+  last_name?: string;
+  whatsapp?: string;
+  avatar_url?: string;
   role?: 'consultant' | 'gestor';
   active: boolean;
   must_change_password?: boolean;
@@ -628,6 +636,7 @@ export interface InsurerOrder {
   vistoria_status: VistoriaComplementarStatus;
   notes?: string;
   checklist: InsurerChecklistMap;
+  opened_at?: string;
   closed_at?: string;
   created_at: string;
   updated_at: string;

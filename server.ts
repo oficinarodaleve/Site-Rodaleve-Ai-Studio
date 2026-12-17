@@ -145,14 +145,18 @@ import {
   deleteInsurerOrder,
   ensureInsurerCatalogEntry,
   exportSeguradorasBackupData,
+  findConsultantByUsername,
   getSeguradorasState,
   listInsurersOrdered,
   mergeInsurerOrdersInDb,
   restoreSeguradorasInsideTx,
+  updateOwnConsultantAvatar,
+  updateOwnConsultantProfile,
   upsertInsurer,
   upsertInsurerOrder,
   verifyConsultantLogin,
 } from './src/server/seguradoras.ts';
+import { consultantRowToProfile } from './src/server/seguradorasFormat.ts';
 import { normalizeCloudSyncConfig } from './src/utils/bootstrapNormalize.ts';
 import {
   deleteSupabaseInsurer,
@@ -214,6 +218,15 @@ const EXT_TO_MIME: Record<string, string> = {
 };
 
 const ALLOWED_UPLOAD_EXTS = new Set(['.png', '.svg', '.webp', '.jpg', '.jpeg', '.ico', '.gif']);
+const ALLOWED_AVATAR_EXTS = new Set(['.png', '.webp', '.jpg', '.jpeg', '.gif']);
+const ALLOWED_AVATAR_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+]);
+const AVATAR_MAX_BYTES = 4 * 1024 * 1024;
 
 async function persistUploadedFile(
   buffer: Buffer,
@@ -343,6 +356,22 @@ const upload = multer({
       return;
     }
     cb(new Error('Formato inválido. Envie apenas imagens PNG, JPG, WEBP, SVG ou ICO.'));
+  },
+});
+
+const avatarUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: AVATAR_MAX_BYTES },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    const mime = (file.mimetype || '').split(';')[0].trim().toLowerCase();
+    const extOk = ext ? ALLOWED_AVATAR_EXTS.has(ext) : false;
+    const mimeOk = mime ? ALLOWED_AVATAR_MIMES.has(mime) : false;
+    if ((extOk && (!mime || mimeOk)) || (!ext && mimeOk)) {
+      cb(null, true);
+      return;
+    }
+    cb(new Error('Formato inválido para foto de perfil. Envie apenas PNG, JPG, WEBP ou GIF.'));
   },
 });
 
@@ -758,9 +787,13 @@ app.post('/api/auth/consultant-login', async (req, res) => {
       user: {
         id: result.consultant.id,
         email: `${result.consultant.username}@rodaleve.local`,
-        name: result.consultant.displayName,
+        name: result.profile.display_name,
         role: 'consultant',
-        username: result.consultant.username,
+        username: result.profile.username,
+        first_name: result.profile.first_name,
+        last_name: result.profile.last_name,
+        whatsapp: result.profile.whatsapp,
+        avatar_url: result.profile.avatar_url,
       },
     });
   } catch (err) {
@@ -812,15 +845,213 @@ app.post('/api/auth/gestor-login', async (req, res) => {
       user: {
         id: result.consultant.id,
         email: `${result.consultant.username}@rodaleve.local`,
-        name: result.consultant.displayName,
+        name: result.profile.display_name,
         role: 'gestor',
-        username: result.consultant.username,
+        username: result.profile.username,
+        first_name: result.profile.first_name,
+        last_name: result.profile.last_name,
+        whatsapp: result.profile.whatsapp,
+        avatar_url: result.profile.avatar_url,
       },
     });
   } catch (err) {
     console.error('Error in POST /api/auth/gestor-login:', err);
     res.status(500).json({ error: 'Falha ao autenticar gestor.' });
   }
+});
+
+app.get('/api/auth/profile', requireAuth, async (req: AuthRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (
+    !req.adminUser ||
+    (req.adminUser.role !== 'consultant' && req.adminUser.role !== 'gestor') ||
+    !req.adminUser.username
+  ) {
+    res.status(403).json({ error: 'Endpoint exclusivo para consultores e gestores autenticados.' });
+    return;
+  }
+  try {
+    const row = await findConsultantByUsername(req.adminUser.username);
+    if (!row || row.active !== 1) {
+      res.status(404).json({ error: 'Perfil não encontrado ou inativo.' });
+      return;
+    }
+    const profile = consultantRowToProfile(row);
+    res.json({
+      ok: true,
+      profile,
+      user: {
+        id: profile.id,
+        email: `${profile.username}@rodaleve.local`,
+        name: profile.display_name,
+        role: profile.role,
+        username: profile.username,
+        first_name: profile.first_name,
+        last_name: profile.last_name,
+        whatsapp: profile.whatsapp,
+        avatar_url: profile.avatar_url,
+      },
+    });
+  } catch (err) {
+    console.error('Error in GET /api/auth/profile:', err);
+    res.status(500).json({ error: 'Falha ao carregar dados do perfil.' });
+  }
+});
+
+app.put('/api/auth/profile', requireAuth, async (req: AuthRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (
+    !req.adminUser ||
+    (req.adminUser.role !== 'consultant' && req.adminUser.role !== 'gestor') ||
+    !req.adminUser.username
+  ) {
+    res.status(403).json({ error: 'Endpoint exclusivo para consultores e gestores autenticados.' });
+    return;
+  }
+  try {
+    const result = await updateOwnConsultantProfile(req.adminUser.username, {
+      first_name: typeof req.body?.first_name === 'string' ? req.body.first_name : undefined,
+      last_name: typeof req.body?.last_name === 'string' ? req.body.last_name : undefined,
+      whatsapp: typeof req.body?.whatsapp === 'string' ? req.body.whatsapp : undefined,
+      avatar_url: typeof req.body?.avatar_url === 'string' ? req.body.avatar_url : undefined,
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+
+    setAdminSessionCookie(res, result.token);
+    broadcastSeguradorasEvent({
+      type: 'profile_updated',
+      actor: result.profile.display_name,
+    });
+
+    res.json({
+      ok: true,
+      token: result.token,
+      profile: result.profile,
+      user: {
+        id: result.profile.id,
+        email: `${result.profile.username}@rodaleve.local`,
+        name: result.profile.display_name,
+        role: result.profile.role,
+        username: result.profile.username,
+        first_name: result.profile.first_name,
+        last_name: result.profile.last_name,
+        whatsapp: result.profile.whatsapp,
+        avatar_url: result.profile.avatar_url,
+      },
+    });
+  } catch (err) {
+    console.error('Error in PUT /api/auth/profile:', err);
+    res.status(500).json({ error: 'Falha ao atualizar perfil.' });
+  }
+});
+
+app.post('/api/auth/profile/avatar', requireAuth, (req: AuthRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (
+    !req.adminUser ||
+    (req.adminUser.role !== 'consultant' && req.adminUser.role !== 'gestor') ||
+    !req.adminUser.username
+  ) {
+    res.status(403).json({ error: 'Endpoint exclusivo para consultores e gestores autenticados.' });
+    return;
+  }
+
+  const targetUsername = req.adminUser.username;
+  const contentType = String(req.headers['content-type'] || '').toLowerCase();
+
+  const finishSave = async (buffer: Buffer, originalName: string, mimeType: string) => {
+    const ext = path.extname(originalName || '').toLowerCase();
+    const cleanMime = String(mimeType || '').split(';')[0].trim().toLowerCase();
+    const extOk = ext ? ALLOWED_AVATAR_EXTS.has(ext) : false;
+    const mimeOk = cleanMime ? ALLOWED_AVATAR_MIMES.has(cleanMime) : false;
+
+    if (!((extOk && (!cleanMime || mimeOk)) || (!ext && mimeOk))) {
+      res.status(400).json({
+        error: 'Formato inválido para foto de perfil. Envie apenas PNG, JPG, WEBP ou GIF.',
+      });
+      return;
+    }
+    if (buffer.length === 0 || buffer.length > AVATAR_MAX_BYTES) {
+      res.status(400).json({
+        error: 'Foto inválida ou muito grande. O limite máximo permitido é de 4 MB.',
+      });
+      return;
+    }
+
+    const saved = await persistUploadedFile(buffer, originalName, cleanMime || 'image/png');
+    const updated = await updateOwnConsultantAvatar(targetUsername, saved.url);
+    if (!updated.ok) {
+      res.status(updated.status).json({ error: updated.error });
+      return;
+    }
+
+    broadcastSeguradorasEvent({
+      type: 'profile_updated',
+      actor: updated.profile.display_name,
+    });
+
+    res.json({
+      ok: true,
+      avatar_url: saved.url,
+      profile: updated.profile,
+      user: {
+        id: updated.profile.id,
+        email: `${updated.profile.username}@rodaleve.local`,
+        name: updated.profile.display_name,
+        role: updated.profile.role,
+        username: updated.profile.username,
+        first_name: updated.profile.first_name,
+        last_name: updated.profile.last_name,
+        whatsapp: updated.profile.whatsapp,
+        avatar_url: updated.profile.avatar_url,
+      },
+    });
+  };
+
+  if (contentType.includes('application/json')) {
+    const { filename, mimeType, dataBase64 } = (req.body || {}) as {
+      filename?: string;
+      mimeType?: string;
+      dataBase64?: string;
+    };
+    if (typeof dataBase64 !== 'string' || !dataBase64.trim()) {
+      res.status(400).json({ error: 'Nenhuma imagem de perfil foi recebida.' });
+      return;
+    }
+    const cleanBase64 = dataBase64.replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, '');
+    const buffer = Buffer.from(cleanBase64, 'base64');
+    void finishSave(buffer, filename || 'avatar.png', mimeType || 'image/png').catch((err) => {
+      console.error('Error saving base64 profile avatar:', err);
+      res.status(500).json({ error: 'Falha ao salvar foto de perfil.' });
+    });
+    return;
+  }
+
+  avatarUpload.single('file')(req, res, (err: unknown) => {
+    if (err) {
+      if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+        res.status(400).json({
+          error: 'Foto muito grande. O limite máximo permitido é de 4 MB.',
+        });
+        return;
+      }
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Erro ao processar foto de perfil.',
+      });
+      return;
+    }
+    if (!req.file || !req.file.buffer || req.file.buffer.length === 0) {
+      res.status(400).json({ error: 'Nenhum arquivo de imagem foi recebido.' });
+      return;
+    }
+    void finishSave(req.file.buffer, req.file.originalname, req.file.mimetype).catch((saveErr) => {
+      console.error('Error persisting profile avatar to Cloud SQL:', saveErr);
+      res.status(500).json({ error: 'Falha ao salvar foto de perfil.' });
+    });
+  });
 });
 
 app.post('/api/auth/consultant/change-password', requireAuth, async (req: AuthRequest, res: Response) => {
@@ -838,8 +1069,14 @@ app.post('/api/auth/consultant/change-password', requireAuth, async (req: AuthRe
     const currentPassword =
       typeof req.body?.current_password === 'string' ? req.body.current_password : '';
     const newPassword = typeof req.body?.new_password === 'string' ? req.body.new_password : '';
+    const confirmPassword =
+      typeof req.body?.confirm_password === 'string' ? req.body.confirm_password : undefined;
     if (!currentPassword || !newPassword) {
       res.status(400).json({ error: 'Informe a senha atual e a nova senha.' });
+      return;
+    }
+    if (confirmPassword !== undefined && confirmPassword !== newPassword) {
+      res.status(400).json({ error: 'A confirmação da nova senha não coincide.' });
       return;
     }
 
@@ -4614,6 +4851,41 @@ app.delete(
   }
 );
 
+// Redefinição de senha de consultores por Gestor ou Administrador (sem exigir senha atual)
+app.post(
+  '/api/seguradoras/consultants/:username/password',
+  requireAuth,
+  async (req: AuthRequest, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const role = req.adminUser?.role;
+    if (!req.adminUser || (role !== 'gestor' && role !== 'admin' && role !== 'superadmin')) {
+      res.status(403).json({
+        error: 'Apenas Gestores ou Administradores podem redefinir senhas de consultores.',
+      });
+      return;
+    }
+    try {
+      const result = await adminUpdateConsultantPassword(String(req.params.username || ''), {
+        resetToDefault: Boolean(req.body?.reset_to_default),
+        newPassword: typeof req.body?.new_password === 'string' ? req.body.new_password : '',
+        actorRole: role,
+      });
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.json({
+        ok: true,
+        consultant: result.profile,
+        default_label: result.defaultLabel,
+      });
+    } catch (err) {
+      console.error('Error in POST /api/seguradoras/consultants/:username/password:', err);
+      res.status(500).json({ error: 'Falha ao atualizar senha do consultor.' });
+    }
+  }
+);
+
 app.post(
   '/api/admin/seguradoras/consultants/:username/password',
   requireAuth,
@@ -4624,12 +4896,17 @@ app.post(
       const result = await adminUpdateConsultantPassword(String(req.params.username || ''), {
         resetToDefault: Boolean(req.body?.reset_to_default),
         newPassword: typeof req.body?.new_password === 'string' ? req.body.new_password : '',
+        actorRole: req.adminUser?.role || 'admin',
       });
       if (!result.ok) {
         res.status(result.status).json({ error: result.error });
         return;
       }
-      res.json({ ok: true, consultant: result.profile });
+      res.json({
+        ok: true,
+        consultant: result.profile,
+        default_label: result.defaultLabel,
+      });
     } catch (err) {
       console.error('Error updating consultant password:', err);
       res.status(500).json({ error: 'Falha ao atualizar senha do consultor.' });

@@ -11,6 +11,8 @@ import {
 } from '../server/panelAuth.ts';
 import { findConsultantByUsername } from '../server/seguradoras.ts';
 
+import { splitFullName } from '../utils/seguradoras.ts';
+
 export interface AuthRequest extends Request {
   user?: DecodedIdToken;
   adminAuthMethod?: 'firebase' | 'password' | 'consultant' | 'gestor';
@@ -20,6 +22,10 @@ export interface AuthRequest extends Request {
     name: string;
     role: string;
     username?: string;
+    first_name?: string;
+    last_name?: string;
+    whatsapp?: string;
+    avatar_url?: string;
   };
 }
 
@@ -49,6 +55,7 @@ async function attachClaimsIfValid(
       return 'revoked_consultant';
     }
     const resolvedRole = row.role === 'gestor' ? 'gestor' : 'consultant';
+    const split = splitFullName(row.displayName);
     req.adminAuthMethod = resolvedRole;
     req.adminUser = {
       id: row.id,
@@ -56,6 +63,10 @@ async function attachClaimsIfValid(
       name: row.displayName,
       role: resolvedRole,
       username: row.username,
+      first_name: row.firstName || split.firstName,
+      last_name: row.lastName || split.lastName,
+      whatsapp: row.whatsapp || '',
+      avatar_url: row.avatarUrl || '',
     };
     return 'ok';
   }

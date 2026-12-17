@@ -68,7 +68,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'os_number', 'plate', 'bike_model', 'customer_name', 'whatsapp',
           'insurer_name', 'insurer_type', 'consultant_username', 'consultant_name', 'status',
-          'vistoria_status', 'notes', 'checklist', 'closed_at', 'updated_by',
+          'vistoria_status', 'notes', 'checklist', 'opened_at', 'closed_at', 'updated_by',
           'ownerUid', 'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == orderId && isValidId(data.id)
@@ -91,6 +91,7 @@ service cloud.firestore {
         ]
         && data.notes is string && data.notes.size() <= 2000
         && data.checklist is map
+        && (!('opened_at' in data) || (data.opened_at is string && data.opened_at.size() <= 20))
         && data.closed_at is string && data.closed_at.size() <= 60
         && data.updated_by is string && data.updated_by.size() <= 120
         && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
@@ -166,12 +167,12 @@ service cloud.firestore {
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'os_number', 'plate', 'bike_model', 'customer_name', 'whatsapp',
             'insurer_name', 'insurer_type', 'consultant_username', 'consultant_name', 'status',
-            'vistoria_status', 'notes', 'checklist', 'closed_at', 'updated_by', 'updatedAt'
+            'vistoria_status', 'notes', 'checklist', 'opened_at', 'closed_at', 'updated_by', 'updatedAt'
           ])) ||
           (existing().ownerUid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
             'os_number', 'plate', 'bike_model', 'customer_name', 'whatsapp',
             'insurer_name', 'insurer_type', 'status', 'vistoria_status', 'notes', 'checklist',
-            'closed_at', 'updated_by', 'updatedAt'
+            'opened_at', 'closed_at', 'updated_by', 'updatedAt'
           ]))
         );
       allow delete: if isValidId(orderId) && isVerifiedUser() && isAdmin();

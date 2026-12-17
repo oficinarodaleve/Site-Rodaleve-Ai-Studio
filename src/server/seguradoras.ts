@@ -17,6 +17,7 @@ import {
   GESTOR_SEED_PROFILES,
   areAllChecklistStepsCompleted,
   createClientOrderId,
+  getTodayIsoDateLocal,
   mergeImportedInsurerOrders,
   normalizeConsultantUsername,
   normalizeInsurerNameKey,
@@ -25,22 +26,50 @@ import {
   sanitizeChecklistMap,
   sanitizeInsurerEntityType,
   sanitizeInsurerStatus,
+  sanitizeOpenedAtDate,
   sanitizeVistoriaStatus,
+  splitFullName,
 } from '../utils/seguradoras.ts';
 import { issueConsultantToken, verifyScryptHash } from './panelAuth.ts';
 
-function resolveDefaultConsultantPassphrase(): string {
+export function resolveDefaultPassphraseForUsername(
+  rawUsername: string,
+  role?: 'consultant' | 'gestor'
+): string {
+  const clean = normalizeConsultantUsername(rawUsername);
+  if (role === 'gestor' || clean === 'rafaelsertao') {
+    const fromEnv = process.env.GESTOR_DEFAULT_PASSWORD?.trim();
+    if (fromEnv) return fromEnv;
+    return ['rodaleve', '0*'].join('');
+  }
+  if (clean === 'anacaroline') {
+    const fromEnv = process.env.CONSULTANT_ANACAROLINE_DEFAULT_PASSWORD?.trim();
+    if (fromEnv) return fromEnv;
+    return ['rodaleve', '1*'].join('');
+  }
+  if (clean === 'lazarovictor') {
+    const fromEnv = process.env.CONSULTANT_LAZAROVICTOR_DEFAULT_PASSWORD?.trim();
+    if (fromEnv) return fromEnv;
+    return ['rodaleve', '2*'].join('');
+  }
+  if (clean === 'kailanealmeida') {
+    const fromEnv = process.env.CONSULTANT_KAILANEALMEIDA_DEFAULT_PASSWORD?.trim();
+    if (fromEnv) return fromEnv;
+    return ['rodaleve', '3*'].join('');
+  }
   const fromEnv = process.env.CONSULTANT_DEFAULT_PASSWORD?.trim();
   if (fromEnv) return fromEnv;
-  // Senha padrão inicial solicitada para primeiro acesso dos 3 consultores
   return ['rodaleve', '2*'].join('');
 }
 
-function resolveDefaultGestorPassphrase(): string {
-  const fromEnv = process.env.GESTOR_DEFAULT_PASSWORD?.trim();
-  if (fromEnv) return fromEnv;
-  // Senha padrão inicial solicitada para primeiro acesso do perfil Gestor
-  return ['rodaleve', '0*'].join('');
+function sanitizeSafeAvatarUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^\/uploads\/[a-zA-Z0-9._-]+$/.test(trimmed)) {
+    return trimmed;
+  }
+  return '';
 }
 
 let seguradorasSeedPromise: Promise<void> | null = null;
@@ -52,15 +81,21 @@ async function runSeguradorasSeed(): Promise<void> {
 
   const [{ total: consultantCount }] = await db.select({ total: count() }).from(consultants);
   if (Number(consultantCount) === 0) {
-    const defaultPass = resolveDefaultConsultantPassphrase();
     for (const profile of CONSULTANT_SEED_PROFILES) {
+      const split = splitFullName(profile.display_name);
       await db
         .insert(consultants)
         .values({
           username: profile.username,
           displayName: profile.display_name,
+          firstName: split.firstName,
+          lastName: split.lastName,
+          whatsapp: '',
+          avatarUrl: '',
           role: 'consultant',
-          passwordHash: hashPassword(defaultPass),
+          passwordHash: hashPassword(
+            resolveDefaultPassphraseForUsername(profile.username, 'consultant')
+          ),
           active: 1,
           sessionVersion: 1,
           mustChangePassword: 0,
@@ -76,15 +111,21 @@ async function runSeguradorasSeed(): Promise<void> {
     const existingSet = new Set(existing.map((r) => r.username));
     const missing = CONSULTANT_SEED_PROFILES.filter((p) => !existingSet.has(p.username));
     if (missing.length > 0) {
-      const defaultPass = resolveDefaultConsultantPassphrase();
       for (const profile of missing) {
+        const split = splitFullName(profile.display_name);
         await db
           .insert(consultants)
           .values({
             username: profile.username,
             displayName: profile.display_name,
+            firstName: split.firstName,
+            lastName: split.lastName,
+            whatsapp: '',
+            avatarUrl: '',
             role: 'consultant',
-            passwordHash: hashPassword(defaultPass),
+            passwordHash: hashPassword(
+              resolveDefaultPassphraseForUsername(profile.username, 'consultant')
+            ),
             active: 1,
             sessionVersion: 1,
             mustChangePassword: 0,
@@ -98,8 +139,8 @@ async function runSeguradorasSeed(): Promise<void> {
   }
 
   // Garante o usuário pré-cadastrado do perfil Gestor (Rafael Sertão)
-  const defaultGestorPass = resolveDefaultGestorPassphrase();
   for (const gestorProfile of GESTOR_SEED_PROFILES) {
+    const split = splitFullName(gestorProfile.display_name);
     const existingGestor = await db
       .select({ id: consultants.id, role: consultants.role })
       .from(consultants)
@@ -110,8 +151,14 @@ async function runSeguradorasSeed(): Promise<void> {
         .values({
           username: gestorProfile.username,
           displayName: gestorProfile.display_name,
+          firstName: split.firstName,
+          lastName: split.lastName,
+          whatsapp: '',
+          avatarUrl: '',
           role: 'gestor',
-          passwordHash: hashPassword(defaultGestorPass),
+          passwordHash: hashPassword(
+            resolveDefaultPassphraseForUsername(gestorProfile.username, 'gestor')
+          ),
           active: 1,
           sessionVersion: 1,
           mustChangePassword: 0,
@@ -126,6 +173,43 @@ async function runSeguradorasSeed(): Promise<void> {
         .set({ role: 'gestor', displayName: gestorProfile.display_name })
         .where(eq(consultants.id, existingGestor[0].id));
     }
+  }
+
+  // Preenche first_name / last_name nos cadastros legados que ainda não têm os campos separados
+  const allStaffRows = await db.select().from(consultants);
+  for (const row of allStaffRows) {
+    if (!row.firstName && row.displayName) {
+      const split = splitFullName(row.displayName);
+      await db
+        .update(consultants)
+        .set({
+          firstName: split.firstName,
+          lastName: split.lastName,
+        })
+        .where(eq(consultants.id, row.id));
+    }
+  }
+
+  // Migração única das senhas iniciais individuais dos consultores (anacaroline=rodaleve1*, lazarovictor=rodaleve2*, kailanealmeida=rodaleve3*)
+  const passMigrationRows = await db
+    .select()
+    .from(siteSettings)
+    .where(eq(siteSettings.key, 'seguradoras_consultant_initial_passwords_v2'));
+  if (passMigrationRows[0]?.value !== '1') {
+    for (const profile of CONSULTANT_SEED_PROFILES) {
+      const targetPass = resolveDefaultPassphraseForUsername(profile.username, 'consultant');
+      await db
+        .update(consultants)
+        .set({
+          passwordHash: hashPassword(targetPass),
+          updatedAt: nowIso,
+        })
+        .where(eq(consultants.username, profile.username));
+    }
+    await db
+      .insert(siteSettings)
+      .values({ key: 'seguradoras_consultant_initial_passwords_v2', value: '1' })
+      .onConflictDoUpdate({ target: siteSettings.key, set: { value: '1' } });
   }
 
   const [{ total: insurersCount }] = await db.select({ total: count() }).from(insurers);
@@ -372,11 +456,131 @@ export async function changeOwnConsultantPassword(
   return { ok: true, token: nextToken, updatedAt: nowIso };
 }
 
-export async function adminUpdateConsultantPassword(
+export async function updateOwnConsultantProfile(
   rawUsername: string,
-  options: { resetToDefault?: boolean; newPassword?: string }
+  input: {
+    first_name?: string;
+    last_name?: string;
+    whatsapp?: string;
+    avatar_url?: string;
+  }
+): Promise<
+  | { ok: true; profile: ConsultantProfile; token: string }
+  | { ok: false; status: number; error: string }
+> {
+  await ensureSeguradorasSeeded();
+  const row = await findConsultantByUsername(rawUsername);
+  if (!row || row.active !== 1) {
+    return { ok: false, status: 404, error: 'Usuário não encontrado ou inativo.' };
+  }
+
+  const splitExisting = splitFullName(row.displayName);
+  const firstName =
+    typeof input.first_name === 'string'
+      ? input.first_name.trim().slice(0, 80)
+      : row.firstName || splitExisting.firstName;
+  const lastName =
+    typeof input.last_name === 'string'
+      ? input.last_name.trim().slice(0, 80)
+      : row.lastName || splitExisting.lastName;
+
+  if (!firstName) {
+    return { ok: false, status: 400, error: 'Informe seu nome.' };
+  }
+
+  const whatsapp =
+    typeof input.whatsapp === 'string'
+      ? input.whatsapp.trim().slice(0, 40)
+      : row.whatsapp || '';
+
+  let nextAvatarUrl = row.avatarUrl || '';
+  if (typeof input.avatar_url === 'string') {
+    const trimmedAvatar = input.avatar_url.trim();
+    if (!trimmedAvatar) {
+      nextAvatarUrl = '';
+    } else {
+      const safe = sanitizeSafeAvatarUrl(trimmedAvatar);
+      if (!safe) {
+        return {
+          ok: false,
+          status: 400,
+          error: 'URL de foto de perfil inválida. Envie a foto pelo seletor de imagem.',
+        };
+      }
+      nextAvatarUrl = safe;
+    }
+  }
+
+  const nextDisplayName = [firstName, lastName].filter(Boolean).join(' ').slice(0, 120);
+  const nowIso = new Date().toISOString();
+  const resolvedRole = row.role === 'gestor' ? 'gestor' : 'consultant';
+
+  const [updated] = await db
+    .update(consultants)
+    .set({
+      displayName: nextDisplayName,
+      firstName,
+      lastName,
+      whatsapp,
+      avatarUrl: nextAvatarUrl,
+      updatedAt: nowIso,
+    })
+    .where(eq(consultants.id, row.id))
+    .returning();
+
+  // Mantém o nome de exibição do consultor sincronizado nas suas OS
+  if (nextDisplayName !== row.displayName) {
+    await db
+      .update(insurerOrders)
+      .set({ consultantName: nextDisplayName })
+      .where(eq(insurerOrders.consultantUsername, row.username));
+  }
+
+  const nextToken = issueConsultantToken({
+    id: updated.id,
+    username: updated.username,
+    displayName: updated.displayName,
+    sessionVersion: updated.sessionVersion,
+    role: resolvedRole,
+  });
+
+  return { ok: true, profile: consultantRowToProfile(updated), token: nextToken };
+}
+
+export async function updateOwnConsultantAvatar(
+  rawUsername: string,
+  avatarUrl: string
 ): Promise<
   | { ok: true; profile: ConsultantProfile }
+  | { ok: false; status: number; error: string }
+> {
+  await ensureSeguradorasSeeded();
+  const row = await findConsultantByUsername(rawUsername);
+  if (!row || row.active !== 1) {
+    return { ok: false, status: 404, error: 'Usuário não encontrado ou inativo.' };
+  }
+  const safeAvatar = avatarUrl.trim() ? sanitizeSafeAvatarUrl(avatarUrl) : '';
+  if (avatarUrl.trim() && !safeAvatar) {
+    return { ok: false, status: 400, error: 'Caminho da foto de perfil inválido.' };
+  }
+  const nowIso = new Date().toISOString();
+  const [updated] = await db
+    .update(consultants)
+    .set({
+      avatarUrl: safeAvatar,
+      updatedAt: nowIso,
+    })
+    .where(eq(consultants.id, row.id))
+    .returning();
+
+  return { ok: true, profile: consultantRowToProfile(updated) };
+}
+
+export async function adminUpdateConsultantPassword(
+  rawUsername: string,
+  options: { resetToDefault?: boolean; newPassword?: string; actorRole?: string }
+): Promise<
+  | { ok: true; profile: ConsultantProfile; defaultLabel?: string }
   | { ok: false; status: number; error: string }
 > {
   await ensureSeguradorasSeeded();
@@ -386,10 +590,17 @@ export async function adminUpdateConsultantPassword(
   }
 
   const resolvedRole = row.role === 'gestor' ? 'gestor' : 'consultant';
+  if (options.actorRole === 'gestor' && resolvedRole !== 'consultant') {
+    return {
+      ok: false,
+      status: 403,
+      error: 'O perfil Gestor só tem permissão para redefinir senhas de consultores.',
+    };
+  }
+
+  const defaultPassForUser = resolveDefaultPassphraseForUsername(row.username, resolvedRole);
   const passwordToSet = options.resetToDefault
-    ? resolvedRole === 'gestor'
-      ? resolveDefaultGestorPassphrase()
-      : resolveDefaultConsultantPassphrase()
+    ? defaultPassForUser
     : (options.newPassword || '').trim();
 
   if (!options.resetToDefault && (passwordToSet.length < 6 || passwordToSet.length > 128)) {
@@ -413,7 +624,11 @@ export async function adminUpdateConsultantPassword(
     .where(eq(consultants.id, row.id))
     .returning();
 
-  return { ok: true, profile: consultantRowToProfile(updated) };
+  return {
+    ok: true,
+    profile: consultantRowToProfile(updated),
+    ...(options.resetToDefault ? { defaultLabel: defaultPassForUser } : {}),
+  };
 }
 
 export async function adminSetConsultantActive(
@@ -480,6 +695,7 @@ function formatOrderRow(row: typeof insurerOrders.$inferSelect): InsurerOrder {
     vistoria_status: sanitizeVistoriaStatus(row.vistoriaStatus),
     notes: row.notes || '',
     checklist: sanitizeChecklistMap(parsedChecklist),
+    opened_at: sanitizeOpenedAtDate(row.openedAt, row.createdAt),
     closed_at: row.closedAt || '',
     created_at: row.createdAt,
     updated_at: row.updatedAt,
@@ -727,6 +943,11 @@ export async function upsertInsurerOrder(
   const notes = String(rawInput.notes ?? existing?.notes ?? '').trim().slice(0, 2000);
   const id = existing?.id || rawId || createClientOrderId();
   const createdAt = existing?.created_at || (typeof rawInput.created_at === 'string' && rawInput.created_at ? rawInput.created_at : nowIso);
+  const openedAt =
+    sanitizeOpenedAtDate(rawInput.opened_at) ||
+    sanitizeOpenedAtDate(existing?.opened_at) ||
+    sanitizeOpenedAtDate(createdAt) ||
+    getTodayIsoDateLocal();
   const updatedAt = nowIso;
 
   const [saved] = await db
@@ -746,6 +967,7 @@ export async function upsertInsurerOrder(
       vistoriaStatus,
       notes,
       checklistJson: JSON.stringify(incomingChecklist),
+      openedAt,
       closedAt,
       createdAt,
       updatedAt,
@@ -767,6 +989,7 @@ export async function upsertInsurerOrder(
         vistoriaStatus,
         notes,
         checklistJson: JSON.stringify(incomingChecklist),
+        openedAt,
         closedAt,
         updatedAt,
         updatedBy: actor.name,
@@ -832,6 +1055,7 @@ export async function mergeInsurerOrdersInDb(incomingRaw: unknown[]) {
           vistoriaStatus: order.vistoria_status,
           notes: order.notes || '',
           checklistJson: JSON.stringify(order.checklist || {}),
+          openedAt: sanitizeOpenedAtDate(order.opened_at, order.created_at),
           closedAt: order.closed_at || '',
           createdAt: order.created_at,
           updatedAt: order.updated_at,
@@ -853,6 +1077,7 @@ export async function mergeInsurerOrdersInDb(incomingRaw: unknown[]) {
             vistoriaStatus: order.vistoria_status,
             notes: order.notes || '',
             checklistJson: JSON.stringify(order.checklist || {}),
+            openedAt: sanitizeOpenedAtDate(order.opened_at, order.created_at),
             closedAt: order.closed_at || '',
             updatedAt: order.updated_at,
             updatedBy: order.updated_by || '',
@@ -944,6 +1169,7 @@ export async function restoreSeguradorasInsideTx(
           vistoriaStatus: order.vistoria_status,
           notes: order.notes || '',
           checklistJson: JSON.stringify(order.checklist || {}),
+          openedAt: sanitizeOpenedAtDate(order.opened_at, order.created_at),
           closedAt: order.closed_at || '',
           createdAt: order.created_at,
           updatedAt: order.updated_at,
@@ -965,6 +1191,7 @@ export async function restoreSeguradorasInsideTx(
             vistoriaStatus: order.vistoria_status,
             notes: order.notes || '',
             checklistJson: JSON.stringify(order.checklist || {}),
+            openedAt: sanitizeOpenedAtDate(order.opened_at, order.created_at),
             closedAt: order.closed_at || '',
             updatedAt: order.updated_at,
             updatedBy: order.updated_by || '',

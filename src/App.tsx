@@ -655,6 +655,7 @@ export default function App() {
                 logoUrl={panelLogoUrl}
                 onNavigate={navigate}
                 onLogout={handleStaffLogout}
+                onUserUpdated={setAuthUser}
               />
             )}
           </Suspense>

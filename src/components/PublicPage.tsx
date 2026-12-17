@@ -5288,11 +5288,24 @@ export function PublicPage({
               )}
               {(isConsultant || isGestor) && authUser && (
                 <div className="inline-flex shrink-0 items-center gap-1.5">
-                  <span className="hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface-neutral px-3 py-2 text-xs font-bold text-ink">
-                    <UserCheck className="h-3.5 w-3.5 shrink-0 text-brand-text" />
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/seguradoras')}
+                    title="Abrir painel Seguradoras & Meu Perfil"
+                    className="hidden sm:inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface-neutral py-1.5 pl-2 pr-3 text-xs font-bold text-ink transition-colors hover:border-brand/50"
+                  >
+                    {authUser.avatar_url ? (
+                      <img
+                        src={authUser.avatar_url}
+                        alt={authUser.name}
+                        className="h-5 w-5 rounded-full border border-border/80 object-cover"
+                      />
+                    ) : (
+                      <UserCheck className="h-3.5 w-3.5 shrink-0 text-brand-text" />
+                    )}
                     <span>{authUser.name}</span>
                     {isGestor && <span className="font-semibold text-ink-muted">· Gestor</span>}
-                  </span>
+                  </button>
                   {onLogout && (
                     <button
                       type="button"
