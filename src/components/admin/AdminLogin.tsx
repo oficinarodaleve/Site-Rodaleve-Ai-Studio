@@ -22,6 +22,16 @@ import {
 } from '../../utils/adminAuth';
 import { setPanelToken, setPanelUnlockedHint } from '../../utils/panelAuth';
 import { CONSULTANT_SEED_PROFILES, GESTOR_SEED_PROFILES } from '../../utils/seguradoras';
+import {
+  claimStaticAdminPassword,
+  hasStaticAdminPasswordConfigured,
+  isJsonResponse,
+  markStaticHostMode,
+  setStaticPanelUnlocked,
+  setStaticSessionUser,
+  verifyStaticAdminPassword,
+  verifyStaticStaffLogin,
+} from '../../utils/staticFallback';
 
 interface AdminLoginProps {
   logoUrl?: string;
@@ -117,7 +127,13 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
   useEffect(() => {
     let active = true;
     void fetch('/api/auth/password-status', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : { configured: true }))
+      .then(async (res) => {
+        if (!isJsonResponse(res)) {
+          markStaticHostMode();
+          return { configured: hasStaticAdminPasswordConfigured() };
+        }
+        return res.ok ? ((await res.json()) as { configured?: boolean; logoUrl?: string }) : { configured: true };
+      })
       .then((data: { configured?: boolean; logoUrl?: string }) => {
         if (!active) return;
         setPasswordConfigured(data.configured !== false);
@@ -126,7 +142,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
         }
       })
       .catch(() => {
-        if (active) setPasswordConfigured(true);
+        if (active) setPasswordConfigured(hasStaticAdminPasswordConfigured());
       })
       .finally(() => {
         if (active) setCheckingPasswordStatus(false);
@@ -174,6 +190,19 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
         }),
       });
 
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        const staticRes = await verifyStaticStaffLogin('consultant', username, consultantPassword);
+        if (!staticRes.ok || !staticRes.user) {
+          setError(staticRes.error || 'Usuário ou senha de consultor inválidos.');
+          return;
+        }
+        setPanelUnlockedHint(true);
+        writeStaffRoleHint('consultant');
+        await onSuccess(staticRes.user);
+        return;
+      }
+
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         token?: string;
@@ -197,7 +226,14 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
       writeStaffRoleHint('consultant');
       await onSuccess(data.user);
     } catch {
-      setError('Erro de conexão ao autenticar consultor. Tente novamente.');
+      const staticRes = await verifyStaticStaffLogin('consultant', username, consultantPassword);
+      if (staticRes.ok && staticRes.user) {
+        setPanelUnlockedHint(true);
+        writeStaffRoleHint('consultant');
+        await onSuccess(staticRes.user);
+        return;
+      }
+      setError(staticRes.error || 'Erro de conexão ao autenticar consultor. Tente novamente.');
     } finally {
       setLoadingConsultant(false);
     }
@@ -236,6 +272,19 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
         }),
       });
 
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        const staticRes = await verifyStaticStaffLogin('gestor', username, gestorPassword);
+        if (!staticRes.ok || !staticRes.user) {
+          setError(staticRes.error || 'Usuário ou senha de gestor inválidos.');
+          return;
+        }
+        setPanelUnlockedHint(true);
+        writeStaffRoleHint('gestor');
+        await onSuccess(staticRes.user);
+        return;
+      }
+
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         token?: string;
@@ -259,7 +308,14 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
       writeStaffRoleHint('gestor');
       await onSuccess(data.user);
     } catch {
-      setError('Erro de conexão ao autenticar gestor. Tente novamente.');
+      const staticRes = await verifyStaticStaffLogin('gestor', username, gestorPassword);
+      if (staticRes.ok && staticRes.user) {
+        setPanelUnlockedHint(true);
+        writeStaffRoleHint('gestor');
+        await onSuccess(staticRes.user);
+        return;
+      }
+      setError(staticRes.error || 'Erro de conexão ao autenticar gestor. Tente novamente.');
     } finally {
       setLoadingGestor(false);
     }
@@ -297,6 +353,24 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
         body: JSON.stringify({ password }),
       });
 
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        const staticRes = passwordConfigured
+          ? await verifyStaticAdminPassword(password)
+          : await claimStaticAdminPassword(password);
+        if (!staticRes.ok || !staticRes.user) {
+          if ('needsSetup' in staticRes && staticRes.needsSetup) {
+            setPasswordConfigured(false);
+          }
+          setError(staticRes.error || 'Não foi possível autenticar com a senha informada.');
+          return;
+        }
+        setPanelUnlockedHint(true);
+        writeStaffRoleHint('admin');
+        await onSuccess(staticRes.user);
+        return;
+      }
+
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         token?: string;
@@ -324,7 +398,16 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
       writeStaffRoleHint('admin');
       await onSuccess(data.user);
     } catch {
-      setError('Erro de conexão ao validar senha. Tente novamente.');
+      const staticRes = passwordConfigured
+        ? await verifyStaticAdminPassword(password)
+        : await claimStaticAdminPassword(password);
+      if (staticRes.ok && staticRes.user) {
+        setPanelUnlockedHint(true);
+        writeStaffRoleHint('admin');
+        await onSuccess(staticRes.user);
+        return;
+      }
+      setError(staticRes.error || 'Erro de conexão ao validar senha. Tente novamente.');
     } finally {
       setLoadingPassword(false);
     }
@@ -339,6 +422,24 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
       setAdminToken(idToken);
 
       const res = await adminFetch('/api/auth/me');
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        const fbUser: AdminUser = {
+          id: 0,
+          email: credential.user.email || 'admin@rodaleve.local',
+          name: credential.user.displayName || credential.user.email || 'Administrador Rodaleve',
+          role: 'admin',
+          avatar_url: credential.user.photoURL || '',
+        };
+        setStaticSessionUser(fbUser);
+        setStaticPanelUnlocked(true);
+        setPanelUnlockedHint(true);
+        writeStaffRoleHint('admin');
+        void ensureFirestoreAdminDoc(fbUser).catch(() => {});
+        await onSuccess(fbUser);
+        return;
+      }
+
       const data = (await res.json().catch(() => ({}))) as {
         user?: AdminUser;
         error?: string;

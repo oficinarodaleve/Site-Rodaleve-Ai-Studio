@@ -15,6 +15,12 @@ import {
 import { AdminUser } from '../../types';
 import { adminFetch, setAdminToken } from '../../utils/adminAuth';
 import { splitFullName } from '../../utils/seguradoras';
+import {
+  changeStaticStaffPassword,
+  isJsonResponse,
+  markStaticHostMode,
+  updateStaticStaffProfile,
+} from '../../utils/staticFallback';
 
 export interface StaffProfileModalProps {
   open: boolean;
@@ -117,7 +123,13 @@ export function StaffProfileModal({
     let active = true;
     setLoadingProfile(true);
     void adminFetch('/api/auth/profile')
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => {
+        if (!isJsonResponse(r)) {
+          markStaticHostMode();
+          return null;
+        }
+        return r.ok ? r.json() : null;
+      })
       .then((data: { ok?: boolean; profile?: { first_name?: string; last_name?: string; whatsapp?: string; avatar_url?: string } } | null) => {
         if (!active || !data?.ok || !data.profile) return;
         setFirstName(data.profile.first_name || split.firstName);
@@ -202,6 +214,22 @@ export function StaffProfileModal({
         });
       }
 
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        const dataBase64 = await readFileAsBase64(file);
+        const dataUrl = `data:${file.type || 'image/png'};base64,${dataBase64}`;
+        const updated = user.username
+          ? updateStaticStaffProfile(user.username, { avatar_url: dataUrl })
+          : null;
+        setAvatarUrl(dataUrl);
+        URL.revokeObjectURL(localPreview);
+        setPreviewObjectUrl(null);
+        onUserUpdated?.(updated?.user || { ...user, avatar_url: dataUrl });
+        setProfileSavedMsg('Foto de perfil salva localmente!');
+        onToast?.('success', 'Foto de perfil atualizada com sucesso!');
+        return;
+      }
+
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         avatar_url?: string;
@@ -248,6 +276,26 @@ export function StaffProfileModal({
           avatar_url: '',
         }),
       });
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        const updated = user.username
+          ? updateStaticStaffProfile(user.username, {
+              first_name: firstName.trim() || user.name,
+              last_name: lastName.trim(),
+              whatsapp: whatsapp.trim(),
+              avatar_url: '',
+            })
+          : null;
+        setAvatarUrl('');
+        if (previewObjectUrl) {
+          URL.revokeObjectURL(previewObjectUrl);
+          setPreviewObjectUrl(null);
+        }
+        onUserUpdated?.(updated?.user || { ...user, avatar_url: '' });
+        setProfileSavedMsg('Foto removida.');
+        onToast?.('success', 'Foto de perfil removida.');
+        return;
+      }
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         token?: string;
@@ -296,6 +344,23 @@ export function StaffProfileModal({
           avatar_url: avatarUrl,
         }),
       });
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        const updated = user.username
+          ? updateStaticStaffProfile(user.username, {
+              first_name: trimmedFirst,
+              last_name: lastName.trim(),
+              whatsapp: whatsapp.trim(),
+              avatar_url: avatarUrl,
+            })
+          : null;
+        if (updated?.user) {
+          onUserUpdated?.(updated.user);
+        }
+        setProfileSavedMsg('Perfil salvo com sucesso!');
+        onToast?.('success', 'Dados do perfil atualizados localmente!');
+        return;
+      }
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         token?: string;
@@ -349,6 +414,23 @@ export function StaffProfileModal({
           confirm_password: confirmPassword,
         }),
       });
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        const staticRes = await changeStaticStaffPassword(
+          user.username || '',
+          currentPassword,
+          newPassword
+        );
+        if (!staticRes.ok) {
+          throw new Error(staticRes.error || 'Não foi possível alterar a senha.');
+        }
+        setCurrentPassword('');
+        setNewPassword('');
+        setConfirmPassword('');
+        setPasswordSavedMsg('Senha alterada com sucesso!');
+        onToast?.('success', 'Sua senha foi alterada com sucesso!');
+        return;
+      }
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         token?: string;

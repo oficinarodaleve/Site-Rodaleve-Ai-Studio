@@ -28,6 +28,7 @@ import {
   ClickAnalyticsDashboardResponse,
   buildAnalyticsCsv,
 } from '../../utils/clickAnalytics';
+import { isJsonResponse } from '../../utils/staticFallback';
 
 interface TabClicksOriginProps {
   models: MotoModel[];
@@ -102,6 +103,13 @@ export function TabClicksOrigin({ models, onToast }: TabClicksOriginProps) {
       if (channelFilter !== 'all') qs.set('channel', channelFilter);
       if (modelFilter !== 'all') qs.set('modelId', modelFilter);
       const res = await adminFetch(`/api/admin/analytics/clicks?${qs.toString()}`);
+      if (!isJsonResponse(res)) {
+        setData(null);
+        setErrorMsg(
+          'Métricas de cliques do servidor indisponíveis em hospedagem estática (sem backend Node/Express).'
+        );
+        return;
+      }
       const json = await res.json();
       if (!res.ok) {
         throw new Error(json?.error || 'Falha ao carregar relatório de cliques.');

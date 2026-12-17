@@ -350,7 +350,477 @@ export async function upsertSupabaseGestorState(
   }
 }
 
+export interface SupabaseDirectCredentials {
+  url: string;
+  anon_key: string;
+}
+
+export interface RodaleveConfigSyncResult {
+  ok: boolean;
+  table: string;
+  strategy?: string;
+  keysSaved: number;
+  error?: string;
+}
+
+const UNSAFE_SYNC_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function sanitizeSyncValue<T>(input: T, depth = 0): T {
+  if (depth > 25 || input === null || input === undefined) return input;
+  if (Array.isArray(input)) {
+    return input.map((item) => sanitizeSyncValue(item, depth + 1)) as unknown as T;
+  }
+  if (typeof input === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+      if (UNSAFE_SYNC_KEYS.has(k)) continue;
+      out[k] = sanitizeSyncValue(v, depth + 1);
+    }
+    return out as T;
+  }
+  return input;
+}
+
+export function extractSupabaseOriginFromUrl(rawUrl: string | undefined | null): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  const check = validateSafeCloudHttpUrl(trimmed);
+  return check.ok ? check.origin : '';
+}
+
+export function resolveSupabaseCredentialsForRodaleve(
+  cloudConfig?: CloudSyncConfig | null,
+  fallbackCredentials?: SupabaseDirectCredentials | null
+): { ok: true; origin: string; anonKey: string } | { ok: false; error: string } {
+  const candidates: Array<{ url?: string; anonKey?: string }> = [
+    {
+      url: cloudConfig?.supabase?.url,
+      anonKey: cloudConfig?.supabase?.anon_key,
+    },
+    {
+      url: fallbackCredentials?.url,
+      anonKey: fallbackCredentials?.anon_key,
+    },
+  ];
+
+  let lastError = 'Credenciais do Supabase não configuradas.';
+  for (const cand of candidates) {
+    const rawUrl = String(cand.url || '').trim();
+    const rawKey = String(cand.anonKey || '').trim();
+    if (!rawUrl || !rawKey) continue;
+    const urlCheck = validateSafeCloudHttpUrl(rawUrl);
+    if (!urlCheck.ok) {
+      lastError = urlCheck.error;
+      continue;
+    }
+    return { ok: true, origin: urlCheck.origin, anonKey: rawKey };
+  }
+
+  return { ok: false, error: lastError };
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs = 10000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function postSupabaseUpsert(
+  origin: string,
+  anonKey: string,
+  table: string,
+  onConflict: string,
+  body: unknown
+): Promise<{ ok: boolean; status: number; detail: string }> {
+  try {
+    const res = await fetchWithTimeout(
+      `${origin}/rest/v1/${encodeURIComponent(table)}?on_conflict=${encodeURIComponent(onConflict)}`,
+      {
+        method: 'POST',
+        headers: buildSupabaseHeaders(anonKey, {
+          Prefer: 'resolution=merge-duplicates,return=minimal',
+        }),
+        body: JSON.stringify(body),
+      },
+      12000
+    );
+    if (res.ok) {
+      return { ok: true, status: res.status, detail: '' };
+    }
+    const text = await res.text().catch(() => '');
+    return { ok: false, status: res.status, detail: text.slice(0, 260) };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 0,
+      detail: err instanceof Error ? err.message : 'Falha de conexão com Supabase.',
+    };
+  }
+}
+
+const KV_KEY_CANDIDATES = ['key', 'config_key', 'state_key', 'name', 'slug'] as const;
+const KV_VAL_CANDIDATES = ['value', 'data', 'config', 'payload', 'content', 'settings', 'json'] as const;
+const MASTER_SNAPSHOT_KEYS = ['site_config', 'rodaleve_config', 'main', 'default', 'config'] as const;
+
+/**
+ * Salva TODAS as chaves da configuração importada (layout, aparência, logo, banners, cores,
+ * tipografia, cabeçalho, rodapé, SEO, domínio, categorias, modelos, fotos, preços e campos extras)
+ * na tabela `rodaleve_config` do Supabase, adaptando-se automaticamente à estrutura de colunas
+ * existente na tabela (chave-valor, linha única com jsonb ou colunas diretas).
+ */
+export async function upsertSupabaseRodaleveConfig(
+  fullConfig: Record<string, unknown>,
+  options?: {
+    cloudConfig?: CloudSyncConfig | null;
+    fallbackCredentials?: SupabaseDirectCredentials | null;
+    updatedBy?: string;
+    tableName?: string;
+  }
+): Promise<RodaleveConfigSyncResult> {
+  const table = (options?.tableName || 'rodaleve_config').trim() || 'rodaleve_config';
+  const creds = resolveSupabaseCredentialsForRodaleve(
+    options?.cloudConfig,
+    options?.fallbackCredentials
+  );
+  if (!creds.ok) {
+    return { ok: false, table, keysSaved: 0, error: creds.error };
+  }
+
+  const sanitized = sanitizeSyncValue(fullConfig);
+  const topKeys = Object.keys(sanitized);
+  const nowIso = new Date().toISOString();
+  const updatedBy = (options?.updatedBy || 'Gestor Rodaleve').trim();
+
+  // 1) Inspeciona o formato atual da tabela `rodaleve_config`
+  let existingRows: Record<string, unknown>[] | null = null;
+  let probeStatus = 0;
+  let probeError = '';
+  try {
+    const probeRes = await fetchWithTimeout(
+      `${creds.origin}/rest/v1/${encodeURIComponent(table)}?select=*&limit=25`,
+      {
+        method: 'GET',
+        headers: buildSupabaseHeaders(creds.anonKey),
+      },
+      7000
+    );
+    probeStatus = probeRes.status;
+    if (probeRes.ok) {
+      const parsed = (await probeRes.json().catch(() => null)) as unknown;
+      if (Array.isArray(parsed)) {
+        existingRows = parsed.filter(
+          (r): r is Record<string, unknown> => Boolean(r && typeof r === 'object' && !Array.isArray(r))
+        );
+      }
+    } else {
+      probeError = await probeRes.text().catch(() => '');
+    }
+  } catch (err) {
+    probeError = err instanceof Error ? err.message : 'Timeout ao consultar tabela no Supabase.';
+  }
+
+  // Se a tabela não existe (404) ou sem permissão (401/403), retorna mensagem clara
+  if (probeStatus === 404) {
+    return {
+      ok: false,
+      table,
+      keysSaved: 0,
+      error: `Tabela "${table}" não encontrada no Supabase (${probeError || 'HTTP 404'}).`,
+    };
+  }
+
+  // 2) Se já existem registros na tabela, respeita exatamente o schema descoberto
+  if (existingRows && existingRows.length > 0) {
+    const sample = existingRows[0];
+    const cols = new Set(Object.keys(sample));
+    const hasUpdatedAt = cols.has('updated_at');
+    const hasUpdatedBy = cols.has('updated_by');
+
+    const keyCol = KV_KEY_CANDIDATES.find((c) => cols.has(c));
+    const valCol = KV_VAL_CANDIDATES.find((c) => cols.has(c));
+
+    // Caso A: tabela chave-valor (ex.: key/value, state_key/payload, config_key/data)
+    if (keyCol && valCol) {
+      const existingMasterKey = existingRows
+        .map((r) => String(r[keyCol] || ''))
+        .find((k) => (MASTER_SNAPSHOT_KEYS as readonly string[]).includes(k));
+      const masterKey = existingMasterKey || 'site_config';
+
+      const buildKvRow = (k: string, v: unknown) => {
+        const row: Record<string, unknown> = { [keyCol]: k, [valCol]: v };
+        if (hasUpdatedAt) row.updated_at = nowIso;
+        if (hasUpdatedBy) row.updated_by = updatedBy;
+        return row;
+      };
+
+      const rowsToUpsert: Record<string, unknown>[] = [buildKvRow(masterKey, sanitized)];
+      for (const [k, v] of Object.entries(sanitized)) {
+        if (k === masterKey || v === undefined) continue;
+        rowsToUpsert.push(buildKvRow(k, v));
+      }
+
+      const multiAttempt = await postSupabaseUpsert(
+        creds.origin,
+        creds.anonKey,
+        table,
+        keyCol,
+        rowsToUpsert
+      );
+      if (multiAttempt.ok) {
+        return {
+          ok: true,
+          table,
+          strategy: `kv-multi:${keyCol}/${valCol}`,
+          keysSaved: topKeys.length,
+        };
+      }
+
+      // Fallback: apenas a linha mestre completa se houver limite ou constraint por linha
+      const singleAttempt = await postSupabaseUpsert(
+        creds.origin,
+        creds.anonKey,
+        table,
+        keyCol,
+        [buildKvRow(masterKey, sanitized)]
+      );
+      if (singleAttempt.ok) {
+        return {
+          ok: true,
+          table,
+          strategy: `kv-master:${keyCol}/${valCol}`,
+          keysSaved: topKeys.length,
+        };
+      }
+      return {
+        ok: false,
+        table,
+        keysSaved: 0,
+        error: singleAttempt.detail || multiAttempt.detail || 'Falha ao salvar em rodaleve_config.',
+      };
+    }
+
+    // Caso B: linha única com `id` + coluna jsonb container (config/data/value/payload) e/ou colunas diretas
+    if (cols.has('id')) {
+      const rowId = sample.id ?? 'main';
+      const row: Record<string, unknown> = { id: rowId };
+      if (valCol) {
+        row[valCol] = sanitized;
+      }
+      for (const col of cols) {
+        if (col === 'id' || col === valCol || col === 'created_at') continue;
+        if (col === 'updated_at') {
+          row.updated_at = nowIso;
+        } else if (col === 'updated_by') {
+          row.updated_by = updatedBy;
+        } else if (col in sanitized) {
+          row[col] = sanitized[col];
+        }
+      }
+
+      const idAttempt = await postSupabaseUpsert(creds.origin, creds.anonKey, table, 'id', [row]);
+      if (idAttempt.ok) {
+        return {
+          ok: true,
+          table,
+          strategy: valCol ? `id-container:${valCol}` : 'id-direct-columns',
+          keysSaved: topKeys.length,
+        };
+      }
+      return {
+        ok: false,
+        table,
+        keysSaved: 0,
+        error: idAttempt.detail || 'Falha ao atualizar registro em rodaleve_config.',
+      };
+    }
+  }
+
+  // 3) Tabela vazia (ou sem amostra retornada): tenta os formatos padrão mais comuns de `rodaleve_config`
+  const kvRowsWithMeta: Record<string, unknown>[] = [
+    { key: 'site_config', value: sanitized, updated_by: updatedBy, updated_at: nowIso },
+    ...Object.entries(sanitized)
+      .filter(([k, v]) => k !== 'site_config' && v !== undefined)
+      .map(([k, v]) => ({ key: k, value: v, updated_by: updatedBy, updated_at: nowIso })),
+  ];
+  const kvRowsMinimal: Record<string, unknown>[] = [
+    { key: 'site_config', value: sanitized, updated_at: nowIso },
+    ...Object.entries(sanitized)
+      .filter(([k, v]) => k !== 'site_config' && v !== undefined)
+      .map(([k, v]) => ({ key: k, value: v, updated_at: nowIso })),
+  ];
+  const kvRowsPlain: Record<string, unknown>[] = [
+    { key: 'site_config', value: sanitized },
+    ...Object.entries(sanitized)
+      .filter(([k, v]) => k !== 'site_config' && v !== undefined)
+      .map(([k, v]) => ({ key: k, value: v })),
+  ];
+
+  const fallbackStrategies: Array<{ name: string; onConflict: string; body: unknown }> = [
+    { name: 'kv:key/value+meta', onConflict: 'key', body: kvRowsWithMeta },
+    { name: 'kv:key/value+ts', onConflict: 'key', body: kvRowsMinimal },
+    { name: 'kv:key/value', onConflict: 'key', body: kvRowsPlain },
+    {
+      name: 'id:main/config',
+      onConflict: 'id',
+      body: [{ id: 'main', config: sanitized, updated_at: nowIso }],
+    },
+    {
+      name: 'id:main/data',
+      onConflict: 'id',
+      body: [{ id: 'main', data: sanitized, updated_at: nowIso }],
+    },
+    {
+      name: 'id:main/value',
+      onConflict: 'id',
+      body: [{ id: 'main', value: sanitized, updated_at: nowIso }],
+    },
+    {
+      name: 'id:main/payload',
+      onConflict: 'id',
+      body: [{ id: 'main', payload: sanitized, updated_at: nowIso }],
+    },
+    {
+      name: 'state_key/payload',
+      onConflict: 'state_key',
+      body: [{ state_key: 'site_config', payload: sanitized, updated_by: updatedBy, updated_at: nowIso }],
+    },
+    {
+      name: 'id:1/config',
+      onConflict: 'id',
+      body: [{ id: 1, config: sanitized, updated_at: nowIso }],
+    },
+    {
+      name: 'id:1/data',
+      onConflict: 'id',
+      body: [{ id: 1, data: sanitized, updated_at: nowIso }],
+    },
+  ];
+
+  let lastDetail = probeError || 'Não foi possível gravar na tabela rodaleve_config.';
+  for (const strat of fallbackStrategies) {
+    const res = await postSupabaseUpsert(
+      creds.origin,
+      creds.anonKey,
+      table,
+      strat.onConflict,
+      strat.body
+    );
+    if (res.ok) {
+      return {
+        ok: true,
+        table,
+        strategy: strat.name,
+        keysSaved: topKeys.length,
+      };
+    }
+    if (res.detail) lastDetail = res.detail;
+    // Se erro for 401/403 (RLS/Auth) ou 404 (tabela ausente), não precisa insistir nas demais variações
+    if (res.status === 401 || res.status === 403 || res.status === 404) {
+      break;
+    }
+  }
+
+  return {
+    ok: false,
+    table,
+    keysSaved: 0,
+    error: lastDetail,
+  };
+}
+
+/**
+ * Lê a configuração completa salva em `rodaleve_config` no Supabase, reconstruindo
+ * todas as chaves (layout, aparência, logo, banners, cores, tipografia, SEO, domínio,
+ * categorias, modelos, fotos, preços e campos extras) independentemente do layout da tabela.
+ */
+export async function fetchSupabaseRodaleveConfig(options?: {
+  cloudConfig?: CloudSyncConfig | null;
+  fallbackCredentials?: SupabaseDirectCredentials | null;
+  tableName?: string;
+}): Promise<Record<string, unknown> | null> {
+  const table = (options?.tableName || 'rodaleve_config').trim() || 'rodaleve_config';
+  const creds = resolveSupabaseCredentialsForRodaleve(
+    options?.cloudConfig,
+    options?.fallbackCredentials
+  );
+  if (!creds.ok) return null;
+
+  try {
+    const res = await fetchWithTimeout(
+      `${creds.origin}/rest/v1/${encodeURIComponent(table)}?select=*&limit=200`,
+      {
+        method: 'GET',
+        headers: buildSupabaseHeaders(creds.anonKey),
+      },
+      7000
+    );
+    if (!res.ok) return null;
+    const rows = (await res.json().catch(() => null)) as unknown;
+    if (!Array.isArray(rows) || rows.length === 0) return null;
+
+    const validRows = rows.filter(
+      (r): r is Record<string, unknown> => Boolean(r && typeof r === 'object' && !Array.isArray(r))
+    );
+    if (validRows.length === 0) return null;
+
+    const sampleCols = new Set(Object.keys(validRows[0]));
+    const keyCol = KV_KEY_CANDIDATES.find((c) => sampleCols.has(c));
+    const valCol = KV_VAL_CANDIDATES.find((c) => sampleCols.has(c));
+
+    // Formato chave-valor
+    if (keyCol && valCol) {
+      const merged: Record<string, unknown> = {};
+      const masterRow = validRows.find((r) =>
+        (MASTER_SNAPSHOT_KEYS as readonly string[]).includes(String(r[keyCol] || ''))
+      );
+      if (masterRow && masterRow[valCol] && typeof masterRow[valCol] === 'object' && !Array.isArray(masterRow[valCol])) {
+        Object.assign(merged, sanitizeSyncValue(masterRow[valCol] as Record<string, unknown>));
+      }
+      for (const row of validRows) {
+        const k = String(row[keyCol] || '').trim();
+        if (!k || (MASTER_SNAPSHOT_KEYS as readonly string[]).includes(k)) continue;
+        merged[k] = sanitizeSyncValue(row[valCol]);
+      }
+      return Object.keys(merged).length > 0 ? sanitizeSyncValue(merged) : null;
+    }
+
+    // Formato linha única com container jsonb e/ou colunas diretas
+    const primaryRow =
+      validRows.find((r) => r.id === 'main' || r.id === 1 || r.id === '1') || validRows[0];
+    const merged: Record<string, unknown> = {};
+    if (valCol && primaryRow[valCol] && typeof primaryRow[valCol] === 'object' && !Array.isArray(primaryRow[valCol])) {
+      Object.assign(merged, sanitizeSyncValue(primaryRow[valCol] as Record<string, unknown>));
+    }
+    for (const [k, v] of Object.entries(primaryRow)) {
+      if (k === 'id' || k === valCol || k === 'created_at' || k === 'updated_at' || k === 'updated_by') {
+        continue;
+      }
+      if (v !== undefined && v !== null) {
+        merged[k] = sanitizeSyncValue(v);
+      }
+    }
+    return Object.keys(merged).length > 0 ? sanitizeSyncValue(merged) : null;
+  } catch {
+    return null;
+  }
+}
+
 export const SUPABASE_SEGURADORAS_SQL = `-- Execute no SQL Editor do seu projeto Supabase para habilitar sincronização compartilhada
+create table if not exists public.rodaleve_config (
+  key text primary key,
+  value jsonb not null default '{}'::jsonb,
+  updated_by text not null default '',
+  updated_at timestamptz not null default now()
+);
+
 create table if not exists public.seguradoras_orders (
   id text primary key,
   os_number text not null,

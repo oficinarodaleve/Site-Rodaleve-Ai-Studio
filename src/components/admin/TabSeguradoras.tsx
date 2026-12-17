@@ -94,6 +94,15 @@ import {
   saveSeguradorasOutbox,
   toggleInsurerChecklistStep,
 } from '../../utils/seguradoras';
+import {
+  buildEmbeddedInsurersList,
+  buildEmbeddedStaffProfiles,
+  isJsonResponse,
+  isStaticHostMode,
+  markStaticHostMode,
+  resetStaticStaffPassword,
+  updateStaticStaffProfile,
+} from '../../utils/staticFallback';
 import { StaffProfileModal } from '../seguradoras/StaffProfileModal';
 
 interface TabSeguradorasProps {
@@ -199,10 +208,15 @@ export function TabSeguradoras({
   const [insurers, setInsurers] = useState<InsurerCompany[]>(() => {
     const cached = loadSeguradorasOfflineCache();
     const pending = loadSeguradorasOutbox();
-    return cached ? applyOutboxToInsurers(cached.insurers, pending) : [];
+    const baseInsurers =
+      cached && cached.insurers.length > 0 ? cached.insurers : buildEmbeddedInsurersList();
+    return applyOutboxToInsurers(baseInsurers, pending);
   });
   const [consultants, setConsultants] = useState<ConsultantProfile[]>(() => {
     const cached = loadSeguradorasOfflineCache()?.consultants || [];
+    if (cached.length === 0) {
+      return buildEmbeddedStaffProfiles();
+    }
     return cached.map((c, idx) => ({
       id: idx + 1,
       username: c.username,
@@ -223,6 +237,7 @@ export function TabSeguradoras({
   const [online, setOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
+  const [staticMode, setStaticMode] = useState<boolean>(() => isStaticHostMode());
   const [loading, setLoading] = useState<boolean>(true);
   const [syncing, setSyncing] = useState<boolean>(false);
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
@@ -327,6 +342,24 @@ export function TabSeguradoras({
       if (!opts?.quiet) setSyncing(true);
       try {
         const res = await adminFetch('/api/seguradoras/state');
+        if (!isJsonResponse(res)) {
+          markStaticHostMode();
+          setStaticMode(true);
+          const cached = loadSeguradorasOfflineCache();
+          const currentOutbox = loadSeguradorasOutbox();
+          const localOrders = applyOutboxToOrders(cached?.orders || [], currentOutbox);
+          const localInsurers = applyOutboxToInsurers(
+            cached && cached.insurers.length > 0 ? cached.insurers : buildEmbeddedInsurersList(),
+            currentOutbox
+          );
+          const localConsultants = buildEmbeddedStaffProfiles();
+          setOrders(localOrders);
+          setInsurers(localInsurers);
+          setConsultants(localConsultants);
+          setLastSyncError(null);
+          persistLocalSnapshot(localOrders, localInsurers, localConsultants);
+          return;
+        }
         if (!res.ok) {
           throw new Error(`HTTP ${res.status}`);
         }
@@ -470,9 +503,9 @@ export function TabSeguradoras({
     };
   }, [fetchServerState, flushOutbox]);
 
-  // Sincronização em tempo real via SSE do servidor
+  // Sincronização em tempo real via SSE do servidor (desativado em hospedagem puramente estática)
   useEffect(() => {
-    if (!online || typeof EventSource === 'undefined') return;
+    if (!online || staticMode || typeof EventSource === 'undefined') return;
 
     let es: EventSource | null = null;
     try {
@@ -481,7 +514,10 @@ export function TabSeguradoras({
         void fetchServerState({ quiet: true });
       };
       es.onerror = () => {
-        // Reconexão gerenciada automaticamente pelo EventSource
+        if (isStaticHostMode()) {
+          es?.close();
+          setStaticMode(true);
+        }
       };
     } catch {
       // Ignora em ambientes sem suporte a EventSource
@@ -490,7 +526,7 @@ export function TabSeguradoras({
     return () => {
       es?.close();
     };
-  }, [fetchServerState, online]);
+  }, [fetchServerState, online, staticMode]);
 
   // Sincronização em tempo real via Firebase Firestore (quando ativo + Admin Google)
   useEffect(() => {
@@ -670,6 +706,11 @@ export function TabSeguradoras({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(candidate),
         });
+        if (!isJsonResponse(res)) {
+          markStaticHostMode();
+          setStaticMode(true);
+          throw new Error('SERVER_UNAVAILABLE');
+        }
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
           order?: InsurerOrder;
@@ -791,6 +832,11 @@ export function TabSeguradoras({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: cleanName, entity_type: entityType }),
       });
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        setStaticMode(true);
+        throw new Error('SERVER_UNAVAILABLE');
+      }
       const data = (await res.json().catch(() => ({}))) as {
         insurer?: InsurerCompany;
         insurers?: InsurerCompany[];
@@ -1011,6 +1057,11 @@ export function TabSeguradoras({
       const res = await adminFetch(`/api/seguradoras/orders/${encodeURIComponent(target.id)}`, {
         method: 'DELETE',
       });
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        setStaticMode(true);
+        throw new Error('SERVER_UNAVAILABLE');
+      }
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
         if (res.status >= 400 && res.status < 500) {
@@ -1101,6 +1152,11 @@ export function TabSeguradoras({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ orders: pendingMergePreview.incomingOrders }),
       });
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        setStaticMode(true);
+        throw new Error('SERVER_UNAVAILABLE');
+      }
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
         if (res.status >= 400 && res.status < 500) {
@@ -1204,6 +1260,11 @@ export function TabSeguradoras({
           active: true,
         }),
       });
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        setStaticMode(true);
+        throw new Error('SERVER_UNAVAILABLE');
+      }
       const data = (await res.json().catch(() => ({}))) as {
         insurer?: InsurerCompany;
         insurers?: InsurerCompany[];
@@ -1272,6 +1333,11 @@ export function TabSeguradoras({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(toggled),
       });
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        setStaticMode(true);
+        throw new Error('SERVER_UNAVAILABLE');
+      }
       const data = (await res.json().catch(() => ({}))) as {
         insurer?: InsurerCompany;
         insurers?: InsurerCompany[];
@@ -1324,6 +1390,11 @@ export function TabSeguradoras({
       const res = await adminFetch(`/api/admin/seguradoras/insurers/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        setStaticMode(true);
+        throw new Error('SERVER_UNAVAILABLE');
+      }
       const data = (await res.json().catch(() => ({}))) as {
         insurers?: InsurerCompany[];
         error?: string;
@@ -1382,6 +1453,34 @@ export function TabSeguradoras({
           ),
         }
       );
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        setStaticMode(true);
+        const staticRes = await resetStaticStaffPassword(username, {
+          resetToDefault: opts.resetToDefault,
+          newPassword: newPass.trim(),
+        });
+        if (!staticRes.ok || !staticRes.consultant) {
+          throw new Error(staticRes.error || 'Falha ao atualizar senha do consultor.');
+        }
+        const nextConsultants = consultants.map((c) =>
+          c.username === username ? staticRes.consultant! : c
+        );
+        setConsultants(nextConsultants);
+        persistLocalSnapshot(orders, insurers, nextConsultants);
+        setConsultantPasswordDrafts((prev) => ({ ...prev, [username]: '' }));
+        const resolvedDefault = getDefaultPasswordLabelForUser(
+          staticRes.consultant.username,
+          staticRes.consultant.role
+        );
+        onToast(
+          'success',
+          opts.resetToDefault
+            ? `Senha de ${staticRes.consultant.display_name} redefinida para a senha padrão (${resolvedDefault}).`
+            : `Nova senha de ${staticRes.consultant.display_name} salva localmente! Já vale no próximo login.`
+        );
+        return;
+      }
       const data = (await res.json().catch(() => ({}))) as {
         consultant?: ConsultantProfile;
         default_label?: string;
@@ -1423,6 +1522,24 @@ export function TabSeguradoras({
           body: JSON.stringify({ active: !profile.active }),
         }
       );
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        setStaticMode(true);
+        const updated = updateStaticStaffProfile(profile.username, { active: !profile.active });
+        if (!updated) {
+          throw new Error('Consultor não encontrado no modo local.');
+        }
+        const nextConsultants = consultants.map((c) =>
+          c.username === profile.username ? updated.consultant : c
+        );
+        setConsultants(nextConsultants);
+        persistLocalSnapshot(orders, insurers, nextConsultants);
+        onToast(
+          'success',
+          `${updated.consultant.display_name} ${updated.consultant.active ? 'ativado(a)' : 'desativado(a)'} localmente.`
+        );
+        return;
+      }
       const data = (await res.json().catch(() => ({}))) as {
         consultant?: ConsultantProfile;
         error?: string;

@@ -255,7 +255,10 @@ export function mergeWithDefaultVisualConfig(
     }
   }
 
+  const sanitizedExtras = stripUnsafeKeys(saved) as Record<string, unknown>;
+
   return {
+    ...sanitizedExtras,
     sectionsVersion: CURRENT_SECTIONS_VERSION,
     sections: mergedSections,
     siteContent,
@@ -265,6 +268,184 @@ export function mergeWithDefaultVisualConfig(
     htmlOverrides,
     heroImagePosition: normalizeHeroImagePosition(saved.heroImagePosition),
   };
+}
+
+const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function stripUnsafeKeys<T>(input: T, depth = 0): T {
+  if (depth > 25 || input === null || input === undefined) return input;
+  if (Array.isArray(input)) {
+    return input.map((item) => stripUnsafeKeys(item, depth + 1)) as unknown as T;
+  }
+  if (typeof input === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+      if (UNSAFE_OBJECT_KEYS.has(k)) continue;
+      out[k] = stripUnsafeKeys(v, depth + 1);
+    }
+    return out as T;
+  }
+  return input;
+}
+
+const SAFE_CSS_COLOR_RE =
+  /^(#[0-9a-f]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)|hsla?\(\s*\d{1,3}(?:deg)?\s*,\s*\d{1,3}%\s*,\s*\d{1,3}%(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/i;
+
+const SAFE_CSS_FONT_RE = /^[a-zA-Z0-9\s,'"-]{1,140}$/;
+
+function pickSafeCssColor(val: unknown): string | null {
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  return SAFE_CSS_COLOR_RE.test(trimmed) ? trimmed : null;
+}
+
+function pickSafeCssFont(val: unknown): string | null {
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  if (!trimmed || trimmed.includes(';') || trimmed.includes('{') || trimmed.includes('}')) {
+    return null;
+  }
+  return SAFE_CSS_FONT_RE.test(trimmed) ? trimmed : null;
+}
+
+/**
+ * Aplica tokens seguros de cores e tipografia importados (colors, theme, appearance, typography)
+ * às variáveis CSS do documento raiz sem permitir injeção de CSS arbitrário.
+ */
+export function applyVisualAppearanceTokens(
+  visualBuilder?: Partial<VisualBuilderConfig> | Record<string, unknown> | null,
+  extraConfig?: Record<string, unknown> | null
+): void {
+  if (typeof document === 'undefined' || !document.documentElement) return;
+  const rootStyle = document.documentElement.style;
+
+  const sources = [
+    extraConfig,
+    extraConfig?.appearance,
+    extraConfig?.aparencia,
+    extraConfig?.theme,
+    extraConfig?.tema,
+    extraConfig?.layout,
+    extraConfig?.colors,
+    extraConfig?.cores,
+    visualBuilder,
+    visualBuilder?.appearance,
+    visualBuilder?.aparencia,
+    visualBuilder?.theme,
+    visualBuilder?.tema,
+    visualBuilder?.layout,
+    visualBuilder?.colors,
+    visualBuilder?.cores,
+  ].filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object' && !Array.isArray(s)));
+
+  const colorMap: Record<string, string[]> = {
+    '--brand': [
+      'brand',
+      'primary',
+      'primaryColor',
+      'primary_color',
+      'accent',
+      'accentColor',
+      'cor_primaria',
+      'corPrimaria',
+    ],
+    '--brand-hover': [
+      'brandHover',
+      'brand_hover',
+      'primaryHover',
+      'primary_hover',
+      'cor_primaria_hover',
+    ],
+    '--brand-soft': ['brandSoft', 'brand_soft', 'primarySoft', 'primary_soft'],
+    '--brand-text': ['brandText', 'brand_text'],
+    '--ink': ['ink', 'text', 'textColor', 'text_color', 'cor_texto', 'corTexto'],
+    '--ink-muted': ['inkMuted', 'ink_muted', 'mutedText', 'muted_text'],
+    '--surface': [
+      'surface',
+      'background',
+      'backgroundColor',
+      'background_color',
+      'bg',
+      'cor_fundo',
+      'corFundo',
+    ],
+    '--surface-neutral': ['surfaceNeutral', 'surface_neutral'],
+    '--card': ['card', 'cardBg', 'card_bg', 'cardColor', 'card_color'],
+    '--border': ['border', 'borderColor', 'border_color'],
+    '--whatsapp': ['whatsapp', 'whatsappColor', 'whatsapp_color'],
+    '--whatsapp-hover': ['whatsappHover', 'whatsapp_hover'],
+  };
+
+  for (const [cssVar, aliases] of Object.entries(colorMap)) {
+    let resolved: string | null = null;
+    for (const src of sources) {
+      const nestedColors =
+        src.colors && typeof src.colors === 'object' && !Array.isArray(src.colors)
+          ? (src.colors as Record<string, unknown>)
+          : null;
+      for (const alias of aliases) {
+        const candidate =
+          pickSafeCssColor(src[alias]) ||
+          (nestedColors ? pickSafeCssColor(nestedColors[alias]) : null);
+        if (candidate) {
+          resolved = candidate;
+        }
+      }
+    }
+    if (resolved) {
+      rootStyle.setProperty(cssVar, resolved);
+    }
+  }
+
+  const typoSources = [
+    extraConfig?.typography,
+    extraConfig?.tipografia,
+    (extraConfig?.appearance as Record<string, unknown> | undefined)?.typography,
+    (extraConfig?.theme as Record<string, unknown> | undefined)?.typography,
+    visualBuilder?.typography,
+    visualBuilder?.tipografia,
+    (visualBuilder?.appearance as Record<string, unknown> | undefined)?.typography,
+    (visualBuilder?.theme as Record<string, unknown> | undefined)?.typography,
+  ].filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object' && !Array.isArray(s)));
+
+  const fontMap: Record<string, string[]> = {
+    '--font-display': [
+      'display',
+      'heading',
+      'headings',
+      'headingFont',
+      'heading_font',
+      'displayFont',
+      'display_font',
+      'titleFont',
+      'fonte_titulo',
+    ],
+    '--font-body': [
+      'body',
+      'bodyFont',
+      'body_font',
+      'fontFamily',
+      'font_family',
+      'baseFont',
+      'fonte_corpo',
+    ],
+    '--font-mono': ['mono', 'monoFont', 'mono_font', 'codeFont'],
+  };
+
+  for (const [cssVar, aliases] of Object.entries(fontMap)) {
+    let resolved: string | null = null;
+    for (const src of typoSources) {
+      for (const alias of aliases) {
+        const candidate = pickSafeCssFont(src[alias]);
+        if (candidate) {
+          resolved = candidate;
+        }
+      }
+    }
+    if (resolved) {
+      rootStyle.setProperty(cssVar, resolved);
+    }
+  }
 }
 
 export function restoreDefaultSectionOrder(current: VisualBuilderConfig): VisualBuilderConfig {

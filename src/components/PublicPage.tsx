@@ -643,13 +643,19 @@ export function PublicPage({
   const buildInitialConfig = useCallback(() => {
     const localSaved = loadLocalVisualConfig();
     const serverSaved = data.visual_builder;
-    return mergeWithDefaultVisualConfig(localSaved || serverSaved, allModelIds);
+    return mergeWithDefaultVisualConfig(serverSaved || localSaved, allModelIds);
   }, [data.visual_builder, allModelIds]);
 
   const [vbConfig, setVbConfig] = useState<VisualBuilderConfig>(() => buildInitialConfig());
   const [undoStack, setUndoStack] = useState<VisualBuilderConfig[]>([]);
   const [redoStack, setRedoStack] = useState<VisualBuilderConfig[]>([]);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+
+  useEffect(() => {
+    if (!isEditMode && !hasUnsavedChanges && data.visual_builder) {
+      setVbConfig(mergeWithDefaultVisualConfig(data.visual_builder, allModelIds));
+    }
+  }, [data.visual_builder, allModelIds, isEditMode, hasUnsavedChanges]);
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [savingVisual, setSavingVisual] = useState(false);
   const [visualToast, setVisualToast] = useState<{ type: 'success' | 'error'; msg: string } | null>(

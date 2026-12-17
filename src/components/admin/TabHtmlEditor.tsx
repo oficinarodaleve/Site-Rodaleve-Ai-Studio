@@ -16,6 +16,7 @@ import {
 import { FaqItem, MotoModel, VisualBuilderConfig } from '../../types';
 import { adminFetch } from '../../utils/adminAuth';
 import { exportHtmlEditorBackupJson } from '../../utils/gestorBackup';
+import { isJsonResponse } from '../../utils/staticFallback';
 import {
   HTML_CATEGORY_LABELS,
   HtmlEditableTarget,
@@ -95,7 +96,7 @@ export function TabHtmlEditor({
     (async () => {
       try {
         const res = await fetch('/api/public/bootstrap');
-        if (res.ok) {
+        if (res.ok && isJsonResponse(res)) {
           const json = (await res.json()) as {
             visual_builder?: Partial<VisualBuilderConfig> | null;
           };

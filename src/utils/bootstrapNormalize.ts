@@ -415,6 +415,10 @@ export function normalizePublicBootstrapData(raw: unknown): PublicBootstrapData 
       r.visual_builder && typeof r.visual_builder === 'object' ? r.visual_builder : null,
     calculator_settings: normalizeCalculatorSettings(r.calculator_settings),
     panel_modules: r.panel_modules ? normalizePublicPanelSeoConfig(r.panel_modules) : null,
+    extra_config:
+      r.extra_config && typeof r.extra_config === 'object' && !Array.isArray(r.extra_config)
+        ? r.extra_config
+        : null,
   };
 }
 

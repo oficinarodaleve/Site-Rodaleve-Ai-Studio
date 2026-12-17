@@ -398,6 +398,16 @@ export interface VisualBuilderConfig {
   imageOverrides: Record<string, string>;
   htmlOverrides?: Record<string, string>;
   heroImagePosition?: HeroImagePosition;
+  layout?: Record<string, unknown>;
+  appearance?: Record<string, unknown>;
+  theme?: Record<string, unknown> | string;
+  colors?: Record<string, unknown>;
+  typography?: Record<string, unknown>;
+  banners?: unknown;
+  header?: Record<string, unknown>;
+  footer?: Record<string, unknown>;
+  logo?: unknown;
+  [key: string]: unknown;
 }
 
 export type WarrantyStatusState = 'on_track' | 'warning' | 'overdue';
@@ -547,6 +557,7 @@ export interface PublicBootstrapData {
   visual_builder?: VisualBuilderConfig | null;
   calculator_settings?: CalculatorSettings | null;
   panel_modules?: PublicPanelSeoConfig | null;
+  extra_config?: Record<string, unknown> | null;
 }
 
 export type UserRole = 'superadmin' | 'admin' | 'gestor' | 'consultant';

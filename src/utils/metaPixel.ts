@@ -260,33 +260,33 @@ export function extractGoogleSiteVerificationCode(raw?: string): string {
 export function syncGoogleSearchConsoleVerification(rawCode?: string): void {
   if (typeof document === 'undefined') return;
   const cleanCode = extractGoogleSiteVerificationCode(rawCode);
-  const existing = document.head.querySelector(
-    'meta[name="google-site-verification"]'
+  const dynamicTag = document.head.querySelector(
+    'meta[name="google-site-verification"][data-rodaleve-gsc="true"]'
   ) as HTMLMetaElement | null;
 
   if (!cleanCode) {
-    if (existing) {
-      const staticFallback = existing.getAttribute('data-static-content');
-      if (staticFallback !== null) {
-        existing.content = staticFallback;
-        existing.removeAttribute('data-static-content');
-        existing.removeAttribute('data-rodaleve-gsc');
-      } else if (existing.getAttribute('data-rodaleve-gsc') === 'true') {
-        existing.remove();
-      }
+    if (dynamicTag) {
+      dynamicTag.remove();
     }
     return;
   }
 
-  if (existing) {
-    if (
-      existing.getAttribute('data-rodaleve-gsc') !== 'true' &&
-      !existing.hasAttribute('data-static-content')
-    ) {
-      existing.setAttribute('data-static-content', existing.content || '');
+  const staticAlreadyHasCode = Array.from(
+    document.head.querySelectorAll('meta[name="google-site-verification"]')
+  ).some(
+    (el) =>
+      el.getAttribute('data-rodaleve-gsc') !== 'true' &&
+      el.getAttribute('content') === cleanCode
+  );
+  if (staticAlreadyHasCode) {
+    if (dynamicTag) {
+      dynamicTag.remove();
     }
-    existing.content = cleanCode;
-    existing.setAttribute('data-rodaleve-gsc', 'true');
+    return;
+  }
+
+  if (dynamicTag) {
+    dynamicTag.content = cleanCode;
   } else {
     const meta = document.createElement('meta');
     meta.name = 'google-site-verification';

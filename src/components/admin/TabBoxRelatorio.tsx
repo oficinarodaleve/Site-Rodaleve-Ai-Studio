@@ -28,6 +28,7 @@ import type {
   RelatorioModuleConfig,
 } from '../../types';
 import { adminFetch, setAdminToken } from '../../utils/adminAuth';
+import { isJsonResponse } from '../../utils/staticFallback';
 import {
   DEFAULT_BOX_CONSULTORES_BODY_TEMPLATE,
   DEFAULT_BOX_GRID_BODY_TEMPLATE,
@@ -233,7 +234,7 @@ export function TabBoxRelatorio({
     void (async () => {
       try {
         const res = await adminFetch('/api/admin/box-relatorio-config');
-        if (!res.ok) return;
+        if (!res.ok || !isJsonResponse(res)) return;
         const json = (await res.json()) as PanelModulesAdminConfig;
         if (active) applyServerConfig(json);
       } catch {

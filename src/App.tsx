@@ -27,6 +27,22 @@ import {
   hasPanelUnlockedHint,
   logoutPanelSession,
 } from './utils/panelAuth';
+import boxSyncConfig from '../box-sync-config.json';
+import {
+  BOOTSTRAP_CACHE_KEY,
+  applyImportedPayloadToLocalCaches,
+  clearStaticSession,
+  getStaticSessionUser,
+  isJsonResponse,
+  markStaticHostMode,
+  readCachedOrEmbeddedPublicBootstrap,
+} from './utils/staticFallback';
+import {
+  extractSupabaseOriginFromUrl,
+  fetchSupabaseRodaleveConfig,
+} from './utils/cloudSync';
+import { validateAndSummarizePayload } from './utils/gestorBackup';
+import { applyVisualAppearanceTokens } from './utils/visualBuilder';
 
 const AdminPanel = lazy(() =>
   import('./components/admin/AdminPanel').then((m) => ({ default: m.AdminPanel }))
@@ -38,8 +54,6 @@ const BoxPage = lazy(() => import('./components/box/BoxPage'));
 const RelatorioPage = lazy(() => import('./components/relatorio/RelatorioPage'));
 const SeguradorasPage = lazy(() => import('./components/seguradoras/SeguradorasPage'));
 const PanelLockScreen = lazy(() => import('./components/PanelLockScreen'));
-
-const BOOTSTRAP_CACHE_KEY = 'rodaleve_bootstrap_cache_v1';
 
 function readAdminHint(): boolean {
   return readStaffRoleHint() === 'admin';
@@ -197,7 +211,7 @@ export default function App() {
       if (preloadedPromise) {
         try {
           const candidate = await preloadedPromise;
-          if (candidate.ok) {
+          if (candidate.ok && isJsonResponse(candidate)) {
             res = candidate;
           }
         } catch {
@@ -206,12 +220,38 @@ export default function App() {
       }
 
       if (!res) {
-        res = await fetchWithRetry(() => fetch('/api/public/bootstrap'), 2, 400);
+        res = await fetchWithRetry(() => fetch('/api/public/bootstrap'), 1, 300);
       }
 
-      if (!res.ok) {
-        throw new Error(`Falha ao carregar dados da tabela de revisões (HTTP ${res.status}).`);
+      if (!res.ok || !isJsonResponse(res)) {
+        if (!isJsonResponse(res)) {
+          markStaticHostMode();
+        }
+        const fallbackData = readCachedOrEmbeddedPublicBootstrap();
+        hasPublicDataRef.current = true;
+        setPublicData(fallbackData);
+        setError(null);
+
+        // Em hospedagem estática (Cloudflare), tenta hidratar automaticamente a partir de `rodaleve_config` no Supabase
+        const supabaseOrigin = extractSupabaseOriginFromUrl(boxSyncConfig.syncUrl);
+        if (supabaseOrigin && boxSyncConfig.anonKey) {
+          void fetchSupabaseRodaleveConfig({
+            fallbackCredentials: { url: supabaseOrigin, anon_key: boxSyncConfig.anonKey },
+            tableName: 'rodaleve_config',
+          })
+            .then((remoteCfg) => {
+              if (!remoteCfg || Object.keys(remoteCfg).length === 0) return;
+              const parsed = validateAndSummarizePayload(remoteCfg, 'rodaleve_config.json', 'json');
+              const applied = applyImportedPayloadToLocalCaches(parsed.payload);
+              setPublicData(applied.publicData);
+            })
+            .catch(() => {
+              // Mantém cache local / dados embutidos silenciosamente
+            });
+        }
+        return;
       }
+
       const rawJson = (await res.json()) as unknown;
       const normalized = normalizePublicBootstrapData(rawJson);
       hasPublicDataRef.current = true;
@@ -222,12 +262,11 @@ export default function App() {
       } catch {
         // Ignore storage quota errors
       }
-    } catch (e) {
-      const errMsg = e instanceof Error ? e.message : 'Erro ao carregar dados.';
-      console.error('[App] Falha ao carregar /api/public/bootstrap:', e);
-      if (!hasPublicDataRef.current) {
-        setError(errMsg);
-      }
+    } catch {
+      const fallbackData = readCachedOrEmbeddedPublicBootstrap();
+      hasPublicDataRef.current = true;
+      setPublicData((prev) => prev || fallbackData);
+      setError(null);
     } finally {
       setLoading(false);
     }
@@ -312,6 +351,26 @@ export default function App() {
           if (fetchTimeout !== null) window.clearTimeout(fetchTimeout);
         });
         if (!active) return;
+        if (!isJsonResponse(res)) {
+          markStaticHostMode();
+          const staticUser = getStaticSessionUser();
+          if (staticUser) {
+            setAuthUser(staticUser);
+            const role =
+              staticUser.role === 'consultant'
+                ? 'consultant'
+                : staticUser.role === 'gestor'
+                  ? 'gestor'
+                  : 'admin';
+            writeStaffRoleHint(role);
+            setIsAdminLoggedIn(role === 'admin');
+            if (role !== 'admin') {
+              setIsEditMode(false);
+              setIsHtmlEditMode(false);
+            }
+          }
+          return;
+        }
         if (res.ok) {
           const json = (await res.json().catch(() => ({}))) as {
             token?: string;
@@ -341,6 +400,11 @@ export default function App() {
           setIsHtmlEditMode(false);
         }
       } catch {
+        const staticUser = getStaticSessionUser();
+        if (active && staticUser) {
+          setAuthUser(staticUser);
+          setIsAdminLoggedIn(staticUser.role !== 'consultant' && staticUser.role !== 'gestor');
+        }
         // Nunca desloga automaticamente por falha temporária de rede ou do servidor
       } finally {
         if (maxCheckTimer !== null) window.clearTimeout(maxCheckTimer);
@@ -433,6 +497,10 @@ export default function App() {
       // Ignora bloqueio de storage em iframe/sandbox
     }
   }, [darkMode, route]);
+
+  useEffect(() => {
+    applyVisualAppearanceTokens(publicData?.visual_builder, publicData?.extra_config);
+  }, [publicData?.visual_builder, publicData?.extra_config]);
 
   useEffect(() => {
     const isGestorRoute = route.startsWith('/gestor');
@@ -558,6 +626,7 @@ export default function App() {
     }
     clearAdminToken();
     clearPanelToken();
+    clearStaticSession();
     writeStaffRoleHint(null);
     setAuthUser(null);
     setIsAdminLoggedIn(false);

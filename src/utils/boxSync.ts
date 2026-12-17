@@ -14,6 +14,7 @@ import {
   StatusOS,
 } from './boxNormalize';
 import { getPanelToken } from './panelAuth';
+import { isJsonResponse, markStaticHostMode } from './staticFallback';
 
 export type { OrdemServico, StatusOS };
 export { getTodayBahiaIsoDate, normalizeForSearch } from './boxNormalize';
@@ -264,6 +265,13 @@ async function parseSyncResponse(
   source: 'microwork-proxy' | 'edge-fallback',
   requestedDateIso: string
 ): Promise<BoxSyncResult> {
+  if (!isJsonResponse(res) && source === 'microwork-proxy') {
+    markStaticHostMode();
+    throw new BoxSyncError('Rota de proxy local indisponível em hospedagem estática.', {
+      status: res.status,
+      code: 'STATIC_HOST_NON_JSON',
+    });
+  }
   const rawText = await res.text();
   let parsed: unknown = null;
   if (rawText.trim()) {
@@ -463,6 +471,7 @@ async function executePrimaryOrFallbackSync(
     const shouldFallbackToEdge =
       err instanceof BoxSyncError &&
       (err.code === 'MICROWORK_TOKEN_MISSING' ||
+        err.code === 'STATIC_HOST_NON_JSON' ||
         (hasExplicitViteUrl && (err.status === 404 || err.isCorsOrNetwork)));
 
     if (shouldFallbackToEdge) {
@@ -512,6 +521,10 @@ export async function fetchCachedBoxSnapshot(selectedDate?: string): Promise<Box
       headers,
       credentials: 'include',
     });
+    if (!isJsonResponse(res)) {
+      markStaticHostMode();
+      return null;
+    }
     if (res.status === 401) {
       const errBody = (await res.json().catch(() => null)) as { code?: string } | null;
       if (errBody?.code === 'PANEL_AUTH_REQUIRED') {
@@ -561,6 +574,11 @@ export async function fetchBoxConsultores(forceRefresh = false): Promise<BoxCons
       headers,
       credentials: 'include',
     });
+
+    if (!isJsonResponse(res)) {
+      markStaticHostMode();
+      return getFallbackConsultoresList();
+    }
 
     if (res.status === 401) {
       let code: string | undefined;
@@ -633,6 +651,11 @@ export async function fetchBoxOrderDetail(
       headers,
       credentials: 'include',
     });
+
+    if (!isJsonResponse(res)) {
+      markStaticHostMode();
+      return null;
+    }
 
     if (res.status === 401) {
       let code: string | undefined;

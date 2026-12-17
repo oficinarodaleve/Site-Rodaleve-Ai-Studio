@@ -161,11 +161,15 @@ import { normalizeCloudSyncConfig } from './src/utils/bootstrapNormalize.ts';
 import {
   deleteSupabaseInsurer,
   deleteSupabaseSeguradorasOrder,
+  extractSupabaseOriginFromUrl,
+  type SupabaseDirectCredentials,
   upsertSupabaseGestorState,
   upsertSupabaseInsurers,
+  upsertSupabaseRodaleveConfig,
   upsertSupabaseSeguradorasOrders,
   validateSafeCloudHttpUrl,
 } from './src/utils/cloudSync.ts';
+import { stripUnsafeKeys } from './src/utils/visualBuilder.ts';
 import { normalizeConsultantUsername } from './src/utils/seguradoras.ts';
 import {
   appendJsonParamsToUrl,
@@ -528,6 +532,13 @@ function extractGoogleSiteVerificationCode(raw: unknown): string {
   return candidate.replace(/[^A-Za-z0-9_-]/g, '');
 }
 
+// Google Search Console HTML verification file
+app.get('/googlefeed0c0c9ebc374e.html', (_req, res) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.send('google-site-verification: googlefeed0c0c9ebc374e.html');
+});
+
 // Dynamic SEO technical files
 app.get('/robots.txt', async (req, res) => {
   try {
@@ -569,13 +580,6 @@ app.get('/sitemap.xml', async (req, res) => {
   } catch {
     res.type('application/xml').send(INITIAL_SEO_SETTINGS.sitemap_xml);
   }
-});
-
-app.get('/googlefeed0c0c9ebc374e.html', (_req, res) => {
-  res
-    .status(200)
-    .type('text/html; charset=utf-8')
-    .send('google-site-verification: googlefeed0c0c9ebc374e.html');
 });
 
 // SSE clients & non-blocking cloud mirror helpers for Seguradoras & Gestor Sync
@@ -1129,6 +1133,35 @@ app.get('/api/auth/me', requireAuth, (req: AuthRequest, res: Response) => {
   res.json({ user: req.adminUser, authMethod: 'firebase' });
 });
 
+function readDefaultBoxSupabaseCredentials(): SupabaseDirectCredentials | null {
+  try {
+    const cfgPath = path.join(process.cwd(), 'box-sync-config.json');
+    if (!fs.existsSync(cfgPath)) return null;
+    const raw = fs.readFileSync(cfgPath, 'utf-8');
+    const parsed = JSON.parse(raw) as { syncUrl?: string; anonKey?: string };
+    const origin = extractSupabaseOriginFromUrl(parsed.syncUrl);
+    const anonKey = typeof parsed.anonKey === 'string' ? parsed.anonKey.trim() : '';
+    if (!origin || !anonKey) return null;
+    return { url: origin, anon_key: anonKey };
+  } catch {
+    return null;
+  }
+}
+
+async function getExtraSiteConfig(): Promise<Record<string, unknown> | null> {
+  try {
+    const raw = await getSettingValue('rodaleve_extra_config');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return stripUnsafeKeys(parsed as Record<string, unknown>);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 async function buildPublicBootstrapPayload() {
   const [
     modelRows,
@@ -1146,6 +1179,7 @@ async function buildPublicBootstrapPayload() {
     visualBuilder,
     calculatorSettings,
     panelModules,
+    extraConfig,
   ] = await Promise.all([
     listVisibleModelsOrdered(),
     listSegmentsOrdered(true),
@@ -1162,6 +1196,7 @@ async function buildPublicBootstrapPayload() {
     getVisualBuilderConfig(),
     getCalculatorSettings(),
     getPublicPanelSeoConfig(),
+    getExtraSiteConfig(),
   ]);
 
   const mapsCfg = mapsRow ? JSON.parse(mapsRow.configJson) : { custom_api_key: '' };
@@ -1202,6 +1237,7 @@ async function buildPublicBootstrapPayload() {
     visual_builder: visualBuilder,
     calculator_settings: calculatorSettings,
     panel_modules: panelModules,
+    extra_config: extraConfig,
   };
 }
 
@@ -3383,7 +3419,9 @@ app.post('/api/admin/backup/restore', requireAuth, requireAdminOnly, async (req:
       }
 
       if (payload.visual_builder && typeof payload.visual_builder === 'object') {
-        const vb = { ...(payload.visual_builder as Record<string, unknown>) };
+        const vb = stripUnsafeKeys({
+          ...(payload.visual_builder as Record<string, unknown>),
+        }) as Record<string, unknown>;
         if (vb.imageOverrides && typeof vb.imageOverrides === 'object') {
           const nextOverrides: Record<string, unknown> = {};
           for (const [k, v] of Object.entries(vb.imageOverrides as Record<string, unknown>)) {
@@ -3399,6 +3437,78 @@ app.post('/api/admin/backup/restore', requireAuth, requireAdminOnly, async (req:
             set: { value: JSON.stringify(vb) },
           });
       }
+
+      // Preserva TODOS os campos extras e snapshot completo do JSON importado (layout, aparência,
+      // logo, banners, cores, tipografia, cabeçalho, rodapé, domínio, chaves legadas/extras).
+      const sanitizedPayloadAll = stripUnsafeKeys(payload as Record<string, unknown>);
+      const rawExtraFields =
+        sanitizedPayloadAll.extra_fields &&
+        typeof sanitizedPayloadAll.extra_fields === 'object' &&
+        !Array.isArray(sanitizedPayloadAll.extra_fields)
+          ? (sanitizedPayloadAll.extra_fields as Record<string, unknown>)
+          : {};
+      const collectedExtraConfig: Record<string, unknown> = { ...rawExtraFields };
+      const extraCandidateKeys = [
+        'layout',
+        'appearance',
+        'aparencia',
+        'theme',
+        'tema',
+        'colors',
+        'cores',
+        'typography',
+        'tipografia',
+        'banners',
+        'banner',
+        'header',
+        'cabecalho',
+        'footer',
+        'rodape',
+        'logo',
+        'domain',
+        'dominio',
+        'brand',
+      ];
+      for (const key of extraCandidateKeys) {
+        if (sanitizedPayloadAll[key] !== undefined && collectedExtraConfig[key] === undefined) {
+          collectedExtraConfig[key] = sanitizedPayloadAll[key];
+        }
+      }
+      if (Object.keys(collectedExtraConfig).length > 0) {
+        await tx
+          .insert(siteSettings)
+          .values({
+            key: 'rodaleve_extra_config',
+            value: JSON.stringify(collectedExtraConfig),
+          })
+          .onConflictDoUpdate({
+            target: siteSettings.key,
+            set: { value: JSON.stringify(collectedExtraConfig) },
+          });
+      }
+
+      const fullRodaleveSnapshot: Record<string, unknown> = {
+        ...(sanitizedPayloadAll.raw_config &&
+        typeof sanitizedPayloadAll.raw_config === 'object' &&
+        !Array.isArray(sanitizedPayloadAll.raw_config)
+          ? (sanitizedPayloadAll.raw_config as Record<string, unknown>)
+          : {}),
+        ...collectedExtraConfig,
+      };
+      for (const [k, v] of Object.entries(sanitizedPayloadAll)) {
+        if (k === 'raw_config' || k === 'embedded_uploads' || v === undefined) continue;
+        fullRodaleveSnapshot[k] = v;
+      }
+      await tx
+        .insert(siteSettings)
+        .values({
+          key: 'rodaleve_config',
+          value: JSON.stringify(fullRodaleveSnapshot),
+        })
+        .onConflictDoUpdate({
+          target: siteSettings.key,
+          set: { value: JSON.stringify(fullRodaleveSnapshot) },
+        });
 
       if (payload.calculator_settings && typeof payload.calculator_settings === 'object') {
         const normalizedCalc = normalizeCalculatorSettings(payload.calculator_settings);
@@ -3605,7 +3715,62 @@ app.post('/api/admin/backup/restore', requireAuth, requireAdminOnly, async (req:
     });
 
     broadcastSeguradorasEvent({ type: 'orders_merged', actor: req.adminUser?.name || 'Admin' });
-    res.json({ ok: true });
+
+    // Monta o snapshot completo (preservando TODAS as chaves extras + seções restauradas) e salva no Supabase `rodaleve_config`
+    let supabaseSync: { ok: boolean; table: string; strategy?: string; keysSaved: number; error?: string } = {
+      ok: false,
+      table: 'rodaleve_config',
+      keysSaved: 0,
+      error: 'Sincronização com Supabase não executada.',
+    };
+    try {
+      const sanitizedReq = stripUnsafeKeys(payload as Record<string, unknown>);
+      const [latestSeo, latestVb, latestCloud, latestCalc] = await Promise.all([
+        getSeoSettings().catch(() => null),
+        getVisualBuilderConfig().catch(() => null),
+        getCloudSyncConfig().catch(() => null),
+        getCalculatorSettings().catch(() => null),
+      ]);
+      const rodaleveDoc: Record<string, unknown> = {
+        ...(sanitizedReq.raw_config &&
+        typeof sanitizedReq.raw_config === 'object' &&
+        !Array.isArray(sanitizedReq.raw_config)
+          ? (sanitizedReq.raw_config as Record<string, unknown>)
+          : {}),
+        ...(sanitizedReq.extra_fields &&
+        typeof sanitizedReq.extra_fields === 'object' &&
+        !Array.isArray(sanitizedReq.extra_fields)
+          ? (sanitizedReq.extra_fields as Record<string, unknown>)
+          : {}),
+      };
+      for (const [k, v] of Object.entries(sanitizedReq)) {
+        if (k === 'raw_config' || k === 'embedded_uploads' || v === undefined) continue;
+        rodaleveDoc[k] = v;
+      }
+      if (latestSeo) rodaleveDoc.seo = latestSeo;
+      if (latestVb) rodaleveDoc.visual_builder = latestVb;
+      if (latestCalc) rodaleveDoc.calculator_settings = latestCalc;
+
+      supabaseSync = await upsertSupabaseRodaleveConfig(rodaleveDoc, {
+        cloudConfig: latestCloud,
+        fallbackCredentials: readDefaultBoxSupabaseCredentials(),
+        updatedBy: req.adminUser?.name || 'Admin',
+        tableName: 'rodaleve_config',
+      });
+      void mirrorGestorStateToCloud('rodaleve_config', rodaleveDoc, req.adminUser?.name || 'Admin');
+    } catch (syncErr) {
+      supabaseSync = {
+        ok: false,
+        table: 'rodaleve_config',
+        keysSaved: 0,
+        error:
+          syncErr instanceof Error
+            ? syncErr.message
+            : 'Falha ao enviar configuração para rodaleve_config no Supabase.',
+      };
+    }
+
+    res.json({ ok: true, supabase_sync: supabaseSync });
   } catch (err) {
     console.error('Error restoring backup:', err);
     res.status(500).json({ error: 'Falha ao restaurar backup no banco de dados.' });
@@ -5300,8 +5465,11 @@ async function startServer() {
           const gscCode = extractGoogleSiteVerificationCode(
             tracking?.google_search_console?.verification_code
           );
-          if (gscCode) {
-            html = upsertHtmlMeta(html, 'name', 'google-site-verification', gscCode);
+          if (gscCode && !html.includes(`content="${escapeHtmlAttr(gscCode)}"`)) {
+            html = html.replace(
+              '</head>',
+              `    <meta name="google-site-verification" content="${escapeHtmlAttr(gscCode)}" />\n  </head>`
+            );
           }
 
           const fbVerify = (tracking?.meta_pixel?.domain_verification || '').trim();

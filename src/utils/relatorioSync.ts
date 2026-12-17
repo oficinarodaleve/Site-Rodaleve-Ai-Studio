@@ -6,6 +6,7 @@ import type {
 } from '../types/relatorio';
 import { CONSULTOR_CATALOG, getTodayBahiaIsoDate, TECNICO_CATALOG } from './boxNormalize';
 import { getPanelToken } from './panelAuth';
+import { isJsonResponse, markStaticHostMode } from './staticFallback';
 
 export class RelatorioSyncError extends Error {
   status?: number;
@@ -181,6 +182,18 @@ async function performSyncRequest(filters: RelatorioFilters): Promise<RelatorioP
       tipoOs: filters.tipoOs,
     }),
   });
+
+  if (!isJsonResponse(res)) {
+    markStaticHostMode();
+    throw new RelatorioSyncError(
+      'Modo estático ativo (sem servidor Node/Express). A sincronização ao vivo do MicroWork exige o servidor backend.',
+      {
+        status: res.status,
+        code: 'STATIC_HOST_NON_JSON',
+        isConfigMissing: true,
+      }
+    );
+  }
 
   const rawText = await res.text();
   let parsed: unknown = null;

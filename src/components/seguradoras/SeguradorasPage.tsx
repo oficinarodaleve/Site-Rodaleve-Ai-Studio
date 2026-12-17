@@ -3,6 +3,11 @@ import { CheckCircle2, LogOut, ShieldCheck, UserCheck, XCircle } from 'lucide-re
 import { AdminUser, CloudSyncConfig, MotoModel, PublicBootstrapData } from '../../types';
 import { adminFetch } from '../../utils/adminAuth';
 import { fetchWithRetry } from '../../utils/bootstrapNormalize';
+import {
+  isJsonResponse,
+  markStaticHostMode,
+  readCachedOrEmbeddedPublicBootstrap,
+} from '../../utils/staticFallback';
 import { TabSeguradoras } from '../admin/TabSeguradoras';
 import { StaffProfileModal } from './StaffProfileModal';
 
@@ -73,16 +78,30 @@ export function SeguradorasPage({
   useEffect(() => {
     let active = true;
     void Promise.all([
-      fetchWithRetry(() => fetch('/api/public/bootstrap'), 2, 400)
-        .then((r) => (r.ok ? (r.json() as Promise<Partial<PublicBootstrapData>>) : null))
+      fetchWithRetry(() => fetch('/api/public/bootstrap'), 1, 300)
+        .then((r) => {
+          if (!isJsonResponse(r)) {
+            markStaticHostMode();
+            return null;
+          }
+          return r.ok ? (r.json() as Promise<Partial<PublicBootstrapData>>) : null;
+        })
         .catch(() => null),
       adminFetch('/api/seguradoras/state')
-        .then((r) => (r.ok ? (r.json() as Promise<{ cloud_sync?: CloudSyncConfig }>) : null))
+        .then((r) => {
+          if (!isJsonResponse(r)) {
+            markStaticHostMode();
+            return null;
+          }
+          return r.ok ? (r.json() as Promise<{ cloud_sync?: CloudSyncConfig }>) : null;
+        })
         .catch(() => null),
     ]).then(([pub, seg]) => {
       if (!active) return;
-      if (pub && Array.isArray(pub.models)) {
+      if (pub && Array.isArray(pub.models) && pub.models.length > 0) {
         setModels(pub.models);
+      } else {
+        setModels(readCachedOrEmbeddedPublicBootstrap().models);
       }
       if (seg?.cloud_sync) {
         setCloudSyncConfig(seg.cloud_sync);

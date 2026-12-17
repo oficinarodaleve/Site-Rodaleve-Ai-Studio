@@ -63,8 +63,10 @@ import {
   writeStaffRoleHint,
 } from '../../utils/adminAuth';
 import { clearPanelToken } from '../../utils/panelAuth';
+import boxSyncConfig from '../../../box-sync-config.json';
 import {
   ParsedBackupResult,
+  buildRodaleveConfigDocument,
   collectEmbeddedUploads,
   exportFullSiteZip,
   exportGestorConfigJson,
@@ -73,16 +75,30 @@ import {
   setAutoSavePreference,
 } from '../../utils/gestorBackup';
 import {
+  applyVisualAppearanceTokens,
   loadLocalVisualConfig,
   mergeWithDefaultVisualConfig,
   saveLocalVisualConfig,
 } from '../../utils/visualBuilder';
+import {
+  extractSupabaseOriginFromUrl,
+  upsertSupabaseRodaleveConfig,
+} from '../../utils/cloudSync';
 import {
   fetchWithRetry,
   normalizeIntegrationsData,
   normalizeSeoSettings,
 } from '../../utils/bootstrapNormalize';
 import { normalizeCalculatorSettings } from '../../utils/revisionCalculator';
+import {
+  applyImportedPayloadToLocalCaches,
+  buildEmbeddedAdminBootstrapData,
+  clearStaticSession,
+  getStaticSessionUser,
+  isJsonResponse,
+  markStaticHostMode,
+  readCachedOrEmbeddedPublicBootstrap,
+} from '../../utils/staticFallback';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { AdminLogin } from './AdminLogin';
 import { TabBoxRelatorio } from './TabBoxRelatorio';
@@ -358,9 +374,18 @@ export function AdminPanel({
   const loadAdminBootstrap = useCallback(async () => {
     setBootstrapError(null);
     try {
-      const res = await fetchWithRetry(() => adminFetch('/api/admin/bootstrap'), 2, 400);
+      const res = await fetchWithRetry(() => adminFetch('/api/admin/bootstrap'), 1, 300);
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        const fallback = loadAdminBootstrapCache() || buildEmbeddedAdminBootstrapData();
+        setAdminData(fallback);
+        saveAdminBootstrapCache(fallback);
+        setBootstrapError(null);
+        return;
+      }
       if (res.status === 401 || res.status === 403) {
         clearAdminToken();
+        clearStaticSession();
         try {
           window.localStorage?.removeItem('rodaleve_admin_hint');
         } catch {
@@ -371,10 +396,9 @@ export function AdminPanel({
         return;
       }
       if (!res.ok) {
-        console.error(`[AdminPanel] Erro HTTP ${res.status} ao carregar /api/admin/bootstrap`);
-        setBootstrapError(
-          `Não foi possível carregar os dados do painel (HTTP ${res.status}). Tente novamente.`
-        );
+        const fallback = loadAdminBootstrapCache() || buildEmbeddedAdminBootstrapData();
+        setAdminData((prev) => prev || fallback);
+        setBootstrapError(null);
         return;
       }
       const raw = (await res.json()) as Partial<AdminBootstrap> | null;
@@ -400,13 +424,10 @@ export function AdminPanel({
       };
       setAdminData(normalized);
       saveAdminBootstrapCache(normalized);
-    } catch (err) {
-      console.error('[AdminPanel] Falha ao carregar /api/admin/bootstrap:', err);
-      const cached = loadAdminBootstrapCache();
-      if (cached) {
-        setAdminData((prev) => prev || cached);
-      }
-      setBootstrapError('Falha de conexão ao carregar os dados do gestor.');
+    } catch {
+      const fallback = loadAdminBootstrapCache() || buildEmbeddedAdminBootstrapData();
+      setAdminData((prev) => prev || fallback);
+      setBootstrapError(null);
     }
   }, []);
 
@@ -416,18 +437,15 @@ export function AdminPanel({
         setBootstrapError(null);
         try {
           const [pubRes, segRes] = await Promise.all([
-            fetchWithRetry(() => fetch('/api/public/bootstrap'), 2, 400),
+            fetchWithRetry(() => fetch('/api/public/bootstrap'), 1, 300),
             adminFetch('/api/seguradoras/state').catch(() => null),
           ]);
-          if (!pubRes.ok) {
-            setBootstrapError(
-              `Não foi possível carregar os dados do painel (HTTP ${pubRes.status}). Tente novamente.`
-            );
-            return;
-          }
-          const pub = (await pubRes.json()) as Partial<PublicBootstrapData>;
+          const pub: Partial<PublicBootstrapData> =
+            pubRes.ok && isJsonResponse(pubRes)
+              ? ((await pubRes.json()) as Partial<PublicBootstrapData>)
+              : readCachedOrEmbeddedPublicBootstrap();
           let cloudSync: CloudSyncConfig | undefined;
-          if (segRes && segRes.ok) {
+          if (segRes && segRes.ok && isJsonResponse(segRes)) {
             const segJson = (await segRes.json().catch(() => ({}))) as {
               cloud_sync?: CloudSyncConfig;
             };
@@ -451,9 +469,25 @@ export function AdminPanel({
             calculator_settings: normalizeCalculatorSettings(pub.calculator_settings),
             panel_modules: null,
           });
-        } catch (err) {
-          console.error('[AdminPanel] Falha ao carregar catálogo para consultor:', err);
-          setBootstrapError('Falha de conexão ao carregar dados do painel.');
+        } catch {
+          const fallbackPub = readCachedOrEmbeddedPublicBootstrap();
+          setAdminData({
+            models: fallbackPub.models,
+            segments: fallbackPub.segments,
+            revision_tabs: fallbackPub.revision_tabs,
+            parts: fallbackPub.parts,
+            revision_parts: [],
+            revision_tmo: [],
+            model_templates: [],
+            faqs: [],
+            seo: normalizeSeoSettings(fallbackPub.seo),
+            last_price_sync: fallbackPub.last_price_sync,
+            last_price_sync_log: null,
+            integrations: normalizeIntegrationsData(undefined),
+            calculator_settings: normalizeCalculatorSettings(fallbackPub.calculator_settings),
+            panel_modules: null,
+          });
+          setBootstrapError(null);
         }
         return;
       }
@@ -517,6 +551,31 @@ export function AdminPanel({
           300
         );
         if (!active) return;
+        if (!isJsonResponse(res)) {
+          markStaticHostMode();
+          const staticUser = getStaticSessionUser();
+          if (staticUser) {
+            writeStaffRoleHint(
+              staticUser.role === 'consultant'
+                ? 'consultant'
+                : staticUser.role === 'gestor'
+                  ? 'gestor'
+                  : 'admin'
+            );
+            setUser(staticUser);
+            setCheckingAuth(false);
+            onAuthChangeRef.current?.(true, staticUser);
+            if (staticUser.role === 'consultant' || staticUser.role === 'gestor') {
+              onNavigateRef.current('/seguradoras');
+              return;
+            }
+            void loadBootstrapForUser(staticUser);
+          } else {
+            setCheckingAuth(false);
+            onAuthChangeRef.current?.(false);
+          }
+          return;
+        }
         if (res.ok) {
           const json = (await res.json()) as { user: AdminUser; token?: string };
           if (json.token) {
@@ -550,6 +609,17 @@ export function AdminPanel({
           );
         }
       } catch {
+        const staticUser = getStaticSessionUser();
+        if (active && staticUser) {
+          setUser(staticUser);
+          onAuthChangeRef.current?.(true, staticUser);
+          if (staticUser.role === 'consultant' || staticUser.role === 'gestor') {
+            onNavigateRef.current('/seguradoras');
+            return;
+          }
+          void loadBootstrapForUser(staticUser);
+          return;
+        }
         const staffHint = readStaffRoleHint();
         if (active && (auth.currentUser || staffHint || getAdminToken())) {
           setBootstrapError('Falha temporária de conexão ao validar sessão. Tente novamente.');
@@ -712,7 +782,7 @@ export function AdminPanel({
     let visualBuilder: Partial<VisualBuilderConfig> | null = loadLocalVisualConfig();
     try {
       const pubRes = await fetch('/api/public/bootstrap');
-      if (pubRes.ok) {
+      if (pubRes.ok && isJsonResponse(pubRes)) {
         const pubJson = (await pubRes.json()) as {
           visual_builder?: Partial<VisualBuilderConfig> | null;
         };
@@ -729,7 +799,7 @@ export function AdminPanel({
   const fetchLatestSeguradorasBackup = useCallback(async (): Promise<SeguradorasBackupData | null> => {
     try {
       const segRes = await adminFetch('/api/seguradoras/state');
-      if (!segRes.ok) return null;
+      if (!segRes.ok || !isJsonResponse(segRes)) return null;
       const segJson = (await segRes.json()) as Partial<SeguradorasBackupData>;
       return {
         insurers: Array.isArray(segJson.insurers) ? segJson.insurers : [],
@@ -842,26 +912,112 @@ export function AdminPanel({
     setImportError(null);
     try {
       const { payload } = pendingImport;
-      const res = await adminFetch('/api/admin/backup/restore', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Erro ao restaurar configurações no servidor.');
+      const rodaleveConfigDoc = buildRodaleveConfigDocument(payload);
 
+      let serverRestored = false;
+      let supabaseSyncResult: {
+        ok: boolean;
+        table: string;
+        strategy?: string;
+        keysSaved: number;
+        error?: string;
+      } | null = null;
+
+      try {
+        const res = await adminFetch('/api/admin/backup/restore', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (isJsonResponse(res)) {
+          const json = (await res.json()) as {
+            ok?: boolean;
+            error?: string;
+            supabase_sync?: {
+              ok: boolean;
+              table: string;
+              strategy?: string;
+              keysSaved: number;
+              error?: string;
+            };
+          };
+          if (!res.ok) {
+            throw new Error(json.error || 'Erro ao restaurar configurações no servidor.');
+          }
+          serverRestored = true;
+          if (json.supabase_sync) {
+            supabaseSyncResult = json.supabase_sync;
+          }
+        } else {
+          markStaticHostMode();
+        }
+      } catch (serverErr) {
+        if (
+          serverErr instanceof Error &&
+          serverErr.message !== 'Failed to fetch' &&
+          !serverErr.message.toLowerCase().includes('networkerror')
+        ) {
+          throw serverErr;
+        }
+        markStaticHostMode();
+      }
+
+      // Aplica TODAS as chaves localmente (layout, aparência, logo, banners, cores, tipografia,
+      // cabeçalho, rodapé, SEO, domínio, categorias, modelos, fotos, preços e campos extras)
+      const appliedLocal = applyImportedPayloadToLocalCaches(payload, adminData);
+      setAdminData(appliedLocal.adminData);
       if (payload.visual_builder) {
-        const modelIds = (payload.models || adminData?.models || []).map((m) => m.id);
-        saveLocalVisualConfig(
-          mergeWithDefaultVisualConfig(payload.visual_builder, modelIds)
+        const modelIds = (payload.models || appliedLocal.adminData.models || []).map((m) => m.id);
+        const mergedVb = mergeWithDefaultVisualConfig(payload.visual_builder, modelIds);
+        saveLocalVisualConfig(mergedVb);
+        applyVisualAppearanceTokens(mergedVb, appliedLocal.extraConfig);
+      } else {
+        applyVisualAppearanceTokens(
+          appliedLocal.publicData.visual_builder,
+          appliedLocal.extraConfig
         );
       }
+
+      // Garante salvamento completo no Supabase (`rodaleve_config`) sem ignorar nenhuma chave extra
+      if (!supabaseSyncResult?.ok) {
+        const fallbackOrigin = extractSupabaseOriginFromUrl(boxSyncConfig.syncUrl);
+        const fallbackCreds =
+          fallbackOrigin && boxSyncConfig.anonKey
+            ? { url: fallbackOrigin, anon_key: boxSyncConfig.anonKey }
+            : null;
+        supabaseSyncResult = await upsertSupabaseRodaleveConfig(rodaleveConfigDoc, {
+          cloudConfig:
+            (payload.integrations?.cloud_sync as CloudSyncConfig | undefined) ||
+            appliedLocal.adminData.integrations.cloud_sync ||
+            adminData?.integrations.cloud_sync,
+          fallbackCredentials: fallbackCreds,
+          updatedBy: user?.name || 'Admin',
+          tableName: 'rodaleve_config',
+        });
+      }
+
       setTabDirty(false);
       setAutoSaveStatus('idle');
-      await handleSavedAndRefresh();
+      if (serverRestored) {
+        await handleSavedAndRefresh();
+      } else {
+        await onPublicDataChanged();
+      }
       setRestoreVersion((v) => v + 1);
       setPendingImport(null);
-      showToast('success', 'Configurações do Gestor restauradas e aplicadas com sucesso!');
+
+      if (supabaseSyncResult?.ok) {
+        showToast(
+          'success',
+          `Configurações importadas e salvas no Supabase (rodaleve_config · ${supabaseSyncResult.keysSaved} chaves aplicadas)!`
+        );
+      } else {
+        const detail = supabaseSyncResult?.error ? ` (${supabaseSyncResult.error})` : '';
+        showToast(
+          'success',
+          `Configurações importadas e aplicadas localmente! Aviso Supabase rodaleve_config${detail}.`
+        );
+      }
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Falha ao restaurar arquivo de backup.';
@@ -881,6 +1037,7 @@ export function AdminPanel({
     await signOut(auth).catch(() => undefined);
     clearAdminToken();
     clearPanelToken();
+    clearStaticSession();
     clearAdminBootstrapCache();
     writeStaffRoleHint(null);
     setUser(null);
