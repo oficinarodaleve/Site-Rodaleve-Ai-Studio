@@ -1,0 +1,143 @@
+export const OFFICIAL_PUBLIC_ORIGIN = 'https://oficinarodaleve.ai.studio';
+export const DEFAULT_OFFICIAL_LOGO_LOCAL_PATH = '/uploads/1796435002485-4842f2d31830.png';
+export const DEFAULT_OFFICIAL_LOGO_REMOTE_URL = `${OFFICIAL_PUBLIC_ORIGIN}${DEFAULT_OFFICIAL_LOGO_LOCAL_PATH}`;
+export const DEFAULT_HERO_FACADE_LOCAL_PATH =
+  '/assets/aistudio/WhatsApp_Image_2026-12-03_at_11.54.27_df3bc791.jpeg';
+export const DEFAULT_HERO_FACADE_REMOTE_URL = `${OFFICIAL_PUBLIC_ORIGIN}${DEFAULT_HERO_FACADE_LOCAL_PATH}`;
+
+export const DEFAULT_UNIT_HOURS_SCHEMA = 'Mo-Fr 07:36-18:24';
+
+export function isOfficialOrDevOrigin(origin?: string): boolean {
+  const candidate = (
+    origin !== undefined
+      ? origin
+      : typeof window !== 'undefined'
+        ? window.location.origin
+        : ''
+  )
+    .trim()
+    .toLowerCase();
+
+  if (!candidate) return true;
+  try {
+    const { hostname } = new URL(candidate);
+    if (
+      hostname === 'oficinarodaleve.ai.studio' ||
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname.endsWith('.run.app')
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Converte caminhos relativos de mídia (`/uploads/...` ou `/assets/aistudio/...`)
+ * para a URL absoluta da origem oficial do AI Studio (`https://oficinarodaleve.ai.studio/...`).
+ */
+export function toRemoteOfficialMediaUrl(rawUrl?: string | null): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed) || /^data:image\//i.test(trimmed)) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('/uploads/') || trimmed.startsWith('/assets/aistudio/')) {
+    return `${OFFICIAL_PUBLIC_ORIGIN}${trimmed}`;
+  }
+  return trimmed;
+}
+
+/**
+ * Resolve caminhos `/uploads/...` para URL absoluta quando `forceRemote` é verdadeiro
+ * (ex.: bootstrap remoto ou fallback de `onError`).
+ * Quando os arquivos estão presentes em `public/uploads/` no build estático, mantém o caminho
+ * relativo para carregamento instantâneo e zero dependência de rede externa.
+ */
+export function resolvePublicMediaUrl(
+  rawUrl?: string | null,
+  options?: { forceRemote?: boolean; fallbackOrigin?: string }
+): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed) || /^data:image\//i.test(trimmed)) {
+    return trimmed;
+  }
+  const baseOrigin = (options?.fallbackOrigin || OFFICIAL_PUBLIC_ORIGIN).replace(/\/+$/, '');
+  if (trimmed.startsWith('/uploads/')) {
+    return options?.forceRemote ? `${baseOrigin}${trimmed}` : trimmed;
+  }
+  if (trimmed.startsWith('/assets/aistudio/')) {
+    return options?.forceRemote ? `${baseOrigin}${trimmed}` : trimmed;
+  }
+  return trimmed;
+}
+
+/**
+ * Detecta strings de horário antigas (07:30–18:00 / sáb 07:30–12:00) e substitui pelo
+ * novo horário oficial: segunda a sexta 07:36–18:24; sábado e domingo FECHADO.
+ */
+export function isLegacyBusinessHoursString(raw?: string | null): boolean {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return false;
+  return /07[:h]30|7[:h]30|18[:h]00|12[:h]00/i.test(trimmed);
+}
+
+export function normalizeUnitHoursValue(raw?: string | null): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || isLegacyBusinessHoursString(trimmed)) {
+    return DEFAULT_UNIT_HOURS_SCHEMA;
+  }
+  return trimmed;
+}
+
+export function normalizeLegacyHoursInFaqAnswer(answer: string): string {
+  const trimmed = String(answer || '');
+  if (!isLegacyBusinessHoursString(trimmed)) return trimmed;
+  if (/segunda\s+a\s+sexta/i.test(trimmed) && /s[aá]bado/i.test(trimmed)) {
+    return 'Atendemos de segunda a sexta-feira das 07h36 às 18h24. Aos sábados e domingos estamos fechados. Unidades em Vitória da Conquista e Guanambi.';
+  }
+  return trimmed;
+}
+
+/**
+ * Reescreve caminhos relativos `/uploads/...` dentro de um payload JSON bruto de bootstrap
+ * vindo da origem remota oficial para garantir que imagens ainda não copiadas no build estático
+ * carreguem diretamente de `https://oficinarodaleve.ai.studio`.
+ */
+export function resolveRemoteBootstrapUploadUrls(raw: unknown, origin = OFFICIAL_PUBLIC_ORIGIN): unknown {
+  const base = origin.replace(/\/+$/, '');
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('/uploads/')) {
+      return `${base}${trimmed}`;
+    }
+    return raw;
+  }
+  if (Array.isArray(raw)) {
+    return raw.map((item) => resolveRemoteBootstrapUploadUrls(item, base));
+  }
+  if (raw && typeof raw === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (k === 'image_url' || k === 'logo_url' || k === 'gestor_logo_url' || k === 'favicon_url' || k === 'og_image' || k === 'modelo_3d_url' || k === 'hero_banner' || k === 'site_logo' || k === 'site_favicon') {
+        out[k] = typeof v === 'string' && v.trim().startsWith('/uploads/') ? `${base}${v.trim()}` : v;
+      } else if (k === 'imagens_360' && Array.isArray(v)) {
+        out[k] = v.map((item) =>
+          typeof item === 'string' && item.trim().startsWith('/uploads/')
+            ? `${base}${item.trim()}`
+            : item
+        );
+      } else if (k === 'models' || k === 'seo' || k === 'visual_builder' || k === 'imageOverrides') {
+        out[k] = resolveRemoteBootstrapUploadUrls(v, base);
+      } else {
+        out[k] = v;
+      }
+    }
+    return out;
+  }
+  return raw;
+}

@@ -94,6 +94,11 @@ function buildDirectionsUrl(unit: UnitLocation): string {
   return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(buildUnitPlaceQuery(unit))}`;
 }
 
+function buildEmbedMapsUrl(unit: UnitLocation): string {
+  const query = buildUnitPlaceQuery(unit);
+  return `https://www.google.com/maps?q=${encodeURIComponent(query)}&output=embed`;
+}
+
 function getBahiaOpenStatus(): boolean | null {
   try {
     const parts = new Intl.DateTimeFormat('en-US', {
@@ -112,11 +117,9 @@ function getBahiaOpenStatus(): boolean | null {
     const hour = hourRaw === 24 ? 0 : hourRaw;
     const totalMinutes = hour * 60 + minuteRaw;
 
+    // Segunda a sexta: 07:36–18:24; sábado e domingo: fechado
     if (['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].includes(weekday)) {
-      return totalMinutes >= 7 * 60 + 30 && totalMinutes < 18 * 60;
-    }
-    if (weekday === 'Sat') {
-      return totalMinutes >= 7 * 60 + 30 && totalMinutes < 12 * 60;
+      return totalMinutes >= 7 * 60 + 36 && totalMinutes < 18 * 60 + 24;
     }
     return false;
   } catch {
@@ -128,11 +131,15 @@ function formatReadableUnitHours(rawHours: string | undefined, language: SiteLan
   const trimmed = (rawHours || '').trim();
   const defaultReadable =
     language === 'en'
-      ? 'Mon–Fri 07:30–18:00 · Sat 07:30–12:00'
+      ? 'Mon–Fri 07:36–18:24 · Sat & Sun Closed'
       : language === 'es'
-        ? 'Lun–Vie 07:30–18:00 · Sáb 07:30–12:00'
-        : 'Seg a Sex 07:30–18:00 · Sáb 07:30–12:00';
-  if (!trimmed || /^mo-fr\s+07:30-18:00/i.test(trimmed)) {
+        ? 'Lun–Vie 07:36–18:24 · Sáb y Dom Cerrado'
+        : 'Seg a Sex 07:36–18:24 · Sáb e Dom Fechado';
+  if (
+    !trimmed ||
+    /07[:h]30|18[:h]00|12[:h]00/i.test(trimmed) ||
+    /^mo-fr\s+07:36-18:24$/i.test(trimmed)
+  ) {
     return defaultReadable;
   }
   return trimmed;
@@ -1485,33 +1492,80 @@ export function UnitsMapSection({
               </div>
             </div>
           ) : (
-            <div className="flex h-full min-h-[420px] flex-col items-center justify-center p-8 text-center">
-              <MapPin className="h-10 w-10 text-brand" />
-              <h4 className="mt-3 text-base font-bold text-ink">{dict.directMapsTitle}</h4>
-              <p className="mt-1 max-w-sm text-sm text-ink-muted">
-                {dict.directMapsDesc(activeUnit.name, formatUnitAddress(activeUnit))}
-              </p>
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
-                <a
-                  href={buildDirectionsUrl(activeUnit)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => onTrackUnitsClick?.(`directions:${activeUnit.id}`)}
-                  className="inline-flex items-center gap-2 rounded-xl bg-brand px-5 py-2.5 text-sm font-semibold text-on-brand transition-colors hover:bg-brand-hover"
-                >
-                  <Navigation className="h-4 w-4" />
-                  {dict.getDirections}
-                </a>
-                <a
-                  href={resolveUnitMapsHref(activeUnit)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => onTrackUnitsClick?.(`open_maps:${activeUnit.id}`)}
-                  className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2.5 text-sm font-semibold text-ink transition-colors hover:bg-surface"
-                >
-                  <ExternalLink className="h-4 w-4" />
-                  {dict.openCityInMaps(activeUnit.city)}
-                </a>
+            <div className="relative flex h-full min-h-[420px] flex-col">
+              {safeUnits.length > 1 && (
+                <div className="glass-card absolute left-3 top-3 z-10 inline-flex flex-wrap items-center gap-1 rounded-xl border p-1 shadow-sm">
+                  {safeUnits.map((u) => {
+                    const isActiveEmbed = activeUnit.id === u.id;
+                    return (
+                      <button
+                        key={`embed-switch-${u.id}`}
+                        type="button"
+                        onClick={() => setSelectedTab(u.id)}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                          isActiveEmbed
+                            ? 'bg-ink text-on-ink'
+                            : 'text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        {u.city || u.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <iframe
+                key={activeUnit.id}
+                src={buildEmbedMapsUrl(activeUnit)}
+                title={`Mapa — ${activeUnit.name}`}
+                loading="lazy"
+                referrerPolicy="no-referrer-when-downgrade"
+                allowFullScreen
+                className="h-[460px] w-full flex-1 border-0 lg:h-full lg:min-h-[420px]"
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border bg-card/95 px-4 py-3 backdrop-blur-sm">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-bold text-ink">{activeUnit.name}</p>
+                  <p className="truncate text-[11px] text-ink-muted">
+                    {formatUnitAddress(activeUnit)}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={buildDirectionsUrl(activeUnit)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => onTrackUnitsClick?.(`directions:${activeUnit.id}`)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-brand px-3.5 py-2 text-xs font-bold text-on-brand transition-colors hover:bg-brand-hover"
+                  >
+                    <Navigation className="h-3.5 w-3.5" />
+                    {dict.getDirections}
+                  </a>
+                  <a
+                    href={resolveUnitMapsHref(activeUnit)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => onTrackUnitsClick?.(`open_maps:${activeUnit.id}`)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-surface px-3.5 py-2 text-xs font-semibold text-ink transition-colors hover:bg-surface-neutral"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    {dict.openInMaps}
+                  </a>
+                  <a
+                    href={buildWhatsAppHref(
+                      getUnitWhatsAppNumber(activeUnit),
+                      `Olá, Rodaleve ${activeUnit.city}! Gostaria de informações sobre revisão Honda.`
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-whatsapp px-3.5 py-2 text-xs font-bold text-on-whatsapp transition-colors hover:bg-whatsapp-hover"
+                  >
+                    <WhatsAppIcon className="h-3.5 w-3.5" />
+                    WhatsApp
+                  </a>
+                </div>
               </div>
             </div>
           )}

@@ -44,6 +44,10 @@ import {
 import { readRodaleveConfigViaSdk } from './lib/supabaseClient';
 import { validateAndSummarizePayload } from './utils/gestorBackup';
 import { applyVisualAppearanceTokens } from './utils/visualBuilder';
+import {
+  OFFICIAL_PUBLIC_ORIGIN,
+  resolveRemoteBootstrapUploadUrls,
+} from './utils/mediaUrl';
 
 const AdminPanel = lazy(() =>
   import('./components/admin/AdminPanel').then((m) => ({ default: m.AdminPanel }))
@@ -233,14 +237,47 @@ export default function App() {
         setPublicData(fallbackData);
         setError(null);
 
-        // Em hospedagem estática (Cloudflare), tenta hidratar automaticamente a partir de `rodaleve_config` no Supabase via SDK nativo
-        const supabaseOrigin = extractSupabaseOriginFromUrl(boxSyncConfig.syncUrl);
-        const fallbackCreds =
-          supabaseOrigin && boxSyncConfig.anonKey
-            ? { url: supabaseOrigin, anon_key: boxSyncConfig.anonKey }
-            : null;
-        void readRodaleveConfigViaSdk({ fallback: fallbackCreds })
-          .then(async (sdkRes) => {
+        // Em build estático fora do AI Studio (ex.: Cloudflare Workers), tenta hidratar
+        // a partir do bootstrap oficial público (sem credenciais) e normaliza `/uploads/...`.
+        const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+        const hydrateFromRemoteOrSupabase = async () => {
+          if (currentOrigin !== OFFICIAL_PUBLIC_ORIGIN) {
+            try {
+              const controller = new AbortController();
+              const timeoutId = window.setTimeout(() => controller.abort(), 5000);
+              const remoteRes = await fetch(`${OFFICIAL_PUBLIC_ORIGIN}/api/public/bootstrap`, {
+                credentials: 'omit',
+                signal: controller.signal,
+              }).finally(() => window.clearTimeout(timeoutId));
+              if (remoteRes.ok && isJsonResponse(remoteRes)) {
+                const remoteJson = (await remoteRes.json()) as unknown;
+                const withResolvedMedia = resolveRemoteBootstrapUploadUrls(remoteJson);
+                const normalizedRemote = normalizePublicBootstrapData(withResolvedMedia);
+                if (normalizedRemote.models.length > 0) {
+                  setPublicData(normalizedRemote);
+                  try {
+                    window.localStorage?.setItem(
+                      BOOTSTRAP_CACHE_KEY,
+                      JSON.stringify(normalizedRemote)
+                    );
+                  } catch {
+                    // Ignore storage quota errors
+                  }
+                  return;
+                }
+              }
+            } catch {
+              // Segue para fallback Supabase / dados padrão embutidos
+            }
+          }
+
+          const supabaseOrigin = extractSupabaseOriginFromUrl(boxSyncConfig.syncUrl);
+          const fallbackCreds =
+            supabaseOrigin && boxSyncConfig.anonKey
+              ? { url: supabaseOrigin, anon_key: boxSyncConfig.anonKey }
+              : null;
+          try {
+            const sdkRes = await readRodaleveConfigViaSdk({ fallback: fallbackCreds });
             const remoteCfg =
               sdkRes.ok && sdkRes.config && Object.keys(sdkRes.config).length > 0
                 ? sdkRes.config
@@ -254,10 +291,11 @@ export default function App() {
             const parsed = validateAndSummarizePayload(remoteCfg, 'rodaleve_config.json', 'json');
             const applied = applyImportedPayloadToLocalCaches(parsed.payload);
             setPublicData(applied.publicData);
-          })
-          .catch(() => {
+          } catch {
             // Mantém cache local / dados embutidos silenciosamente
-          });
+          }
+        };
+        void hydrateFromRemoteOrSupabase();
         return;
       }
 
@@ -276,6 +314,39 @@ export default function App() {
       hasPublicDataRef.current = true;
       setPublicData((prev) => prev || fallbackData);
       setError(null);
+
+      // Tenta bootstrap oficial remoto sem credenciais em caso de falha de rede no endpoint local
+      const currentOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+      if (currentOrigin !== OFFICIAL_PUBLIC_ORIGIN) {
+        void (async () => {
+          try {
+            const controller = new AbortController();
+            const timeoutId = window.setTimeout(() => controller.abort(), 5000);
+            const remoteRes = await fetch(`${OFFICIAL_PUBLIC_ORIGIN}/api/public/bootstrap`, {
+              credentials: 'omit',
+              signal: controller.signal,
+            }).finally(() => window.clearTimeout(timeoutId));
+            if (!remoteRes.ok || !isJsonResponse(remoteRes)) return;
+            const remoteJson = (await remoteRes.json()) as unknown;
+            const normalizedRemote = normalizePublicBootstrapData(
+              resolveRemoteBootstrapUploadUrls(remoteJson)
+            );
+            if (normalizedRemote.models.length > 0) {
+              setPublicData(normalizedRemote);
+              try {
+                window.localStorage?.setItem(
+                  BOOTSTRAP_CACHE_KEY,
+                  JSON.stringify(normalizedRemote)
+                );
+              } catch {
+                // Ignore storage quota errors
+              }
+            }
+          } catch {
+            // Mantém dados padrão / cache local silenciosamente
+          }
+        })();
+      }
     } finally {
       setLoading(false);
     }

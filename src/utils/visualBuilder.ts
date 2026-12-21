@@ -92,8 +92,8 @@ export const DEFAULT_SITE_CONTENT: Record<string, string> = {
   footer_brand_text: 'RODALEVE',
   footer_social_label: 'Siga nossas redes sociais',
   footer_hours_title: 'Horários de Funcionamento',
-  footer_hours_weekdays: 'Segunda a sexta: 07h30 às 18h',
-  footer_hours_saturday: 'Sábado: 07h30 às 12h',
+  footer_hours_weekdays: 'Segunda a sexta: 07h36 às 18h24',
+  footer_hours_saturday: 'Sábado e domingo: Fechado',
   footer_policies_title: 'Políticas e Termos',
   footer_disclaimer:
     'Os valores exibidos nesta tabela são estimados para peças genuínas e insumos básicos de cada revisão e podem variar conforme inspeção técnica ou necessidade adicional da motocicleta.',
@@ -229,6 +229,20 @@ export function mergeWithDefaultVisualConfig(
     rawSiteContent.notice_line_2 = {
       ...rawSiteContent.notice_line_2,
       text: DEFAULT_SITE_CONTENT.notice_line_2,
+    };
+  }
+  const savedWeekdays = rawSiteContent.footer_hours_weekdays?.text?.trim() || '';
+  if (/07[:h]30|18[:h]00|\b18h\b/i.test(savedWeekdays)) {
+    rawSiteContent.footer_hours_weekdays = {
+      ...rawSiteContent.footer_hours_weekdays,
+      text: DEFAULT_SITE_CONTENT.footer_hours_weekdays,
+    };
+  }
+  const savedSaturday = rawSiteContent.footer_hours_saturday?.text?.trim() || '';
+  if (/07[:h]30|12[:h]00|\b12h\b/i.test(savedSaturday)) {
+    rawSiteContent.footer_hours_saturday = {
+      ...rawSiteContent.footer_hours_saturday,
+      text: DEFAULT_SITE_CONTENT.footer_hours_saturday,
     };
   }
   const siteContent = rawSiteContent;

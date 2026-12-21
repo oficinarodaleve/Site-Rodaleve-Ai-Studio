@@ -135,8 +135,8 @@ export const SITE_CONTENT_TRANSLATIONS: Record<Exclude<SiteLanguage, 'pt'>, Reco
       'Find our authorized dealerships in Vitória da Conquista and Guanambi.',
     footer_social_label: 'Follow our social media',
     footer_hours_title: 'Business Hours',
-    footer_hours_weekdays: 'Monday to Friday: 07:30 AM to 06:00 PM',
-    footer_hours_saturday: 'Saturday: 07:30 AM to 12:00 PM',
+    footer_hours_weekdays: 'Monday to Friday: 07:36 AM to 06:24 PM',
+    footer_hours_saturday: 'Saturday and Sunday: Closed',
     footer_policies_title: 'Policies & Terms',
     footer_disclaimer:
       'The prices shown in this table are estimates for genuine parts and basic supplies for each service and may vary according to technical inspection or additional motorcycle needs.',
@@ -174,8 +174,8 @@ export const SITE_CONTENT_TRANSLATIONS: Record<Exclude<SiteLanguage, 'pt'>, Reco
       'Ubica nuestros concesionarios autorizados en Vitória da Conquista y Guanambi.',
     footer_social_label: 'Síguenos en redes sociales',
     footer_hours_title: 'Horarios de Atención',
-    footer_hours_weekdays: 'Lunes a viernes: 07:30 a 18:00',
-    footer_hours_saturday: 'Sábado: 07:30 a 12:00',
+    footer_hours_weekdays: 'Lunes a viernes: 07:36 a 18:24',
+    footer_hours_saturday: 'Sábado y domingo: Cerrado',
     footer_policies_title: 'Políticas y Términos',
     footer_disclaimer:
       'Los valores mostrados en esta tabla son estimados para piezas genuinas e insumos básicos de cada revisión y pueden variar según inspección técnica o necesidad adicional de la motocicleta.',
@@ -931,12 +931,12 @@ const FAQ_TRANSLATION_MAP: Record<
     en: {
       question: 'What are your business hours?',
       answer:
-        'We are open Monday through Friday from 7:30 AM to 6:00 PM, and on Saturdays from 7:30 AM to 12:00 PM, at our Vitória da Conquista and Guanambi branches.',
+        'We are open Monday through Friday from 7:36 AM to 6:24 PM. We are closed on Saturdays and Sundays. Branches in Vitória da Conquista and Guanambi.',
     },
     es: {
       question: '¿Cuál es el horario de atención?',
       answer:
-        'Atendemos de lunes a viernes de 07:30 a 18:00 y los sábados de 07:30 a 12:00 en nuestras sucursales de Vitória da Conquista y Guanambi.',
+        'Atendemos de lunes a viernes de 07:36 a 18:24. Sábados y domingos cerrado. Sucursales en Vitória da Conquista y Guanambi.',
     },
   },
 };

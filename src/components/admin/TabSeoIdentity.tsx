@@ -648,7 +648,7 @@ export function TabSeoIdentity({
           cnpj: '',
           phone: '',
           whatsapp: '(77) 2888-0003',
-          hours: 'Mo-Fr 07:30-18:00, Sa 07:30-12:00',
+          hours: 'Mo-Fr 07:36-18:24',
           gmb_url: '',
           street: '',
           number: '',
@@ -1530,7 +1530,7 @@ export function TabSeoIdentity({
                       type="text"
                       value={unit.hours}
                       onChange={(e) => handleUpdateUnit(idx, { hours: e.target.value })}
-                      placeholder="Horário (Mo-Fr 07:30-18:00)"
+                      placeholder="Horário (Mo-Fr 07:36-18:24)"
                       className="rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs text-ink focus:border-brand focus:outline-none"
                     />
                     <input

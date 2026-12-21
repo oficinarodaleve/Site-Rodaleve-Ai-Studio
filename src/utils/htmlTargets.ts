@@ -206,7 +206,7 @@ export function buildHtmlEditableTargets({
   pushTextTarget('units_subtitle', 'Unidades: Subtítulo', 'rodape_unidades', 'Descrição abaixo do título de Unidades.');
   pushTextTarget('footer_hours_title', 'Rodapé: Título Horários', 'rodape_unidades', 'Título da coluna de horários no rodapé.');
   pushTextTarget('footer_hours_weekdays', 'Rodapé: Horário Semana', 'rodape_unidades', 'Texto de funcionamento de segunda a sexta.');
-  pushTextTarget('footer_hours_saturday', 'Rodapé: Horário Sábado', 'rodape_unidades', 'Texto de funcionamento aos sábados.');
+  pushTextTarget('footer_hours_saturday', 'Rodapé: Horário Fim de Semana', 'rodape_unidades', 'Texto de funcionamento aos sábados e domingos.');
   pushTextTarget('footer_policies_title', 'Rodapé: Título Políticas', 'rodape_unidades', 'Título da coluna de políticas e termos.');
   pushTextTarget('footer_disclaimer', 'Rodapé: Aviso Estimativo', 'rodape_unidades', 'Texto legal sobre valores estimados no rodapé.');
   pushTextTarget('footer_slogan', 'Rodapé: Slogan', 'rodape_unidades', 'Frase de destaque na faixa inferior do rodapé.');

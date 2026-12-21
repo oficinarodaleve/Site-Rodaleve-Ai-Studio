@@ -1289,7 +1289,7 @@ export const INITIAL_FAQS = [
   },
   {
     question: 'Qual o horário de atendimento?',
-    answer: 'Atendemos de segunda a sexta-feira das 07h30 às 18h00, e aos sábados das 07h30 às 12h00, nas unidades de Vitória da Conquista e Guanambi.',
+    answer: 'Atendemos de segunda a sexta-feira das 07h36 às 18h24. Aos sábados e domingos estamos fechados. Unidades em Vitória da Conquista e Guanambi.',
   },
 ];
 
@@ -1300,7 +1300,7 @@ export const INITIAL_UNITS = [
     cnpj: '13.681.912/0001-25',
     phone: '(77) 3427-8000',
     whatsapp: '(77) 2888-0003',
-    hours: 'Mo-Fr 07:30-18:00, Sa 07:30-12:00',
+    hours: 'Mo-Fr 07:36-18:24',
     gmb_url:
       'https://www.google.com/maps/search/?api=1&query=Rodaleve%20Honda%2C%20Av.%20Pres.%20Dutra%2C%202879%20-%20Centro%2C%20Vit%C3%B3ria%20da%20Conquista%20-%20BA%2C%2045065-075',
     street: 'Av. Pres. Dutra',
@@ -1319,7 +1319,7 @@ export const INITIAL_UNITS = [
     cnpj: '13.681.912/0002-06',
     phone: '(77) 3451-8000',
     whatsapp: '(77) 2888-0003',
-    hours: 'Mo-Fr 07:30-18:00, Sa 07:30-12:00',
+    hours: 'Mo-Fr 07:36-18:24',
     gmb_url: 'https://www.google.com/maps/search/?api=1&query=Av.+Santos+Dumont,+1837+-+Aeroporto+Velho,+Guanambi+-+BA,+46430-000',
     street: 'Av. Santos Dumont',
     number: '1837',
@@ -1335,7 +1335,7 @@ export const INITIAL_UNITS = [
 
 export const INITIAL_SEO_SETTINGS = {
   favicon_url: '',
-  logo_url: '',
+  logo_url: '/uploads/1796435002485-4842f2d31830.png',
   logo_alt: 'Rodaleve Honda – Concessionária Autorizada',
   short_name: 'Rodaleve',
   gestor_logo_url: '/rodaleve-gestor-logo.svg',

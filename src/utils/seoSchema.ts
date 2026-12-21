@@ -7,6 +7,7 @@ import type {
   SeoSettings,
   UnitLocation,
 } from '../types.ts';
+import { normalizeUnitHoursValue } from './mediaUrl.ts';
 
 export const DEFAULT_PUBLIC_ORIGIN = 'https://oficinarodaleve.ai.studio';
 export const LEGACY_CANONICAL_HOST = 'revisoes.rodaleve.com.br';
@@ -449,7 +450,8 @@ export function buildJsonLdGraph(
     const unitSlug = (u.id || `unidade-${index + 1}`)
       .toLowerCase()
       .replace(/[^a-z0-9_-]/g, '-');
-    const openingSpecs = parseOpeningHoursSpecification(u.hours);
+    const normalizedHours = normalizeUnitHoursValue(u.hours);
+    const openingSpecs = parseOpeningHoursSpecification(normalizedHours);
     const streetAddress = `${u.street || ''}${u.number ? `, ${u.number}` : ''}${
       u.neighborhood ? ` - ${u.neighborhood}` : ''
     }`.trim();
@@ -484,7 +486,7 @@ export function buildJsonLdGraph(
                 longitude: u.lng,
               }
             : undefined,
-        openingHours: u.hours || undefined,
+        openingHours: normalizedHours || undefined,
         openingHoursSpecification: openingSpecs.length > 0 ? openingSpecs : undefined,
         aggregateRating: u.rating
           ? {

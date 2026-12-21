@@ -17,6 +17,11 @@ import type {
 import { normalizeCalculatorSettings } from './revisionCalculator.ts';
 import { parseModel360Images } from './model360.ts';
 import { normalizePublicPanelSeoConfig } from './panelModuleConfig.ts';
+import {
+  DEFAULT_OFFICIAL_LOGO_LOCAL_PATH,
+  normalizeLegacyHoursInFaqAnswer,
+  normalizeUnitHoursValue,
+} from './mediaUrl.ts';
 
 export const DEFAULT_SEO_FALLBACK: SeoSettings = {
   meta_title: 'Rodaleve Honda – Tabela de Manutenção e Revisões',
@@ -32,7 +37,7 @@ export const DEFAULT_SEO_FALLBACK: SeoSettings = {
   robots_policy: 'index, follow',
   author_brand: 'Rodaleve Honda',
   favicon_url: '',
-  logo_url: '',
+  logo_url: DEFAULT_OFFICIAL_LOGO_LOCAL_PATH,
   logo_alt: 'Rodaleve Honda',
   gestor_logo_url: '/rodaleve-gestor-logo.svg',
   gestor_title: 'Gestor Rodaleve',
@@ -172,7 +177,7 @@ function normalizeUnits(rawUnits: unknown): UnitLocation[] {
     zip: String(u.zip || ''),
     phone: String(u.phone || ''),
     whatsapp: String(u.whatsapp || ''),
-    hours: String(u.hours || ''),
+    hours: normalizeUnitHoursValue(u.hours),
     lat: Number.isFinite(Number(u.lat)) ? Number(u.lat) : -14.8655,
     lng: Number.isFinite(Number(u.lng)) ? Number(u.lng) : -40.8385,
     rating: Number.isFinite(Number(u.rating)) ? Number(u.rating) : 4.8,
@@ -233,7 +238,7 @@ export function normalizeSeoSettings(raw: unknown): SeoSettings {
     robots_policy: normalizeRobotsPolicy(s.robots_policy),
     author_brand: String(s.author_brand || DEFAULT_SEO_FALLBACK.author_brand),
     favicon_url: String(s.favicon_url ?? ''),
-    logo_url: String(s.logo_url ?? ''),
+    logo_url: String(s.logo_url || DEFAULT_SEO_FALLBACK.logo_url),
     logo_alt: String(s.logo_alt || 'Rodaleve Honda'),
     gestor_logo_url:
       s.gestor_logo_url !== undefined
@@ -369,7 +374,7 @@ export function normalizePublicBootstrapData(raw: unknown): PublicBootstrapData 
     faqs: asArray<Partial<FaqItem>>(r.faqs).map((f) => ({
       id: Number(f.id) || 0,
       question: String(f.question || ''),
-      answer: String(f.answer || ''),
+      answer: normalizeLegacyHoursInFaqAnswer(String(f.answer || '')),
       sort_order: Number(f.sort_order) || 0,
     })),
     seo: normalizeSeoSettings(r.seo),

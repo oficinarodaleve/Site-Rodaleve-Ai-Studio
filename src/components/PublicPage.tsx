@@ -103,6 +103,13 @@ import {
 import { classifyModel3dSource } from '../utils/model3d';
 import { parseModel360Images } from '../utils/model360';
 import { resolveCanonicalBaseUrl } from '../utils/seoSchema';
+import {
+  DEFAULT_HERO_FACADE_LOCAL_PATH,
+  DEFAULT_HERO_FACADE_REMOTE_URL,
+  DEFAULT_OFFICIAL_LOGO_LOCAL_PATH,
+  DEFAULT_OFFICIAL_LOGO_REMOTE_URL,
+  toRemoteOfficialMediaUrl,
+} from '../utils/mediaUrl';
 import { CookieConsentBanner, triggerOpenCookieBanner } from './CookieConsentBanner';
 import { ErrorBoundary } from './ErrorBoundary';
 import { FloatingWhatsApp } from './FloatingWhatsApp';
@@ -470,6 +477,9 @@ export function PublicPage({
   const lastActiveModelIdRef = useRef<number | null>(null);
   const [shouldMountUnits, setShouldMountUnits] = useState(isEditMode);
   const [logoLoadFailed, setLogoLoadFailed] = useState(false);
+  const [logoUseRemoteFallback, setLogoUseRemoteFallback] = useState(false);
+  const [heroFacadeSrc, setHeroFacadeSrc] = useState(DEFAULT_HERO_FACADE_LOCAL_PATH);
+  const [remoteRetryModelImageIds, setRemoteRetryModelImageIds] = useState<Record<number, string>>({});
   const [failedModelImageIds, setFailedModelImageIds] = useState<Record<number, string>>({});
   const [failedModel3dIds, setFailedModel3dIds] = useState<Record<number, string>>({});
 
@@ -1359,16 +1369,35 @@ export function PublicPage({
     });
   };
 
-  const effectiveLogoUrl =
+  const rawEffectiveLogoUrl =
     pendingLogoUrl !== undefined
       ? pendingLogoUrl
       : vbConfig.imageOverrides?.['site_logo'] !== undefined
         ? vbConfig.imageOverrides['site_logo']
-        : data.seo?.logo_url || '';
+        : data.seo?.logo_url || DEFAULT_OFFICIAL_LOGO_LOCAL_PATH;
+
+  const effectiveLogoUrl = logoUseRemoteFallback
+    ? toRemoteOfficialMediaUrl(rawEffectiveLogoUrl) || DEFAULT_OFFICIAL_LOGO_REMOTE_URL
+    : rawEffectiveLogoUrl || DEFAULT_OFFICIAL_LOGO_LOCAL_PATH;
+
+  const handleLogoImageError = useCallback(() => {
+    const remoteCandidate =
+      toRemoteOfficialMediaUrl(rawEffectiveLogoUrl) || DEFAULT_OFFICIAL_LOGO_REMOTE_URL;
+    if (!logoUseRemoteFallback && remoteCandidate && remoteCandidate !== effectiveLogoUrl) {
+      setLogoUseRemoteFallback(true);
+      return;
+    }
+    if (!logoUseRemoteFallback && DEFAULT_OFFICIAL_LOGO_REMOTE_URL !== effectiveLogoUrl) {
+      setLogoUseRemoteFallback(true);
+      return;
+    }
+    setLogoLoadFailed(true);
+  }, [effectiveLogoUrl, logoUseRemoteFallback, rawEffectiveLogoUrl]);
 
   useEffect(() => {
     setLogoLoadFailed(false);
-  }, [effectiveLogoUrl]);
+    setLogoUseRemoteFallback(false);
+  }, [rawEffectiveLogoUrl]);
 
   const effectiveFaviconUrl =
     pendingFaviconUrl !== undefined
@@ -2132,13 +2161,18 @@ export function PublicPage({
               }`}
             >
               <img
-                src="/assets/aistudio/WhatsApp_Image_2026-12-03_at_11.54.27_df3bc791.jpeg"
+                src={heroFacadeSrc}
                 alt="Fachada da concessionária autorizada Rodaleve Honda — oficina de revisão programada para motos em Vitória da Conquista e Guanambi"
                 loading="eager"
                 decoding="async"
                 fetchPriority="high"
                 draggable={false}
                 referrerPolicy="no-referrer"
+                onError={() => {
+                  if (heroFacadeSrc !== DEFAULT_HERO_FACADE_REMOTE_URL) {
+                    setHeroFacadeSrc(DEFAULT_HERO_FACADE_REMOTE_URL);
+                  }
+                }}
                 style={heroImgStyle}
                 className="h-full w-full select-none object-cover"
               />
@@ -2277,12 +2311,17 @@ export function PublicPage({
               }`}
             >
               <img
-                src="/assets/aistudio/WhatsApp_Image_2026-12-03_at_11.54.27_df3bc791.jpeg"
+                src={heroFacadeSrc}
                 alt="Fachada da concessionária autorizada Rodaleve Honda — oficina de revisão programada para motos em Vitória da Conquista e Guanambi"
                 loading="eager"
                 decoding="async"
                 draggable={false}
                 referrerPolicy="no-referrer"
+                onError={() => {
+                  if (heroFacadeSrc !== DEFAULT_HERO_FACADE_REMOTE_URL) {
+                    setHeroFacadeSrc(DEFAULT_HERO_FACADE_REMOTE_URL);
+                  }
+                }}
                 style={heroImgStyle}
                 className="h-full w-full select-none object-cover"
               />
@@ -3138,8 +3177,13 @@ export function PublicPage({
                         const isHighlighted = highlightedModelId === model.id;
                         const failedUrl = failedModelImageIds[model.id];
                         const useFallbackImg = Boolean(failedUrl && failedUrl === model.image_url);
+                        const retriedRemoteUrl = remoteRetryModelImageIds[model.id];
+                        const resolvedModelImgUrl =
+                          retriedRemoteUrl && retriedRemoteUrl === model.image_url
+                            ? toRemoteOfficialMediaUrl(model.image_url)
+                            : model.image_url;
                         const imgSources = getOptimizedMotoImageSources(
-                          model.image_url,
+                          resolvedModelImgUrl,
                           useFallbackImg ? model.segment_slug : undefined
                         );
                         const rawModel3dUrl = (model.modelo_3d_url || '').trim();
@@ -3176,6 +3220,18 @@ export function PublicPage({
                                 model.image_url &&
                                 failedSrc === imgSources.fallbackSrc
                               ) {
+                                const remoteCandidate = toRemoteOfficialMediaUrl(model.image_url);
+                                if (
+                                  remoteCandidate &&
+                                  remoteCandidate !== failedSrc &&
+                                  retriedRemoteUrl !== model.image_url
+                                ) {
+                                  setRemoteRetryModelImageIds((prev) => ({
+                                    ...prev,
+                                    [model.id]: model.image_url,
+                                  }));
+                                  return;
+                                }
                                 setFailedModelImageIds((prev) => ({
                                   ...prev,
                                   [model.id]: model.image_url,
@@ -4460,7 +4516,7 @@ export function PublicPage({
                         height={36}
                         loading="lazy"
                         decoding="async"
-                        onError={() => setLogoLoadFailed(true)}
+                        onError={handleLogoImageError}
                         className="h-9 w-auto object-contain"
                         referrerPolicy="no-referrer"
                       />
@@ -5083,7 +5139,7 @@ export function PublicPage({
                     loading="eager"
                     decoding="async"
                     fetchPriority="high"
-                    onError={() => setLogoLoadFailed(true)}
+                    onError={handleLogoImageError}
                     className="h-8 w-auto object-contain"
                     referrerPolicy="no-referrer"
                   />
