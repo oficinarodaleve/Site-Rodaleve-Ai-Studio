@@ -933,3 +933,20 @@ export function applyOutboxToInsurers(
     (a, b) => (a.sort_order - b.sort_order) || a.name.localeCompare(b.name, 'pt-BR')
   );
 }
+
+export async function fetchSeguradorasViaMicroWorkTerceiro(options?: {
+  startDate?: string;
+  endDate?: string;
+  listaempresas?: number[];
+  snapshotOnly?: boolean;
+  authToken?: string | null;
+}) {
+  const { fetchMicroWorkTerceiroViaProxy } = await import('./microworkProfiles.ts');
+  return fetchMicroWorkTerceiroViaProxy('seguradoras', {
+    startDate: options?.startDate,
+    endDate: options?.endDate,
+    listaempresas: options?.listaempresas,
+    snapshotOnly: options?.snapshotOnly,
+    authToken: options?.authToken,
+  });
+}

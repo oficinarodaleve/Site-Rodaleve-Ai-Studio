@@ -27,6 +27,7 @@ import {
   normalizeTmoHours,
 } from '../../utils/pricing';
 import { saveGestorDraftCache } from '../../utils/gestorBackup';
+import { isJsonResponse, markStaticHostMode } from '../../utils/staticFallback';
 
 interface TabRevisionsProps {
   models: MotoModel[];
@@ -321,12 +322,17 @@ export function TabRevisions({
           target_revision: selectedRev,
         }),
       });
-      const data = await res.json();
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        onToast('error', 'Clonagem no servidor indisponível em modo estático.');
+        return;
+      }
+      const data = (await res.json().catch(() => ({}))) as { error?: string; copied_count?: number };
       if (!res.ok) throw new Error(data.error || 'Erro ao clonar revisão.');
       await onSaved();
       onToast(
         'success',
-        `Dados da ${cloneSourceRev}ª revisão clonados para a ${selectedRev}ª revisão (${data.copied_count} itens e TMOs).`
+        `Dados da ${cloneSourceRev}ª revisão clonados para a ${selectedRev}ª revisão (${data.copied_count ?? 0} itens e TMOs).`
       );
     } catch (e) {
       onToast('error', e instanceof Error ? e.message : 'Erro ao clonar revisão.');
@@ -556,8 +562,13 @@ export function TabRevisions({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ items, tmo_hours: parsedTmo.value }),
       });
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        onToast('success', 'Rascunho de revisão mantido localmente (modo estático).');
+        return;
+      }
       if (!res.ok) {
-        const err = await res.json();
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(err.error || 'Erro ao salvar revisão');
       }
       await onSaved();

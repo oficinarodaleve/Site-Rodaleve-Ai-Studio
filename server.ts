@@ -86,6 +86,7 @@ import {
   DEFAULT_MICROWORK_BASE_URL,
   DEFAULT_MICROWORK_COMPANY_ID,
   DEFAULT_MICROWORK_SCHEMA,
+  executeMicroWorkTerceiroQuery,
   executeQueuedMicroWorkRequest,
   fetchMicroWorkBoxOsGrid,
   fetchMicroWorkConsultores,
@@ -102,6 +103,13 @@ import {
   testMicroWorkConnection,
 } from './src/server/microwork.ts';
 import { fetchMicroWorkRelatorio } from './src/server/relatorio.ts';
+import {
+  extractGestorApiKeyFromHeaders,
+  ingestMwSnapshot,
+  queryMicroWorkViaAgent,
+  verifyGestorAgentApiKey,
+} from './src/server/mwAgent.ts';
+import type { MicroWorkProfileContext } from './src/utils/microworkProfiles.ts';
 import {
   claimInitialPanelPassword,
   clearAdminFailedAttempts,
@@ -180,6 +188,7 @@ import {
   SAMPLE_BOX_CONSULTORES_TEMPLATE_VARS,
   SAMPLE_BOX_GRID_TEMPLATE_VARS,
   SAMPLE_RELATORIO_TEMPLATE_VARS,
+  SAMPLE_SEGURADORAS_TEMPLATE_VARS,
   validateJsonBodyTemplate,
   validateSafeExternalPanelUrl,
 } from './src/utils/panelModuleConfig.ts';
@@ -1615,6 +1624,231 @@ app.post('/api/relatorio/sync', requirePanelOrStaffAuth, async (req, res) => {
     });
   }
 });
+
+// Proxy autenticado unificado para POST https://microworkcloud.com.br/api/integracao/terceiro (Box, Relatório e Seguradoras)
+app.post('/api/microwork/terceiro', requirePanelOrStaffAuth, async (req, res) => {
+  try {
+    const rawContext = typeof req.body?.context === 'string' ? req.body.context.trim().toLowerCase() : '';
+    if (rawContext !== 'box' && rawContext !== 'relatorio' && rawContext !== 'seguradoras') {
+      res.status(400).json({
+        ok: false,
+        code: 'MICROWORK_ERROR',
+        error: 'Parâmetro "context" inválido. Informe "box", "relatorio" ou "seguradoras".',
+      });
+      return;
+    }
+
+    const startDate = typeof req.body?.startDate === 'string' ? req.body.startDate.trim() : undefined;
+    const endDate = typeof req.body?.endDate === 'string' ? req.body.endDate.trim() : undefined;
+    const listaempresas = Array.isArray(req.body?.listaempresas)
+      ? req.body.listaempresas.slice(0, 20)
+      : undefined;
+    const extraFilters =
+      req.body?.extraFilters && typeof req.body.extraFilters === 'object' && !Array.isArray(req.body.extraFilters)
+        ? (req.body.extraFilters as Record<string, string | number | boolean | null>)
+        : undefined;
+
+    const result = await executeMicroWorkTerceiroQuery({
+      context: rawContext,
+      startDate,
+      endDate,
+      listaempresas,
+      extraFilters,
+    });
+
+    res.setHeader('Cache-Control', 'no-store');
+    if (!result.ok) {
+      const safeStatus =
+        result.status === 401 || result.status === 403
+          ? 502
+          : result.status >= 400 && result.status < 600
+            ? result.status
+            : 502;
+      res.status(safeStatus).json({
+        ok: false,
+        code: result.code || 'MICROWORK_ERROR',
+        context: result.context,
+        error: result.errorMessage || 'Falha ao consultar a API MicroWork.',
+        payloadSent: result.payloadSent,
+      });
+      return;
+    }
+
+    res.status(200).json({
+      ok: true,
+      context: result.context,
+      rows: result.rows,
+      data: result.data,
+      payloadSent: result.payloadSent,
+    });
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : 'Erro interno inesperado.';
+    console.error('Error in POST /api/microwork/terceiro:', errMsg);
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(502).json({
+      ok: false,
+      code: 'MICROWORK_ERROR',
+      error: `Falha ao consultar integração MicroWork: ${errMsg}`,
+    });
+  }
+});
+
+// Middleware de autenticação por chave do Gestor (GESTOR_MW_AGENT_KEY) ou sessão autenticada do painel/equipe
+const requireGestorAgentAuth: express.RequestHandler = (req, res, next) => {
+  const apiKey = extractGestorApiKeyFromHeaders(req.headers as Record<string, unknown>);
+  if (apiKey && verifyGestorAgentApiKey(apiKey)) {
+    next();
+    return;
+  }
+  requirePanelOrStaffAuth(req, res, next);
+};
+
+function createMwAgentRouteHandler(context: MicroWorkProfileContext): express.RequestHandler {
+  return async (req, res) => {
+    try {
+      const rawBody = req.body;
+      const bodyIsArray = Array.isArray(rawBody);
+      const body =
+        !bodyIsArray && rawBody && typeof rawBody === 'object'
+          ? (rawBody as Record<string, unknown>)
+          : {};
+      const query = req.query as Record<string, unknown>;
+
+      const rawStart =
+        typeof body.startDate === 'string'
+          ? body.startDate.trim()
+          : typeof query.startDate === 'string'
+            ? query.startDate.trim()
+            : undefined;
+      const rawEnd =
+        typeof body.endDate === 'string'
+          ? body.endDate.trim()
+          : typeof query.endDate === 'string'
+            ? query.endDate.trim()
+            : undefined;
+
+      let listaempresas: Array<number | string> | undefined;
+      if (Array.isArray(body.listaempresas)) {
+        listaempresas = body.listaempresas.slice(0, 20) as Array<number | string>;
+      } else if (typeof query.empresas === 'string' && query.empresas.trim()) {
+        listaempresas = query.empresas
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .slice(0, 20);
+      }
+
+      const extraFilters =
+        body.extraFilters && typeof body.extraFilters === 'object' && !Array.isArray(body.extraFilters)
+          ? (body.extraFilters as Record<string, string | number | boolean | null>)
+          : undefined;
+
+      const hasIngestPayload =
+        req.method === 'POST' &&
+        (bodyIsArray ||
+          Array.isArray(body.Data) ||
+          Array.isArray(body.data) ||
+          Array.isArray(body.rows) ||
+          (body.payload !== undefined &&
+            body.payload !== null &&
+            (Array.isArray(body.payload) || typeof body.payload === 'object')));
+
+      const forceLive = query.live === '1' || query.live === 'true' || body.live === true;
+      const snapshotOnly =
+        body.snapshotOnly === true ||
+        query.snapshot === '1' ||
+        query.snapshot === 'true' ||
+        query.snapshotOnly === '1' ||
+        (req.method === 'GET' && !forceLive && (context === 'seguradoras' || context === 'relatorio'));
+
+      const result = hasIngestPayload
+        ? await ingestMwSnapshot({
+            context,
+            rawPayload: bodyIsArray ? rawBody : body.payload ?? rawBody,
+            schema: typeof body.schema === 'string' ? body.schema : undefined,
+            startDate: rawStart,
+            endDate: rawEnd,
+            listaempresas,
+          })
+        : await queryMicroWorkViaAgent({
+            context,
+            startDate: rawStart,
+            endDate: rawEnd,
+            listaempresas,
+            extraFilters,
+            snapshotOnly,
+          });
+
+      res.setHeader('Cache-Control', 'no-store');
+      if (!result.ok) {
+        const httpStatus =
+          result.code === 'MICROWORK_CLOUDFLARE_NETWORK_BLOCK'
+            ? 503
+            : result.status === 401 || result.status === 403
+              ? 502
+              : result.status >= 400 && result.status < 600
+                ? result.status
+                : 502;
+        res.status(httpStatus).json({
+          ok: false,
+          code: result.code || 'MICROWORK_ERROR',
+          context: result.context,
+          schema: result.schema,
+          source: result.source,
+          networkBlocked: Boolean(result.networkBlocked),
+          challengeDetected: Boolean(result.challengeDetected),
+          ...(result.rayId ? { rayId: result.rayId } : {}),
+          retryAttempted: Boolean(result.retryAttempted),
+          tokenRotated: Boolean(result.tokenRotated),
+          error: result.error || 'Falha ao consultar agente intermediário MicroWork.',
+          payloadSent: result.payloadSent,
+          snapshot: result.snapshot ?? null,
+        });
+        return;
+      }
+
+      res.status(200).json({
+        ok: true,
+        context: result.context,
+        schema: result.schema,
+        source: result.source,
+        fetchedAt: result.fetchedAt,
+        rowCount: result.rowCount,
+        rows: result.rows,
+        ...(result.seguradorasNormalized
+          ? { seguradorasNormalized: result.seguradorasNormalized }
+          : {}),
+        ...(result.seguradorasCandidates
+          ? { seguradorasCandidates: result.seguradorasCandidates }
+          : {}),
+        ...(result.relatorioRows ? { relatorioRows: result.relatorioRows } : {}),
+        ...(result.relatorioKpis ? { relatorioKpis: result.relatorioKpis } : {}),
+        tokenRotated: Boolean(result.tokenRotated),
+        retryAttempted: Boolean(result.retryAttempted),
+        payloadSent: result.payloadSent,
+        snapshot: result.snapshot ?? null,
+      });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Erro interno inesperado.';
+      console.error(`Error in /api/mw/${context}:`, errMsg);
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(502).json({
+        ok: false,
+        code: 'MICROWORK_ERROR',
+        context,
+        error: `Falha no agente intermediário MicroWork (${context}): ${errMsg}`,
+      });
+    }
+  };
+}
+
+// Rotas internas autenticadas por chave do Gestor (ou sessão) para o agente intermediário MicroWork
+app.get('/api/mw/box', requireGestorAgentAuth, createMwAgentRouteHandler('box'));
+app.post('/api/mw/box', requireGestorAgentAuth, createMwAgentRouteHandler('box'));
+app.get('/api/mw/relatorio', requireGestorAgentAuth, createMwAgentRouteHandler('relatorio'));
+app.post('/api/mw/relatorio', requireGestorAgentAuth, createMwAgentRouteHandler('relatorio'));
+app.get('/api/mw/seguradoras', requireGestorAgentAuth, createMwAgentRouteHandler('seguradoras'));
+app.post('/api/mw/seguradoras', requireGestorAgentAuth, createMwAgentRouteHandler('seguradoras'));
 
 // Fallback CORS seguro no backend para a Edge Function sync-box
 let cachedBoxFallbackConfig: { syncUrl: string; anonKey: string } | null = null;
@@ -4374,9 +4608,22 @@ app.post('/api/admin/integrations/test', requireAuth, requireAdminOnly, async (r
 app.post('/api/admin/integrations/test-cloud', requireAuth, requireAdminOnly, async (req: AuthRequest, res: Response) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
-    const incoming = (req.body as { cloud_sync?: unknown })?.cloud_sync;
-    const cfg = normalizeCloudSyncConfig(incoming ?? (await getCloudSyncConfig()));
+    const body = (req.body || {}) as {
+      cloud_sync?: unknown;
+      client_probe?: {
+        ok?: boolean;
+        mode?: 'client_rw' | 'error' | 'unauthenticated' | 'config_invalid';
+        httpStatus?: number;
+        errorCode?: string;
+        latencyMs?: number;
+        path?: string;
+        message?: string;
+        testedAt?: string;
+      };
+    };
+    const cfg = normalizeCloudSyncConfig(body.cloud_sync ?? (await getCloudSyncConfig()));
     const nowIso = new Date().toISOString();
+    const actor = req.adminUser?.name || 'Admin';
 
     if (cfg.provider === 'none') {
       const saved = await saveCloudSyncConfig({
@@ -4386,26 +4633,178 @@ app.post('/api/admin/integrations/test-cloud', requireAuth, requireAdminOnly, as
         last_status: 'unconfigured',
         last_status_message: 'Sincronização em nuvem desativada (modo servidor/local).',
       });
-      res.json({ ok: true, message: saved.last_status_message, cloud_sync: saved });
+      broadcastSeguradorasEvent({ type: 'cloud_sync_updated', actor });
+      res.json({ ok: true, http_status: 200, mode: 'disabled', message: saved.last_status_message, cloud_sync: saved });
       return;
     }
 
     if (cfg.provider === 'firebase') {
-      const hasAll = Boolean(
-        cfg.firebase.project_id.trim() &&
-          cfg.firebase.api_key.trim() &&
-          cfg.firebase.firestore_database_id.trim()
-      );
+      const projectId = cfg.firebase.project_id.trim();
+      const apiKey = cfg.firebase.api_key.trim();
+      const rawDbId = cfg.firebase.firestore_database_id.trim();
+      const dbId = !rawDbId || rawDbId.toLowerCase() === '(default)' ? '(default)' : rawDbId;
+
+      if (!projectId || !apiKey || !rawDbId) {
+        const msg = 'Preencha Project ID, Web API Key e Firestore Database ID.';
+        const saved = await saveCloudSyncConfig({
+          ...cfg,
+          last_tested_at: nowIso,
+          last_status: 'unconfigured',
+          last_status_message: msg,
+        });
+        broadcastSeguradorasEvent({ type: 'cloud_sync_updated', actor });
+        res.status(400).json({ ok: false, http_status: 400, error_code: 'INVALID_ARGUMENT', mode: 'config_invalid', message: msg, cloud_sync: saved });
+        return;
+      }
+
+      if (!/^[a-z][a-z0-9-]{4,62}$/.test(projectId)) {
+        const msg = `Project ID inválido ("${projectId}"). Use apenas letras minúsculas, dígitos e hífens.`;
+        const saved = await saveCloudSyncConfig({
+          ...cfg,
+          last_tested_at: nowIso,
+          last_status: 'error',
+          last_status_message: msg,
+        });
+        broadcastSeguradorasEvent({ type: 'cloud_sync_updated', actor });
+        res.status(400).json({ ok: false, http_status: 400, error_code: 'INVALID_ARGUMENT', mode: 'config_invalid', message: msg, cloud_sync: saved });
+        return;
+      }
+
+      if (dbId !== '(default)' && !/^[a-z][a-z0-9-]{2,126}$/.test(dbId)) {
+        const msg = `Firestore Database ID inválido ("${dbId}").`;
+        const saved = await saveCloudSyncConfig({
+          ...cfg,
+          last_tested_at: nowIso,
+          last_status: 'error',
+          last_status_message: msg,
+        });
+        broadcastSeguradorasEvent({ type: 'cloud_sync_updated', actor });
+        res.status(400).json({ ok: false, http_status: 400, error_code: 'INVALID_ARGUMENT', mode: 'config_invalid', message: msg, cloud_sync: saved });
+        return;
+      }
+
+      // 1) Se o navegador autenticado (Google) executou escrita+leitura real via Firebase SDK, persiste o resultado verificado
+      const probe = body.client_probe;
+      if (probe && (probe.mode === 'client_rw' || probe.mode === 'error') && typeof probe.ok === 'boolean') {
+        const httpStatus = Number.isFinite(probe.httpStatus) ? Number(probe.httpStatus) : probe.ok ? 200 : 500;
+        const safeMsg = String(probe.message || '').trim().slice(0, 300) || (
+          probe.ok
+            ? `Escrita e leitura reais validadas no Firestore (${projectId} / ${dbId}).`
+            : `Falha no teste real do Firestore (HTTP ${httpStatus}).`
+        );
+        const saved = await saveCloudSyncConfig({
+          ...cfg,
+          last_tested_at: nowIso,
+          last_status: probe.ok ? 'connected' : 'error',
+          last_status_message: safeMsg,
+        });
+        broadcastSeguradorasEvent({ type: 'cloud_sync_updated', actor });
+        console.info('[test-cloud:firebase]', {
+          mode: probe.mode,
+          ok: probe.ok,
+          httpStatus,
+          errorCode: probe.errorCode || '',
+          projectId,
+          databaseId: dbId,
+          latencyMs: probe.latencyMs || 0,
+        });
+        res.json({
+          ok: probe.ok,
+          http_status: httpStatus,
+          error_code: probe.errorCode || (probe.ok ? 'OK' : 'ERROR'),
+          mode: probe.mode,
+          latency_ms: probe.latencyMs || 0,
+          message: safeMsg,
+          cloud_sync: saved,
+        });
+        return;
+      }
+
+      // 2) Fallback real via Firestore REST API (nunca finge "connected" sem resposta HTTP real)
+      const restUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(dbId)}/documents/test/connection?key=${encodeURIComponent(apiKey)}`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      const startedAt = Date.now();
+      let ok = false;
+      let httpStatus = 0;
+      let errorCode = '';
+      let message = '';
+      try {
+        const resp = await fetch(restUrl, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          signal: controller.signal,
+        });
+        httpStatus = resp.status;
+        const rawText = await resp.text().catch(() => '');
+        let fbErrStatus = '';
+        let fbErrMsg = '';
+        if (rawText) {
+          try {
+            const parsed = JSON.parse(rawText) as { error?: { status?: string; message?: string } };
+            fbErrStatus = String(parsed?.error?.status || '');
+            fbErrMsg = String(parsed?.error?.message || '');
+          } catch {
+            // mantém rawText truncado
+          }
+        }
+        const latencyMs = Date.now() - startedAt;
+
+        if (resp.ok) {
+          ok = true;
+          errorCode = 'OK';
+          message = `HTTP 200: Banco Firestore "${dbId}" (${projectId}) acessível (${latencyMs}ms). Faça login Google para validar escrita real.`;
+        } else if (resp.status === 404 || fbErrStatus === 'NOT_FOUND') {
+          ok = false;
+          errorCode = fbErrStatus || 'NOT_FOUND';
+          message = `HTTP ${resp.status} (${errorCode}): Banco "${dbId}" não encontrado no projeto "${projectId}". ${fbErrMsg || ''}`.trim();
+        } else if (resp.status === 403 || fbErrStatus === 'PERMISSION_DENIED') {
+          ok = false;
+          errorCode = fbErrStatus || 'PERMISSION_DENIED';
+          message = `HTTP 403 (PERMISSION_DENIED): Banco "${dbId}" existe e está ativo em "${projectId}", mas as regras do Firestore exigem login Google verificado (Admin) para leitura e escrita.`;
+        } else if (resp.status === 400 || fbErrStatus === 'INVALID_ARGUMENT') {
+          ok = false;
+          errorCode = fbErrStatus || 'INVALID_ARGUMENT';
+          message = `HTTP ${resp.status} (${errorCode}): Configuração inválida (${fbErrMsg || 'verifique API Key, Project ID e Database ID'}).`;
+        } else {
+          ok = false;
+          errorCode = fbErrStatus || `HTTP_${resp.status}`;
+          message = `HTTP ${resp.status} (${errorCode}): ${fbErrMsg || 'Resposta inesperada do Firestore.'}`;
+        }
+      } catch (fetchErr) {
+        ok = false;
+        const isTimeout = fetchErr instanceof Error && fetchErr.name === 'AbortError';
+        httpStatus = isTimeout ? 504 : 502;
+        errorCode = isTimeout ? 'TIMEOUT' : 'NETWORK_ERROR';
+        message = isTimeout
+          ? `HTTP 504 (TIMEOUT): Tempo limite excedido ao consultar Firestore (${projectId} / ${dbId}).`
+          : `HTTP 502 (NETWORK_ERROR): Falha de rede ao consultar Firestore (${fetchErr instanceof Error ? fetchErr.message : 'erro'}).`;
+      } finally {
+        clearTimeout(timer);
+      }
+
+      const latencyMs = Date.now() - startedAt;
       const saved = await saveCloudSyncConfig({
         ...cfg,
         last_tested_at: nowIso,
-        last_status: hasAll ? 'connected' : 'unconfigured',
-        last_status_message: hasAll
-          ? `Firebase Firestore pronto para sincronizar (${cfg.firebase.project_id}).`
-          : 'Preencha Project ID, Web API Key e Firestore Database ID.',
+        last_status: ok ? 'connected' : 'error',
+        last_status_message: message.slice(0, 300),
+      });
+      broadcastSeguradorasEvent({ type: 'cloud_sync_updated', actor });
+      console.info('[test-cloud:firebase-rest]', {
+        ok,
+        httpStatus,
+        errorCode,
+        projectId,
+        databaseId: dbId,
+        latencyMs,
       });
       res.json({
-        ok: hasAll,
+        ok,
+        http_status: httpStatus,
+        error_code: errorCode,
+        mode: 'rest_probe',
+        latency_ms: latencyMs,
         message: saved.last_status_message,
         cloud_sync: saved,
       });
@@ -4421,7 +4820,8 @@ app.post('/api/admin/integrations/test-cloud', requireAuth, requireAdminOnly, as
         last_status: 'error',
         last_status_message: urlCheck.error,
       });
-      res.status(400).json({ ok: false, message: urlCheck.error, cloud_sync: saved });
+      broadcastSeguradorasEvent({ type: 'cloud_sync_updated', actor });
+      res.status(400).json({ ok: false, http_status: 400, error_code: 'INVALID_URL', message: urlCheck.error, cloud_sync: saved });
       return;
     }
 
@@ -4434,7 +4834,8 @@ app.post('/api/admin/integrations/test-cloud', requireAuth, requireAdminOnly, as
         last_status: 'unconfigured',
         last_status_message: msg,
       });
-      res.status(400).json({ ok: false, message: msg, cloud_sync: saved });
+      broadcastSeguradorasEvent({ type: 'cloud_sync_updated', actor });
+      res.status(400).json({ ok: false, http_status: 400, error_code: 'MISSING_KEY', message: msg, cloud_sync: saved });
       return;
     }
 
@@ -4442,6 +4843,7 @@ app.post('/api/admin/integrations/test-cloud', requireAuth, requireAdminOnly, as
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 7000);
     let ok = false;
+    let httpStatus = 0;
     let message = '';
     try {
       const resp = await fetch(`${urlCheck.origin}/rest/v1/${table}?select=id&limit=1`, {
@@ -4452,6 +4854,7 @@ app.post('/api/admin/integrations/test-cloud', requireAuth, requireAdminOnly, as
         },
         signal: controller.signal,
       });
+      httpStatus = resp.status;
       if (resp.ok) {
         ok = true;
         message = `Conexão validada com Supabase (${urlCheck.origin}, tabela ${cfg.supabase.orders_table}).`;
@@ -4465,6 +4868,7 @@ app.post('/api/admin/integrations/test-cloud', requireAuth, requireAdminOnly, as
       }
     } catch (fetchErr) {
       ok = false;
+      httpStatus = fetchErr instanceof Error && fetchErr.name === 'AbortError' ? 504 : 502;
       message =
         fetchErr instanceof Error && fetchErr.name === 'AbortError'
           ? 'Tempo limite excedido ao conectar ao Supabase.'
@@ -4479,10 +4883,11 @@ app.post('/api/admin/integrations/test-cloud', requireAuth, requireAdminOnly, as
       last_status: ok ? 'connected' : 'error',
       last_status_message: message,
     });
-    res.json({ ok, message, cloud_sync: saved });
+    broadcastSeguradorasEvent({ type: 'cloud_sync_updated', actor });
+    res.json({ ok, http_status: httpStatus, message, cloud_sync: saved });
   } catch (err) {
     console.error('Error in POST /api/admin/integrations/test-cloud:', err);
-    res.status(500).json({ ok: false, message: 'Falha ao testar banco em nuvem.' });
+    res.status(500).json({ ok: false, http_status: 500, message: 'Falha ao testar banco em nuvem.' });
   }
 });
 
@@ -4620,7 +5025,7 @@ app.post(
         company_id,
         timeout_ms,
       } = (req.body || {}) as {
-        target?: 'box_grid' | 'box_consultores' | 'relatorio';
+        target?: 'box_grid' | 'box_consultores' | 'relatorio' | 'seguradoras';
         url?: string;
         method?: string;
         headers_json?: string;
@@ -4632,7 +5037,13 @@ app.post(
 
       const urlCheck = validateSafeExternalPanelUrl(url, {
         allowEmpty: false,
-        fieldLabel: target === 'relatorio' ? 'URL da API do Relatório' : 'URL do endpoint BOX',
+        allowTemplatePlaceholders: target === 'seguradoras',
+        fieldLabel:
+          target === 'relatorio'
+            ? 'URL da API do Relatório'
+            : target === 'seguradoras'
+              ? 'URL da API de Seguradoras'
+              : 'URL do endpoint BOX',
       });
       if (!urlCheck.ok) {
         res.status(400).json({ ok: false, error: urlCheck.error });
@@ -4654,9 +5065,11 @@ app.post(
       const sampleVars =
         target === 'relatorio'
           ? { ...SAMPLE_RELATORIO_TEMPLATE_VARS, idEmpresa: companyIdNum }
-          : target === 'box_consultores'
-            ? SAMPLE_BOX_CONSULTORES_TEMPLATE_VARS
-            : { ...SAMPLE_BOX_GRID_TEMPLATE_VARS, idEmpresa: companyIdNum };
+          : target === 'seguradoras'
+            ? { ...SAMPLE_SEGURADORAS_TEMPLATE_VARS, idEmpresa: companyIdNum }
+            : target === 'box_consultores'
+              ? SAMPLE_BOX_CONSULTORES_TEMPLATE_VARS
+              : { ...SAMPLE_BOX_GRID_TEMPLATE_VARS, idEmpresa: companyIdNum };
 
       const bodyCheck = validateJsonBodyTemplate(body_json || '{}', sampleVars);
       if (!bodyCheck.ok) {
@@ -4664,9 +5077,16 @@ app.post(
         return;
       }
 
+      const resolvedTestUrl =
+        target === 'seguradoras'
+          ? urlCheck.value
+              .replace(/\{\{cnv\}\}/g, encodeURIComponent(String(sampleVars.cnv || 'rmf2k')))
+              .replace(/\{\{schema\}\}/g, encodeURIComponent(cleanSchema))
+              .replace(/\{idEmpresa\}/g, String(companyIdNum))
+          : urlCheck.value;
       const payloadObj = interpolateJsonTemplate(bodyCheck.formatted, sampleVars);
       const finalUrl =
-        cleanMethod === 'GET' ? appendJsonParamsToUrl(urlCheck.value, payloadObj) : urlCheck.value;
+        cleanMethod === 'GET' ? appendJsonParamsToUrl(resolvedTestUrl, payloadObj) : resolvedTestUrl;
       const serializedBody = cleanMethod === 'POST' ? JSON.stringify(payloadObj) : undefined;
 
       const [mwRow, panelSecrets] = await Promise.all([

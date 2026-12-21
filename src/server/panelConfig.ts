@@ -13,6 +13,7 @@ import type {
   PanelPageSeoConfig,
   PublicPanelSeoConfig,
   RelatorioModuleConfig,
+  SeguradorasModuleConfig,
 } from '../types.ts';
 import {
   clampTimeoutMs,
@@ -21,6 +22,7 @@ import {
   DEFAULT_PUBLIC_PANEL_SEO,
   DEFAULT_RELATORIO_MODULE_CONFIG,
   DEFAULT_RELATORIO_SEO_CONFIG,
+  DEFAULT_SEGURADORAS_MODULE_CONFIG,
   normalizeHttpMethod,
   normalizePanelPageSeo,
   parseAndValidateHeadersJson,
@@ -28,6 +30,7 @@ import {
   SAMPLE_BOX_GRID_TEMPLATE_VARS,
   SAMPLE_BOX_OS_DETAIL_TEMPLATE_VARS,
   SAMPLE_RELATORIO_TEMPLATE_VARS,
+  SAMPLE_SEGURADORAS_TEMPLATE_VARS,
   validateJsonBodyTemplate,
   validateSafeExternalPanelUrl,
 } from '../utils/panelModuleConfig.ts';
@@ -53,6 +56,7 @@ export interface StoredPanelModulesDocument {
   relatorio_title: string;
   box: BoxModuleConfig;
   relatorio: RelatorioModuleConfig;
+  seguradoras: SeguradorasModuleConfig;
   box_seo: PanelPageSeoConfig;
   relatorio_seo: PanelPageSeoConfig;
 }
@@ -132,6 +136,15 @@ export async function getStoredPanelModulesDocument(): Promise<StoredPanelModule
     api_url: envRelatorioUrl,
   };
 
+  const segDefaults: SeguradorasModuleConfig = {
+    ...DEFAULT_SEGURADORAS_MODULE_CONFIG,
+    base_url: fallbackBaseUrl,
+    schema: fallbackSchema,
+    company_id: fallbackCompanyId,
+    api_url: `${fallbackBaseUrl}/api/integracao/terceiro`,
+    fallback_url: `${fallbackBaseUrl}/Relatorio/ObterDados?__cnv={{cnv}}&schema=${encodeURIComponent(fallbackSchema)}`,
+  };
+
   if (!rawDoc) {
     return {
       customized: false,
@@ -140,6 +153,7 @@ export async function getStoredPanelModulesDocument(): Promise<StoredPanelModule
       relatorio_title: DEFAULT_PUBLIC_PANEL_SEO.relatorio_title,
       box: baseDefaults,
       relatorio: relDefaults,
+      seguradoras: segDefaults,
       box_seo: { ...DEFAULT_BOX_SEO_CONFIG },
       relatorio_seo: { ...DEFAULT_RELATORIO_SEO_CONFIG },
     };
@@ -148,6 +162,7 @@ export async function getStoredPanelModulesDocument(): Promise<StoredPanelModule
   const parsed = safeParseJson<Partial<StoredPanelModulesDocument>>(rawDoc, {});
   const rawBox = (parsed.box || {}) as Partial<BoxModuleConfig>;
   const rawRel = (parsed.relatorio || {}) as Partial<RelatorioModuleConfig>;
+  const rawSeg = (parsed.seguradoras || {}) as Partial<SeguradorasModuleConfig>;
 
   const resolvedBaseUrl = String(rawBox.base_url ?? '').trim() || baseDefaults.base_url;
 
@@ -193,6 +208,22 @@ export async function getStoredPanelModulesDocument(): Promise<StoredPanelModule
       body_json:
         String(rawRel.body_json ?? '').trim() || DEFAULT_RELATORIO_MODULE_CONFIG.body_json,
       timeout_ms: clampTimeoutMs(rawRel.timeout_ms, DEFAULT_RELATORIO_MODULE_CONFIG.timeout_ms),
+    },
+    seguradoras: {
+      enabled: rawSeg.enabled !== false,
+      base_url: String(rawSeg.base_url ?? '').trim() || segDefaults.base_url,
+      schema: String(rawSeg.schema ?? '').trim() || segDefaults.schema,
+      company_id: String(rawSeg.company_id ?? '').trim() || segDefaults.company_id,
+      api_url: String(rawSeg.api_url ?? '').trim() || segDefaults.api_url,
+      fallback_url:
+        rawSeg.fallback_url !== undefined
+          ? String(rawSeg.fallback_url).trim()
+          : segDefaults.fallback_url,
+      method: normalizeHttpMethod(rawSeg.method, 'POST'),
+      headers_json: String(rawSeg.headers_json ?? '').trim() || '{}',
+      body_json:
+        String(rawSeg.body_json ?? '').trim() || DEFAULT_SEGURADORAS_MODULE_CONFIG.body_json,
+      timeout_ms: clampTimeoutMs(rawSeg.timeout_ms, DEFAULT_SEGURADORAS_MODULE_CONFIG.timeout_ms),
     },
     box_seo: normalizePanelPageSeo(parsed.box_seo, DEFAULT_BOX_SEO_CONFIG),
     relatorio_seo: normalizePanelPageSeo(parsed.relatorio_seo, DEFAULT_RELATORIO_SEO_CONFIG),
@@ -334,6 +365,7 @@ export async function getAdminPanelModulesConfig(): Promise<PanelModulesAdminCon
     },
     box: doc.box,
     relatorio: doc.relatorio,
+    seguradoras: doc.seguradoras,
     box_seo: doc.box_seo,
     relatorio_seo: doc.relatorio_seo,
     credentials: {
@@ -364,6 +396,7 @@ export interface SavePanelModulesInput {
   };
   box?: Partial<BoxModuleConfig>;
   relatorio?: Partial<RelatorioModuleConfig>;
+  seguradoras?: Partial<SeguradorasModuleConfig>;
   box_seo?: Partial<PanelPageSeoConfig>;
   relatorio_seo?: Partial<PanelPageSeoConfig>;
   credentials?: {
@@ -387,6 +420,7 @@ export async function saveAdminPanelModulesConfig(
 
   const nextBoxInput = input.box || {};
   const nextRelInput = input.relatorio || {};
+  const nextSegInput = input.seguradoras || {};
 
   // Validate URLs (strict SSRF protection)
   const baseUrlCheck = validateSafeExternalPanelUrl(
@@ -433,6 +467,32 @@ export async function saveAdminPanelModulesConfig(
   );
   if (!relUrlCheck.ok) return relUrlCheck;
 
+  const segBaseUrlCheck = validateSafeExternalPanelUrl(
+    nextSegInput.base_url ?? current.seguradoras.base_url,
+    { allowEmpty: false, fieldLabel: 'URL Base do MicroWork (Seguradoras)' }
+  );
+  if (!segBaseUrlCheck.ok) return segBaseUrlCheck;
+
+  const segApiUrlCheck = validateSafeExternalPanelUrl(
+    nextSegInput.api_url ?? current.seguradoras.api_url,
+    {
+      allowEmpty: true,
+      allowTemplatePlaceholders: true,
+      fieldLabel: 'URL da API de Seguradoras',
+    }
+  );
+  if (!segApiUrlCheck.ok) return segApiUrlCheck;
+
+  const segFallbackUrlCheck = validateSafeExternalPanelUrl(
+    nextSegInput.fallback_url ?? current.seguradoras.fallback_url,
+    {
+      allowEmpty: true,
+      allowTemplatePlaceholders: true,
+      fieldLabel: 'URL Fallback de Seguradoras (ObterDados)',
+    }
+  );
+  if (!segFallbackUrlCheck.ok) return segFallbackUrlCheck;
+
   const loginUrlCheck = validateSafeExternalPanelUrl(
     input.credentials?.login_url ?? currentSecrets.login_url,
     { allowEmpty: true, fieldLabel: 'URL de Login/Renovação MicroWork' }
@@ -451,6 +511,12 @@ export async function saveAdminPanelModulesConfig(
     'Cabeçalhos JSON do Relatório'
   );
   if (!relHeadersCheck.ok) return relHeadersCheck;
+
+  const segHeadersCheck = parseAndValidateHeadersJson(
+    nextSegInput.headers_json ?? current.seguradoras.headers_json,
+    'Cabeçalhos JSON de Seguradoras'
+  );
+  if (!segHeadersCheck.ok) return segHeadersCheck;
 
   // Validate JSON templates
   const boxGridBodyCheck = validateJsonBodyTemplate(
@@ -481,6 +547,13 @@ export async function saveAdminPanelModulesConfig(
   );
   if (!relBodyCheck.ok) return relBodyCheck;
 
+  const segBodyCheck = validateJsonBodyTemplate(
+    nextSegInput.body_json ?? current.seguradoras.body_json,
+    SAMPLE_SEGURADORAS_TEMPLATE_VARS,
+    'Corpo JSON de Seguradoras'
+  );
+  if (!segBodyCheck.ok) return segBodyCheck;
+
   const cleanSchema = String(nextBoxInput.schema ?? current.box.schema)
     .trim()
     .replace(/[^a-zA-Z0-9_-]/g, '');
@@ -495,7 +568,22 @@ export async function saveAdminPanelModulesConfig(
     return { ok: false, error: 'ID da Empresa (IdEmpresa) deve ser numérico.' };
   }
 
+  const cleanSegSchema = String(nextSegInput.schema ?? current.seguradoras.schema)
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!cleanSegSchema) {
+    return { ok: false, error: 'Schema (Tenant) de Seguradoras inválido.' };
+  }
+
+  const cleanSegCompanyId = String(nextSegInput.company_id ?? current.seguradoras.company_id)
+    .trim()
+    .replace(/\D/g, '');
+  if (!cleanSegCompanyId) {
+    return { ok: false, error: 'ID da Empresa (Seguradoras) deve ser numérico.' };
+  }
+
   const cleanBaseUrl = baseUrlCheck.value.replace(/\/+$/, '');
+  const cleanSegBaseUrl = segBaseUrlCheck.value.replace(/\/+$/, '');
 
   const nextDoc: StoredPanelModulesDocument = {
     customized: true,
@@ -547,6 +635,21 @@ export async function saveAdminPanelModulesConfig(
       headers_json: relHeadersCheck.formatted,
       body_json: relBodyCheck.formatted,
       timeout_ms: clampTimeoutMs(nextRelInput.timeout_ms, current.relatorio.timeout_ms),
+    },
+    seguradoras: {
+      enabled:
+        nextSegInput.enabled !== undefined
+          ? Boolean(nextSegInput.enabled)
+          : current.seguradoras.enabled,
+      base_url: cleanSegBaseUrl,
+      schema: cleanSegSchema,
+      company_id: cleanSegCompanyId,
+      api_url: segApiUrlCheck.value,
+      fallback_url: segFallbackUrlCheck.value,
+      method: normalizeHttpMethod(nextSegInput.method, current.seguradoras.method),
+      headers_json: segHeadersCheck.formatted,
+      body_json: segBodyCheck.formatted,
+      timeout_ms: clampTimeoutMs(nextSegInput.timeout_ms, current.seguradoras.timeout_ms),
     },
     box_seo: input.box_seo
       ? normalizePanelPageSeo(input.box_seo, current.box_seo)

@@ -268,3 +268,329 @@ export async function syncRelatorioFromServer(filters: RelatorioFilters): Promis
   inFlightKey = key;
   return run;
 }
+
+export {
+  buildMicroWorkFilterString,
+  buildMicroWorkTerceiroPayload,
+  MICROWORK_PROFILES,
+} from './microworkProfiles';
+
+export async function fetchRelatorioViaMicroWorkTerceiro(options?: {
+  startDate?: string;
+  endDate?: string;
+  listaempresas?: number[];
+}) {
+  const { fetchMicroWorkTerceiroViaProxy } = await import('./microworkProfiles');
+  return fetchMicroWorkTerceiroViaProxy('relatorio', {
+    startDate: options?.startDate,
+    endDate: options?.endDate,
+    listaempresas: options?.listaempresas,
+    authToken: getPanelToken(),
+  });
+}
+
+function extractIsoDateFromMwText(raw: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  const isoMatch = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed);
+  if (isoMatch) return isoMatch[1];
+  const brMatch = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(trimmed);
+  if (brMatch) return `${brMatch[3]}-${brMatch[2]}-${brMatch[1]}`;
+  return '';
+}
+
+/**
+ * Converte um payload `ObterDados` (`{ Data: [...] }`, array ou snapshot salvo)
+ * em `RelatorioPayload` somando valores monetários em todas as linhas válidas
+ * e contando OS/passagens sem duplicar OS.
+ */
+export async function buildRelatorioPayloadFromObterDados(
+  rawPayload: unknown,
+  filters: RelatorioFilters,
+  fetchedAt?: string
+): Promise<RelatorioPayload | null> {
+  const {
+    computeRelatorioKpisFromObterDados,
+    parseObterDadosRelatorio,
+  } = await import('./microworkObterDados');
+
+  const allNormalized = parseObterDadosRelatorio(rawPayload);
+  if (allNormalized.length === 0) return null;
+
+  const consultorSet = new Set<string>(CONSULTOR_CATALOG.map((c) => c.nome));
+  const tipoSet = new Set<string>();
+  for (const r of allNormalized) {
+    if (r.consultor) consultorSet.add(r.consultor);
+    if (r.tipoOs) tipoSet.add(r.tipoOs);
+  }
+
+  const consultorFilterNorm = filters.consultor.trim().toLowerCase();
+  const tipoFilterNorm = filters.tipoOs.trim().toLowerCase();
+
+  const filtered = allNormalized.filter((r) => {
+    const rowIso =
+      extractIsoDateFromMwText(r.conclusao) ||
+      extractIsoDateFromMwText(r.dataEmissao) ||
+      extractIsoDateFromMwText(r.emissao);
+    if (
+      filters.mes !== 'ALL' &&
+      rowIso &&
+      (rowIso < filters.dataInicial || rowIso > filters.dataFinal)
+    ) {
+      return false;
+    }
+    if (
+      consultorFilterNorm &&
+      consultorFilterNorm !== 'todos' &&
+      r.consultor.trim().toLowerCase() !== consultorFilterNorm
+    ) {
+      return false;
+    }
+    if (
+      tipoFilterNorm &&
+      tipoFilterNorm !== 'todos' &&
+      r.tipoOs.trim().toLowerCase() !== tipoFilterNorm
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  const rowsToAggregate = filtered.length > 0 ? filtered : allNormalized;
+  const kpis = computeRelatorioKpisFromObterDados(rowsToAggregate);
+
+  const dailyMap = new Map<
+    string,
+    { dateIso: string; label: string; faturamento: number; passagens: number }
+  >();
+  const consultorMap = new Map<
+    string,
+    { nome: string; passagens: number; vendas: number; maoDeObra: number; mercadorias: number }
+  >();
+  const seenOsGlobal = new Set<string>();
+  const seenOsDaily = new Map<string, Set<string>>();
+  const seenOsConsultor = new Map<string, Set<string>>();
+
+  for (let idx = 0; idx < rowsToAggregate.length; idx += 1) {
+    const r = rowsToAggregate[idx];
+    const osKey = (r.numeroOs || '').trim().toUpperCase() || `__row_${idx}`;
+    const isFirstOs = !seenOsGlobal.has(osKey);
+    seenOsGlobal.add(osKey);
+
+    const rowCountIncrement =
+      r.qtdePassagem > 0
+        ? Math.round(r.qtdePassagem)
+        : r.contarPassagem > 0
+          ? Math.round(r.contarPassagem)
+          : r.qtdeOs > 0
+            ? Math.round(r.qtdeOs)
+            : r.contarOs > 0
+              ? Math.round(r.contarOs)
+              : isFirstOs
+                ? 1
+                : 0;
+
+    const dateIso =
+      extractIsoDateFromMwText(r.conclusao) ||
+      extractIsoDateFromMwText(r.dataEmissao) ||
+      extractIsoDateFromMwText(r.emissao) ||
+      filters.dataInicial;
+    if (dateIso) {
+      const [, m, d] = dateIso.split('-');
+      let pt = dailyMap.get(dateIso);
+      if (!pt) {
+        pt = { dateIso, label: m && d ? `${d}/${m}` : dateIso, faturamento: 0, passagens: 0 };
+        dailyMap.set(dateIso, pt);
+      }
+      pt.faturamento = Math.round((pt.faturamento + r.valorTotal) * 100) / 100;
+      let dSet = seenOsDaily.get(dateIso);
+      if (!dSet) {
+        dSet = new Set<string>();
+        seenOsDaily.set(dateIso, dSet);
+      }
+      if (rowCountIncrement > 0 && !dSet.has(osKey)) {
+        dSet.add(osKey);
+        pt.passagens += rowCountIncrement;
+      }
+    }
+
+    const cName = r.consultor || '—';
+    let cEntry = consultorMap.get(cName);
+    if (!cEntry) {
+      cEntry = { nome: cName, passagens: 0, vendas: 0, maoDeObra: 0, mercadorias: 0 };
+      consultorMap.set(cName, cEntry);
+    }
+    cEntry.vendas = Math.round((cEntry.vendas + r.valorTotal) * 100) / 100;
+    cEntry.maoDeObra = Math.round((cEntry.maoDeObra + r.totalServico) * 100) / 100;
+    cEntry.mercadorias = Math.round((cEntry.mercadorias + r.totalMercadoria) * 100) / 100;
+    let cSet = seenOsConsultor.get(cName);
+    if (!cSet) {
+      cSet = new Set<string>();
+      seenOsConsultor.set(cName, cSet);
+    }
+    if (rowCountIncrement > 0 && !cSet.has(osKey)) {
+      cSet.add(osKey);
+      cEntry.passagens += rowCountIncrement;
+    }
+  }
+
+  const cmvEstimado = Math.max(
+    0,
+    Math.round((kpis.totalMercadoria - kpis.lucroMercadorias) * 100) / 100
+  );
+  const rentPercent =
+    kpis.totalMercadoria > 0
+      ? Math.round((kpis.lucroMercadorias / kpis.totalMercadoria) * 10000) / 100
+      : 0;
+
+  return {
+    summary: {
+      vendasGerais: kpis.valorTotal,
+      vendasMaoDeObra: kpis.totalServico,
+      vendasMercadorias: kpis.totalMercadoria,
+      passagens: kpis.passagens,
+      ticketPorPassagem: kpis.ticketPorPassagem,
+      revisoes: kpis.totalRevisao,
+    },
+    mixMercadorias: EMPTY_MIX_MERCADORIAS.map((item) =>
+      item.key === 'pecas'
+        ? { ...item, valor: kpis.totalMercadoria, unidades: kpis.qtdeOs }
+        : { ...item }
+    ),
+    serieDiaria: Array.from(dailyMap.values()).sort((a, b) => a.dateIso.localeCompare(b.dateIso)),
+    performanceConsultor: Array.from(consultorMap.values()).sort((a, b) => b.vendas - a.vendas),
+    performanceTecnico: [],
+    topProdutos: [],
+    rentabilidadePecas: {
+      faturamentoPecas: kpis.totalMercadoria,
+      cmvPecas: cmvEstimado,
+      lucroPecas: kpis.lucroMercadorias,
+      rentabilidadePercent: rentPercent,
+    },
+    filterOptions: {
+      consultores: Array.from(consultorSet).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+      tecnicos: TECNICO_CATALOG.map((t) => t.nome).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+      tiposOs: Array.from(tipoSet).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+    },
+    lastUpdatedAt: fetchedAt || new Date().toISOString(),
+    periodStart: filters.dataInicial,
+    periodEnd: filters.dataFinal,
+  };
+}
+
+/**
+ * Busca o último snapshot válido de `/api/mw/relatorio` (GET) para manter o painel
+ * funcional quando o servidor não tem sessão ativa (`CloudSession`/`cf_clearance`).
+ */
+export async function fetchRelatorioSnapshotPayload(
+  filters: RelatorioFilters
+): Promise<{ payload: RelatorioPayload; fetchedAt?: string; rowCount: number } | null> {
+  const panelToken = getPanelToken();
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
+  };
+  if (panelToken) {
+    headers.Authorization = `Bearer ${panelToken}`;
+  }
+
+  try {
+    const res = await fetch('/api/mw/relatorio', {
+      method: 'GET',
+      headers,
+      credentials: 'include',
+    });
+    if (!isJsonResponse(res) || !res.ok) return null;
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      rows?: unknown[];
+      fetchedAt?: string;
+      rowCount?: number;
+      snapshot?: { rows?: unknown[]; fetchedAt?: string; rowCount?: number } | null;
+    } | null;
+    if (!data?.ok) return null;
+    const rawRows = Array.isArray(data.rows) && data.rows.length > 0
+      ? data.rows
+      : Array.isArray(data.snapshot?.rows)
+        ? data.snapshot!.rows!
+        : [];
+    if (rawRows.length === 0) return null;
+    const fetchedAt = data.fetchedAt || data.snapshot?.fetchedAt;
+    const payload = await buildRelatorioPayloadFromObterDados(rawRows, filters, fetchedAt);
+    if (!payload) return null;
+    return { payload, fetchedAt, rowCount: rawRows.length };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Envia um snapshot real de `ObterDados` (`{ Data: [...] }` ou array) para
+ * `POST /api/mw/relatorio`, persistindo sem sobrescrever snapshot válido se vazio.
+ */
+export async function uploadRelatorioObterDadosSnapshot(
+  rawPayload: unknown,
+  filters: RelatorioFilters
+): Promise<{ payload: RelatorioPayload; fetchedAt?: string; rowCount: number }> {
+  const panelToken = getPanelToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
+  };
+  if (panelToken) {
+    headers.Authorization = `Bearer ${panelToken}`;
+  }
+
+  const res = await fetch('/api/mw/relatorio', {
+    method: 'POST',
+    headers,
+    credentials: 'include',
+    body: JSON.stringify({
+      payload: rawPayload,
+      startDate: filters.dataInicial,
+      endDate: filters.dataFinal,
+    }),
+  });
+
+  if (!isJsonResponse(res)) {
+    throw new RelatorioSyncError(
+      'Modo estático ativo: não foi possível gravar o snapshot no servidor.',
+      { status: res.status, code: 'STATIC_HOST_NON_JSON' }
+    );
+  }
+
+  const parsed = (await res.json().catch(() => null)) as {
+    ok?: boolean;
+    error?: string;
+    code?: string;
+    rows?: unknown[];
+    rowCount?: number;
+    fetchedAt?: string;
+  } | null;
+
+  if (!res.ok || !parsed?.ok) {
+    throw new RelatorioSyncError(
+      parsed?.error || `Falha ao salvar snapshot de relatório (HTTP ${res.status}).`,
+      { status: res.status, code: parsed?.code }
+    );
+  }
+
+  const built = await buildRelatorioPayloadFromObterDados(
+    parsed.rows || rawPayload,
+    filters,
+    parsed.fetchedAt
+  );
+  if (!built) {
+    throw new RelatorioSyncError(
+      'Nenhum registro válido encontrado no JSON ObterDados importado.',
+      { status: 422, code: 'MICROWORK_EMPTY_RESULT' }
+    );
+  }
+  return {
+    payload: built,
+    fetchedAt: parsed.fetchedAt,
+    rowCount: parsed.rowCount || 0,
+  };
+}
+

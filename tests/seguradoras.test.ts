@@ -384,7 +384,8 @@ test('6) Fila offline (outbox), validação SSRF e badge de status na nuvem', ()
     outboxCount: 1,
   });
   assert.equal(offlineStatus.syncedToCloud, false);
-  assert.equal(offlineStatus.label, 'Salvo Localmente (Modo Offline / Sem Nuvem)');
+  assert.equal(offlineStatus.tone, 'offline');
+  assert.equal(offlineStatus.label, 'Salvo Localmente (Modo Offline)');
 
   const disabledStatus = resolveSeguradorasCloudStatus({
     cloudConfig: { ...supabaseCfg, provider: 'none', enabled: false },
@@ -392,7 +393,59 @@ test('6) Fila offline (outbox), validação SSRF e badge de status na nuvem', ()
     outboxCount: 0,
   });
   assert.equal(disabledStatus.syncedToCloud, false);
+  assert.equal(disabledStatus.tone, 'offline');
   assert.equal(disabledStatus.label, 'Salvo Localmente (Modo Offline / Sem Nuvem)');
+
+  const firebaseCfg: CloudSyncConfig = {
+    ...supabaseCfg,
+    provider: 'firebase',
+    firebase: {
+      api_key: 'fake-key',
+      auth_domain: 'oval-nectar-h3rp2.firebaseapp.com',
+      project_id: 'oval-nectar-h3rp2',
+      app_id: '1:123:web:abc',
+      firestore_database_id: 'ai-studio-tabeladerevisoho-2e53c013-4854-4e5f-9058-29a0bc47bde9',
+    },
+    last_status: 'connected',
+    last_tested_at: '2026-12-21T18:17:36.093Z',
+  };
+  const fbConnected = resolveSeguradorasCloudStatus({
+    cloudConfig: firebaseCfg,
+    online: true,
+    outboxCount: 0,
+    firebaseClientAuthenticated: true,
+  });
+  assert.equal(fbConnected.syncedToCloud, true);
+  assert.equal(fbConnected.tone, 'connected');
+  assert.equal(fbConnected.label, 'Sincronizado na Nuvem');
+
+  const fbNeedsGoogle = resolveSeguradorasCloudStatus({
+    cloudConfig: firebaseCfg,
+    online: true,
+    outboxCount: 0,
+    firebaseClientAuthenticated: false,
+  });
+  assert.equal(fbNeedsGoogle.syncedToCloud, true);
+  assert.equal(fbNeedsGoogle.tone, 'warning');
+  assert.equal(fbNeedsGoogle.label, 'Nuvem Ativa (Login Google p/ Tempo Real)');
+
+  const fbError = resolveSeguradorasCloudStatus({
+    cloudConfig: { ...firebaseCfg, last_status: 'error', last_status_message: 'HTTP 403' },
+    online: true,
+    outboxCount: 0,
+  });
+  assert.equal(fbError.syncedToCloud, false);
+  assert.equal(fbError.tone, 'error');
+  assert.equal(fbError.label, 'Erro de Conexão — Firestore');
+
+  const pendingOutbox = resolveSeguradorasCloudStatus({
+    cloudConfig: firebaseCfg,
+    online: true,
+    outboxCount: 2,
+  });
+  assert.equal(pendingOutbox.syncedToCloud, false);
+  assert.equal(pendingOutbox.tone, 'warning');
+  assert.equal(pendingOutbox.label, 'Sincronização Pendente (2)');
 });
 
 test('7) Catálogo pré-cadastrado contém as 19 Associações (incl. Força Car, Atlas, Bem Car, Auto 7) e 11 Seguradoras', () => {

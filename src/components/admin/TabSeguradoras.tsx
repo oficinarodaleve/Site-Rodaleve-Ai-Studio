@@ -33,6 +33,8 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from '../../lib/firebase';
 import {
   canUseFirestoreClientSync,
   deleteOrderFromFirestore,
@@ -40,6 +42,12 @@ import {
   syncInsurerToFirestore,
   syncOrderToFirestore,
 } from '../../lib/firestoreSync';
+import {
+  deleteRodaleveSeguradorasOsViaSdk,
+  fetchRodaleveSeguradorasOsViaSdk,
+  fetchRodaleveUsuariosViaSdk,
+  upsertRodaleveSeguradorasOsViaSdk,
+} from '../../lib/supabaseClient';
 import {
   AdminUser,
   CloudSyncConfig,
@@ -54,11 +62,15 @@ import {
 } from '../../types';
 import { adminFetch } from '../../utils/adminAuth';
 import {
+  CLOUD_SYNC_STORAGE_KEY,
+  CLOUD_SYNC_UPDATED_EVENT,
+  deleteSupabaseInsurer,
   fetchSupabaseSeguradorasOrders,
+  readStoredCloudSyncConfig,
   resolveSeguradorasCloudStatus,
+  saveStoredCloudSyncConfig,
   upsertSupabaseInsurers,
   upsertSupabaseSeguradorasOrders,
-  deleteSupabaseInsurer,
 } from '../../utils/cloudSync';
 import {
   INSURER_CHECKLIST_STEPS,
@@ -231,7 +243,10 @@ export function TabSeguradoras({
     }));
   });
   const [serverCloudSync, setServerCloudSync] = useState<CloudSyncConfig | undefined>(
-    cloudSyncConfig
+    () => cloudSyncConfig || readStoredCloudSyncConfig() || undefined
+  );
+  const [firebaseSignedIn, setFirebaseSignedIn] = useState<boolean>(() =>
+    Boolean(auth.currentUser && auth.currentUser.emailVerified)
   );
   const [outbox, setOutbox] = useState<SeguradorasOutboxItem[]>(() => loadSeguradorasOutbox());
   const [online, setOnline] = useState<boolean>(() =>
@@ -240,6 +255,7 @@ export function TabSeguradoras({
   const [staticMode, setStaticMode] = useState<boolean>(() => isStaticHostMode());
   const [loading, setLoading] = useState<boolean>(true);
   const [syncing, setSyncing] = useState<boolean>(false);
+  const [syncingMicroWork, setSyncingMicroWork] = useState<boolean>(false);
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
   const [expandedOrderIds, setExpandedOrderIds] = useState<Record<string, boolean>>({});
 
@@ -292,7 +308,14 @@ export function TabSeguradoras({
   const [gestorPasswordsOpen, setGestorPasswordsOpen] = useState(false);
 
   // Modal Configurações de Seguradoras & Associações (Somente Admin)
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(() => {
+    if (!isAdmin || typeof window === 'undefined') return false;
+    try {
+      return new URLSearchParams(window.location.search).get('config') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [settingsTypeFilter, setSettingsTypeFilter] = useState<'ALL' | InsurerEntityType>('ALL');
   const [editingInsurerId, setEditingInsurerId] = useState<string | null>(null);
   const [insurerName, setInsurerName] = useState('');
@@ -305,12 +328,38 @@ export function TabSeguradoras({
   const [busyConsultantAction, setBusyConsultantAction] = useState<string | null>(null);
 
   const effectiveCloudConfig = serverCloudSync || cloudSyncConfig;
+  const effectiveCloudConfigRef = useRef<CloudSyncConfig | undefined>(effectiveCloudConfig);
+  useEffect(() => {
+    effectiveCloudConfigRef.current = effectiveCloudConfig;
+  }, [effectiveCloudConfig]);
 
   useEffect(() => {
     if (cloudSyncConfig) {
       setServerCloudSync(cloudSyncConfig);
     }
   }, [cloudSyncConfig]);
+
+  useEffect(() => {
+    const handleCloudUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<CloudSyncConfig | undefined>).detail;
+      setServerCloudSync(detail || readStoredCloudSyncConfig() || undefined);
+    };
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === CLOUD_SYNC_STORAGE_KEY) {
+        setServerCloudSync(readStoredCloudSyncConfig() || undefined);
+      }
+    };
+    window.addEventListener(CLOUD_SYNC_UPDATED_EVENT, handleCloudUpdated);
+    window.addEventListener('storage', handleStorage);
+    const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
+      setFirebaseSignedIn(Boolean(fbUser && fbUser.emailVerified));
+    });
+    return () => {
+      window.removeEventListener(CLOUD_SYNC_UPDATED_EVENT, handleCloudUpdated);
+      window.removeEventListener('storage', handleStorage);
+      unsubAuth();
+    };
+  }, []);
 
   const persistLocalSnapshot = useCallback(
     (
@@ -347,17 +396,48 @@ export function TabSeguradoras({
           setStaticMode(true);
           const cached = loadSeguradorasOfflineCache();
           const currentOutbox = loadSeguradorasOutbox();
-          const localOrders = applyOutboxToOrders(cached?.orders || [], currentOutbox);
+          let baseOrders = cached?.orders || [];
+          let baseConsultants = buildEmbeddedStaffProfiles();
+
+          // Tenta ler diretamente das tabelas nativas do Supabase (`rodaleve_seguradoras_os` e `rodaleve_usuarios`)
+          try {
+            const currentCloud = effectiveCloudConfigRef.current;
+            const [sbOrdersRes, sbUsersRes] = await Promise.all([
+              fetchRodaleveSeguradorasOsViaSdk({ cloudConfig: currentCloud }),
+              fetchRodaleveUsuariosViaSdk({ cloudConfig: currentCloud }),
+            ]);
+            if (sbOrdersRes.ok && sbOrdersRes.orders.length > 0) {
+              baseOrders = sbOrdersRes.orders;
+            }
+            if (sbUsersRes.ok && sbUsersRes.users.length > 0) {
+              baseConsultants = baseConsultants.map((c) => {
+                const remote = sbUsersRes.users.find((u) => u.username === c.username);
+                if (!remote) return c;
+                const fullName = `${remote.nome || ''} ${remote.sobrenome || ''}`.trim() || c.display_name;
+                return {
+                  ...c,
+                  first_name: remote.nome || c.first_name,
+                  last_name: remote.sobrenome || c.last_name,
+                  display_name: fullName,
+                  whatsapp: remote.whatsapp || c.whatsapp,
+                  avatar_url: remote.foto_url || c.avatar_url,
+                };
+              });
+            }
+          } catch {
+            // Segue com cache local embutido
+          }
+
+          const localOrders = applyOutboxToOrders(baseOrders, currentOutbox);
           const localInsurers = applyOutboxToInsurers(
             cached && cached.insurers.length > 0 ? cached.insurers : buildEmbeddedInsurersList(),
             currentOutbox
           );
-          const localConsultants = buildEmbeddedStaffProfiles();
           setOrders(localOrders);
           setInsurers(localInsurers);
-          setConsultants(localConsultants);
+          setConsultants(baseConsultants);
           setLastSyncError(null);
-          persistLocalSnapshot(localOrders, localInsurers, localConsultants);
+          persistLocalSnapshot(localOrders, localInsurers, baseConsultants);
           return;
         }
         if (!res.ok) {
@@ -375,6 +455,7 @@ export function TabSeguradoras({
         setInsurers(mergedInsurersWithOutbox);
         setConsultants(nextConsultants);
         if (data.cloud_sync) {
+          saveStoredCloudSyncConfig(data.cloud_sync);
           setServerCloudSync(data.cloud_sync);
         }
         setLastSyncError(null);
@@ -543,18 +624,30 @@ export function TabSeguradoras({
       (firestoreOrders) => {
         if (firestoreOrders.length === 0) return;
         const currentOutbox = loadSeguradorasOutbox();
+        setLastSyncError(null);
         setOrders((prev) => {
           const merged = mergeImportedInsurerOrders(prev, firestoreOrders).mergedOrders;
           return applyOutboxToOrders(merged, currentOutbox);
         });
       },
-      () => {
-        // Falhas eventuais de snapshot mantêm estado local e servidor intactos
-      }
+      (err, meta) => {
+        const statusPart = meta?.httpStatus ? `HTTP ${meta.httpStatus}` : 'Erro';
+        const codePart = meta?.code ? ` · ${meta.code}` : '';
+        const msg = `Falha na sincronização Firestore (${statusPart}${codePart}): ${meta?.rawMessage || err.message}`;
+        console.error('[Seguradoras Firestore Sync ERROR]', {
+          httpStatus: meta?.httpStatus,
+          code: meta?.code,
+          message: meta?.rawMessage || err.message,
+          projectId: effectiveCloudConfig.firebase.project_id,
+          databaseId: effectiveCloudConfig.firebase.firestore_database_id,
+        });
+        setLastSyncError(msg);
+      },
+      effectiveCloudConfig.firebase
     );
 
     return () => unsubscribe();
-  }, [effectiveCloudConfig, online]);
+  }, [effectiveCloudConfig, firebaseSignedIn, online]);
 
   // Sincronização periódica com Supabase (quando configurado e ativo)
   useEffect(() => {
@@ -595,8 +688,9 @@ export function TabSeguradoras({
         online,
         outboxCount: outbox.length,
         lastSyncError,
+        firebaseClientAuthenticated: firebaseSignedIn,
       }),
-    [effectiveCloudConfig, lastSyncError, online, outbox.length]
+    [effectiveCloudConfig, firebaseSignedIn, lastSyncError, online, outbox.length]
   );
 
   const loggedConsultantKey = isConsultant
@@ -745,12 +839,23 @@ export function TabSeguradoras({
         ) {
           void syncOrderToFirestore(saved).catch(() => {});
         }
+        void upsertRodaleveSeguradorasOsViaSdk([saved], {
+          cloudConfig: effectiveCloudConfig,
+        }).catch(() => {});
         return { synced: true, order: saved };
       } catch (err) {
         const msg = err instanceof Error ? err.message : '';
         if (msg && msg !== 'SERVER_UNAVAILABLE' && !/fetch|network/i.test(msg)) {
           await fetchServerState({ quiet: true });
           throw err;
+        }
+        // Mesmo em modo estático, tenta persistir diretamente na tabela nativa `rodaleve_seguradoras_os` via SDK
+        const sbDirect = await upsertRodaleveSeguradorasOsViaSdk([candidate], {
+          cloudConfig: effectiveCloudConfig,
+        }).catch(() => ({ ok: false, count: 0 }));
+        if (sbDirect.ok) {
+          setLastSyncError(null);
+          return { synced: true, order: candidate };
         }
         const nextOutbox = enqueueSeguradorasOutboxItem({
           id: createClientOrderId(),
@@ -1079,8 +1184,18 @@ export function TabSeguradoras({
       ) {
         void deleteOrderFromFirestore(target.id).catch(() => {});
       }
+      void deleteRodaleveSeguradorasOsViaSdk(target.id, {
+        cloudConfig: effectiveCloudConfig,
+      }).catch(() => {});
       onToast('success', 'OS de seguradora removida.');
     } catch {
+      const sbDel = await deleteRodaleveSeguradorasOsViaSdk(target.id, {
+        cloudConfig: effectiveCloudConfig,
+      }).catch(() => ({ ok: false }));
+      if (sbDel.ok) {
+        onToast('success', 'OS de seguradora removida no Supabase.');
+        return;
+      }
       const nextOutbox = enqueueSeguradorasOutboxItem({
         id: createClientOrderId(),
         type: 'delete',
@@ -1119,6 +1234,111 @@ export function TabSeguradoras({
     try {
       const rawText = await file.text();
       const parsed = JSON.parse(rawText) as unknown;
+
+      const isObterDadosObject = Boolean(
+        parsed &&
+          typeof parsed === 'object' &&
+          !Array.isArray(parsed) &&
+          Array.isArray((parsed as { Data?: unknown[] }).Data)
+      );
+      const isObterDadosArray =
+        Array.isArray(parsed) &&
+        parsed.some(
+          (row) =>
+            row &&
+            typeof row === 'object' &&
+            ('N_eee__aaa_O_bbb_S_bbb_' in (row as Record<string, unknown>) ||
+              'Tipo_aaa_O_bbb_S_bbb_' in (row as Record<string, unknown>) ||
+              'Valor_aaa_Total' in (row as Record<string, unknown>))
+        );
+
+      if (isObterDadosObject || isObterDadosArray) {
+        const rawRows = isObterDadosObject
+          ? (parsed as { Data: unknown[] }).Data
+          : (parsed as unknown[]);
+        if (rawRows.length === 0) {
+          onToast(
+            'error',
+            'Arquivo ObterDados vazio (Data: []). Nenhum dado existente foi sobrescrito.'
+          );
+          return;
+        }
+
+        const { parseObterDadosSeguradoras } = await import('../../utils/microworkObterDados');
+        const normalizedRows = parseObterDadosSeguradoras({ Data: rawRows });
+        let candidates: unknown[] = normalizedRows
+          .map((item) => {
+            const osNum = normalizeOsNumber(item.numeroOs);
+            const plateNorm = normalizePlate(item.placa);
+            if (!osNum && !plateNorm) return null;
+            const insurerName = item.seguradora || item.tipo || 'Seguradora (MicroWork)';
+            const extraParts: string[] = [];
+            if (item.chassi) extraParts.push(`Chassi: ${item.chassi}`);
+            if (item.diasOficina > 0) extraParts.push(`Dias oficina: ${item.diasOficina}`);
+            if (item.valorTotal > 0) {
+              extraParts.push(`Total: R$ ${item.valorTotal.toFixed(2).replace('.', ',')}`);
+            }
+            const nowIso = new Date().toISOString();
+            return {
+              id: osNum ? `mw-os-${osNum}` : `mw-pl-${plateNorm}`,
+              os_number: osNum,
+              plate: plateNorm,
+              bike_model: item.modelo,
+              customer_name: item.cliente,
+              whatsapp: '',
+              insurer_name: insurerName,
+              insurer_type: sanitizeInsurerEntityType(undefined, insurerName),
+              consultant_name: item.consultor,
+              status: 'Em Aberto' as const,
+              vistoria_status: 'Não necessária' as const,
+              notes: extraParts.join(' · '),
+              opened_at: sanitizeOpenedAtDate(item.emissao, nowIso.slice(0, 10)),
+              created_at: nowIso,
+              updated_at: nowIso,
+              updated_by: 'MicroWork ObterDados',
+            };
+          })
+          .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+        // Tenta persistir o snapshot no backend (/api/mw/seguradoras POST) sem expor tokens/cookies
+        try {
+          const snapRes = await adminFetch('/api/mw/seguradoras', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ payload: { Data: rawRows } }),
+          });
+          if (isJsonResponse(snapRes) && snapRes.ok) {
+            const snapJson = (await snapRes.json().catch(() => null)) as {
+              seguradorasCandidates?: unknown[];
+            } | null;
+            if (
+              Array.isArray(snapJson?.seguradorasCandidates) &&
+              snapJson!.seguradorasCandidates!.length > 0
+            ) {
+              candidates = snapJson!.seguradorasCandidates!;
+            }
+          }
+        } catch {
+          // Segue com normalização local mesmo sem backend
+        }
+
+        if (candidates.length === 0) {
+          onToast(
+            'error',
+            'O arquivo ObterDados não possui OS/placas válidas para importar.'
+          );
+          return;
+        }
+
+        const preview = mergeImportedInsurerOrders(orders, candidates);
+        setPendingMergePreview({
+          fileName: file.name,
+          incomingOrders: candidates,
+          preview,
+        });
+        return;
+      }
+
       const incomingOrders = Array.isArray(parsed)
         ? parsed
         : parsed &&
@@ -1128,7 +1348,10 @@ export function TabSeguradoras({
           : null;
 
       if (!incomingOrders) {
-        onToast('error', 'Arquivo JSON inválido. Esperado uma lista de OS ou objeto com "orders".');
+        onToast(
+          'error',
+          'Arquivo JSON inválido. Esperado uma lista de OS, objeto com "orders" ou retorno ObterDados com "Data".'
+        );
         return;
       }
 
@@ -1176,6 +1399,9 @@ export function TabSeguradoras({
           void upsertSupabaseSeguradorasOrders(effectiveCloudConfig, result.mergedOrders);
         }
       }
+      void upsertRodaleveSeguradorasOsViaSdk(result.mergedOrders, {
+        cloudConfig: effectiveCloudConfig,
+      }).catch(() => {});
       setPendingMergePreview(null);
       onToast(
         'success',
@@ -1563,6 +1789,110 @@ export function TabSeguradoras({
     }
   };
 
+  const handleSyncFromMicroWorkAgent = async () => {
+    setSyncingMicroWork(true);
+    try {
+      const res = await adminFetch('/api/mw/seguradoras', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        setStaticMode(true);
+        onToast(
+          'error',
+          'Modo estático ativo (sem servidor backend). A sincronização via agente MicroWork exige o servidor em rede/IP autorizado.'
+        );
+        return;
+      }
+
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        code?: string;
+        source?: string;
+        fetchedAt?: string;
+        seguradorasCandidates?: unknown[];
+        snapshot?: {
+          fetchedAt?: string;
+          seguradorasCandidates?: unknown[];
+        } | null;
+        networkBlocked?: boolean;
+        rayId?: string;
+        error?: string;
+      };
+
+      const liveCandidates = Array.isArray(data.seguradorasCandidates)
+        ? data.seguradorasCandidates
+        : [];
+      const snapshotCandidates = Array.isArray(data.snapshot?.seguradorasCandidates)
+        ? data.snapshot!.seguradorasCandidates!
+        : [];
+
+      const incoming = data.ok ? liveCandidates : snapshotCandidates;
+      const usedSnapshotFallback = !data.ok && snapshotCandidates.length > 0;
+
+      if (!data.ok && !usedSnapshotFallback) {
+        if (data.code === 'MICROWORK_CLOUDFLARE_NETWORK_BLOCK' || data.networkBlocked) {
+          onToast(
+            'error',
+            `Bloqueio de rede/IP Cloudflare/WAF na MicroWork${data.rayId ? ` (Ray ID ${data.rayId})` : ''}. Execute o agente em rede autorizada.`
+          );
+        } else {
+          onToast(
+            'error',
+            data.error || `Falha ao sincronizar OS de Seguradoras via MicroWork (HTTP ${res.status}).`
+          );
+        }
+        return;
+      }
+
+      if (incoming.length === 0) {
+        onToast('success', 'Agente MicroWork consultado: nenhuma OS nova de seguradora no período.');
+        return;
+      }
+
+      const mergeRes = await adminFetch('/api/seguradoras/orders/merge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orders: incoming }),
+      });
+
+      let mergedResult: MergeInsurerOrdersResult;
+      if (isJsonResponse(mergeRes) && mergeRes.ok) {
+        mergedResult = (await mergeRes.json()) as MergeInsurerOrdersResult;
+      } else {
+        mergedResult = mergeImportedInsurerOrders(orders, incoming);
+      }
+
+      setOrders(mergedResult.mergedOrders);
+      persistLocalSnapshot(mergedResult.mergedOrders, insurers, consultants);
+      void upsertRodaleveSeguradorasOsViaSdk(mergedResult.mergedOrders, {
+        cloudConfig: effectiveCloudConfig,
+      }).catch(() => {});
+
+      const prefix = usedSnapshotFallback
+        ? data.code === 'MICROWORK_CLOUDFLARE_NETWORK_BLOCK'
+          ? 'Bloqueio Cloudflare/IP detectado — último snapshot válido aplicado: '
+          : data.code === 'MICROWORK_EMPTY_RESULT'
+            ? 'MicroWork retornou lista vazia — último snapshot válido aplicado: '
+            : 'MicroWork indisponível — último snapshot válido aplicado: '
+        : 'MicroWork sincronizado: ';
+
+      onToast(
+        'success',
+        `${prefix}${mergedResult.addedCount} nova(s) e ${mergedResult.updatedCount} atualizada(s).`
+      );
+    } catch (err) {
+      onToast(
+        'error',
+        err instanceof Error ? err.message : 'Erro de rede ao consultar agente MicroWork.'
+      );
+    } finally {
+      setSyncingMicroWork(false);
+    }
+  };
+
   const hasActiveFilters =
     Boolean(search.trim()) ||
     filterStatus !== 'ALL' ||
@@ -1639,12 +1969,16 @@ export function TabSeguradoras({
               <span
                 title={cloudStatus.detail}
                 className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${
-                  cloudStatus.syncedToCloud
+                  cloudStatus.tone === 'connected'
                     ? 'border-emerald-300/70 bg-emerald-500/10 text-emerald-700 dark:border-emerald-700/60 dark:text-emerald-300'
-                    : 'border-amber-300/70 bg-amber-500/10 text-amber-800 dark:border-amber-700/60 dark:text-amber-300'
+                    : cloudStatus.tone === 'error'
+                      ? 'border-brand/40 bg-brand-soft text-brand-text'
+                      : 'border-amber-300/70 bg-amber-500/10 text-amber-800 dark:border-amber-700/60 dark:text-amber-300'
                 }`}
               >
-                {cloudStatus.syncedToCloud ? (
+                {cloudStatus.tone === 'connected' ? (
+                  <Cloud className="h-3.5 w-3.5" />
+                ) : cloudStatus.tone === 'warning' && cloudStatus.syncedToCloud ? (
                   <Cloud className="h-3.5 w-3.5" />
                 ) : (
                   <CloudOff className="h-3.5 w-3.5" />
@@ -1657,7 +1991,14 @@ export function TabSeguradoras({
                 )}
               </span>
             </div>
-            <p className="mt-1.5 text-xs text-ink-muted">{cloudStatus.detail}</p>
+            <p className="mt-1.5 text-xs text-ink-muted">
+              {cloudStatus.detail}
+              {cloudStatus.lastTestedAt ? (
+                <span className="ml-2 font-mono text-[11px] opacity-80">
+                  · Verificado: {formatDateTimePt(cloudStatus.lastTestedAt)}
+                </span>
+              ) : null}
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -1671,6 +2012,17 @@ export function TabSeguradoras({
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
               Sincronizar
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleSyncFromMicroWorkAgent()}
+              disabled={syncingMicroWork}
+              title="Consultar OS de seguradoras via agente intermediário MicroWork (/api/mw/seguradoras) com fallback para o último snapshot válido"
+              className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text disabled:opacity-50"
+            >
+              <Cloud className={`h-3.5 w-3.5 text-brand-text ${syncingMicroWork ? 'animate-pulse' : ''}`} />
+              {syncingMicroWork ? 'Buscando MicroWork...' : 'MicroWork (OS)'}
             </button>
 
             <button

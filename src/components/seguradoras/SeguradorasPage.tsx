@@ -4,6 +4,12 @@ import { AdminUser, CloudSyncConfig, MotoModel, PublicBootstrapData } from '../.
 import { adminFetch } from '../../utils/adminAuth';
 import { fetchWithRetry } from '../../utils/bootstrapNormalize';
 import {
+  CLOUD_SYNC_STORAGE_KEY,
+  CLOUD_SYNC_UPDATED_EVENT,
+  readStoredCloudSyncConfig,
+  saveStoredCloudSyncConfig,
+} from '../../utils/cloudSync';
+import {
   isJsonResponse,
   markStaticHostMode,
   readCachedOrEmbeddedPublicBootstrap,
@@ -49,7 +55,9 @@ export function SeguradorasPage({
   const isGestor = user.role === 'gestor';
   const canEditOwnProfile = isConsultant || isGestor;
   const [models, setModels] = useState<MotoModel[]>([]);
-  const [cloudSyncConfig, setCloudSyncConfig] = useState<CloudSyncConfig | undefined>(undefined);
+  const [cloudSyncConfig, setCloudSyncConfig] = useState<CloudSyncConfig | undefined>(
+    () => readStoredCloudSyncConfig() || undefined
+  );
   const [logoImgFailed, setLogoImgFailed] = useState(false);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
@@ -104,12 +112,27 @@ export function SeguradorasPage({
         setModels(readCachedOrEmbeddedPublicBootstrap().models);
       }
       if (seg?.cloud_sync) {
+        saveStoredCloudSyncConfig(seg.cloud_sync);
         setCloudSyncConfig(seg.cloud_sync);
       }
     });
 
+    const handleCloudUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<CloudSyncConfig | undefined>).detail;
+      setCloudSyncConfig(detail || readStoredCloudSyncConfig() || undefined);
+    };
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === CLOUD_SYNC_STORAGE_KEY) {
+        setCloudSyncConfig(readStoredCloudSyncConfig() || undefined);
+      }
+    };
+    window.addEventListener(CLOUD_SYNC_UPDATED_EVENT, handleCloudUpdated);
+    window.addEventListener('storage', handleStorage);
+
     return () => {
       active = false;
+      window.removeEventListener(CLOUD_SYNC_UPDATED_EVENT, handleCloudUpdated);
+      window.removeEventListener('storage', handleStorage);
     };
   }, []);
 

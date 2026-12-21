@@ -4,6 +4,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   limit,
   onSnapshot,
   orderBy,
@@ -25,7 +26,15 @@ import {
   sanitizeOpenedAtDate,
   sanitizeVistoriaStatus,
 } from '../utils/seguradoras';
-import { OperationType, auth, firestore, handleFirestoreError } from './firebase';
+import {
+  type DynamicFirebaseConfigInput,
+  OperationType,
+  auth,
+  firestore,
+  getFirestoreForConfig,
+  handleFirestoreError,
+  mapFirestoreErrorCodeToHttpStatus,
+} from './firebase';
 
 function sanitizeFirestoreId(raw: string, fallbackPrefix = 'item'): string {
   const cleaned = String(raw || '')
@@ -251,15 +260,219 @@ export async function syncGestorStateToFirestore(
   }
 }
 
+export interface FirestoreConnectionTestResult {
+  ok: boolean;
+  mode: 'client_rw' | 'unauthenticated' | 'config_invalid' | 'error';
+  needsAuth?: boolean;
+  projectId: string;
+  databaseId: string;
+  path: string;
+  httpStatus?: number;
+  errorCode?: string;
+  latencyMs: number;
+  testedAt: string;
+  message: string;
+  rawError?: string;
+}
+
+/**
+ * Executa uma escrita e leitura real diretamente do servidor Firestore
+ * (gestor_sync_state/connection_health) respeitando Project ID e Database ID configurados.
+ */
+export async function testFirestoreReadWriteConnection(
+  fbConfig?: DynamicFirebaseConfigInput | null,
+  updatedBy = 'Gestor Rodaleve'
+): Promise<FirestoreConnectionTestResult> {
+  const testedAt = new Date().toISOString();
+  const path = 'gestor_sync_state/connection_health';
+  const startedAt = Date.now();
+
+  const rawProject = String(fbConfig?.project_id || '').trim();
+  const rawDbId = String(fbConfig?.firestore_database_id || '').trim();
+  if (!rawProject || !rawDbId) {
+    return {
+      ok: false,
+      mode: 'config_invalid',
+      projectId: rawProject,
+      databaseId: rawDbId,
+      path,
+      httpStatus: 400,
+      errorCode: 'invalid-argument',
+      latencyMs: 0,
+      testedAt,
+      message: 'Preencha Project ID, Web API Key e Firestore Database ID antes de testar.',
+    };
+  }
+
+  let resolved: ReturnType<typeof getFirestoreForConfig>;
+  try {
+    resolved = getFirestoreForConfig(fbConfig);
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      mode: 'config_invalid',
+      projectId: rawProject,
+      databaseId: rawDbId,
+      path,
+      httpStatus: 400,
+      errorCode: 'init-error',
+      latencyMs: Date.now() - startedAt,
+      testedAt,
+      message: `Falha ao inicializar Firebase SDK para "${rawProject}" / "${rawDbId}": ${rawMsg}`,
+      rawError: rawMsg,
+    };
+  }
+
+  const fbUser = auth.currentUser;
+  if (!resolved.usesDefaultApp) {
+    return {
+      ok: false,
+      mode: 'unauthenticated',
+      needsAuth: true,
+      projectId: resolved.projectId,
+      databaseId: resolved.databaseId,
+      path,
+      latencyMs: Date.now() - startedAt,
+      testedAt,
+      message: `O projeto "${resolved.projectId}" difere da sessão Google ativa do app. Verificando via REST...`,
+    };
+  }
+
+  if (!fbUser || !fbUser.emailVerified) {
+    return {
+      ok: false,
+      mode: 'unauthenticated',
+      needsAuth: true,
+      projectId: resolved.projectId,
+      databaseId: resolved.databaseId,
+      path,
+      latencyMs: Date.now() - startedAt,
+      testedAt,
+      message:
+        'Sessão Google verificada não está ativa neste navegador. Verificando acessibilidade do banco via REST...',
+    };
+  }
+
+  const ref = doc(resolved.db, 'gestor_sync_state', 'connection_health');
+  try {
+    const existingSnap = await getDocFromServer(ref);
+    const payload = {
+      probe: 'health_check',
+      project_id: resolved.projectId,
+      database_id: resolved.databaseId,
+      checked_at: testedAt,
+    };
+    const safeUpdatedBy = String(updatedBy || fbUser.displayName || fbUser.email || 'Admin')
+      .trim()
+      .slice(0, 120);
+
+    if (!existingSnap.exists()) {
+      await setDoc(ref, {
+        state_key: 'connection_health',
+        payload,
+        updated_by: safeUpdatedBy,
+        ownerUid: fbUser.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        payload,
+        updated_by: safeUpdatedBy,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    // Releitura obrigatória direto do servidor para confirmar persistência real
+    const verifySnap = await getDocFromServer(ref);
+    if (!verifySnap.exists()) {
+      throw new Error('Documento de verificação não encontrado após escrita no servidor.');
+    }
+
+    const latencyMs = Date.now() - startedAt;
+    const msg = `Escrita e leitura reais validadas no Firestore (HTTP 200 · ${resolved.projectId} / ${resolved.databaseId} · ${latencyMs}ms).`;
+    console.info('[Firestore Health Check OK]', {
+      projectId: resolved.projectId,
+      databaseId: resolved.databaseId,
+      path,
+      latencyMs,
+      checkedAt: testedAt,
+    });
+    return {
+      ok: true,
+      mode: 'client_rw',
+      projectId: resolved.projectId,
+      databaseId: resolved.databaseId,
+      path,
+      httpStatus: 200,
+      latencyMs,
+      testedAt,
+      message: msg,
+    };
+  } catch (err) {
+    const latencyMs = Date.now() - startedAt;
+    const fbErr = err as { code?: string; message?: string };
+    const code = String(fbErr?.code || 'unknown');
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const httpStatus = mapFirestoreErrorCodeToHttpStatus(code) || 500;
+
+    let friendlyReason = rawMsg;
+    if (code === 'permission-denied') {
+      friendlyReason = `Permissão negada pelas regras do Firestore (HTTP 403 · permission-denied). Confirme se o e-mail "${fbUser.email}" é administrador autorizado em firestore.rules.`;
+    } else if (code === 'not-found') {
+      friendlyReason = `Banco Firestore "${resolved.databaseId}" não encontrado no projeto "${resolved.projectId}" (HTTP 404 · not-found).`;
+    } else if (code === 'unauthenticated') {
+      friendlyReason = `Autenticação expirada no Firebase Auth (HTTP 401 · unauthenticated). Faça login novamente com Google.`;
+    } else if (code === 'resource-exhausted') {
+      friendlyReason = `Cota diária do Firestore excedida (HTTP 429 · resource-exhausted).`;
+    } else if (code === 'unavailable' || /client is offline/i.test(rawMsg)) {
+      friendlyReason = `Firestore indisponível ou cliente offline (HTTP 503 · unavailable). Verifique a conexão e a configuração do banco.`;
+    }
+
+    console.error('[Firestore Health Check ERROR]', {
+      httpStatus,
+      code,
+      projectId: resolved.projectId,
+      databaseId: resolved.databaseId,
+      path,
+      userEmail: fbUser.email,
+      rawError: rawMsg,
+    });
+
+    return {
+      ok: false,
+      mode: 'error',
+      projectId: resolved.projectId,
+      databaseId: resolved.databaseId,
+      path,
+      httpStatus,
+      errorCode: code,
+      latencyMs,
+      testedAt,
+      message: friendlyReason,
+      rawError: rawMsg,
+    };
+  }
+}
+
 export function subscribeFirestoreOrders(
   onOrders: (orders: InsurerOrder[]) => void,
-  onError?: (err: Error) => void
+  onError?: (err: Error, meta?: { code?: string; httpStatus?: number; rawMessage: string }) => void,
+  fbConfig?: DynamicFirebaseConfigInput | null
 ): () => void {
   if (!canUseFirestoreClientSync()) {
     return () => {};
   }
 
-  const colRef = collection(firestore, 'seguradoras_orders');
+  let targetDb = firestore;
+  try {
+    targetDb = getFirestoreForConfig(fbConfig).db;
+  } catch {
+    targetDb = firestore;
+  }
+
+  const colRef = collection(targetDb, 'seguradoras_orders');
   const q = query(colRef, orderBy('updatedAt', 'desc'), limit(100));
 
   return onSnapshot(
@@ -294,11 +507,19 @@ export function subscribeFirestoreOrders(
       onOrders(orders);
     },
     (error) => {
+      const fbErr = error as { code?: string; message?: string };
+      const code = String(fbErr?.code || 'unknown');
+      const httpStatus = mapFirestoreErrorCodeToHttpStatus(code) || undefined;
+      const rawMessage = error instanceof Error ? error.message : String(error);
       try {
         handleFirestoreError(error, OperationType.LIST, 'seguradoras_orders');
       } catch (wrappedErr) {
         if (onError) {
-          onError(wrappedErr instanceof Error ? wrappedErr : new Error(String(wrappedErr)));
+          onError(wrappedErr instanceof Error ? wrappedErr : new Error(rawMessage), {
+            code,
+            httpStatus,
+            rawMessage,
+          });
         }
       }
     }

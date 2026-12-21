@@ -5,7 +5,8 @@ import type {
   PanelRobotsPolicy,
   PublicPanelSeoConfig,
   RelatorioModuleConfig,
-} from '../types';
+  SeguradorasModuleConfig,
+} from '../types.ts';
 
 export const DEFAULT_BOX_GRID_BODY_TEMPLATE = JSON.stringify(
   {
@@ -73,6 +74,21 @@ export const DEFAULT_RELATORIO_BODY_TEMPLATE = JSON.stringify(
   2
 );
 
+export const DEFAULT_SEGURADORAS_BODY_TEMPLATE = JSON.stringify(
+  {
+    idrelatorioconfiguracao: 190,
+    idrelatorioconsulta: 95,
+    idrelatorioconfiguracaoleiaute: 190,
+    idrelatoriousuarioleiaute: 228,
+    ididioma: 1,
+    listaempresas: [1, 2, 3],
+    filtros:
+      'SomenteMercadoriaOriginalFabrica=False;NumeroColeta=;SituacaoConcluidaNF=null;VeiculoCliente=null;Periododeemissaofinal={{periodoFinal}};Periododeemissaoinicial={{periodoInicial}};Modelo=null;Tipodeordemdeservico=46,47,48,81;Consultor=null;Pessoa=null;Tiposervico=null;Tecnico=null;NumeroOS=null;OSSituacao=1,8,2,5;Tipoitem=3,1,4,2;ItensServicosCancelados=False;Municipio=null;TipoRecepcao=null;EstadoVeiculo=null;TipoOrdemServicoInterno=null;TipoBaixaDocumento=null;NomeEmissaoDocumento=null;NumeroContratoFrotista=;EquipeAtendimentoFrotista=null;TipoVeiculoOS=1,2;TipoDeVeiculoModelo=null;GrupoDoModelo=null;SomenteManutencaoFrotista=False;NaoIncluirPessoa=null;Segmento=null;FontePagadora=null;ConsiderarTecnico=True',
+  },
+  null,
+  2
+);
+
 export const DEFAULT_BOX_SEO_CONFIG: PanelPageSeoConfig = {
   meta_title: 'BOX | Rodaleve',
   meta_description: 'BOX — Previsão e acompanhamento da oficina Rodaleve.',
@@ -124,6 +140,19 @@ export const DEFAULT_RELATORIO_MODULE_CONFIG: RelatorioModuleConfig = {
   method: 'POST',
   headers_json: '{}',
   body_json: DEFAULT_RELATORIO_BODY_TEMPLATE,
+  timeout_ms: 30000,
+};
+
+export const DEFAULT_SEGURADORAS_MODULE_CONFIG: SeguradorasModuleConfig = {
+  enabled: true,
+  base_url: 'https://microworkcloud.com.br',
+  schema: 'org000485',
+  company_id: '3',
+  api_url: 'https://microworkcloud.com.br/api/integracao/terceiro',
+  fallback_url: 'https://microworkcloud.com.br/Relatorio/ObterDados?__cnv={{cnv}}&schema=org000485',
+  method: 'POST',
+  headers_json: '{}',
+  body_json: DEFAULT_SEGURADORAS_BODY_TEMPLATE,
   timeout_ms: 30000,
 };
 
@@ -307,13 +336,24 @@ export function interpolateJsonTemplate(
   variables: Record<string, string | number | boolean | null>
 ): unknown {
   const trimmed = (templateJson || '').trim() || '{}';
-  // Replace quoted placeholders first ("{{key}}") so numbers/booleans/null substitute with exact JSON types
+  // Replace standalone quoted placeholders first ("{{key}}") so numbers/booleans/null substitute with exact JSON types
   let rendered = trimmed.replace(/"\{\{([a-zA-Z0-9_]+)\}\}"/g, (fullMatch, key: string) => {
     if (!(key in variables)) return fullMatch;
     return JSON.stringify(variables[key]);
   });
 
-  // Replace unquoted placeholders ({{key}})
+  // Replace embedded placeholders inside JSON string literals (e.g. "...Periododeemissaofinal={{periodoFinal}};...")
+  rendered = rendered.replace(/"(?:\\.|[^"\\])*"/g, (stringLiteral) => {
+    if (!stringLiteral.includes('{{')) return stringLiteral;
+    return stringLiteral.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (fullMatch, key: string) => {
+      if (!(key in variables)) return fullMatch;
+      const val = variables[key];
+      const raw = val === null || val === undefined ? 'null' : String(val);
+      return JSON.stringify(raw).slice(1, -1);
+    });
+  });
+
+  // Replace any remaining unquoted placeholders outside string literals
   rendered = rendered.replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (fullMatch, key: string) => {
     if (!(key in variables)) return fullMatch;
     return JSON.stringify(variables[key]);
@@ -432,4 +472,13 @@ export const SAMPLE_RELATORIO_TEMPLATE_VARS: Record<string, string | number | bo
   idEmpresa: 3,
   periodoInicial: '2026-04-01T03:00:00.000Z',
   periodoFinal: '2026-05-01T02:59:59.999Z',
+};
+
+export const SAMPLE_SEGURADORAS_TEMPLATE_VARS: Record<string, string | number | boolean | null> = {
+  periodoInicial: '2026-12-01',
+  periodoFinal: '2026-12-31',
+  dataInicial: '2026-12-01',
+  dataFinal: '2026-12-31',
+  cnv: 'rmf2k',
+  idEmpresa: 3,
 };

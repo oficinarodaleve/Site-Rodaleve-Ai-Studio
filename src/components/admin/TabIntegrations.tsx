@@ -22,13 +22,27 @@ import {
   TrackingPixelsAdminConfig,
 } from '../../types';
 import { connectedFirebaseSummary } from '../../lib/firebase';
+import { testFirestoreReadWriteConnection } from '../../lib/firestoreSync';
+import {
+  NATIVE_SUPABASE_TABLES_SQL,
+  readStoredNativeSupabaseConfig,
+  saveStoredNativeSupabaseConfig,
+  testAndSyncNativeSupabase,
+} from '../../lib/supabaseClient';
 import { adminFetch } from '../../utils/adminAuth';
 import {
   DEFAULT_CLOUD_SYNC_CONFIG,
   normalizeCloudSyncConfig,
 } from '../../utils/bootstrapNormalize';
-import { SUPABASE_SEGURADORAS_SQL } from '../../utils/cloudSync';
-import { saveGestorDraftCache } from '../../utils/gestorBackup';
+import {
+  SUPABASE_SEGURADORAS_SQL,
+  readStoredCloudSyncConfig,
+  saveStoredCloudSyncConfig,
+} from '../../utils/cloudSync';
+import {
+  saveGestorDraftCache,
+  validateAndSummarizePayload,
+} from '../../utils/gestorBackup';
 import {
   extractGoogleSiteVerificationCode,
   sanitizeGoogleConversionLabel,
@@ -38,6 +52,14 @@ import {
   sanitizeTikTokPixelId,
 } from '../../utils/metaPixel';
 import { formatDateTimeBR } from '../../utils/pricing';
+import { loadSeguradorasOfflineCache } from '../../utils/seguradoras';
+import {
+  applyImportedPayloadToLocalCaches,
+  buildEmbeddedStaffProfiles,
+  isJsonResponse,
+  markStaticHostMode,
+  readCachedOrEmbeddedPublicBootstrap,
+} from '../../utils/staticFallback';
 
 const DEFAULT_TRACKING_PIXELS: TrackingPixelsAdminConfig = {
   gtm: { enabled: false, container_id: '' },
@@ -175,9 +197,21 @@ export function TabIntegrations({
     incomingTp.google_search_console?.verification_code || ''
   );
 
-  const initialCloudSync = normalizeCloudSyncConfig(integrations.cloud_sync);
-  const [cloudProvider, setCloudProvider] = useState<CloudSyncProvider>(initialCloudSync.provider);
-  const [cloudEnabled, setCloudEnabled] = useState(initialCloudSync.enabled);
+  const storedCloudSync = useMemo(() => readStoredCloudSyncConfig(), []);
+  const serverCloudSync = normalizeCloudSyncConfig(integrations.cloud_sync);
+  const initialCloudSync =
+    serverCloudSync.provider !== 'none' || !storedCloudSync ? serverCloudSync : storedCloudSync;
+  const storedNativeSb = useMemo(() => readStoredNativeSupabaseConfig(), []);
+  const [cloudProvider, setCloudProvider] = useState<CloudSyncProvider>(
+    initialCloudSync.provider !== 'none'
+      ? initialCloudSync.provider
+      : storedNativeSb?.url && storedNativeSb?.anon_key
+        ? 'supabase'
+        : 'none'
+  );
+  const [cloudEnabled, setCloudEnabled] = useState(
+    initialCloudSync.enabled || Boolean(storedNativeSb?.enabled && storedNativeSb?.url)
+  );
   const [cloudSyncConfig, setCloudSyncConfig] = useState(initialCloudSync.sync_gestor_config);
   const [cloudSyncAnalytics, setCloudSyncAnalytics] = useState(initialCloudSync.sync_analytics);
   const [cloudFbApiKey, setCloudFbApiKey] = useState(initialCloudSync.firebase.api_key);
@@ -185,8 +219,12 @@ export function TabIntegrations({
   const [cloudFbProjectId, setCloudFbProjectId] = useState(initialCloudSync.firebase.project_id);
   const [cloudFbAppId, setCloudFbAppId] = useState(initialCloudSync.firebase.app_id);
   const [cloudFbDbId, setCloudFbDbId] = useState(initialCloudSync.firebase.firestore_database_id);
-  const [cloudSbUrl, setCloudSbUrl] = useState(initialCloudSync.supabase.url);
-  const [cloudSbAnonKey, setCloudSbAnonKey] = useState(initialCloudSync.supabase.anon_key);
+  const [cloudSbUrl, setCloudSbUrl] = useState(
+    initialCloudSync.supabase.url || storedNativeSb?.url || ''
+  );
+  const [cloudSbAnonKey, setCloudSbAnonKey] = useState(
+    initialCloudSync.supabase.anon_key || storedNativeSb?.anon_key || ''
+  );
   const [cloudSbOrdersTable, setCloudSbOrdersTable] = useState(
     initialCloudSync.supabase.orders_table
   );
@@ -197,9 +235,49 @@ export function TabIntegrations({
   const [showSbKey, setShowSbKey] = useState(false);
   const [showSupabaseSql, setShowSupabaseSql] = useState(false);
   const [testingCloud, setTestingCloud] = useState(false);
-  const [cloudTestFeedback, setCloudTestFeedback] = useState<{ ok: boolean; msg: string } | null>(
-    null
+  const [cloudLastStatus, setCloudLastStatus] = useState<CloudSyncConfig['last_status']>(
+    initialCloudSync.last_status || 'unconfigured'
   );
+  const [cloudLastTestedAt, setCloudLastTestedAt] = useState<string | undefined>(
+    initialCloudSync.last_tested_at || undefined
+  );
+  const [nativeSupabaseConnected, setNativeSupabaseConnected] = useState<boolean>(
+    Boolean(
+      storedNativeSb?.connected ||
+        (initialCloudSync.provider === 'supabase' && initialCloudSync.last_status === 'connected')
+    )
+  );
+  const [nativeSupabaseSyncedAt, setNativeSupabaseSyncedAt] = useState<string | undefined>(
+    storedNativeSb?.last_synced_at || initialCloudSync.last_tested_at || undefined
+  );
+  const [cloudTestFeedback, setCloudTestFeedback] = useState<{
+    ok: boolean;
+    msg: string;
+    httpStatus?: number;
+    errorCode?: string;
+    mode?: string;
+    latencyMs?: number;
+  } | null>(() => {
+    if (initialCloudSync.provider === 'firebase' && initialCloudSync.last_status_message) {
+      return {
+        ok: initialCloudSync.last_status === 'connected',
+        msg: initialCloudSync.last_status_message,
+      };
+    }
+    if (storedNativeSb?.last_status_message) {
+      return {
+        ok: Boolean(storedNativeSb.connected),
+        msg: storedNativeSb.last_status_message,
+      };
+    }
+    if (initialCloudSync.last_status_message) {
+      return {
+        ok: initialCloudSync.last_status === 'connected',
+        msg: initialCloudSync.last_status_message,
+      };
+    }
+    return null;
+  });
 
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -235,8 +313,15 @@ export function TabIntegrations({
     setTpGscVerification(tp.google_search_console?.verification_code || '');
 
     const cs = normalizeCloudSyncConfig(integrations.cloud_sync);
-    setCloudProvider(cs.provider);
-    setCloudEnabled(cs.enabled);
+    const localSb = readStoredNativeSupabaseConfig();
+    setCloudProvider(
+      cs.provider !== 'none'
+        ? cs.provider
+        : localSb?.url && localSb?.anon_key
+          ? 'supabase'
+          : 'none'
+    );
+    setCloudEnabled(cs.enabled || Boolean(localSb?.enabled && localSb?.url));
     setCloudSyncConfig(cs.sync_gestor_config);
     setCloudSyncAnalytics(cs.sync_analytics);
     setCloudFbApiKey(cs.firebase.api_key);
@@ -244,11 +329,29 @@ export function TabIntegrations({
     setCloudFbProjectId(cs.firebase.project_id);
     setCloudFbAppId(cs.firebase.app_id);
     setCloudFbDbId(cs.firebase.firestore_database_id);
-    setCloudSbUrl(cs.supabase.url);
-    setCloudSbAnonKey(cs.supabase.anon_key);
+    setCloudSbUrl(cs.supabase.url || localSb?.url || '');
+    setCloudSbAnonKey(cs.supabase.anon_key || localSb?.anon_key || '');
     setCloudSbOrdersTable(cs.supabase.orders_table);
     setCloudSbInsurersTable(cs.supabase.insurers_table);
     setCloudSbStateTable(cs.supabase.state_table);
+    setCloudLastStatus(cs.last_status || 'unconfigured');
+    setCloudLastTestedAt(cs.last_tested_at || undefined);
+    if (cs.provider === 'firebase' && cs.last_status_message) {
+      setCloudTestFeedback((prev) =>
+        prev?.httpStatus
+          ? prev
+          : { ok: cs.last_status === 'connected', msg: cs.last_status_message || '' }
+      );
+    }
+    if (cs.provider !== 'none') {
+      saveStoredCloudSyncConfig(cs);
+    }
+    setNativeSupabaseConnected(
+      Boolean(localSb?.connected || (cs.provider === 'supabase' && cs.last_status === 'connected'))
+    );
+    if (localSb?.last_synced_at || cs.last_tested_at) {
+      setNativeSupabaseSyncedAt(localSb?.last_synced_at || cs.last_tested_at || undefined);
+    }
   }, [integrations]);
 
   const extractedGscCode = useMemo(
@@ -327,12 +430,15 @@ export function TabIntegrations({
           cloudSbInsurersTable.trim() || DEFAULT_CLOUD_SYNC_CONFIG.supabase.insurers_table,
         state_table: cloudSbStateTable.trim() || DEFAULT_CLOUD_SYNC_CONFIG.supabase.state_table,
       },
-      last_tested_at: base.last_tested_at,
-      last_status: base.last_status,
-      last_status_message: base.last_status_message,
+      last_tested_at: cloudLastTestedAt || base.last_tested_at,
+      last_status: cloudLastStatus || base.last_status,
+      last_status_message: cloudTestFeedback?.msg || base.last_status_message,
     };
   }, [
     integrations.cloud_sync,
+    cloudLastTestedAt,
+    cloudLastStatus,
+    cloudTestFeedback,
     cloudProvider,
     cloudEnabled,
     cloudSyncConfig,
@@ -471,13 +577,31 @@ export function TabIntegrations({
       onAutoSaveStart?.();
       const payload = buildPayload();
       saveGestorDraftCache('integracoes', payload);
+      if (cloudProvider === 'supabase' && cloudSbUrl.trim() && cloudSbAnonKey.trim()) {
+        saveStoredNativeSupabaseConfig({
+          url: cloudSbUrl.trim(),
+          anon_key: cloudSbAnonKey.trim(),
+          enabled: cloudEnabled,
+          connected: nativeSupabaseConnected,
+          last_synced_at: nativeSupabaseSyncedAt,
+        });
+      }
       try {
         const res = await adminFetch('/api/admin/integrations', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
+        if (!isJsonResponse(res)) {
+          markStaticHostMode();
+          onAutoSaveComplete?.();
+          return;
+        }
         if (!res.ok) throw new Error('Erro ao salvar integrações.');
+        const autoSaveJson = (await res.json().catch(() => ({}))) as {
+          cloud_sync?: CloudSyncConfig;
+        };
+        saveStoredCloudSyncConfig(autoSaveJson.cloud_sync || payload.cloud_sync);
         if (mwNewToken.trim()) setMwNewToken('');
         if (tpMetaNewCapi.trim() || tpMetaClearCapi) {
           setTpMetaNewCapi('');
@@ -527,14 +651,40 @@ export function TabIntegrations({
     setSaving(true);
     try {
       const payload = buildPayload();
+      saveGestorDraftCache('integracoes', payload);
+      if (cloudProvider === 'supabase' && cloudSbUrl.trim() && cloudSbAnonKey.trim()) {
+        saveStoredNativeSupabaseConfig({
+          url: cloudSbUrl.trim(),
+          anon_key: cloudSbAnonKey.trim(),
+          enabled: cloudEnabled,
+          connected: nativeSupabaseConnected,
+          last_synced_at: nativeSupabaseSyncedAt,
+        });
+      } else if (cloudProvider === 'none') {
+        saveStoredNativeSupabaseConfig(null);
+        setNativeSupabaseConnected(false);
+      }
+
       const res = await adminFetch('/api/admin/integrations', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const json = await res.json().catch(() => ({}));
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        saveStoredCloudSyncConfig(payload.cloud_sync);
+        onToast(
+          'success',
+          'Configurações salvas localmente no navegador (modo estático Cloudflare).'
+        );
+        return;
+      }
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        cloud_sync?: CloudSyncConfig;
+      };
       if (!res.ok) throw new Error(json.error || 'Erro ao salvar integrações.');
-      saveGestorDraftCache('integracoes', payload);
+      saveStoredCloudSyncConfig(json.cloud_sync || payload.cloud_sync);
       setMwNewToken('');
       setTpMetaNewCapi('');
       setTpMetaClearCapi(false);
@@ -563,7 +713,20 @@ export function TabIntegrations({
           new_token: mwNewToken.trim() || undefined,
         }),
       });
-      const data = await res.json().catch(() => ({}));
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        setTestFeedback({
+          ok: false,
+          msg: 'Modo estático ativo (sem servidor Node). O teste direto do MicroWork exige o proxy backend.',
+        });
+        return;
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        status?: number;
+        message?: string;
+        error?: string;
+      };
       if (!res.ok) {
         setTestFeedback({
           ok: false,
@@ -596,7 +759,16 @@ export function TabIntegrations({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
-        const saveJson = await saveRes.json().catch(() => ({}));
+        if (!isJsonResponse(saveRes)) {
+          markStaticHostMode();
+          saveGestorDraftCache('integracoes', payload);
+          onToast(
+            'error',
+            'Modo estático ativo: a sincronização automática de preços MicroWork requer o backend.'
+          );
+          return;
+        }
+        const saveJson = (await saveRes.json().catch(() => ({}))) as { error?: string };
         if (!saveRes.ok) {
           throw new Error(saveJson.error || 'Erro ao salvar configurações antes da sincronização.');
         }
@@ -605,7 +777,18 @@ export function TabIntegrations({
       }
 
       const res = await adminFetch('/api/admin/prices/sync', { method: 'POST' });
-      const data = await res.json().catch(() => ({}));
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        onToast(
+          'error',
+          'Modo estático ativo: a sincronização automática de preços MicroWork requer o backend.'
+        );
+        return;
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        result?: { success?: boolean; message?: string };
+        error?: string;
+      };
       await onSaved();
       if (!res.ok || data.result?.success === false) {
         onToast(
@@ -657,9 +840,11 @@ export function TabIntegrations({
     });
   };
 
+  const combinedSupabaseSql = `${NATIVE_SUPABASE_TABLES_SQL}\n\n${SUPABASE_SEGURADORAS_SQL}`;
+
   const handleCopySupabaseSql = async () => {
     try {
-      await navigator.clipboard.writeText(SUPABASE_SEGURADORAS_SQL);
+      await navigator.clipboard.writeText(combinedSupabaseSql);
       onToast('success', 'Script SQL do Supabase copiado para a área de transferência.');
     } catch {
       onToast('error', 'Não foi possível copiar o SQL automaticamente.');
@@ -670,37 +855,239 @@ export function TabIntegrations({
     setTestingCloud(true);
     setCloudTestFeedback(null);
     try {
+      if (cloudProvider === 'supabase') {
+        const cleanUrl = cloudSbUrl.trim();
+        const cleanKey = cloudSbAnonKey.trim();
+        if (!cleanUrl || !cleanKey) {
+          setNativeSupabaseConnected(false);
+          setCloudTestFeedback({
+            ok: false,
+            msg: 'Informe o Supabase Project URL e a Supabase Anon Public Key antes de testar.',
+          });
+          return;
+        }
+
+        const localBootstrap = readCachedOrEmbeddedPublicBootstrap();
+        const localSeg = loadSeguradorasOfflineCache();
+        const localUsers = buildEmbeddedStaffProfiles();
+
+        const syncRes = await testAndSyncNativeSupabase({
+          url: cleanUrl,
+          anonKey: cleanKey,
+          localConfig: localBootstrap as unknown as Record<string, unknown>,
+          localUsers,
+          localOrders: localSeg?.orders || [],
+          updatedBy: 'Gestor Rodaleve',
+        });
+
+        setNativeSupabaseConnected(syncRes.connected);
+        const sbTestedAt = new Date().toISOString();
+        setNativeSupabaseSyncedAt(sbTestedAt);
+        setCloudLastTestedAt(sbTestedAt);
+        setCloudLastStatus(syncRes.connected ? 'connected' : 'error');
+        setCloudTestFeedback({ ok: syncRes.ok, msg: syncRes.message });
+        saveStoredCloudSyncConfig({
+          ...currentCloudSyncState,
+          last_tested_at: sbTestedAt,
+          last_status: syncRes.connected ? 'connected' : 'error',
+          last_status_message: syncRes.message,
+        });
+
+        if (syncRes.remoteConfig && Object.keys(syncRes.remoteConfig).length > 0) {
+          try {
+            const parsed = validateAndSummarizePayload(
+              syncRes.remoteConfig,
+              'rodaleve_config.json',
+              'json'
+            );
+            applyImportedPayloadToLocalCaches(parsed.payload);
+          } catch {
+            // Mantém cache local se formato remoto for parcial
+          }
+        }
+
+        // Também persiste no backend quando disponível (silencioso em modo estático Cloudflare)
+        try {
+          const payload = buildPayload();
+          const saveRes = await adminFetch('/api/admin/integrations', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (isJsonResponse(saveRes) && saveRes.ok) {
+            const saveJson = (await saveRes.json().catch(() => ({}))) as {
+              cloud_sync?: CloudSyncConfig;
+            };
+            if (saveJson.cloud_sync) {
+              saveStoredCloudSyncConfig(saveJson.cloud_sync);
+            }
+            await onSaved();
+          } else if (!isJsonResponse(saveRes)) {
+            markStaticHostMode();
+          }
+        } catch {
+          // Modo estático / offline: credenciais já salvas localmente
+        }
+
+        onToast(syncRes.ok ? 'success' : 'error', syncRes.message);
+        return;
+      }
+
+      // Firebase Firestore: tenta escrita + leitura real no navegador quando autenticado com Google verificado
+      let clientProbe:
+        | Awaited<ReturnType<typeof testFirestoreReadWriteConnection>>
+        | undefined;
+      if (cloudProvider === 'firebase') {
+        clientProbe = await testFirestoreReadWriteConnection(
+          currentCloudSyncState.firebase,
+          'Gestor Rodaleve'
+        );
+        if (clientProbe.mode === 'config_invalid') {
+          const testedAt = clientProbe.testedAt;
+          setCloudLastStatus('error');
+          setCloudLastTestedAt(testedAt);
+          setCloudTestFeedback({
+            ok: false,
+            msg: clientProbe.message,
+            httpStatus: clientProbe.httpStatus,
+            errorCode: clientProbe.errorCode,
+            mode: clientProbe.mode,
+            latencyMs: clientProbe.latencyMs,
+          });
+          saveStoredCloudSyncConfig({
+            ...currentCloudSyncState,
+            last_tested_at: testedAt,
+            last_status: 'error',
+            last_status_message: clientProbe.message,
+          });
+          console.error('[CloudSync Test ERROR]', clientProbe);
+          onToast('error', clientProbe.message);
+          return;
+        }
+      }
+
+      const requestBody: {
+        cloud_sync: CloudSyncConfig;
+        client_probe?: typeof clientProbe;
+      } = {
+        cloud_sync: currentCloudSyncState,
+      };
+      if (clientProbe && (clientProbe.mode === 'client_rw' || clientProbe.mode === 'error')) {
+        requestBody.client_probe = clientProbe;
+      }
+
       const res = await adminFetch('/api/admin/integrations/test-cloud', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cloud_sync: currentCloudSyncState }),
+        body: JSON.stringify(requestBody),
       });
-      const data = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        message?: string;
-        error?: string;
-      };
-      if (!res.ok) {
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        if (clientProbe && (clientProbe.mode === 'client_rw' || clientProbe.mode === 'error')) {
+          setCloudLastStatus(clientProbe.ok ? 'connected' : 'error');
+          setCloudLastTestedAt(clientProbe.testedAt);
+          setCloudTestFeedback({
+            ok: clientProbe.ok,
+            msg: clientProbe.message,
+            httpStatus: clientProbe.httpStatus,
+            errorCode: clientProbe.errorCode,
+            mode: clientProbe.mode,
+            latencyMs: clientProbe.latencyMs,
+          });
+          saveStoredCloudSyncConfig({
+            ...currentCloudSyncState,
+            last_tested_at: clientProbe.testedAt,
+            last_status: clientProbe.ok ? 'connected' : 'error',
+            last_status_message: clientProbe.message,
+          });
+          onToast(clientProbe.ok ? 'success' : 'error', clientProbe.message);
+          return;
+        }
         setCloudTestFeedback({
           ok: false,
-          msg: data.message || data.error || `Falha ao testar banco em nuvem (HTTP ${res.status}).`,
+          msg: 'Modo Local Offline ativo (hospedagem estática). Entre com Google verificado ou use Supabase para testar diretamente pelo navegador.',
         });
         return;
       }
+
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        http_status?: number;
+        error_code?: string;
+        mode?: string;
+        latency_ms?: number;
+        message?: string;
+        error?: string;
+        cloud_sync?: CloudSyncConfig;
+      };
+
+      const resolvedStatus = data.cloud_sync?.last_status || (data.ok && res.ok ? 'connected' : 'error');
+      const resolvedTestedAt = data.cloud_sync?.last_tested_at || new Date().toISOString();
+      const resolvedMsg =
+        data.message ||
+        data.error ||
+        (data.ok && res.ok
+          ? 'Conexão compartilhada em nuvem validada com sucesso.'
+          : `Falha ao testar banco em nuvem (HTTP ${data.http_status ?? res.status}).`);
+
+      setCloudLastStatus(resolvedStatus);
+      setCloudLastTestedAt(resolvedTestedAt);
       setCloudTestFeedback({
-        ok: Boolean(data.ok),
-        msg:
-          data.message ||
-          (data.ok
-            ? 'Conexão compartilhada em nuvem validada com sucesso.'
-            : 'Não foi possível validar o banco em nuvem.'),
+        ok: Boolean(data.ok && res.ok),
+        msg: resolvedMsg,
+        httpStatus: data.http_status ?? res.status,
+        errorCode: data.error_code,
+        mode: data.mode,
+        latencyMs: data.latency_ms,
       });
+
+      if (data.cloud_sync) {
+        saveStoredCloudSyncConfig(data.cloud_sync);
+      } else {
+        saveStoredCloudSyncConfig({
+          ...currentCloudSyncState,
+          last_tested_at: resolvedTestedAt,
+          last_status: resolvedStatus,
+          last_status_message: resolvedMsg,
+        });
+      }
+
+      if (data.ok && res.ok) {
+        console.info('[CloudSync Test OK]', {
+          provider: cloudProvider,
+          httpStatus: data.http_status ?? res.status,
+          errorCode: data.error_code || 'OK',
+          mode: data.mode || 'rest_probe',
+          latencyMs: data.latency_ms ?? 0,
+          testedAt: resolvedTestedAt,
+          projectId: currentCloudSyncState.firebase.project_id,
+          databaseId: currentCloudSyncState.firebase.firestore_database_id,
+        });
+        onToast('success', resolvedMsg);
+      } else {
+        console.error('[CloudSync Test ERROR]', {
+          provider: cloudProvider,
+          httpStatus: data.http_status ?? res.status,
+          errorCode: data.error_code || 'ERROR',
+          mode: data.mode || 'rest_probe',
+          latencyMs: data.latency_ms ?? 0,
+          message: resolvedMsg,
+          projectId: currentCloudSyncState.firebase.project_id,
+          databaseId: currentCloudSyncState.firebase.firestore_database_id,
+        });
+        onToast('error', resolvedMsg);
+      }
+
       await onSaved();
-    } catch {
-      setCloudTestFeedback({
-        ok: false,
-        msg: 'Erro de rede ao testar conexão com a nuvem.',
-      });
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? `Erro de rede ao testar conexão com a nuvem (${err.message}).`
+          : 'Erro de rede ao testar conexão com a nuvem.';
+      console.error('[CloudSync Test ERROR]', err);
+      setCloudLastStatus('error');
+      setCloudTestFeedback({ ok: false, msg, errorCode: 'NETWORK_ERROR' });
+      onToast('error', msg);
     } finally {
       setTestingCloud(false);
     }
@@ -1647,27 +2034,52 @@ export function TabIntegrations({
           </div>
         )}
 
-        {/* Campos Supabase */}
+        {/* Campos Supabase (Integração Nativa via @supabase/supabase-js) */}
         {cloudProvider === 'supabase' && (
           <div className="mt-4 space-y-3 rounded-xl border border-border bg-surface p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-bold text-ink">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-ink">
                 <Database className="h-4 w-4 text-brand-text" />
-                Configuração do Projeto Supabase
+                Integração Nativa com Supabase
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                    nativeSupabaseConnected && cloudEnabled && cloudSbUrl.trim() && cloudSbAnonKey.trim()
+                      ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200'
+                      : 'border border-border bg-surface-neutral text-ink-muted'
+                  }`}
+                >
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      nativeSupabaseConnected && cloudEnabled && cloudSbUrl.trim() && cloudSbAnonKey.trim()
+                        ? 'bg-emerald-500'
+                        : 'bg-amber-500'
+                    }`}
+                  />
+                  {nativeSupabaseConnected && cloudEnabled && cloudSbUrl.trim() && cloudSbAnonKey.trim()
+                    ? 'Conectado ao Supabase'
+                    : 'Modo Local Offline'}
+                </span>
               </div>
               <button
                 type="button"
                 onClick={() => setShowSupabaseSql((v) => !v)}
                 className="text-[11px] font-bold text-brand-text hover:underline"
               >
-                {showSupabaseSql ? 'Ocultar SQL das tabelas' : 'Ver SQL para criar tabelas no Supabase'}
+                {showSupabaseSql ? 'Ocultar SQL das tabelas' : 'Ver SQL das tabelas (rodaleve_*)'}
               </button>
             </div>
+
+            <p className="text-[11px] text-ink-muted">
+              Sincronização direta via <code className="font-mono">@supabase/supabase-js</code> nas tabelas{' '}
+              <code className="font-mono font-semibold text-ink">rodaleve_config</code>,{' '}
+              <code className="font-mono font-semibold text-ink">rodaleve_usuarios</code> e{' '}
+              <code className="font-mono font-semibold text-ink">rodaleve_seguradoras_os</code>.
+            </p>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-ink">
-                  URL do Projeto Supabase
+                  Supabase Project URL
                 </label>
                 <input
                   type="url"
@@ -1680,7 +2092,7 @@ export function TabIntegrations({
 
               <div className="sm:col-span-2">
                 <label className="block text-xs font-semibold text-ink">
-                  Chave Pública (anon public key)
+                  Supabase Anon Public Key
                 </label>
                 <div className="mt-1 flex items-center gap-2">
                   <input
@@ -1707,7 +2119,7 @@ export function TabIntegrations({
                   type="text"
                   value={cloudSbOrdersTable}
                   onChange={(e) => setCloudSbOrdersTable(e.target.value)}
-                  placeholder="seguradoras_orders"
+                  placeholder="rodaleve_seguradoras_os"
                   className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none"
                 />
               </div>
@@ -1731,7 +2143,7 @@ export function TabIntegrations({
                   type="text"
                   value={cloudSbStateTable}
                   onChange={(e) => setCloudSbStateTable(e.target.value)}
-                  placeholder="gestor_sync_state"
+                  placeholder="rodaleve_config"
                   className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none"
                 />
               </div>
@@ -1741,7 +2153,7 @@ export function TabIntegrations({
               <div className="rounded-xl border border-border bg-card p-3">
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <span className="text-[11px] font-bold text-ink">
-                    Script SQL para criar as tabelas no Supabase
+                    Script SQL para criar as tabelas nativas no Supabase
                   </span>
                   <button
                     type="button"
@@ -1752,8 +2164,8 @@ export function TabIntegrations({
                     Copiar SQL
                   </button>
                 </div>
-                <pre className="max-h-48 overflow-auto rounded-lg bg-surface-neutral p-2.5 font-mono text-[10px] leading-relaxed text-ink">
-                  {SUPABASE_SEGURADORAS_SQL}
+                <pre className="max-h-56 overflow-auto rounded-lg bg-surface-neutral p-2.5 font-mono text-[10px] leading-relaxed text-ink">
+                  {combinedSupabaseSql}
                 </pre>
               </div>
             )}
@@ -1768,13 +2180,70 @@ export function TabIntegrations({
             onClick={() => void handleTestCloudConnection()}
             className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-card px-4 py-2 text-xs font-bold text-ink hover:bg-surface-neutral disabled:opacity-50"
           >
-            <ShieldCheck className="h-4 w-4 text-brand-text" />
-            {testingCloud ? 'Testando Nuvem...' : 'Testar Conexão Nuvem'}
+            {testingCloud ? (
+              <RefreshCw className="h-4 w-4 animate-spin text-brand-text" />
+            ) : (
+              <ShieldCheck className="h-4 w-4 text-brand-text" />
+            )}
+            {testingCloud
+              ? cloudProvider === 'supabase'
+                ? 'Conectando e Sincronizando...'
+                : 'Testando Nuvem...'
+              : cloudProvider === 'supabase'
+                ? 'Testar Conexão & Sincronizar Agora'
+                : 'Testar Conexão Nuvem'}
           </button>
 
-          {integrations.cloud_sync?.last_tested_at && (
+          {cloudProvider !== 'supabase' && (() => {
+            const isFbActive =
+              cloudProvider === 'firebase' &&
+              cloudEnabled &&
+              Boolean(cloudFbProjectId.trim() && cloudFbApiKey.trim() && cloudFbDbId.trim());
+            const badgeTone = !isFbActive
+              ? 'offline'
+              : cloudLastStatus === 'connected'
+                ? 'connected'
+                : cloudLastStatus === 'error'
+                  ? 'error'
+                  : 'warning';
+            const badgeClass =
+              badgeTone === 'connected'
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200'
+                : badgeTone === 'error'
+                  ? 'border-brand/40 bg-brand-soft text-brand-text'
+                  : 'border-border bg-surface-neutral text-ink-muted';
+            const dotClass =
+              badgeTone === 'connected'
+                ? 'bg-emerald-500'
+                : badgeTone === 'error'
+                  ? 'bg-brand'
+                  : 'bg-amber-500';
+            const badgeLabel = !isFbActive
+              ? 'Modo Local Offline'
+              : cloudLastStatus === 'connected'
+                ? 'Conectado ao Firebase Firestore'
+                : cloudLastStatus === 'error'
+                  ? 'Erro no Firestore'
+                  : 'Configurado (Clique em Testar)';
+            return (
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${badgeClass}`}
+              >
+                <span className={`h-2 w-2 rounded-full ${dotClass}`} />
+                {badgeLabel}
+              </span>
+            );
+          })()}
+
+          {(cloudLastTestedAt || nativeSupabaseSyncedAt || integrations.cloud_sync?.last_tested_at) && (
             <span className="text-[11px] text-ink-muted">
-              Último teste: {formatDateTimeBR(integrations.cloud_sync.last_tested_at)}
+              Última sincronização:{' '}
+              {formatDateTimeBR(
+                cloudLastTestedAt ||
+                  nativeSupabaseSyncedAt ||
+                  integrations.cloud_sync?.last_tested_at ||
+                  ''
+              )}
             </span>
           )}
         </div>
@@ -1787,11 +2256,24 @@ export function TabIntegrations({
                   ? 'border-emerald-300 bg-emerald-50/70 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200'
                   : 'border-brand/30 bg-brand-soft text-brand-text'
                 : integrations.cloud_sync?.last_status === 'connected'
-                  ? 'border-border bg-surface-neutral text-ink'
+                  ? 'border-emerald-300 bg-emerald-50/70 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200'
                   : 'border-brand/30 bg-brand-soft text-brand-text'
             }`}
           >
-            {cloudTestFeedback?.msg || integrations.cloud_sync?.last_status_message}
+            <p>{cloudTestFeedback?.msg || integrations.cloud_sync?.last_status_message}</p>
+            {cloudTestFeedback &&
+              (cloudTestFeedback.httpStatus ||
+                cloudTestFeedback.errorCode ||
+                cloudTestFeedback.latencyMs !== undefined) && (
+                <p className="mt-1 font-mono text-[10px] opacity-80">
+                  {cloudTestFeedback.httpStatus ? `HTTP ${cloudTestFeedback.httpStatus}` : ''}
+                  {cloudTestFeedback.errorCode ? ` · ${cloudTestFeedback.errorCode}` : ''}
+                  {cloudTestFeedback.mode ? ` · ${cloudTestFeedback.mode}` : ''}
+                  {cloudTestFeedback.latencyMs !== undefined
+                    ? ` · ${cloudTestFeedback.latencyMs}ms`
+                    : ''}
+                </p>
+              )}
           </div>
         )}
       </div>

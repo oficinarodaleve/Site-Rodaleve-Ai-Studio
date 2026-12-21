@@ -174,7 +174,12 @@ export function TabClicksOrigin({ models, onToast }: TabClicksOriginProps) {
     setClearing(true);
     try {
       const res = await adminFetch('/api/admin/analytics/clicks', { method: 'DELETE' });
-      const json = await res.json();
+      if (!isJsonResponse(res)) {
+        setConfirmClearOpen(false);
+        onToast('error', 'Limpeza de cliques indisponível em modo estático (sem backend Node).');
+        return;
+      }
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(json?.error || 'Erro ao limpar registros.');
       setConfirmClearOpen(false);
       onToast('success', 'Todos os registros de cliques e origem foram limpos.');

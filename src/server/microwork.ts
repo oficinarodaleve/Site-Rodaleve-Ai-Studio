@@ -35,6 +35,15 @@ import {
   getStoredPanelModulesDocument,
   getStoredPanelSecrets,
 } from './panelConfig.ts';
+import {
+  buildMicroWorkTerceiroPayload,
+  MICROWORK_PROFILES,
+  MICROWORK_TERCEIRO_HOST,
+  MICROWORK_TERCEIRO_URL,
+  type MicroWorkFilterValue,
+  type MicroWorkProfileContext,
+  type MicroWorkTerceiroRequestPayload,
+} from '../utils/microworkProfiles.ts';
 
 export const DEFAULT_MICROWORK_BASE_URL = 'https://microworkcloud.com.br';
 export const DEFAULT_MICROWORK_SCHEMA = 'org000485';
@@ -2292,7 +2301,17 @@ export async function fetchMicroWorkBoxOsGrid(params?: {
       NumeroColeta: null,
     };
 
-    let requestBodyPayload: unknown = defaultRequestBody;
+    const isTerceiroGridUrl = baseTargetUrl
+      .toLowerCase()
+      .includes('/api/integracao/terceiro');
+    const resolvedBoxDateIso = rawDate || String(periodoInicial || '').slice(0, 10);
+    const resolvedBoxEndIso = rawDate || String(periodoFinal || '').slice(0, 10);
+    let requestBodyPayload: unknown = isTerceiroGridUrl
+      ? buildMicroWorkTerceiroPayload('box', {
+          startDate: resolvedBoxDateIso,
+          endDate: resolvedBoxEndIso,
+        })
+      : defaultRequestBody;
     if (panelDoc.customized && panelDoc.box.grid_body_json.trim()) {
       try {
         requestBodyPayload = interpolateJsonTemplate(panelDoc.box.grid_body_json, {
@@ -2327,7 +2346,8 @@ export async function fetchMicroWorkBoxOsGrid(params?: {
             const effective = useCookieOnly ? '' : effectiveToken || authToken;
             const reqHeaders: Record<string, string> = {
               Accept: 'application/json, text/plain, */*',
-              ...(gridMethod === 'POST' ? { 'Content-Type': 'application/json; charset=UTF-8' } : {}),
+              ...(gridMethod === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+              ...(isTerceiroGridUrl ? { Host: MICROWORK_TERCEIRO_HOST } : {}),
               Origin: 'https://microworkcloud.com.br',
               Referer: 'https://microworkcloud.com.br/cloud/',
               'x-schema': schema,
@@ -4266,4 +4286,219 @@ export async function fetchMicroWorkConsultores(
 
   inFlightConsultoresByFilter.set(filterKey, run);
   return run;
+}
+
+export interface MicroWorkTerceiroServerResponse {
+  ok: boolean;
+  status: number;
+  context: MicroWorkProfileContext;
+  rows: Record<string, unknown>[];
+  data?: unknown;
+  payloadSent?: MicroWorkTerceiroRequestPayload;
+  code?:
+    | 'MICROWORK_TOKEN_MISSING'
+    | 'MICROWORK_AUTH_ERROR'
+    | 'MICROWORK_FORBIDDEN'
+    | 'MICROWORK_CONFLICT'
+    | 'MICROWORK_NETWORK_ERROR'
+    | 'MICROWORK_ERROR';
+  errorMessage?: string;
+}
+
+/**
+ * Executa consulta oficial na API MicroWork (`POST https://microworkcloud.com.br/api/integracao/terceiro`)
+ * usando os perfis centrais (`box`, `relatorio`, `seguradoras`), Bearer Token server-side
+ * (banco ou `process.env.MICROWORK_TOKEN`) e header `Host: microworkcloud.com.br`.
+ */
+export async function executeMicroWorkTerceiroQuery(params: {
+  context: MicroWorkProfileContext;
+  startDate?: string | null;
+  endDate?: string | null;
+  listaempresas?: Array<number | string> | null;
+  extraFilters?: Record<string, MicroWorkFilterValue | undefined> | null;
+  fetchImpl?: typeof fetch;
+}): Promise<MicroWorkTerceiroServerResponse> {
+  const context = params.context;
+  if (!(context in MICROWORK_PROFILES)) {
+    return {
+      ok: false,
+      status: 400,
+      context: 'box',
+      rows: [],
+      code: 'MICROWORK_ERROR',
+      errorMessage: 'Contexto MicroWork inválido. Use "box", "relatorio" ou "seguradoras".',
+    };
+  }
+
+  await ensureDatabaseSeeded();
+  const [row, panelDoc, panelSecrets] = await Promise.all([
+    getIntegrationRow('microwork'),
+    getStoredPanelModulesDocument(),
+    getStoredPanelSecrets(),
+  ]);
+
+  const config = safeJsonParse<StoredMicroWorkConfig>(row?.configJson, {
+    endpoint_url: DEFAULT_MICROWORK_BASE_URL,
+    schema: DEFAULT_MICROWORK_SCHEMA,
+    company_id: DEFAULT_MICROWORK_COMPANY_ID,
+  });
+
+  const schema = normalizeMicroWorkSchema(
+    (panelDoc.customized ? panelDoc.box.schema : '') ||
+      process.env.MICROWORK_SCHEMA?.trim() ||
+      config.schema
+  );
+  const baseToken = normalizeBearerToken(process.env.MICROWORK_TOKEN || row?.secretValue || '');
+  const token = getEffectiveMicroWorkToken(row?.secretValue);
+  const cookie = sanitizeMicroWorkCookie(panelSecrets.cookie || process.env.MICROWORK_COOKIE);
+
+  if (!token && !cookie) {
+    return {
+      ok: false,
+      status: 503,
+      context,
+      rows: [],
+      code: 'MICROWORK_TOKEN_MISSING',
+      errorMessage:
+        'Token de autorização MicroWork não configurado no servidor (defina MICROWORK_TOKEN ou cadastre no Gestor → Integrações).',
+    };
+  }
+
+  const payload = buildMicroWorkTerceiroPayload(context, {
+    startDate: params.startDate,
+    endDate: params.endDate,
+    listaempresas: params.listaempresas,
+    extraFilters: params.extraFilters,
+  });
+
+  const buildHeaders = (bearer: string): Record<string, string> => {
+    const h: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/plain, */*',
+      Host: MICROWORK_TERCEIRO_HOST,
+      'x-schema': schema,
+    };
+    if (bearer) h.Authorization = `Bearer ${bearer}`;
+    if (cookie) h.Cookie = cookie;
+    return h;
+  };
+
+  try {
+    let { resp, rawText } = await executeQueuedMicroWorkRequest({
+      url: MICROWORK_TERCEIRO_URL,
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: 25000,
+      dbSecretValue: row?.secretValue,
+      baseToken,
+      logContext: `terceiro-${context}`,
+      fetchImpl: params.fetchImpl,
+      buildHeaders: (effectiveToken) => buildHeaders(effectiveToken || token),
+    });
+
+    if (resp.status === 401 || resp.status === 403) {
+      const recovery = await attemptMicroWorkAuthRecovery({
+        baseUrl: DEFAULT_MICROWORK_BASE_URL,
+        schema,
+        failedToken: getEffectiveMicroWorkToken(row?.secretValue) || token,
+        dbSecretValue: row?.secretValue,
+        cookie,
+        baseToken,
+      });
+      if (recovery.recovered) {
+        const retry = await executeQueuedMicroWorkRequest({
+          url: MICROWORK_TERCEIRO_URL,
+          method: 'POST',
+          body: JSON.stringify(payload),
+          timeoutMs: 25000,
+          dbSecretValue: row?.secretValue,
+          baseToken,
+          logContext: `terceiro-${context}-retry`,
+          fetchImpl: params.fetchImpl,
+          buildHeaders: () => buildHeaders(recovery.useCookieOnly ? '' : recovery.token),
+        });
+        resp = retry.resp;
+        rawText = retry.rawText;
+      }
+    }
+
+    const contentType = String(resp.headers.get('content-type') || '').toLowerCase();
+    const trimmed = rawText.trim();
+    const looksHtml =
+      contentType.includes('text/html') || /^<!doctype|^<html/i.test(trimmed);
+
+    if (!resp.ok) {
+      const code: MicroWorkTerceiroServerResponse['code'] =
+        resp.status === 401
+          ? 'MICROWORK_AUTH_ERROR'
+          : resp.status === 403
+            ? 'MICROWORK_FORBIDDEN'
+            : resp.status === 409
+              ? 'MICROWORK_CONFLICT'
+              : 'MICROWORK_ERROR';
+      return {
+        ok: false,
+        status: resp.status,
+        context,
+        rows: [],
+        payloadSent: payload,
+        code,
+        errorMessage: `MicroWork (${context}) retornou HTTP ${resp.status}.`,
+      };
+    }
+
+    if (looksHtml) {
+      return {
+        ok: false,
+        status: 502,
+        context,
+        rows: [],
+        payloadSent: payload,
+        code: 'MICROWORK_ERROR',
+        errorMessage: `MicroWork (${context}) retornou HTML em vez de JSON.`,
+      };
+    }
+
+    let parsed: unknown = [];
+    if (trimmed) {
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        return {
+          ok: false,
+          status: 502,
+          context,
+          rows: [],
+          payloadSent: payload,
+          code: 'MICROWORK_ERROR',
+          errorMessage: `JSON inválido retornado pelo MicroWork (${context}).`,
+        };
+      }
+    }
+
+    const extracted = extractOrdersArrayFromPayload(parsed) || [];
+    return {
+      ok: true,
+      status: resp.status,
+      context,
+      rows: extracted as Record<string, unknown>[],
+      data: parsed,
+      payloadSent: payload,
+    };
+  } catch (err) {
+    const isTimeout = err instanceof Error && err.name === 'AbortError';
+    return {
+      ok: false,
+      status: isTimeout ? 504 : 502,
+      context,
+      rows: [],
+      payloadSent: payload,
+      code: 'MICROWORK_NETWORK_ERROR',
+      errorMessage: isTimeout
+        ? `Tempo limite excedido ao consultar MicroWork (${context}).`
+        : err instanceof Error
+          ? err.message
+          : `Erro de rede ao consultar MicroWork (${context}).`,
+    };
+  }
 }

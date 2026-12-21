@@ -693,3 +693,23 @@ export async function fetchBoxOrderDetail(
     return null;
   }
 }
+
+export {
+  buildMicroWorkFilterString,
+  buildMicroWorkTerceiroPayload,
+  MICROWORK_PROFILES,
+} from './microworkProfiles';
+
+export async function fetchBoxViaMicroWorkTerceiro(options?: {
+  startDate?: string;
+  endDate?: string;
+  listaempresas?: number[];
+}) {
+  const { fetchMicroWorkTerceiroViaProxy } = await import('./microworkProfiles');
+  return fetchMicroWorkTerceiroViaProxy('box', {
+    startDate: options?.startDate,
+    endDate: options?.endDate,
+    listaempresas: options?.listaempresas,
+    authToken: getPanelToken(),
+  });
+}

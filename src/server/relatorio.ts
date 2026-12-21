@@ -55,6 +55,11 @@ import {
   getStoredPanelModulesDocument,
   getStoredPanelSecrets,
 } from './panelConfig.ts';
+import {
+  buildMicroWorkTerceiroPayload,
+  MICROWORK_TERCEIRO_HOST,
+  MICROWORK_TERCEIRO_URL,
+} from '../utils/microworkProfiles.ts';
 
 const BRAZIL_OFFSET_MS = 3 * 60 * 60 * 1000;
 
@@ -529,7 +534,14 @@ function aggregateOrdersToRelatorio(
     if (tDetails.name && tDetails.name !== '—' && isAllowedTecnico(tDetails.name, tDetails.id)) {
       tecnicosSet.add(tDetails.name);
     }
-    const tp = pickString(row, ['TipoOS', 'DescricaoTipoOS', 'OSTipo', 'Tipo', 'tipo_os']);
+    const tp = pickString(row, [
+      'Tipo_aaa_O_bbb_S_bbb_',
+      'TipoOS',
+      'DescricaoTipoOS',
+      'OSTipo',
+      'Tipo',
+      'tipo_os',
+    ]);
     if (tp && tp !== '—') tiposOsSet.add(tp);
   }
 
@@ -539,8 +551,14 @@ function aggregateOrdersToRelatorio(
 
   const filteredRows = rows.filter((row) => {
     const rawDate = pickString(row, [
+      'Conclusão',
+      'Conclusao',
       'DataFechamento',
       'DataFaturamento',
+      'Data_aaa_Emissão',
+      'Data_aaa_Emissao',
+      'Emissão',
+      'Emissao',
       'DataEmissao',
       'DataPrevisaoEntrega',
       'PrevisaoEntrega',
@@ -575,7 +593,7 @@ function aggregateOrdersToRelatorio(
     }
     if (tipoOsNorm) {
       const tp = normalizeForSearch(
-        pickString(row, ['TipoOS', 'DescricaoTipoOS', 'OSTipo', 'Tipo', 'tipo_os'])
+        pickString(row, ['Tipo_aaa_O_bbb_S_bbb_', 'TipoOS', 'DescricaoTipoOS', 'OSTipo', 'Tipo', 'tipo_os'])
       );
       if (tp !== tipoOsNorm) return false;
     }
@@ -588,6 +606,7 @@ function aggregateOrdersToRelatorio(
   let vendasMercadorias = 0;
   let revisoes = 0;
   let explicitPassagensSum = 0;
+  let explicitOsCountSum = 0;
   const distinctOsIds = new Set<string>();
 
   const mixAccumulator = new Map<MixCategoryKey, { valor: number; unidades: number }>();
@@ -622,15 +641,44 @@ function aggregateOrdersToRelatorio(
   for (let idx = 0; idx < filteredRows.length; idx += 1) {
     const row = filteredRows[idx];
     const osNum =
-      pickString(row, ['NumeroOS', 'numero_os', 'OS', 'IdOS']) || `row-${idx}`;
+      pickString(row, ['N_eee__aaa_O_bbb_S_bbb_', 'NumeroOS', 'numero_os', 'OS', 'IdOS']) ||
+      `row-${idx}`;
     const isNewOs = !distinctOsIds.has(osNum);
     distinctOsIds.add(osNum);
 
-    const rowPassagens = parseNumberBR(pickField(row, ['Passagens', 'QtdPassagens', 'QuantidadePassagens']));
-    if (rowPassagens > 0) explicitPassagensSum += Math.round(rowPassagens);
+    const rowPassagensExplicit = parseNumberBR(
+      pickField(row, [
+        'Qtde_aaa_Passagem',
+        'Contar_aaa_Passagem',
+        'Passagens',
+        'QtdPassagens',
+        'QuantidadePassagens',
+      ])
+    );
+    const rowOsFlagExplicit = parseNumberBR(
+      pickField(row, ['Qtde_aaa_O_bbb_S_bbb_', 'Contar_aaa_OS'])
+    );
+    const hasExplicitPassagemField =
+      pickField(row, ['Qtde_aaa_Passagem', 'Contar_aaa_Passagem', 'Passagens', 'QtdPassagens']) !==
+      undefined;
+    const hasExplicitOsCountField =
+      pickField(row, ['Qtde_aaa_O_bbb_S_bbb_', 'Contar_aaa_OS']) !== undefined;
+
+    if (rowPassagensExplicit > 0) explicitPassagensSum += Math.round(rowPassagensExplicit);
+    if (rowOsFlagExplicit > 0) explicitOsCountSum += Math.round(rowOsFlagExplicit);
+
+    const perRowCount = hasExplicitPassagemField
+      ? Math.max(0, Math.round(rowPassagensExplicit))
+      : hasExplicitOsCountField
+        ? Math.max(0, Math.round(rowOsFlagExplicit))
+        : isNewOs
+          ? 1
+          : 0;
 
     const maoDeObra = parseNumberBR(
       pickField(row, [
+        'Total_aaa_Serviço',
+        'Total_aaa_Servico',
         'ValorMaoDeObra',
         'MaoDeObra',
         'ValorServico',
@@ -643,6 +691,7 @@ function aggregateOrdersToRelatorio(
     );
     const mercadorias = parseNumberBR(
       pickField(row, [
+        'Total_aaa_Mercadoria',
         'ValorMercadoria',
         'ValorMercadorias',
         'TotalMercadoria',
@@ -656,6 +705,7 @@ function aggregateOrdersToRelatorio(
     );
     const totalExplicit = parseNumberBR(
       pickField(row, [
+        'Valor_aaa_Total',
         'ValorTotal',
         'TotalOS',
         'ValorLiquido',
@@ -672,9 +722,22 @@ function aggregateOrdersToRelatorio(
     vendasMaoDeObra += maoDeObra;
     vendasMercadorias += mercadorias;
 
-    const tipoOs = pickString(row, ['TipoOS', 'DescricaoTipoOS', 'OSTipo', 'Tipo', 'tipo_os']);
+    const tipoOs = pickString(row, [
+      'Tipo_aaa_O_bbb_S_bbb_',
+      'TipoOS',
+      'DescricaoTipoOS',
+      'OSTipo',
+      'Tipo',
+      'tipo_os',
+    ]);
     const valorRevisaoExplicit = parseNumberBR(
-      pickField(row, ['ValorRevisao', 'ReceitaRevisao', 'TotalRevisao'])
+      pickField(row, [
+        'Total_aaa_Revisão',
+        'Total_aaa_Revisao',
+        'ValorRevisao',
+        'ReceitaRevisao',
+        'TotalRevisao',
+      ])
     );
     if (valorRevisaoExplicit > 0) {
       revisoes += valorRevisaoExplicit;
@@ -683,8 +746,14 @@ function aggregateOrdersToRelatorio(
     }
 
     const rawDate = pickString(row, [
+      'Conclusão',
+      'Conclusao',
       'DataFechamento',
       'DataFaturamento',
+      'Data_aaa_Emissão',
+      'Data_aaa_Emissao',
+      'Emissão',
+      'Emissao',
       'DataEmissao',
       'DataPrevisaoEntrega',
       'PrevisaoEntrega',
@@ -701,21 +770,19 @@ function aggregateOrdersToRelatorio(
         dailyMap.set(dateIso, point);
       }
       point.faturamento = roundMoney(point.faturamento + totalRow);
-      if (isNewOs) {
-        point.passagens += rowPassagens > 0 ? Math.round(rowPassagens) : 1;
-      }
+      point.passagens += perRowCount;
     }
 
     const consultorName = extractConsultorDetailsFromRow(row, 0, extraPeopleMap).name || '—';
     const cStat = ensurePersonRow(consultorStats, consultorName);
-    if (isNewOs) cStat.passagens += rowPassagens > 0 ? Math.round(rowPassagens) : 1;
+    cStat.passagens += perRowCount;
     cStat.vendas = roundMoney(cStat.vendas + totalRow);
     cStat.maoDeObra = roundMoney(cStat.maoDeObra + maoDeObra);
     cStat.mercadorias = roundMoney(cStat.mercadorias + mercadorias);
 
     const tecnicoName = extractTecnicoDetailsFromRow(row, 0, extraPeopleMap).name || '—';
     const tStat = ensurePersonRow(tecnicoStats, tecnicoName);
-    if (isNewOs) tStat.passagens += rowPassagens > 0 ? Math.round(rowPassagens) : 1;
+    tStat.passagens += perRowCount;
     tStat.vendas = roundMoney(tStat.vendas + totalRow);
     tStat.maoDeObra = roundMoney(tStat.maoDeObra + maoDeObra);
     tStat.mercadorias = roundMoney(tStat.mercadorias + mercadorias);
@@ -798,7 +865,13 @@ function aggregateOrdersToRelatorio(
         cmvPecas += parseNumberBR(
           pickField(row, ['CMVPecas', 'CMV', 'CustoMedio', 'CustoMedioContabil', 'ValorCustoPecas', 'CustoPecas'])
         );
-        const rowLucro = pickField(row, ['LucroPecas', 'Lucro', 'ValorLucroPecas', 'ValorLucro']);
+        const rowLucro = pickField(row, [
+          'Valor_aaa_Lucro_aaa_Mercadorias',
+          'LucroPecas',
+          'Lucro',
+          'ValorLucroPecas',
+          'ValorLucro',
+        ]);
         if (rowLucro !== undefined) {
           hasExplicitLucroPecas = true;
           lucroPecasExplicito += parseNumberBR(rowLucro);
@@ -807,7 +880,12 @@ function aggregateOrdersToRelatorio(
     }
   }
 
-  const passagens = explicitPassagensSum > 0 ? explicitPassagensSum : distinctOsIds.size;
+  const passagens =
+    explicitPassagensSum > 0
+      ? explicitPassagensSum
+      : explicitOsCountSum > 0
+        ? explicitOsCountSum
+        : distinctOsIds.size;
   const vendasGeraisRounded = roundMoney(vendasGerais);
   const ticketPorPassagem = passagens > 0 ? roundMoney(vendasGeraisRounded / passagens) : 0;
 
@@ -990,18 +1068,15 @@ export async function fetchMicroWorkRelatorio(params?: {
         (panelDoc.customized ? panelDoc.relatorio.api_url : '') ||
         process.env.MICROWORK_RELATORIO_API_URL?.trim() ||
         panelDoc.relatorio.api_url ||
-        '';
+        MICROWORK_TERCEIRO_URL;
 
       // Validação antecipada (sem disparar requisições externas antes da URL estar validada)
       const missingVars: string[] = [];
-      if (!dedicatedRelatorioRaw) missingVars.push('MICROWORK_RELATORIO_API_URL');
       if (!rawSchema) missingVars.push('MICROWORK_SCHEMA');
       if (!token && !cookie) missingVars.push('MICROWORK_TOKEN / COOKIE');
 
-      if (!dedicatedRelatorioRaw || !rawSchema || (!token && !cookie)) {
-        const msg = !dedicatedRelatorioRaw
-          ? 'URL da API do Relatório não configurada (configure em Gestor → BOX & Relatório ou nas variáveis de ambiente).'
-          : `Configuração do MicroWork incompleta no servidor. Campos ausentes: ${missingVars.join(', ')}.`;
+      if (!rawSchema || (!token && !cookie)) {
+        const msg = `Configuração do MicroWork incompleta no servidor. Campos ausentes: ${missingVars.join(', ')}.`;
         console.warn(`[RELATORIO SYNC] Etapa config falhou (HTTP 400): ${msg}`);
         return {
           ok: false,
@@ -1028,6 +1103,9 @@ export async function fetchMicroWorkRelatorio(params?: {
         };
       }
       const baseTargetUrl = urlCheck.value;
+      const isTerceiroEndpoint = baseTargetUrl
+        .toLowerCase()
+        .includes('/api/integracao/terceiro');
       const relMethod = panelDoc.customized ? panelDoc.relatorio.method : 'POST';
       const relTimeoutMs = panelDoc.customized ? panelDoc.relatorio.timeout_ms : 30000;
       const relHeadersCheck = panelDoc.customized
@@ -1040,7 +1118,8 @@ export async function fetchMicroWorkRelatorio(params?: {
       const buildRelatorioHeaders = (bearerToken: string): Record<string, string> => {
         const h: Record<string, string> = {
           Accept: 'application/json, text/plain, */*',
-          ...(relMethod === 'POST' ? { 'Content-Type': 'application/json; charset=UTF-8' } : {}),
+          ...(relMethod === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+          ...(isTerceiroEndpoint ? { Host: MICROWORK_TERCEIRO_HOST } : {}),
           Origin: 'https://microworkcloud.com.br',
           Referer: 'https://microworkcloud.com.br/cloud/',
           'x-schema': schema,
@@ -1051,17 +1130,22 @@ export async function fetchMicroWorkRelatorio(params?: {
         return h;
       };
 
-      const defaultBodyPayload = {
-        mes,
-        dataInicial,
-        dataFinal,
-        consultor: consultor === 'TODOS' ? null : consultor,
-        tecnico: tecnico === 'TODOS' ? null : tecnico,
-        tipoOs: tipoOs === 'TODOS' ? null : tipoOs,
-        IdEmpresa: companyIdNum,
-        PeriodoInicial: startRange.periodoInicial,
-        PeriodoFinal: endRange.periodoFinal,
-      };
+      const defaultBodyPayload = isTerceiroEndpoint
+        ? buildMicroWorkTerceiroPayload('relatorio', {
+            startDate: dataInicial,
+            endDate: dataFinal,
+          })
+        : {
+            mes,
+            dataInicial,
+            dataFinal,
+            consultor: consultor === 'TODOS' ? null : consultor,
+            tecnico: tecnico === 'TODOS' ? null : tecnico,
+            tipoOs: tipoOs === 'TODOS' ? null : tipoOs,
+            IdEmpresa: companyIdNum,
+            PeriodoInicial: startRange.periodoInicial,
+            PeriodoFinal: endRange.periodoFinal,
+          };
 
       let bodyPayload: unknown = defaultBodyPayload;
       if (panelDoc.customized && panelDoc.relatorio.body_json.trim()) {

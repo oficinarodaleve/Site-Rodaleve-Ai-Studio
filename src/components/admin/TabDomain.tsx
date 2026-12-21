@@ -17,6 +17,7 @@ import {
 import type { DomainConfig, DomainDnsStatus, DomainType, SeoSettings } from '../../types';
 import { adminFetch } from '../../utils/adminAuth';
 import { saveGestorDraftCache } from '../../utils/gestorBackup';
+import { isJsonResponse, markStaticHostMode } from '../../utils/staticFallback';
 import {
   applyOfficialDomainToSeo,
   composeSubdomainUrl,
@@ -415,6 +416,11 @@ export function TabDomain({
           domain_type: domainType,
         }),
       });
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        onToast('error', 'Verificação DNS pelo servidor indisponível em modo estático.');
+        return;
+      }
       const data = (await res.json().catch(() => ({}))) as DomainCheckResponse & { error?: string };
       if (!res.ok) {
         onToast('error', data.error || 'Erro ao verificar propagação DNS do domínio.');

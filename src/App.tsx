@@ -41,6 +41,7 @@ import {
   extractSupabaseOriginFromUrl,
   fetchSupabaseRodaleveConfig,
 } from './utils/cloudSync';
+import { readRodaleveConfigViaSdk } from './lib/supabaseClient';
 import { validateAndSummarizePayload } from './utils/gestorBackup';
 import { applyVisualAppearanceTokens } from './utils/visualBuilder';
 
@@ -232,23 +233,31 @@ export default function App() {
         setPublicData(fallbackData);
         setError(null);
 
-        // Em hospedagem estática (Cloudflare), tenta hidratar automaticamente a partir de `rodaleve_config` no Supabase
+        // Em hospedagem estática (Cloudflare), tenta hidratar automaticamente a partir de `rodaleve_config` no Supabase via SDK nativo
         const supabaseOrigin = extractSupabaseOriginFromUrl(boxSyncConfig.syncUrl);
-        if (supabaseOrigin && boxSyncConfig.anonKey) {
-          void fetchSupabaseRodaleveConfig({
-            fallbackCredentials: { url: supabaseOrigin, anon_key: boxSyncConfig.anonKey },
-            tableName: 'rodaleve_config',
+        const fallbackCreds =
+          supabaseOrigin && boxSyncConfig.anonKey
+            ? { url: supabaseOrigin, anon_key: boxSyncConfig.anonKey }
+            : null;
+        void readRodaleveConfigViaSdk({ fallback: fallbackCreds })
+          .then(async (sdkRes) => {
+            const remoteCfg =
+              sdkRes.ok && sdkRes.config && Object.keys(sdkRes.config).length > 0
+                ? sdkRes.config
+                : fallbackCreds
+                  ? await fetchSupabaseRodaleveConfig({
+                      fallbackCredentials: fallbackCreds,
+                      tableName: 'rodaleve_config',
+                    })
+                  : null;
+            if (!remoteCfg || Object.keys(remoteCfg).length === 0) return;
+            const parsed = validateAndSummarizePayload(remoteCfg, 'rodaleve_config.json', 'json');
+            const applied = applyImportedPayloadToLocalCaches(parsed.payload);
+            setPublicData(applied.publicData);
           })
-            .then((remoteCfg) => {
-              if (!remoteCfg || Object.keys(remoteCfg).length === 0) return;
-              const parsed = validateAndSummarizePayload(remoteCfg, 'rodaleve_config.json', 'json');
-              const applied = applyImportedPayloadToLocalCaches(parsed.payload);
-              setPublicData(applied.publicData);
-            })
-            .catch(() => {
-              // Mantém cache local / dados embutidos silenciosamente
-            });
-        }
+          .catch(() => {
+            // Mantém cache local / dados embutidos silenciosamente
+          });
         return;
       }
 

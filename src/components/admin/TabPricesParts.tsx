@@ -5,6 +5,7 @@ import { adminFetch } from '../../utils/adminAuth';
 import { comparePartCodes, comparePartNamesPT, formatBRL, formatDateTimeBR } from '../../utils/pricing';
 
 import { saveGestorDraftCache } from '../../utils/gestorBackup';
+import { isJsonResponse, markStaticHostMode } from '../../utils/staticFallback';
 
 interface TabPricesPartsProps {
   parts: Part[];
@@ -195,6 +196,11 @@ export function TabPricesParts({
     setSyncing(true);
     try {
       const res = await adminFetch('/api/admin/prices/sync', { method: 'POST' });
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        onToast('error', 'Modo estático ativo: sincronização MicroWork requer o backend Node.');
+        return;
+      }
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
         result?: PriceSyncLogResult;
@@ -254,7 +260,12 @@ export function TabPricesParts({
           descricao_recomendacao: newOptional ? newRecommendationDesc.trim() : '',
         }),
       });
-      const data = await res.json();
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        onToast('error', 'Cadastro de peças no servidor indisponível em hospedagem estática.');
+        return;
+      }
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(data.error || 'Erro ao adicionar peça.');
       setNewCode('');
       setNewDesc('');

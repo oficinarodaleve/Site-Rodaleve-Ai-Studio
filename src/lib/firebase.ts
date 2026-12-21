@@ -1,4 +1,4 @@
-import { getApp, getApps, initializeApp } from 'firebase/app';
+import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   type Auth,
   GoogleAuthProvider,
@@ -6,7 +6,7 @@ import {
   inMemoryPersistence,
   initializeAuth,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
@@ -34,6 +34,113 @@ export const connectedFirebaseSummary = {
   app_id: firebaseConfig.appId || '',
   firestore_database_id: firebaseConfig.firestoreDatabaseId || '',
 };
+
+export interface DynamicFirebaseConfigInput {
+  api_key?: string;
+  auth_domain?: string;
+  project_id?: string;
+  app_id?: string;
+  firestore_database_id?: string;
+}
+
+const dynamicFirestoreCache = new Map<string, Firestore>();
+
+export function normalizeFirestoreDatabaseId(raw?: string | null): string {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned || cleaned.toLowerCase() === '(default)') return '(default)';
+  return cleaned;
+}
+
+/**
+ * Resolve uma instância do Firestore respeitando exatamente o Project ID e o
+ * Database ID configurados (incluindo bancos nomeados como ai-studio-...).
+ * Reutiliza a instância padrão quando os IDs coincidem com firebase-applet-config.json.
+ */
+export function getFirestoreForConfig(target?: DynamicFirebaseConfigInput | null): {
+  db: Firestore;
+  projectId: string;
+  databaseId: string;
+  usesDefaultApp: boolean;
+} {
+  const defaultProject = (firebaseConfig.projectId || '').trim();
+  const defaultDbId = normalizeFirestoreDatabaseId(firebaseConfig.firestoreDatabaseId);
+  const projectId = (target?.project_id || defaultProject).trim();
+  const databaseId = normalizeFirestoreDatabaseId(
+    target?.firestore_database_id ?? firebaseConfig.firestoreDatabaseId
+  );
+
+  if (!projectId || (projectId === defaultProject && databaseId === defaultDbId)) {
+    return {
+      db: firestore,
+      projectId: defaultProject,
+      databaseId: defaultDbId,
+      usesDefaultApp: true,
+    };
+  }
+
+  const cacheKey = `${projectId}::${databaseId}::${(target?.api_key || '').trim().slice(0, 16)}`;
+  const cached = dynamicFirestoreCache.get(cacheKey);
+  if (cached) {
+    return {
+      db: cached,
+      projectId,
+      databaseId,
+      usesDefaultApp: false,
+    };
+  }
+
+  const appName = `rodaleve-cfg-${projectId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 48)}`;
+  let targetApp: FirebaseApp;
+  const existing = getApps().find((a) => a.name === appName);
+  if (existing) {
+    targetApp = existing;
+  } else {
+    targetApp = initializeApp(
+      {
+        apiKey: (target?.api_key || firebaseConfig.apiKey || '').trim(),
+        authDomain: (target?.auth_domain || firebaseConfig.authDomain || `${projectId}.firebaseapp.com`).trim(),
+        projectId,
+        appId: (target?.app_id || firebaseConfig.appId || '').trim(),
+      },
+      appName
+    );
+  }
+
+  const instance =
+    databaseId === '(default)' ? getFirestore(targetApp) : getFirestore(targetApp, databaseId);
+  dynamicFirestoreCache.set(cacheKey, instance);
+  return {
+    db: instance,
+    projectId,
+    databaseId,
+    usesDefaultApp: false,
+  };
+}
+
+export function mapFirestoreErrorCodeToHttpStatus(code?: string): number {
+  switch ((code || '').toLowerCase()) {
+    case 'unauthenticated':
+      return 401;
+    case 'permission-denied':
+      return 403;
+    case 'not-found':
+      return 404;
+    case 'already-exists':
+    case 'aborted':
+      return 409;
+    case 'invalid-argument':
+    case 'failed-precondition':
+      return 400;
+    case 'resource-exhausted':
+      return 429;
+    case 'deadline-exceeded':
+      return 504;
+    case 'unavailable':
+      return 503;
+    default:
+      return 0;
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',

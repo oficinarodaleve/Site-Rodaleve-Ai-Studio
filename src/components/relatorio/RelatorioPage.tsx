@@ -1,14 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, Upload } from "lucide-react";
 import type { DailyMetricPoint, RelatorioFilters, RelatorioPayload } from "../../types/relatorio";
 import {
   createDefaultRelatorioFilters,
   createEmptyRelatorioPayload,
+  fetchRelatorioSnapshotPayload,
   formatCurrencyBRL,
   formatRelatorioLastUpdated,
   getMonthRangeBahia,
   RelatorioSyncError,
   syncRelatorioFromServer,
+  uploadRelatorioObterDadosSnapshot,
 } from "../../utils/relatorioSync";
 import { getTodayBahiaIsoDate, isAllowedTecnico, isValidIsoDateString } from "../../utils/boxNormalize";
 import type { AdminUser, PanelPageSeoConfig } from "../../types";
@@ -247,6 +249,8 @@ export function RelatorioPage({
   const [logoImgFailed, setLogoImgFailed] = useState(false);
 
   const mountedRef = useRef(true);
+  const snapshotImportRef = useRef<HTMLInputElement | null>(null);
+  const [uploadingSnapshot, setUploadingSnapshot] = useState(false);
   const syncInFlightRef = useRef(false);
   const pendingFiltersRef = useRef<RelatorioFilters | null>(null);
   const filtersRef = useRef<RelatorioFilters>(filters);
@@ -321,6 +325,19 @@ export function RelatorioPage({
         (err instanceof RelatorioSyncError &&
           (err.isAuthError || err.isForbidden || err.isTokenMissing || err.isConfigMissing)) ||
         (err instanceof Error && /\b401\b|\b403\b|expirad|não configurad/i.test(err.message));
+
+      // Tenta exibir o último snapshot válido salvo em /api/mw/relatorio (GET)
+      const fallbackSnapshot = await fetchRelatorioSnapshotPayload(activeFilters);
+      if (!mountedRef.current) return;
+      if (fallbackSnapshot) {
+        setReportData(fallbackSnapshot.payload);
+        setSyncNotice({
+          kind: "warning",
+          title: "Exibindo último snapshot válido: ",
+          message: `Servidor sem sessão ativa da MicroWork (${fallbackSnapshot.rowCount} registro(s) carregado(s) do snapshot de ${formatRelatorioLastUpdated(fallbackSnapshot.fetchedAt)}). Você também pode importar um JSON ObterDados.`,
+        });
+        return;
+      }
 
       if (isTokenLocked) {
         setSyncNotice({
@@ -464,6 +481,39 @@ export function RelatorioPage({
     applyFiltersAndSync(draftFiltersRef.current);
   };
 
+  const handleImportObterDadosSnapshot = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setUploadingSnapshot(true);
+    try {
+      const rawText = await file.text();
+      const parsed = JSON.parse(rawText) as unknown;
+      const result = await uploadRelatorioObterDadosSnapshot(parsed, filtersRef.current);
+      if (!mountedRef.current) return;
+      setReportData(result.payload);
+      setSyncNotice({
+        kind: "warning",
+        title: "Snapshot ObterDados importado: ",
+        message: `${result.rowCount} registro(s) sincronizado(s) com sucesso em /api/mw/relatorio (contagem sem duplicar OS).`,
+      });
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setSyncNotice({
+        kind: "error",
+        title: "Falha ao importar snapshot ObterDados: ",
+        message:
+          err instanceof Error
+            ? err.message
+            : "Verifique se o arquivo JSON contém o formato { Data: [...] } válido.",
+      });
+    } finally {
+      if (mountedRef.current) {
+        setUploadingSnapshot(false);
+      }
+    }
+  };
+
   const { summary, mixMercadorias, serieDiaria, performanceConsultor, performanceTecnico, topProdutos, rentabilidadePecas, filterOptions } =
     reportData;
 
@@ -569,6 +619,24 @@ export function RelatorioPage({
                 {formatRelatorioLastUpdated(reportData.lastUpdatedAt)}
               </div>
             </div>
+
+            <input
+              ref={snapshotImportRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              onChange={(e) => void handleImportObterDadosSnapshot(e)}
+            />
+            <button
+              type="button"
+              onClick={() => snapshotImportRef.current?.click()}
+              disabled={uploadingSnapshot}
+              title="Importar JSON real de ObterDados ({ Data: [...] }) para atualizar o snapshot de /api/mw/relatorio"
+              className="h-9 px-3 rounded-md border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              <Upload className="h-3.5 w-3.5" />
+              {uploadingSnapshot ? "Importando..." : "Importar JSON"}
+            </button>
 
             <button
               type="button"

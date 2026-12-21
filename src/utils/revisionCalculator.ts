@@ -1,4 +1,4 @@
-import type { CalculatorSettings, WarrantyStatusState } from '../types';
+import type { CalculatorSettings, WarrantyStatusState } from '../types.ts';
 
 export const DEFAULT_CALCULATOR_SETTINGS: CalculatorSettings = {
   first_revision_km: 1000,

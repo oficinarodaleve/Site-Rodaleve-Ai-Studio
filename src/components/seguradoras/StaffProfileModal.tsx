@@ -21,6 +21,7 @@ import {
   markStaticHostMode,
   updateStaticStaffProfile,
 } from '../../utils/staticFallback';
+import { upsertRodaleveUsuariosViaSdk } from '../../lib/supabaseClient';
 
 export interface StaffProfileModalProps {
   open: boolean;
@@ -225,6 +226,19 @@ export function StaffProfileModal({
         URL.revokeObjectURL(localPreview);
         setPreviewObjectUrl(null);
         onUserUpdated?.(updated?.user || { ...user, avatar_url: dataUrl });
+        if (user.username) {
+          void upsertRodaleveUsuariosViaSdk([
+            {
+              username: user.username,
+              first_name: firstName.trim() || user.name,
+              last_name: lastName.trim(),
+              display_name: `${firstName.trim() || user.name} ${lastName.trim()}`.trim(),
+              role: user.role === 'gestor' ? 'gestor' : 'consultant',
+              whatsapp: whatsapp.trim(),
+              avatar_url: dataUrl,
+            },
+          ]).catch(() => {});
+        }
         setProfileSavedMsg('Foto de perfil salva localmente!');
         onToast?.('success', 'Foto de perfil atualizada com sucesso!');
         return;
@@ -247,6 +261,19 @@ export function StaffProfileModal({
         onUserUpdated?.(data.user);
       } else {
         onUserUpdated?.({ ...user, avatar_url: data.avatar_url });
+      }
+      if (user.username) {
+        void upsertRodaleveUsuariosViaSdk([
+          {
+            username: user.username,
+            first_name: firstName.trim() || user.name,
+            last_name: lastName.trim(),
+            display_name: `${firstName.trim() || user.name} ${lastName.trim()}`.trim(),
+            role: user.role === 'gestor' ? 'gestor' : 'consultant',
+            whatsapp: whatsapp.trim(),
+            avatar_url: data.avatar_url,
+          },
+        ]).catch(() => {});
       }
       setProfileSavedMsg('Foto de perfil atualizada!');
       onToast?.('success', 'Foto de perfil atualizada com sucesso!');
@@ -357,6 +384,19 @@ export function StaffProfileModal({
         if (updated?.user) {
           onUserUpdated?.(updated.user);
         }
+        if (user.username) {
+          void upsertRodaleveUsuariosViaSdk([
+            {
+              username: user.username,
+              first_name: trimmedFirst,
+              last_name: lastName.trim(),
+              display_name: `${trimmedFirst} ${lastName.trim()}`.trim(),
+              role: user.role === 'gestor' ? 'gestor' : 'consultant',
+              whatsapp: whatsapp.trim(),
+              avatar_url: avatarUrl,
+            },
+          ]).catch(() => {});
+        }
         setProfileSavedMsg('Perfil salvo com sucesso!');
         onToast?.('success', 'Dados do perfil atualizados localmente!');
         return;
@@ -374,6 +414,19 @@ export function StaffProfileModal({
         setAdminToken(data.token);
       }
       onUserUpdated?.(data.user);
+      if (user.username) {
+        void upsertRodaleveUsuariosViaSdk([
+          {
+            username: user.username,
+            first_name: trimmedFirst,
+            last_name: lastName.trim(),
+            display_name: `${trimmedFirst} ${lastName.trim()}`.trim(),
+            role: user.role === 'gestor' ? 'gestor' : 'consultant',
+            whatsapp: whatsapp.trim(),
+            avatar_url: avatarUrl,
+          },
+        ]).catch(() => {});
+      }
       setProfileSavedMsg('Perfil salvo com sucesso!');
       onToast?.('success', 'Dados do perfil atualizados com sucesso!');
     } catch (err) {

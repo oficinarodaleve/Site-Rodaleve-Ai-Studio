@@ -5,12 +5,44 @@ import type {
 } from '../types.ts';
 import { normalizeCloudSyncConfig } from './bootstrapNormalize.ts';
 
+export const CLOUD_SYNC_STORAGE_KEY = 'rodaleve_cloud_sync_config_v1';
+export const CLOUD_SYNC_UPDATED_EVENT = 'rodaleve:cloud-sync-updated';
+
+export type SeguradorasCloudBadgeTone = 'connected' | 'warning' | 'error' | 'offline';
+
 export type SeguradorasCloudBadgeStatus = {
   syncedToCloud: boolean;
+  tone: SeguradorasCloudBadgeTone;
   label: string;
   detail: string;
   providerLabel: string;
+  lastTestedAt?: string;
 };
+
+export function readStoredCloudSyncConfig(): CloudSyncConfig | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage?.getItem(CLOUD_SYNC_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return normalizeCloudSyncConfig(parsed);
+  } catch {
+    return null;
+  }
+}
+
+export function saveStoredCloudSyncConfig(raw: CloudSyncConfig | null | undefined): CloudSyncConfig | null {
+  if (typeof window === 'undefined' || !raw) return null;
+  try {
+    const normalized = normalizeCloudSyncConfig(raw);
+    window.localStorage?.setItem(CLOUD_SYNC_STORAGE_KEY, JSON.stringify(normalized));
+    window.dispatchEvent(new CustomEvent(CLOUD_SYNC_UPDATED_EVENT, { detail: normalized }));
+    return normalized;
+  } catch {
+    return null;
+  }
+}
 
 export function isCloudSyncConfiguredAndActive(config: CloudSyncConfig | null | undefined): boolean {
   if (!config || !config.enabled || config.provider === 'none') return false;
@@ -32,11 +64,13 @@ export function resolveSeguradorasCloudStatus(options: {
   online: boolean;
   outboxCount: number;
   lastSyncError?: string | null;
+  firebaseClientAuthenticated?: boolean;
 }): SeguradorasCloudBadgeStatus {
   const cfg = normalizeCloudSyncConfig(options.cloudConfig);
+  const configuredAndActive = isCloudSyncConfiguredAndActive(cfg);
   const providerLabel =
     cfg.provider === 'firebase'
-      ? 'Firebase Firestore'
+      ? `Firebase Firestore (${cfg.firebase.project_id || 'sem projeto'})`
       : cfg.provider === 'supabase'
         ? 'Supabase'
         : 'Armazenamento Local';
@@ -44,48 +78,98 @@ export function resolveSeguradorasCloudStatus(options: {
   if (!options.online) {
     return {
       syncedToCloud: false,
-      label: 'Salvo Localmente (Modo Offline / Sem Nuvem)',
+      tone: 'offline',
+      label: 'Salvo Localmente (Modo Offline)',
       detail:
         options.outboxCount > 0
           ? `${options.outboxCount} alteração(ões) na fila — serão sincronizadas ao reconectar.`
           : 'Sem conexão com a internet. Suas alterações seguem protegidas neste dispositivo.',
       providerLabel,
+      lastTestedAt: cfg.last_tested_at || undefined,
     };
   }
 
   if (options.outboxCount > 0) {
     return {
       syncedToCloud: false,
-      label: 'Salvo Localmente (Modo Offline / Sem Nuvem)',
-      detail: `${options.outboxCount} alteração(ões) aguardando envio para sincronizar.`,
+      tone: 'warning',
+      label: `Sincronização Pendente (${options.outboxCount})`,
+      detail: `${options.outboxCount} alteração(ões) aguardando envio para ${providerLabel}. Dados locais protegidos.`,
       providerLabel,
+      lastTestedAt: cfg.last_tested_at || undefined,
     };
   }
 
   if (options.lastSyncError) {
     return {
       syncedToCloud: false,
-      label: 'Salvo Localmente (Modo Offline / Sem Nuvem)',
+      tone: 'error',
+      label: 'Erro na Nuvem (Dados Locais Protegidos)',
       detail: options.lastSyncError,
       providerLabel,
+      lastTestedAt: cfg.last_tested_at || undefined,
     };
   }
 
-  if (isCloudSyncConfiguredAndActive(cfg) && cfg.last_status !== 'error') {
+  if (!configuredAndActive) {
+    return {
+      syncedToCloud: false,
+      tone: 'offline',
+      label: 'Salvo Localmente (Modo Offline / Sem Nuvem)',
+      detail:
+        'Banco em nuvem (Firebase/Supabase) não ativado em Integrações & API. Dados salvos no servidor e navegador local.',
+      providerLabel,
+      lastTestedAt: cfg.last_tested_at || undefined,
+    };
+  }
+
+  if (cfg.last_status === 'error') {
+    return {
+      syncedToCloud: false,
+      tone: 'error',
+      label: `Erro de Conexão — ${cfg.provider === 'firebase' ? 'Firestore' : 'Supabase'}`,
+      detail:
+        cfg.last_status_message ||
+        `Falha ao validar ${providerLabel}. Dados locais preservados sem sobrescrita.`,
+      providerLabel,
+      lastTestedAt: cfg.last_tested_at || undefined,
+    };
+  }
+
+  if (cfg.last_status === 'connected') {
+    if (cfg.provider === 'firebase' && options.firebaseClientAuthenticated === false) {
+      return {
+        syncedToCloud: true,
+        tone: 'warning',
+        label: 'Nuvem Ativa (Login Google p/ Tempo Real)',
+        detail:
+          cfg.last_status_message ||
+          `${providerLabel} configurado e acessível. Entre com Google verificado para leitura/escrita direta pelo navegador.`,
+        providerLabel,
+        lastTestedAt: cfg.last_tested_at || undefined,
+      };
+    }
     return {
       syncedToCloud: true,
+      tone: 'connected',
       label: 'Sincronizado na Nuvem',
-      detail: `Compartilhado em tempo real via ${providerLabel} entre todos os consultores e administrador.`,
+      detail:
+        cfg.last_status_message ||
+        `Compartilhado em tempo real via ${providerLabel} entre todos os consultores e administrador.`,
       providerLabel,
+      lastTestedAt: cfg.last_tested_at || undefined,
     };
   }
 
   return {
     syncedToCloud: false,
-    label: 'Salvo Localmente (Modo Offline / Sem Nuvem)',
+    tone: 'warning',
+    label: `Nuvem Configurada (Não Validada)`,
     detail:
-      'Banco em nuvem (Firebase/Supabase) não ativado em Integrações & API. Dados salvos no servidor e navegador local.',
+      cfg.last_status_message ||
+      `${providerLabel} está ativo em Integrações & API. Clique em "Testar Conexão Nuvem" para validar leitura e escrita reais.`,
     providerLabel,
+    lastTestedAt: cfg.last_tested_at || undefined,
   };
 }
 

@@ -82,8 +82,10 @@ import {
 } from '../../utils/visualBuilder';
 import {
   extractSupabaseOriginFromUrl,
+  saveStoredCloudSyncConfig,
   upsertSupabaseRodaleveConfig,
 } from '../../utils/cloudSync';
+import { writeRodaleveConfigViaSdk } from '../../lib/supabaseClient';
 import {
   fetchWithRetry,
   normalizeIntegrationsData,
@@ -113,7 +115,6 @@ import { TabLabor } from './TabLabor';
 import { TabModelsPhotos } from './TabModelsPhotos';
 import { TabPricesParts } from './TabPricesParts';
 import { TabRevisions } from './TabRevisions';
-import { TabSeguradoras } from './TabSeguradoras';
 import { TabSeoIdentity } from './TabSeoIdentity';
 
 type GestorTab =
@@ -128,7 +129,6 @@ type GestorTab =
   | 'dominio'
   | 'integracoes'
   | 'box_relatorio'
-  | 'seguradoras'
   | 'editor_html'
   | 'cliques_origem';
 
@@ -202,8 +202,7 @@ const TABS: Array<{ id: GestorTab; label: string; icon: React.ComponentType<{ cl
   { id: 'seo', label: 'SEO & identidade', icon: Globe },
   { id: 'dominio', label: 'Domínio', icon: Link2 },
   { id: 'integracoes', label: 'Integrações & API', icon: Plug },
-  { id: 'box_relatorio', label: 'BOX & Relatório', icon: Monitor },
-  { id: 'seguradoras', label: 'Seguradoras & Associações', icon: ShieldCheck },
+  { id: 'box_relatorio', label: 'BOX, Relatório & Seguradoras', icon: Monitor },
   { id: 'editor_html', label: 'Editor HTML', icon: Code2 },
   { id: 'cliques_origem', label: 'Cliques & Origem', icon: BarChart3 },
 ];
@@ -320,12 +319,18 @@ export function AdminPanel({
       const tabParam = new URLSearchParams(window.location.search).get('tab');
       if (tabParam === 'dominio') return 'dominio';
       if (tabParam === 'box_relatorio') return 'box_relatorio';
-      if (tabParam === 'seguradoras') return 'seguradoras';
       if (tabParam === 'editor_html') return 'editor_html';
       if (tabParam === 'cliques_origem') return 'cliques_origem';
     }
     return 'revisoes';
   });
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const tabParam = new URLSearchParams(window.location.search).get('tab');
+    if (tabParam === 'seguradoras') {
+      onNavigateRef.current('/seguradoras');
+    }
+  }, []);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [adminData, setAdminData] = useState<AdminBootstrap | null>(null);
@@ -424,6 +429,9 @@ export function AdminPanel({
       };
       setAdminData(normalized);
       saveAdminBootstrapCache(normalized);
+      if (normalized.integrations.cloud_sync) {
+        saveStoredCloudSyncConfig(normalized.integrations.cloud_sync);
+      }
     } catch {
       const fallback = loadAdminBootstrapCache() || buildEmbeddedAdminBootstrapData();
       setAdminData((prev) => prev || fallback);
@@ -450,6 +458,9 @@ export function AdminPanel({
               cloud_sync?: CloudSyncConfig;
             };
             cloudSync = segJson.cloud_sync;
+            if (cloudSync) {
+              saveStoredCloudSyncConfig(cloudSync);
+            }
           }
           setAdminData({
             models: Array.isArray(pub.models) ? pub.models : [],
@@ -766,7 +777,13 @@ export function AdminPanel({
           gestor_subtitle: override?.subtitle ?? brandingSubtitle.trim(),
         }),
       });
-      const json = await res.json();
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        setBrandingModalOpen(false);
+        showToast('success', 'Identificação do Gestor aplicada localmente (modo estático).');
+        return;
+      }
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(json.error || 'Erro ao salvar identificação do Gestor.');
       await handleSavedAndRefresh();
       setBrandingModalOpen(false);
@@ -978,22 +995,37 @@ export function AdminPanel({
         );
       }
 
-      // Garante salvamento completo no Supabase (`rodaleve_config`) sem ignorar nenhuma chave extra
+      // Garante salvamento completo no Supabase (`rodaleve_config`) via SDK nativo (@supabase/supabase-js) com fallback REST
       if (!supabaseSyncResult?.ok) {
         const fallbackOrigin = extractSupabaseOriginFromUrl(boxSyncConfig.syncUrl);
         const fallbackCreds =
           fallbackOrigin && boxSyncConfig.anonKey
             ? { url: fallbackOrigin, anon_key: boxSyncConfig.anonKey }
             : null;
-        supabaseSyncResult = await upsertSupabaseRodaleveConfig(rodaleveConfigDoc, {
-          cloudConfig:
-            (payload.integrations?.cloud_sync as CloudSyncConfig | undefined) ||
-            appliedLocal.adminData.integrations.cloud_sync ||
-            adminData?.integrations.cloud_sync,
-          fallbackCredentials: fallbackCreds,
+        const resolvedCloudCfg =
+          (payload.integrations?.cloud_sync as CloudSyncConfig | undefined) ||
+          appliedLocal.adminData.integrations.cloud_sync ||
+          adminData?.integrations.cloud_sync;
+        const sdkWrite = await writeRodaleveConfigViaSdk(rodaleveConfigDoc, {
+          cloudConfig: resolvedCloudCfg,
+          fallback: fallbackCreds,
           updatedBy: user?.name || 'Admin',
-          tableName: 'rodaleve_config',
         });
+        if (sdkWrite.ok) {
+          supabaseSyncResult = {
+            ok: true,
+            table: 'rodaleve_config',
+            strategy: `sdk:${sdkWrite.column || 'data'}`,
+            keysSaved: Object.keys(rodaleveConfigDoc).length,
+          };
+        } else {
+          supabaseSyncResult = await upsertSupabaseRodaleveConfig(rodaleveConfigDoc, {
+            cloudConfig: resolvedCloudCfg,
+            fallbackCredentials: fallbackCreds,
+            updatedBy: user?.name || 'Admin',
+            tableName: 'rodaleve_config',
+          });
+        }
       }
 
       setTabDirty(false);
@@ -1072,17 +1104,11 @@ export function AdminPanel({
   }
 
   const isConsultant = user.role === 'consultant' || user.role === 'gestor';
-  const visibleTabs = isConsultant
-    ? TABS.filter((t) => t.id === 'seguradoras' || t.id === 'precos')
-    : TABS;
+  const visibleTabs = isConsultant ? TABS.filter((t) => t.id === 'precos') : TABS;
   const effectiveTab: GestorTab =
-    isConsultant && activeTab !== 'seguradoras' && activeTab !== 'precos'
-      ? 'seguradoras'
-      : activeTab;
+    isConsultant && activeTab !== 'precos' ? 'precos' : activeTab;
   const isWideTab =
-    effectiveTab === 'editor_html' ||
-    effectiveTab === 'box_relatorio' ||
-    effectiveTab === 'seguradoras';
+    effectiveTab === 'editor_html' || effectiveTab === 'box_relatorio';
   const activeTabMeta = visibleTabs.find((t) => t.id === effectiveTab) || visibleTabs[0] || TABS[0];
 
   return (
@@ -1677,14 +1703,6 @@ export function AdminPanel({
                   onAutoSaveStart={handleAutoSaveStart}
                   onAutoSaveComplete={handleAutoSaveComplete}
                   onAutoSaveError={handleAutoSaveError}
-                />
-              )}
-              {effectiveTab === 'seguradoras' && (
-                <TabSeguradoras
-                  user={user}
-                  models={adminData.models}
-                  cloudSyncConfig={adminData.integrations?.cloud_sync}
-                  onToast={showToast}
                 />
               )}
               {!isConsultant && effectiveTab === 'editor_html' && (

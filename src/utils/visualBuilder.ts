@@ -1,4 +1,4 @@
-import { CustomBlockVariant, HeroImagePosition, PageSectionBlock, VisualBuilderConfig } from '../types';
+import type { CustomBlockVariant, HeroImagePosition, PageSectionBlock, VisualBuilderConfig } from '../types.ts';
 
 const VISUAL_BUILDER_STORAGE_KEY = 'rodaleve_visual_builder_v1';
 let memoryVisualConfig: string | null = null;

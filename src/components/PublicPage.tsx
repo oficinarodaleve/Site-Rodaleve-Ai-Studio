@@ -19,6 +19,7 @@ import {
   HelpCircle,
   Image as ImageIcon,
   LayoutGrid,
+  Lock,
   LogOut,
   MapPin,
   Moon,
@@ -3208,7 +3209,7 @@ export function PublicPage({
                                 setDragModelId(null);
                                 setDragOverModelId(null);
                               }}
-                              className={`moto-card-animated-border relative overflow-hidden rounded-2xl shadow-[0_2px_12px_rgba(17,24,39,0.06)] transition-shadow duration-200 ${
+                              className={`moto-card-animated-border relative overflow-hidden rounded-[16px] p-[2px] shadow-[0_2px_12px_rgba(17,24,39,0.06)] transition-shadow duration-200 ${
                                 isEditMode && dragOverModelId === model.id
                                   ? 'ring-2 ring-brand'
                                   : isHighlighted
@@ -3216,7 +3217,7 @@ export function PublicPage({
                                     : ''
                               } ${isVisuallyHidden ? 'opacity-45 grayscale' : ''}`}
                             >
-                              <div className="flex h-full w-full flex-col overflow-hidden rounded-[14px] bg-card/85 backdrop-blur-md lg:min-h-[426px] lg:flex-row">
+                              <div className="relative z-[1] flex h-full w-full flex-col overflow-hidden rounded-[14px] bg-white dark:bg-[#171A21] lg:min-h-[426px] lg:flex-row">
                                 {/* Esquerda (38% desktop): Visualizador 3D, sequência 360° interativa ou foto ampliada em fundo branco */}
                                 <div className="group/img relative flex w-full shrink-0 flex-col items-center justify-center border-b border-border bg-white p-0 lg:w-[38%] xl:w-[40%] lg:border-r lg:border-b-0">
                                   {isEditMode && (
@@ -4712,6 +4713,20 @@ export function PublicPage({
                     >
                       {dict.manageCookies}
                     </button>
+                  </div>
+                  <div className="mt-2.5 flex items-center">
+                    <a
+                      href="/gestor"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        onNavigate('/gestor');
+                      }}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted underline-offset-4 transition-colors hover:text-[#c8102e] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c8102e]/40 focus-visible:rounded-sm"
+                      aria-label={dict.restrictedAccess}
+                    >
+                      <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{dict.restrictedAccess}</span>
+                    </a>
                   </div>
                   <EditableText
                     as="p"

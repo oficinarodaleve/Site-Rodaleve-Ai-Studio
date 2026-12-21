@@ -503,6 +503,19 @@ export interface RelatorioModuleConfig {
   timeout_ms: number;
 }
 
+export interface SeguradorasModuleConfig {
+  enabled: boolean;
+  base_url: string;
+  schema: string;
+  company_id: string;
+  api_url: string;
+  fallback_url: string;
+  method: PanelHttpMethod;
+  headers_json: string;
+  body_json: string;
+  timeout_ms: number;
+}
+
 export interface PanelCredentialsMeta {
   has_token: boolean;
   token_masked: string;
@@ -525,6 +538,7 @@ export interface PanelModulesAdminConfig {
   access: PanelAccessConfig;
   box: BoxModuleConfig;
   relatorio: RelatorioModuleConfig;
+  seguradoras: SeguradorasModuleConfig;
   box_seo: PanelPageSeoConfig;
   relatorio_seo: PanelPageSeoConfig;
   credentials: PanelCredentialsMeta;

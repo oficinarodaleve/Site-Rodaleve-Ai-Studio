@@ -242,6 +242,7 @@ export interface UiDictionary {
   privacyPolicy: string;
   termsOfUse: string;
   manageCookies: string;
+  restrictedAccess: string;
   cookieBannerText: string;
   cookieDeclineNonEssential: string;
   cookieAcceptAll: string;
@@ -368,6 +369,7 @@ export const UI_TRANSLATIONS: Record<SiteLanguage, UiDictionary> = {
     privacyPolicy: 'Política de Privacidade',
     termsOfUse: 'Termos de Uso',
     manageCookies: 'Gerenciar cookies',
+    restrictedAccess: 'Acesso Restrito',
     cookieBannerText:
       'Usamos cookies essenciais para o funcionamento do site e cookies analíticos para melhorar sua experiência. Veja nossa',
     cookieDeclineNonEssential: 'Recusar não essenciais',
@@ -495,6 +497,7 @@ export const UI_TRANSLATIONS: Record<SiteLanguage, UiDictionary> = {
     privacyPolicy: 'Privacy Policy',
     termsOfUse: 'Terms of Use',
     manageCookies: 'Manage cookies',
+    restrictedAccess: 'Restricted Access',
     cookieBannerText:
       'We use essential cookies for site functionality and analytics cookies to improve your experience. See our',
     cookieDeclineNonEssential: 'Decline non-essential',
@@ -622,6 +625,7 @@ export const UI_TRANSLATIONS: Record<SiteLanguage, UiDictionary> = {
     privacyPolicy: 'Política de Privacidad',
     termsOfUse: 'Términos de Uso',
     manageCookies: 'Administrar cookies',
+    restrictedAccess: 'Acceso Restringido',
     cookieBannerText:
       'Usamos cookies esenciales para el funcionamiento del sitio y cookies analíticas para mejorar tu experiencia. Consulta nuestra',
     cookieDeclineNonEssential: 'Rechazar no esenciales',

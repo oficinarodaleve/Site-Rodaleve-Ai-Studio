@@ -26,9 +26,10 @@ import type {
   PanelPageSeoConfig,
   PanelRobotsPolicy,
   RelatorioModuleConfig,
+  SeguradorasModuleConfig,
 } from '../../types';
 import { adminFetch, setAdminToken } from '../../utils/adminAuth';
-import { isJsonResponse } from '../../utils/staticFallback';
+import { isJsonResponse, markStaticHostMode } from '../../utils/staticFallback';
 import {
   DEFAULT_BOX_CONSULTORES_BODY_TEMPLATE,
   DEFAULT_BOX_GRID_BODY_TEMPLATE,
@@ -38,9 +39,11 @@ import {
   DEFAULT_RELATORIO_BODY_TEMPLATE,
   DEFAULT_RELATORIO_MODULE_CONFIG,
   DEFAULT_RELATORIO_SEO_CONFIG,
+  DEFAULT_SEGURADORAS_BODY_TEMPLATE,
+  DEFAULT_SEGURADORAS_MODULE_CONFIG,
 } from '../../utils/panelModuleConfig';
 
-type SubTab = 'box' | 'relatorio' | 'acesso' | 'seo';
+type SubTab = 'box' | 'relatorio' | 'seguradoras' | 'acesso' | 'seo';
 
 interface EndpointTestResult {
   ok: boolean;
@@ -78,6 +81,7 @@ const FALLBACK_ADMIN_CONFIG: PanelModulesAdminConfig = {
   },
   box: { ...DEFAULT_BOX_MODULE_CONFIG },
   relatorio: { ...DEFAULT_RELATORIO_MODULE_CONFIG },
+  seguradoras: { ...DEFAULT_SEGURADORAS_MODULE_CONFIG },
   box_seo: { ...DEFAULT_BOX_SEO_CONFIG },
   relatorio_seo: { ...DEFAULT_RELATORIO_SEO_CONFIG },
   credentials: {
@@ -182,6 +186,11 @@ export function TabBoxRelatorio({
   // Relatorio config
   const [relCfg, setRelCfg] = useState<RelatorioModuleConfig>(seed.relatorio);
 
+  // Seguradoras config
+  const [segCfg, setSegCfg] = useState<SeguradorasModuleConfig>(
+    seed.seguradoras || { ...DEFAULT_SEGURADORAS_MODULE_CONFIG }
+  );
+
   // SEO configs
   const [boxSeo, setBoxSeo] = useState<PanelPageSeoConfig>(seed.box_seo);
   const [relSeo, setRelSeo] = useState<PanelPageSeoConfig>(seed.relatorio_seo);
@@ -206,10 +215,11 @@ export function TabBoxRelatorio({
   // Save & Test state
   const [saving, setSaving] = useState(false);
   const [testingTarget, setTestingTarget] = useState<
-    'box_grid' | 'box_consultores' | 'relatorio' | null
+    'box_grid' | 'box_consultores' | 'relatorio' | 'seguradoras' | 'seguradoras_fallback' | null
   >(null);
   const [boxTestResult, setBoxTestResult] = useState<EndpointTestResult | null>(null);
   const [relTestResult, setRelTestResult] = useState<EndpointTestResult | null>(null);
+  const [segTestResult, setSegTestResult] = useState<EndpointTestResult | null>(null);
 
   const applyServerConfig = useCallback((cfg: PanelModulesAdminConfig) => {
     setLockEnabled(cfg.access.lock_enabled);
@@ -218,6 +228,7 @@ export function TabBoxRelatorio({
     setPasswordMeta(cfg.access);
     setBoxCfg(cfg.box);
     setRelCfg(cfg.relatorio);
+    setSegCfg(cfg.seguradoras || { ...DEFAULT_SEGURADORAS_MODULE_CONFIG });
     setBoxSeo(cfg.box_seo);
     setRelSeo(cfg.relatorio_seo);
     setCredMeta(cfg.credentials);
@@ -256,11 +267,12 @@ export function TabBoxRelatorio({
         relatorioTitle,
         boxCfg,
         relCfg,
+        segCfg,
         boxSeo,
         relSeo,
         loginUrl,
       }),
-    [lockEnabled, boxTitle, relatorioTitle, boxCfg, relCfg, boxSeo, relSeo, loginUrl]
+    [lockEnabled, boxTitle, relatorioTitle, boxCfg, relCfg, segCfg, boxSeo, relSeo, loginUrl]
   );
 
   const savedSnapshotRef = useRef<string>(configSnapshot);
@@ -296,6 +308,7 @@ export function TabBoxRelatorio({
           },
           box: boxCfg,
           relatorio: relCfg,
+          seguradoras: segCfg,
           box_seo: boxSeo,
           relatorio_seo: relSeo,
           credentials: {
@@ -316,7 +329,18 @@ export function TabBoxRelatorio({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
-        const json = (await res.json()) as { ok?: boolean; error?: string; config?: PanelModulesAdminConfig };
+        if (!isJsonResponse(res)) {
+          markStaticHostMode();
+          if (!isSilent) {
+            onToast('error', 'Alteração de BOX/Relatório no servidor indisponível em modo estático.');
+          }
+          return;
+        }
+        const json = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          error?: string;
+          config?: PanelModulesAdminConfig;
+        };
         if (!res.ok || !json.config) {
           throw new Error(json.error || 'Falha ao salvar configurações de BOX e Relatório.');
         }
@@ -333,6 +357,7 @@ export function TabBoxRelatorio({
           relatorioTitle: json.config.access.relatorio_title,
           boxCfg: json.config.box,
           relCfg: json.config.relatorio,
+          segCfg: json.config.seguradoras || { ...DEFAULT_SEGURADORAS_MODULE_CONFIG },
           boxSeo: json.config.box_seo,
           relSeo: json.config.relatorio_seo,
           loginUrl: json.config.credentials.login_url || '',
@@ -343,7 +368,7 @@ export function TabBoxRelatorio({
         if (isSilent) {
           onAutoSaveComplete?.();
         } else {
-          onToast('success', 'Configurações de BOX & Relatório salvas com sucesso!');
+          onToast('success', 'Configurações de BOX, Relatório & Seguradoras salvas com sucesso!');
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Erro ao salvar configurações.';
@@ -376,6 +401,7 @@ export function TabBoxRelatorio({
       relCfg,
       relSeo,
       relatorioTitle,
+      segCfg,
     ]
   );
 
@@ -410,7 +436,12 @@ export function TabBoxRelatorio({
           ...(action === 'set' ? { new_password: panelNewPassword } : {}),
         }),
       });
-      const json = (await res.json()) as {
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        onToast('error', 'Alteração de senha de painel no servidor indisponível em modo estático.');
+        return;
+      }
+      const json = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
         message?: string;
@@ -437,9 +468,12 @@ export function TabBoxRelatorio({
     }
   };
 
-  const handleTestEndpoint = async (target: 'box_grid' | 'box_consultores' | 'relatorio') => {
+  const handleTestEndpoint = async (
+    target: 'box_grid' | 'box_consultores' | 'relatorio' | 'seguradoras' | 'seguradoras_fallback'
+  ) => {
     setTestingTarget(target);
     try {
+      const isSegTarget = target === 'seguradoras' || target === 'seguradoras_fallback';
       const bodyPayload =
         target === 'relatorio'
           ? {
@@ -452,34 +486,53 @@ export function TabBoxRelatorio({
               company_id: boxCfg.company_id,
               timeout_ms: relCfg.timeout_ms,
             }
-          : target === 'box_consultores'
+          : isSegTarget
             ? {
-                target,
-                url: boxCfg.consultores_url,
-                method: boxCfg.consultores_method,
-                headers_json: boxCfg.grid_headers_json,
-                body_json: boxCfg.consultores_body_json,
-                schema: boxCfg.schema,
-                company_id: boxCfg.company_id,
-                timeout_ms: boxCfg.timeout_ms,
+                target: 'seguradoras',
+                url:
+                  target === 'seguradoras_fallback'
+                    ? segCfg.fallback_url
+                    : segCfg.api_url,
+                method: target === 'seguradoras_fallback' ? 'POST' : segCfg.method,
+                headers_json: segCfg.headers_json,
+                body_json: segCfg.body_json,
+                schema: segCfg.schema,
+                company_id: segCfg.company_id,
+                timeout_ms: segCfg.timeout_ms,
               }
-            : {
-                target,
-                url: boxCfg.grid_url,
-                method: boxCfg.grid_method,
-                headers_json: boxCfg.grid_headers_json,
-                body_json: boxCfg.grid_body_json,
-                schema: boxCfg.schema,
-                company_id: boxCfg.company_id,
-                timeout_ms: boxCfg.timeout_ms,
-              };
+            : target === 'box_consultores'
+              ? {
+                  target,
+                  url: boxCfg.consultores_url,
+                  method: boxCfg.consultores_method,
+                  headers_json: boxCfg.grid_headers_json,
+                  body_json: boxCfg.consultores_body_json,
+                  schema: boxCfg.schema,
+                  company_id: boxCfg.company_id,
+                  timeout_ms: boxCfg.timeout_ms,
+                }
+              : {
+                  target,
+                  url: boxCfg.grid_url,
+                  method: boxCfg.grid_method,
+                  headers_json: boxCfg.grid_headers_json,
+                  body_json: boxCfg.grid_body_json,
+                  schema: boxCfg.schema,
+                  company_id: boxCfg.company_id,
+                  timeout_ms: boxCfg.timeout_ms,
+                };
 
       const res = await adminFetch('/api/admin/box-relatorio-config/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(bodyPayload),
       });
-      const json = (await res.json()) as EndpointTestResult & { error?: string };
+      if (!isJsonResponse(res)) {
+        markStaticHostMode();
+        onToast('error', 'Teste de endpoint MicroWork indisponível em hospedagem estática.');
+        return;
+      }
+      const json = (await res.json().catch(() => ({}))) as EndpointTestResult & { error?: string };
       const normalizedResult: EndpointTestResult = {
         ok: Boolean(json.ok),
         status: json.status,
@@ -493,18 +546,19 @@ export function TabBoxRelatorio({
       };
       if (target === 'relatorio') {
         setRelTestResult(normalizedResult);
+      } else if (isSegTarget) {
+        setSegTestResult(normalizedResult);
       } else {
         setBoxTestResult(normalizedResult);
       }
-      onToast(
-        normalizedResult.ok ? 'success' : 'error',
-        normalizedResult.message
-      );
+      onToast(normalizedResult.ok ? 'success' : 'error', normalizedResult.message);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erro ao testar endpoint.';
       const errRes: EndpointTestResult = { ok: false, message: msg };
       if (target === 'relatorio') setRelTestResult(errRes);
-      else setBoxTestResult(errRes);
+      else if (target === 'seguradoras' || target === 'seguradoras_fallback') {
+        setSegTestResult(errRes);
+      } else setBoxTestResult(errRes);
       onToast('error', msg);
     } finally {
       setTestingTarget(null);
@@ -527,19 +581,23 @@ export function TabBoxRelatorio({
           <div className="flex items-center gap-2">
             <Monitor className="h-5 w-5 text-brand-text" />
             <h2 className="font-display text-lg font-bold text-ink">
-              BOX & Relatório — Endpoints, Acesso & SEO
+              BOX, Relatório &amp; Seguradoras — Endpoints, Acesso &amp; SEO
             </h2>
           </div>
           <p className="mt-1 text-xs text-ink-muted">
             Configure URLs, métodos GET/POST, cabeçalhos e corpos JSON da API, senha de acesso de{' '}
             <code className="rounded bg-surface px-1 py-0.5 font-mono text-[11px] text-ink">
               /box
-            </code>{' '}
-            e{' '}
+            </code>
+            ,{' '}
             <code className="rounded bg-surface px-1 py-0.5 font-mono text-[11px] text-ink">
               /relatorio
             </code>{' '}
-            e metadados de SEO de cada painel.
+            e{' '}
+            <code className="rounded bg-surface px-1 py-0.5 font-mono text-[11px] text-ink">
+              /seguradoras
+            </code>{' '}
+            e metadados de SEO dos painéis.
           </p>
         </div>
 
@@ -562,6 +620,14 @@ export function TabBoxRelatorio({
           </button>
           <button
             type="button"
+            onClick={() => onNavigate('/seguradoras')}
+            className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold text-ink transition-colors hover:border-brand hover:text-brand-text"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            Abrir /seguradoras
+          </button>
+          <button
+            type="button"
             disabled={saving}
             onClick={() => void persistConfig({ silent: false })}
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-xs font-bold text-on-brand shadow-xs transition-colors hover:bg-brand-hover disabled:opacity-60"
@@ -578,6 +644,7 @@ export function TabBoxRelatorio({
           [
             { id: 'box', label: 'BOX (URL, GET/POST & JSON)', icon: Monitor },
             { id: 'relatorio', label: 'Relatório (URL, GET/POST & JSON)', icon: Sparkles },
+            { id: 'seguradoras', label: 'Seguradoras (URL, GET/POST & JSON)', icon: ShieldCheck },
             { id: 'acesso', label: 'Acesso, Senha & Credenciais', icon: KeyRound },
             { id: 'seo', label: 'SEO (/box e /relatorio)', icon: Globe },
           ] as const
@@ -1250,7 +1317,361 @@ export function TabBoxRelatorio({
         </div>
       )}
 
-      {/* SUB-ABA 3: ACESSO, SENHA & CREDENCIAIS */}
+      {/* SUB-ABA 3: SEGURADORAS */}
+      {subTab === 'seguradoras' && (
+        <div className="space-y-5">
+          {/* Diagnóstico rápido de autenticação MicroWork na própria aba Seguradoras */}
+          <div
+            className={`glass-card rounded-2xl border p-4 ${
+              !credMeta.has_token || credMeta.token_expired
+                ? 'border-amber-500/40 bg-amber-500/10'
+                : 'border-emerald-500/30 bg-emerald-500/5'
+            }`}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex min-w-0 items-start gap-2.5">
+                {!credMeta.has_token || credMeta.token_expired ? (
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-300" />
+                ) : (
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-300" />
+                )}
+                <div className="min-w-0 text-xs">
+                  <p className="font-bold text-ink">
+                    {!credMeta.has_token
+                      ? 'Token Bearer MicroWork não configurado — a aba /seguradoras usará o último snapshot salvo.'
+                      : credMeta.token_expired
+                        ? `Sessão do Token Bearer expirada${
+                            credMeta.token_session_expires_at || credMeta.token_expires_at
+                              ? ` em ${formatCredentialDatePt(
+                                  credMeta.token_session_expires_at || credMeta.token_expires_at
+                                )}`
+                              : ''
+                          } — o MicroWork pode retornar HTTP 409/401.`
+                        : `Token Bearer MicroWork configurado (${credMeta.token_masked})${
+                            credMeta.has_cookie ? ' + Cookie ativo' : ' (sem Cookie salvo)'
+                          }.`}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-ink-muted">
+                    {!credMeta.has_token || credMeta.token_expired
+                      ? 'Cole um novo Token Bearer em Acesso, Senha & Credenciais ou importe o JSON de ObterDados diretamente na tela /seguradoras.'
+                      : 'Credenciais e tokens ficam exclusivamente no servidor. Caso o endpoint principal seja bloqueado por WAF/Cloudflare, o painel mantém o fallback seguro via snapshot/ObterDados.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={testingTarget !== null || !segCfg.api_url.trim()}
+                  onClick={() => void handleTestEndpoint('seguradoras')}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-bold text-ink hover:border-brand hover:text-brand-text disabled:opacity-50"
+                >
+                  {testingTarget === 'seguradoras' ? (
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5 text-brand-text" />
+                  )}
+                  Testar Seguradoras
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('acesso')}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-3 py-1.5 text-xs font-bold text-on-brand hover:bg-brand-hover"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  Renovar Token / Credenciais
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Conexão Base do Painel Seguradoras (/seguradoras) */}
+          <div className="glass-card rounded-2xl border p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-4">
+              <div>
+                <h3 className="font-display text-sm font-bold text-ink">
+                  Conexão Base do Painel Seguradoras (/seguradoras)
+                </h3>
+                <p className="text-xs text-ink-muted">
+                  Defina o servidor base, tenant (x-schema), empresa e tempo limite das consultas de OS de seguradoras.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('/seguradoras?config=1')}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-bold text-ink transition-colors hover:border-brand hover:text-brand-text"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-brand-text" />
+                  Config. Seguradoras &amp; Associações
+                </button>
+                <label className="inline-flex cursor-pointer items-center gap-2.5 rounded-xl border border-border bg-surface px-3 py-1.5 text-xs font-bold text-ink">
+                  <input
+                    type="checkbox"
+                    checked={segCfg.enabled}
+                    onChange={(e) => setSegCfg((p) => ({ ...p, enabled: e.target.checked }))}
+                    className="h-4 w-4 accent-[#da251d]"
+                  />
+                  Módulo Seguradoras ativo
+                </label>
+              </div>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-12">
+              <div className="md:col-span-5">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+                  URL Base do Servidor MicroWork
+                </label>
+                <input
+                  type="url"
+                  value={segCfg.base_url}
+                  onChange={(e) => setSegCfg((p) => ({ ...p, base_url: e.target.value }))}
+                  placeholder="https://microworkcloud.com.br"
+                  className="mt-1.5 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+
+              <div className="md:col-span-3">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+                  Schema (x-schema)
+                </label>
+                <input
+                  type="text"
+                  value={segCfg.schema}
+                  onChange={(e) => setSegCfg((p) => ({ ...p, schema: e.target.value }))}
+                  placeholder="org000485"
+                  className="mt-1.5 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+
+              <div className="md:col-span-2">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+                  ID Empresa
+                </label>
+                <input
+                  type="text"
+                  value={segCfg.company_id}
+                  onChange={(e) => setSegCfg((p) => ({ ...p, company_id: e.target.value }))}
+                  placeholder="3"
+                  className="mt-1.5 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs tabular-nums text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+
+              <div className="md:col-span-2">
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+                  Timeout (ms)
+                </label>
+                <input
+                  type="number"
+                  min={3000}
+                  max={120000}
+                  step={1000}
+                  value={segCfg.timeout_ms}
+                  onChange={(e) =>
+                    setSegCfg((p) => ({ ...p, timeout_ms: Number(e.target.value) || 30000 }))
+                  }
+                  className="mt-1.5 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs tabular-nums text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Endpoint Principal: Relatório de Seguradoras */}
+          <div className="glass-card rounded-2xl border p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-4">
+              <div>
+                <h3 className="font-display text-sm font-bold text-ink">
+                  Endpoint Principal — Relatório de Seguradoras
+                </h3>
+                <p className="text-xs text-ink-muted">
+                  No modo <strong className="text-ink">POST</strong> o JSON abaixo vai no corpo da requisição; no modo{' '}
+                  <strong className="text-ink">GET</strong> as chaves preenchidas são enviadas como parâmetros na URL.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <MethodToggle
+                  label="Método HTTP de Seguradoras"
+                  value={segCfg.method}
+                  onChange={(m) => setSegCfg((p) => ({ ...p, method: m }))}
+                />
+                <button
+                  type="button"
+                  disabled={testingTarget !== null || !segCfg.api_url.trim()}
+                  onClick={() => void handleTestEndpoint('seguradoras')}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-bold text-ink hover:border-brand hover:text-brand-text disabled:opacity-50"
+                >
+                  {testingTarget === 'seguradoras' ? (
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5 text-brand-text" />
+                  )}
+                  Testar Seguradoras
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+                  URL Completa
+                </label>
+                <input
+                  type="url"
+                  value={segCfg.api_url}
+                  onChange={(e) => setSegCfg((p) => ({ ...p, api_url: e.target.value }))}
+                  placeholder="https://microworkcloud.com.br/api/integracao/terceiro"
+                  className="mt-1.5 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+                    URL Fallback (ObterDados — Opcional)
+                  </label>
+                  <button
+                    type="button"
+                    disabled={testingTarget !== null || !segCfg.fallback_url.trim()}
+                    onClick={() => void handleTestEndpoint('seguradoras_fallback')}
+                    className="cursor-pointer text-[11px] font-semibold text-brand-text hover:underline disabled:opacity-50"
+                  >
+                    {testingTarget === 'seguradoras_fallback'
+                      ? 'Testando fallback...'
+                      : 'Testar URL Fallback'}
+                  </button>
+                </div>
+                <input
+                  type="url"
+                  value={segCfg.fallback_url}
+                  onChange={(e) => setSegCfg((p) => ({ ...p, fallback_url: e.target.value }))}
+                  placeholder="https://microworkcloud.com.br/Relatorio/ObterDados?__cnv={{cnv}}&schema=org000485"
+                  className="mt-1.5 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none"
+                />
+                <p className="mt-1 text-[11px] text-ink-muted">
+                  Suporta placeholders <code className="font-mono text-ink">{'{{cnv}}'}</code> e{' '}
+                  <code className="font-mono text-ink">{'{{schema}}'}</code> para compatibilidade com{' '}
+                  <code className="font-mono text-ink">/Relatorio/ObterDados</code>.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                <div className="lg:col-span-5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+                      Cabeçalhos Extras (JSON)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const fmt = tryPrettyJson(segCfg.headers_json);
+                        if (fmt.ok) setSegCfg((p) => ({ ...p, headers_json: fmt.text }));
+                        else onToast('error', 'JSON de cabeçalhos inválido.');
+                      }}
+                      className="cursor-pointer text-[11px] font-semibold text-brand-text hover:underline"
+                    >
+                      Formatar JSON
+                    </button>
+                  </div>
+                  <textarea
+                    rows={12}
+                    value={segCfg.headers_json}
+                    onChange={(e) =>
+                      setSegCfg((p) => ({ ...p, headers_json: e.target.value }))
+                    }
+                    spellCheck={false}
+                    placeholder='{"X-Custom-Header": "valor"}'
+                    className="mt-1.5 w-full rounded-xl border border-border bg-surface p-3 font-mono text-[11px] leading-relaxed text-ink focus:border-brand focus:outline-none"
+                  />
+                  <p className="mt-1.5 text-[11px] text-ink-muted">
+                    <code className="font-mono">Authorization</code>, <code className="font-mono">Cookie</code> e{' '}
+                    <code className="font-mono">x-schema</code> são injetados automaticamente pelo servidor.
+                  </p>
+                </div>
+
+                <div className="lg:col-span-7">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+                      Template JSON do Corpo / Parâmetros
+                    </label>
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const fmt = tryPrettyJson(segCfg.body_json);
+                          if (fmt.ok) setSegCfg((p) => ({ ...p, body_json: fmt.text }));
+                          else onToast('error', 'Sintaxe JSON inválida.');
+                        }}
+                        className="cursor-pointer text-[11px] font-semibold text-brand-text hover:underline"
+                      >
+                        Formatar JSON
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSegCfg((p) => ({
+                            ...p,
+                            body_json: DEFAULT_SEGURADORAS_BODY_TEMPLATE,
+                          }))
+                        }
+                        className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold text-ink-muted hover:text-ink"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Restaurar padrão
+                      </button>
+                    </div>
+                  </div>
+                  <textarea
+                    rows={12}
+                    value={segCfg.body_json}
+                    onChange={(e) => setSegCfg((p) => ({ ...p, body_json: e.target.value }))}
+                    spellCheck={false}
+                    className="mt-1.5 w-full rounded-xl border border-border bg-surface p-3 font-mono text-[11px] leading-relaxed text-ink focus:border-brand focus:outline-none"
+                  />
+                  <p className="mt-1.5 text-[11px] text-ink-muted">
+                    Variáveis dinâmicas:{' '}
+                    <code className="font-mono text-ink">{'{{periodoInicial}}'}</code> e{' '}
+                    <code className="font-mono text-ink">{'{{periodoFinal}}'}</code> (formato{' '}
+                    <code className="font-mono">YYYY-MM-DD</code> dentro de <code className="font-mono">filtros</code>).
+                  </p>
+                </div>
+              </div>
+
+              {segTestResult && (
+                <div
+                  className={`rounded-xl border p-3.5 text-xs ${
+                    segTestResult.ok
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200'
+                      : 'border-brand/30 bg-brand-soft text-brand-text'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-bold">
+                    <span className="inline-flex items-center gap-1.5">
+                      {segTestResult.ok ? (
+                        <CheckCircle2 className="h-4 w-4 shrink-0" />
+                      ) : (
+                        <XCircle className="h-4 w-4 shrink-0" />
+                      )}
+                      {segTestResult.message}
+                    </span>
+                    {typeof segTestResult.recordCount === 'number' && (
+                      <span className="font-mono text-[11px] tabular-nums">
+                        {segTestResult.recordCount} registros detectados
+                      </span>
+                    )}
+                  </div>
+                  {segTestResult.preview && (
+                    <pre className="mt-2 max-h-36 overflow-auto rounded-lg border border-border/50 bg-card/80 p-2 font-mono text-[10px] text-ink">
+                      {segTestResult.preview}
+                    </pre>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SUB-ABA 4: ACESSO, SENHA & CREDENCIAIS */}
       {subTab === 'acesso' && (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
           {/* Controle de Acesso e Senha do Painel */}

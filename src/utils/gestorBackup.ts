@@ -1,5 +1,5 @@
 import type JSZipType from 'jszip';
-import {
+import type {
   CalculatorSettings,
   FaqItem,
   IntegrationsData,
@@ -12,14 +12,14 @@ import {
   SeguradorasBackupData,
   SeoSettings,
   VisualBuilderConfig,
-} from '../types';
-import { adminFetch } from './adminAuth';
-import { computeModelRevision } from './pricing';
+} from '../types.ts';
+import { adminFetch } from './adminAuth.ts';
+import { computeModelRevision } from './pricing.ts';
 import {
   createDefaultVisualConfig,
   loadLocalVisualConfig,
   stripUnsafeKeys,
-} from './visualBuilder';
+} from './visualBuilder.ts';
 
 const AUTOSAVE_PREF_KEY = 'rodaleve_gestor_autosave';
 const DRAFT_CACHE_PREFIX = 'rodaleve_gestor_draft_';
