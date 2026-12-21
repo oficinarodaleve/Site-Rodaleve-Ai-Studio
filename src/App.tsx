@@ -19,7 +19,6 @@ import {
   persistLanguage,
 } from './utils/i18n';
 
-import { onIdTokenChanged, signOut } from 'firebase/auth';
 import {
   clearPanelToken,
   fetchPanelStatus,
@@ -41,8 +40,6 @@ import {
   extractSupabaseOriginFromUrl,
   fetchSupabaseRodaleveConfig,
 } from './utils/cloudSync';
-import { readRodaleveConfigViaSdk } from './lib/supabaseClient';
-import { validateAndSummarizePayload } from './utils/gestorBackup';
 import { applyVisualAppearanceTokens } from './utils/visualBuilder';
 import {
   OFFICIAL_PUBLIC_ORIGIN,
@@ -277,6 +274,7 @@ export default function App() {
               ? { url: supabaseOrigin, anon_key: boxSyncConfig.anonKey }
               : null;
           try {
+            const { readRodaleveConfigViaSdk } = await import('./lib/supabaseClient');
             const sdkRes = await readRodaleveConfigViaSdk({ fallback: fallbackCreds });
             const remoteCfg =
               sdkRes.ok && sdkRes.config && Object.keys(sdkRes.config).length > 0
@@ -288,6 +286,7 @@ export default function App() {
                     })
                   : null;
             if (!remoteCfg || Object.keys(remoteCfg).length === 0) return;
+            const { validateAndSummarizePayload } = await import('./utils/gestorBackup');
             const parsed = validateAndSummarizePayload(remoteCfg, 'rodaleve_config.json', 'json');
             const applied = applyImportedPayloadToLocalCaches(parsed.payload);
             setPublicData(applied.publicData);
@@ -396,8 +395,12 @@ export default function App() {
           }, 6500)
         : null;
       try {
-        const { adminFetch, setAdminToken, waitForAuthReadySafe } = await import('./utils/adminAuth');
-        const { auth } = await import('./lib/firebase');
+        const [{ adminFetch, setAdminToken, waitForAuthReadySafe }, { auth }, { onIdTokenChanged }] =
+          await Promise.all([
+            import('./utils/adminAuth'),
+            import('./lib/firebase'),
+            import('firebase/auth'),
+          ]);
         await waitForAuthReadySafe(1500);
         if (!active) return;
 
@@ -699,7 +702,10 @@ export default function App() {
     }
     await logoutPanelSession().catch(() => undefined);
     try {
-      const { auth } = await import('./lib/firebase');
+      const [{ auth }, { signOut }] = await Promise.all([
+        import('./lib/firebase'),
+        import('firebase/auth'),
+      ]);
       await signOut(auth).catch(() => undefined);
     } catch {
       // Ignore Firebase logout errors

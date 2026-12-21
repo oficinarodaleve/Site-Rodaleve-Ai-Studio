@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   Check,
   CheckCircle2,
   Clock,
@@ -13,6 +14,7 @@ import {
   Save,
   Server,
   ShieldCheck,
+  Terminal,
 } from 'lucide-react';
 import type { DomainConfig, DomainDnsStatus, DomainType, SeoSettings } from '../../types';
 import { adminFetch } from '../../utils/adminAuth';
@@ -45,7 +47,7 @@ interface TabDomainProps {
   onAutoSaveError?: (msg?: string) => void;
 }
 
-type HostingProvider = 'cloud_run' | 'vercel' | 'netlify';
+type HostingProvider = 'cloud_run' | 'vercel' | 'netlify' | 'cloudflare';
 
 interface DomainCheckResponse {
   ok: boolean;
@@ -113,6 +115,19 @@ const PROVIDER_META: Record<
       'Clique em Exportar Site ZIP no topo do Gestor e faça upload da pasta publicada ou conecte o build na Netlify.',
       'Em Domain management → Add custom domain, cadastre o domínio desejado.',
       'Aponte o registro DNS indicado ao lado no seu provedor e aguarde o provisionamento automático do HTTPS.',
+    ],
+  },
+  cloudflare: {
+    label: 'Cloudflare',
+    subtitle: 'Deploy estático via GitHub em Cloudflare Workers / Pages (Worker: oficina)',
+    cnameTarget: 'oficina.oficinarodaleve.workers.dev',
+    rootARecords: ['192.0.2.1'],
+    steps: [
+      'No painel da Cloudflare, acesse Workers & Pages → Create → Import a repository (GitHub) e selecione o repositório do site.',
+      'Configure o build estático: Build command "npm run build", diretório de saída "dist" e nome do Worker "oficina".',
+      'Antes de publicar, acesse Workers & Pages → oficina → Settings → Variables and Secrets e adicione apenas a variável de build VITE_GOOGLE_MAPS_API_KEY (o Vite lê variáveis VITE_* na compilação, então acione um novo deploy após salvar).',
+      'No Google Cloud Console, restrinja a chave do Google Maps por HTTP referrer aos domínios autorizados antes de liberar em produção.',
+      'Para domínio personalizado no futuro (não aplicar agora), adicione o domínio em Workers & Pages → oficina → Settings → Domains & Routes e confirme o CNAME no DNS da Cloudflare.',
     ],
   },
 };
@@ -493,7 +508,9 @@ export function TabDomain({
           note:
             provider === 'netlify'
               ? 'Substitua "seu-projeto" pelo identificador real do seu site na Netlify.'
-              : 'Apontamento recomendado para subdomínios com SSL automático.',
+              : provider === 'cloudflare'
+                ? 'Apenas documentação futura: no Cloudflare Workers/Pages, vincule o domínio em Settings → Domains & Routes (proxy laranja ativado).'
+                : 'Apontamento recomendado para subdomínios com SSL automático.',
         },
       ];
     }
@@ -503,8 +520,13 @@ export function TabDomain({
       type: 'A',
       host: '@',
       value: ip,
-      ttl: '3600',
-      note: idx === 0 ? 'Registro principal na raiz do domínio (@).' : 'IP complementar de redundância.',
+      ttl: provider === 'cloudflare' ? 'Auto' : '3600',
+      note:
+        provider === 'cloudflare'
+          ? 'Documentação futura: para domínio raiz na Cloudflare, prefira adicionar diretamente em Custom Domains (o DNS gerencia o roteamento sem IP fixo).'
+          : idx === 0
+            ? 'Registro principal na raiz do domínio (@).'
+            : 'IP complementar de redundância.',
     }));
 
     aRows.push({
@@ -1025,6 +1047,164 @@ export function TabDomain({
             </div>
           </div>
         </div>
+
+        {provider === 'cloudflare' && (
+          <div className="space-y-4 border-t border-border/60 pt-5">
+            {/* Aviso explícito: somente documentação */}
+            <div className="rounded-xl border border-amber-400/50 bg-amber-50/90 p-3.5 text-xs text-amber-950 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <div>
+                  <p className="font-bold">
+                    Atenção: guia apenas informativo (nenhum domínio ou DNS foi alterado)
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-relaxed opacity-90">
+                    Enquanto a escolha final entre Vercel e Cloudflare não é definida, mantenha o site
+                    publicado em <span className="font-mono font-semibold">oficina.oficinarodaleve.workers.dev</span>{' '}
+                    sem adicionar domínio personalizado nem alterar registros DNS.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              {/* Build & Variáveis de Ambiente */}
+              <div className="space-y-3 rounded-xl border border-border/75 bg-surface/60 p-4">
+                <div className="flex items-center gap-2">
+                  <Terminal className="h-4 w-4 text-brand-text" />
+                  <h4 className="text-xs font-bold text-ink">
+                    Build &amp; Variável de Ambiente (Worker: oficina)
+                  </h4>
+                </div>
+                <p className="text-[11px] text-ink-muted">
+                  Configure no build do Cloudflare Workers / Pages conectado ao GitHub:
+                </p>
+                <div className="space-y-2">
+                  {[
+                    {
+                      id: 'cf-build-cmd',
+                      label: 'Build command',
+                      code: 'npm run build',
+                    },
+                    {
+                      id: 'cf-out-dir',
+                      label: 'Output directory',
+                      code: 'dist',
+                    },
+                    {
+                      id: 'cf-env-name',
+                      label: 'Nome da variável (Settings → Variables and Secrets)',
+                      code: 'VITE_GOOGLE_MAPS_API_KEY',
+                    },
+                  ].map((cmd) => (
+                    <div
+                      key={cmd.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card/90 px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <span className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                          {cmd.label}
+                        </span>
+                        <code className="block truncate font-mono text-xs font-semibold text-ink">
+                          {cmd.code}
+                        </code>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopy(cmd.id, cmd.code, cmd.label)}
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border bg-surface px-2 py-1 text-[11px] font-semibold text-ink hover:border-brand hover:text-brand-text"
+                      >
+                        {copiedId === cmd.id ? (
+                          <Check className="h-3 w-3 text-emerald-600" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        Copiar
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[11px] leading-relaxed text-ink-muted">
+                  Nunca salve o valor da chave no repositório, no código ou em arquivos{' '}
+                  <span className="font-mono">.env</span> versionados. Como o Vite lê{' '}
+                  <span className="font-mono">VITE_GOOGLE_MAPS_API_KEY</span> na compilação, dispare um novo
+                  deploy após cadastrar a variável na Cloudflare.
+                </p>
+              </div>
+
+              {/* Restrição Google Maps + Checklist */}
+              <div className="space-y-3 rounded-xl border border-border/75 bg-surface/60 p-4">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                  <h4 className="text-xs font-bold text-ink">
+                    Restrição da Chave Google Maps &amp; Checklist
+                  </h4>
+                </div>
+                <p className="text-[11px] text-ink-muted">
+                  No Google Cloud Console → APIs e Serviços → Credenciais, restrinja a chave a{' '}
+                  <strong className="text-ink">Referenciadores HTTP</strong>:
+                </p>
+                <div className="rounded-lg border border-border bg-card/90 p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <pre className="overflow-x-auto font-mono text-[11px] leading-relaxed text-ink">
+{`https://oficina.oficinarodaleve.workers.dev/*
+https://oficinarodaleve.ai.studio/*`}
+                    </pre>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleCopy(
+                          'cf-referrers',
+                          'https://oficina.oficinarodaleve.workers.dev/*\nhttps://oficinarodaleve.ai.studio/*',
+                          'Referrers autorizados'
+                        )
+                      }
+                      className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border bg-surface px-2 py-1 text-[11px] font-semibold text-ink hover:border-brand hover:text-brand-text"
+                    >
+                      {copiedId === 'cf-referrers' ? (
+                        <Check className="h-3 w-3 text-emerald-600" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      Copiar
+                    </button>
+                  </div>
+                </div>
+                <ul className="space-y-1.5 text-[11px] text-ink">
+                  <li className="flex items-start gap-2">
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <span>
+                      APIs habilitadas na chave: <strong>Maps JavaScript API</strong>,{' '}
+                      <strong>Places API (New)</strong>, <strong>Routes API</strong> e{' '}
+                      <strong>Geocoding API</strong>.
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <span>
+                      Após novo build no Worker <span className="font-mono">oficina</span>, teste o campo
+                      &ldquo;Trace rota&rdquo; em Unidades para confirmar as sugestões de endereço.
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <span>
+                      Sem a variável configurada, o site continua funcionando com o mapa embed sem chave e
+                      os botões &ldquo;Como chegar&rdquo;, &ldquo;Abrir no Maps&rdquo; e WhatsApp.
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <span>
+                      Etapa futura opcional: ao definir o domínio final, adicione também{' '}
+                      <span className="font-mono">https://seu-dominio/*</span> nos referrers da chave.
+                    </span>
+                  </li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

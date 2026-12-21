@@ -60,6 +60,7 @@ import {
   normalizeDomainConfig,
   resolveCanonicalBaseUrl,
 } from './src/utils/seoSchema.ts';
+import { normalizeLegacyHoursInFaqAnswer } from './src/utils/mediaUrl.ts';
 import { verifyDomainConnection } from './src/server/domainCheck.ts';
 import {
   analyticsEvents,
@@ -524,7 +525,7 @@ function formatFaqRow(row: typeof faqs.$inferSelect) {
   return {
     id: row.id,
     question: row.question,
-    answer: row.answer,
+    answer: normalizeLegacyHoursInFaqAnswer(row.answer),
     sort_order: row.sortOrder,
   };
 }
@@ -1250,11 +1251,42 @@ async function buildPublicBootstrapPayload() {
   };
 }
 
-// Public Bootstrap
-app.get('/api/public/bootstrap', async (_req, res) => {
+// Public Bootstrap (permite leitura cross-origin segura de preços para build estático sem expor chaves de API)
+app.options('/api/public/bootstrap', (_req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Max-Age', '86400');
+  res.status(204).end();
+});
+
+app.get('/api/public/bootstrap', async (req, res) => {
   try {
     const payload = await buildPublicBootstrapPayload();
+    const requestOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    const requestHost = typeof req.headers.host === 'string' ? req.headers.host.trim().toLowerCase() : '';
+    let isCrossOrigin = false;
+    if (requestOrigin) {
+      try {
+        isCrossOrigin = new URL(requestOrigin).host.toLowerCase() !== requestHost;
+      } catch {
+        isCrossOrigin = true;
+      }
+    }
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Vary', 'Origin');
     res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    if (isCrossOrigin) {
+      res.json({
+        ...payload,
+        maps_config: {
+          ...payload.maps_config,
+          api_key: '',
+        },
+      });
+      return;
+    }
     res.json(payload);
   } catch (err) {
     console.error('Error in /api/public/bootstrap:', err);

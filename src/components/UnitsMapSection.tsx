@@ -31,7 +31,8 @@ import { WhatsAppIcon, buildWhatsAppHref, getUnitWhatsAppNumber } from './WhatsA
 interface UnitsMapSectionProps {
   units: UnitLocation[];
   mapsActive: boolean;
-  mapsApiKey: string;
+  /** Deprecated: a chave do Maps é lida exclusivamente de import.meta.env.VITE_GOOGLE_MAPS_API_KEY */
+  mapsApiKey?: string;
   language?: SiteLanguage;
   renderEyebrow?: () => React.ReactNode;
   renderTitle?: () => React.ReactNode;
@@ -663,6 +664,7 @@ function OriginAutocompleteInput({
   biasCenter,
   placeholder,
   clearAddressLabel,
+  autoFocus,
 }: {
   value: string;
   onChange: (next: string) => void;
@@ -671,6 +673,7 @@ function OriginAutocompleteInput({
   biasCenter: google.maps.LatLngLiteral;
   placeholder: string;
   clearAddressLabel: string;
+  autoFocus?: boolean;
 }) {
   const placesLib = useMapsLibrary('places');
   const geocodingLib = useMapsLibrary('geocoding');
@@ -861,6 +864,7 @@ function OriginAutocompleteInput({
           }}
           onKeyDown={handleKeyDown}
           autoComplete="off"
+          autoFocus={autoFocus}
           placeholder={placeholder}
           aria-autocomplete="list"
           aria-expanded={isOpen}
@@ -989,6 +993,7 @@ export function UnitsMapSection({
   );
 
   const sectionRef = useRef<HTMLElement | null>(null);
+  const inputFocusedRef = useRef(false);
   const [shouldLoadMaps, setShouldLoadMaps] = useState(false);
 
   useEffect(() => {
@@ -996,7 +1001,7 @@ export function UnitsMapSection({
       typeof window !== 'undefined' &&
       Boolean((window as Window & { __rodaleveGmpAuthFailed?: boolean }).__rodaleveGmpAuthFailed);
     setMapsUnavailable(globallyFailed);
-  }, [mapsApiKey, mapsActive]);
+  }, [mapsActive]);
 
   useEffect(() => {
     const onUnavailable = () => setMapsUnavailable(true);
@@ -1107,15 +1112,14 @@ export function UnitsMapSection({
     []
   );
 
+  // Lê a chave SOMENTE da variável de build VITE_GOOGLE_MAPS_API_KEY (nunca hardcoded ou via payload remoto)
   const effectiveMapsApiKey = useMemo(() => {
-    const fromProps = (mapsApiKey || '').trim();
-    if (fromProps) return fromProps;
     try {
       return (import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
     } catch {
       return '';
     }
-  }, [mapsApiKey]);
+  }, []);
 
   const handleMarkUnavailable = useCallback(() => {
     setMapsUnavailable(true);
@@ -1196,13 +1200,21 @@ export function UnitsMapSection({
                   biasCenter={activeUnitCoords}
                   placeholder={dict.originPlaceholder}
                   clearAddressLabel={dict.clearAddress}
+                  autoFocus={inputFocusedRef.current}
                 />
               ) : (
                 <input
                   type="text"
                   value={originInput}
-                  onFocus={() => setShouldLoadMaps(true)}
+                  onFocus={() => {
+                    inputFocusedRef.current = true;
+                    setShouldLoadMaps(true);
+                  }}
+                  onBlur={() => {
+                    inputFocusedRef.current = false;
+                  }}
                   onChange={(e) => {
+                    inputFocusedRef.current = true;
                     setShouldLoadMaps(true);
                     setOriginInput(e.target.value);
                   }}
@@ -1454,41 +1466,67 @@ export function UnitsMapSection({
               </a>
             </div>
           ) : mapMode === 'deferred' ? (
-            <div className="flex h-full min-h-[420px] flex-col items-center justify-center p-8 text-center">
-              <MapPin className="h-10 w-10 text-brand" />
-              <h4 className="mt-3 text-base font-bold text-ink">{activeUnit.name}</h4>
-              <p className="mt-1 max-w-sm text-sm text-ink-muted">
-                {formatUnitAddress(activeUnit)}
-              </p>
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setShouldLoadMaps(true)}
-                  className="inline-flex items-center gap-2 rounded-xl bg-brand px-5 py-2.5 text-sm font-semibold text-on-brand transition-colors hover:bg-brand-hover"
-                >
-                  <MapPin className="h-4 w-4" />
-                  Carregar mapa interativo
-                </button>
-                <a
-                  href={buildDirectionsUrl(activeUnit)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => onTrackUnitsClick?.(`directions:${activeUnit.id}`)}
-                  className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2.5 text-sm font-semibold text-ink transition-colors hover:bg-surface"
-                >
-                  <Navigation className="h-4 w-4 text-brand-text" />
-                  {dict.getDirections}
-                </a>
-                <a
-                  href={resolveUnitMapsHref(activeUnit)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => onTrackUnitsClick?.(`open_maps:${activeUnit.id}`)}
-                  className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2.5 text-sm font-semibold text-ink transition-colors hover:bg-surface"
-                >
-                  <ExternalLink className="h-4 w-4" />
-                  {dict.openCityInMaps(activeUnit.city)}
-                </a>
+            <div className="relative flex h-full min-h-[420px] flex-col">
+              {safeUnits.length > 1 && (
+                <div className="glass-card absolute left-3 top-3 z-10 inline-flex flex-wrap items-center gap-1 rounded-xl border p-1 shadow-sm">
+                  {safeUnits.map((u) => {
+                    const isActiveEmbed = activeUnit.id === u.id;
+                    return (
+                      <button
+                        key={`deferred-switch-${u.id}`}
+                        type="button"
+                        onClick={() => {
+                          setSelectedTab(u.id);
+                          setShouldLoadMaps(true);
+                        }}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                          isActiveEmbed
+                            ? 'bg-ink text-on-ink'
+                            : 'text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        {u.city || u.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <iframe
+                key={`deferred-${activeUnit.id}`}
+                src={buildEmbedMapsUrl(activeUnit)}
+                title={`Mapa — ${activeUnit.name}`}
+                loading="lazy"
+                referrerPolicy="no-referrer-when-downgrade"
+                allowFullScreen
+                className="h-[460px] w-full flex-1 border-0 lg:h-full lg:min-h-[420px]"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border bg-card/95 px-4 py-3 backdrop-blur-sm">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-bold text-ink">{activeUnit.name}</p>
+                  <p className="truncate text-[11px] text-ink-muted">
+                    {formatUnitAddress(activeUnit)}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShouldLoadMaps(true)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-brand px-3.5 py-2 text-xs font-bold text-on-brand transition-colors hover:bg-brand-hover"
+                  >
+                    <MapPin className="h-3.5 w-3.5" />
+                    Ativar mapa interativo
+                  </button>
+                  <a
+                    href={buildDirectionsUrl(activeUnit)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => onTrackUnitsClick?.(`directions:${activeUnit.id}`)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-surface px-3.5 py-2 text-xs font-semibold text-ink transition-colors hover:bg-surface-neutral"
+                  >
+                    <Navigation className="h-3.5 w-3.5 text-brand-text" />
+                    {dict.getDirections}
+                  </a>
+                </div>
               </div>
             </div>
           ) : (

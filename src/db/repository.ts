@@ -19,6 +19,7 @@ import {
   DEFAULT_CLOUD_SYNC_CONFIG,
   normalizeCloudSyncConfig,
 } from '../utils/bootstrapNormalize.ts';
+import { normalizeUnitHoursValue } from '../utils/mediaUrl.ts';
 import type { CloudSyncConfig } from '../types.ts';
 import { db } from './index.ts';
 import {
@@ -732,10 +733,16 @@ export async function getSeoSettings() {
     const parsed = JSON.parse(raw) as Partial<typeof INITIAL_SEO_SETTINGS>;
     const units =
       Array.isArray(parsed.units) && parsed.units.length > 0
-        ? parsed.units.map((u, idx) => ({
-            ...(INITIAL_SEO_SETTINGS.units[idx] || INITIAL_SEO_SETTINGS.units[0]),
-            ...u,
-          }))
+        ? parsed.units.map((u, idx) => {
+            const merged = {
+              ...(INITIAL_SEO_SETTINGS.units[idx] || INITIAL_SEO_SETTINGS.units[0]),
+              ...u,
+            };
+            return {
+              ...merged,
+              hours: normalizeUnitHoursValue(merged.hours),
+            };
+          })
         : INITIAL_SEO_SETTINGS.units;
     return {
       ...INITIAL_SEO_SETTINGS,

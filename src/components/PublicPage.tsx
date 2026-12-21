@@ -47,7 +47,13 @@ import {
   VisualBuilderConfig,
 } from '../types';
 import { adminFetch } from '../utils/adminAuth';
-import { getAutoSavePreference } from '../utils/gestorBackup';
+function readAutoSavePreference(): boolean {
+  try {
+    return window.localStorage?.getItem('rodaleve_gestor_autosave') !== 'false';
+  } catch {
+    return true;
+  }
+}
 import {
   buildHtmlEditableTargets,
   buildModelDefaultHtml,
@@ -106,8 +112,10 @@ import { resolveCanonicalBaseUrl } from '../utils/seoSchema';
 import {
   DEFAULT_HERO_FACADE_LOCAL_PATH,
   DEFAULT_HERO_FACADE_REMOTE_URL,
+  DEFAULT_HERO_FACADE_WEBP_LOCAL_PATH,
   DEFAULT_OFFICIAL_LOGO_LOCAL_PATH,
   DEFAULT_OFFICIAL_LOGO_REMOTE_URL,
+  getLocalWebpSiblingUrl,
   toRemoteOfficialMediaUrl,
 } from '../utils/mediaUrl';
 import { CookieConsentBanner, triggerOpenCookieBanner } from './CookieConsentBanner';
@@ -295,9 +303,10 @@ function getOptimizedMotoImageSources(
     ? getFallbackMotoImage(forceFallbackSegment)
     : (rawUrl || '').trim();
   if (!clean) return { fallbackSrc: '' };
-  if (/^\/src\/assets\/images\/moto_[^/?#]+\.jpe?g$/i.test(clean)) {
+  const webpSrc = getLocalWebpSiblingUrl(clean);
+  if (webpSrc) {
     return {
-      webpSrc: clean.replace(/\.jpe?g$/i, '.webp'),
+      webpSrc,
       fallbackSrc: clean,
     };
   }
@@ -674,7 +683,7 @@ export function PublicPage({
   );
 
   // Visual Builder auto-save state (synced with Gestor preference)
-  const [autoSaveEnabled, setAutoSaveEnabled] = useState<boolean>(() => getAutoSavePreference());
+  const [autoSaveEnabled, setAutoSaveEnabled] = useState<boolean>(() => readAutoSavePreference());
   const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>(
     'idle'
   );
@@ -682,7 +691,7 @@ export function PublicPage({
 
   useEffect(() => {
     if (isEditMode) {
-      setAutoSaveEnabled(getAutoSavePreference());
+      setAutoSaveEnabled(readAutoSavePreference());
     }
   }, [isEditMode]);
 
@@ -757,7 +766,7 @@ export function PublicPage({
   const scheduleVisualAutoSave = useCallback(
     (nextConfig: VisualBuilderConfig) => {
       saveLocalVisualConfig(nextConfig);
-      const shouldAutoSave = getAutoSavePreference();
+      const shouldAutoSave = readAutoSavePreference();
       setAutoSaveEnabled(shouldAutoSave);
       if (!shouldAutoSave || !isAdminLoggedIn) return;
 
@@ -1379,6 +1388,9 @@ export function PublicPage({
   const effectiveLogoUrl = logoUseRemoteFallback
     ? toRemoteOfficialMediaUrl(rawEffectiveLogoUrl) || DEFAULT_OFFICIAL_LOGO_REMOTE_URL
     : rawEffectiveLogoUrl || DEFAULT_OFFICIAL_LOGO_LOCAL_PATH;
+  const effectiveLogoWebpUrl = !logoUseRemoteFallback
+    ? getLocalWebpSiblingUrl(effectiveLogoUrl)
+    : undefined;
 
   const handleLogoImageError = useCallback(() => {
     const remoteCandidate =
@@ -2160,22 +2172,29 @@ export function PublicPage({
                   : 'pointer-events-none'
               }`}
             >
-              <img
-                src={heroFacadeSrc}
-                alt="Fachada da concessionária autorizada Rodaleve Honda — oficina de revisão programada para motos em Vitória da Conquista e Guanambi"
-                loading="eager"
-                decoding="async"
-                fetchPriority="high"
-                draggable={false}
-                referrerPolicy="no-referrer"
-                onError={() => {
-                  if (heroFacadeSrc !== DEFAULT_HERO_FACADE_REMOTE_URL) {
-                    setHeroFacadeSrc(DEFAULT_HERO_FACADE_REMOTE_URL);
-                  }
-                }}
-                style={heroImgStyle}
-                className="h-full w-full select-none object-cover"
-              />
+              <picture className="block h-full w-full">
+                {heroFacadeSrc === DEFAULT_HERO_FACADE_LOCAL_PATH && (
+                  <source srcSet={DEFAULT_HERO_FACADE_WEBP_LOCAL_PATH} type="image/webp" />
+                )}
+                <img
+                  src={heroFacadeSrc}
+                  alt="Fachada da concessionária autorizada Rodaleve Honda — oficina de revisão programada para motos em Vitória da Conquista e Guanambi"
+                  width={1156}
+                  height={868}
+                  loading="eager"
+                  decoding="async"
+                  fetchPriority="high"
+                  draggable={false}
+                  referrerPolicy="no-referrer"
+                  onError={() => {
+                    if (heroFacadeSrc !== DEFAULT_HERO_FACADE_REMOTE_URL) {
+                      setHeroFacadeSrc(DEFAULT_HERO_FACADE_REMOTE_URL);
+                    }
+                  }}
+                  style={heroImgStyle}
+                  className="h-full w-full select-none object-cover"
+                />
+              </picture>
               {isRepositioningHero && (
                 <div className="pointer-events-none absolute top-3 right-3 rounded-lg bg-[#111827]/80 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm backdrop-blur">
                   Arraste para cima, baixo ou lados · {heroImagePos.x}% × {heroImagePos.y}%
@@ -2310,21 +2329,29 @@ export function PublicPage({
                   : ''
               }`}
             >
-              <img
-                src={heroFacadeSrc}
-                alt="Fachada da concessionária autorizada Rodaleve Honda — oficina de revisão programada para motos em Vitória da Conquista e Guanambi"
-                loading="eager"
-                decoding="async"
-                draggable={false}
-                referrerPolicy="no-referrer"
-                onError={() => {
-                  if (heroFacadeSrc !== DEFAULT_HERO_FACADE_REMOTE_URL) {
-                    setHeroFacadeSrc(DEFAULT_HERO_FACADE_REMOTE_URL);
-                  }
-                }}
-                style={heroImgStyle}
-                className="h-full w-full select-none object-cover"
-              />
+              <picture className="block h-full w-full">
+                {heroFacadeSrc === DEFAULT_HERO_FACADE_LOCAL_PATH && (
+                  <source srcSet={DEFAULT_HERO_FACADE_WEBP_LOCAL_PATH} type="image/webp" />
+                )}
+                <img
+                  src={heroFacadeSrc}
+                  alt="Fachada da concessionária autorizada Rodaleve Honda — oficina de revisão programada para motos em Vitória da Conquista e Guanambi"
+                  width={1156}
+                  height={868}
+                  loading="eager"
+                  decoding="async"
+                  fetchPriority="high"
+                  draggable={false}
+                  referrerPolicy="no-referrer"
+                  onError={() => {
+                    if (heroFacadeSrc !== DEFAULT_HERO_FACADE_REMOTE_URL) {
+                      setHeroFacadeSrc(DEFAULT_HERO_FACADE_REMOTE_URL);
+                    }
+                  }}
+                  style={heroImgStyle}
+                  className="h-full w-full select-none object-cover"
+                />
+              </picture>
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-x-0 top-0 h-10 bg-gradient-to-b from-[#f8f7f4] via-[#f8f7f4]/40 to-transparent dark:from-[#0F1115] dark:via-[#0F1115]/40"
@@ -4382,7 +4409,6 @@ export function PublicPage({
                 <UnitsMapSection
                   units={data.seo?.units || []}
                   mapsActive={data.maps_config?.active ?? true}
-                  mapsApiKey={data.maps_config?.api_key || ''}
                   language={language}
                   onTrackUnitsClick={(detail) => {
                     if (
@@ -4509,17 +4535,22 @@ export function PublicPage({
                 <div>
                   <div className="inline-flex items-center gap-3">
                     {effectiveLogoUrl && !logoLoadFailed ? (
-                      <img
-                        src={effectiveLogoUrl}
-                        alt={data.seo.logo_alt || 'RODALEVE'}
-                        width={147}
-                        height={36}
-                        loading="lazy"
-                        decoding="async"
-                        onError={handleLogoImageError}
-                        className="h-9 w-auto object-contain"
-                        referrerPolicy="no-referrer"
-                      />
+                      <picture className="inline-flex">
+                        {effectiveLogoWebpUrl && (
+                          <source srcSet={effectiveLogoWebpUrl} type="image/webp" />
+                        )}
+                        <img
+                          src={effectiveLogoUrl}
+                          alt={data.seo.logo_alt || 'RODALEVE'}
+                          width={147}
+                          height={36}
+                          loading="lazy"
+                          decoding="async"
+                          onError={handleLogoImageError}
+                          className="h-9 w-auto object-contain"
+                          referrerPolicy="no-referrer"
+                        />
+                      </picture>
                     ) : (
                       <EditableText
                         textKey="footer_brand_text"
@@ -5131,18 +5162,23 @@ export function PublicPage({
                 className="flex items-center gap-2"
               >
                 {effectiveLogoUrl && !logoLoadFailed ? (
-                  <img
-                    src={effectiveLogoUrl}
-                    alt={data.seo.logo_alt || 'RODALEVE'}
-                    width={131}
-                    height={32}
-                    loading="eager"
-                    decoding="async"
-                    fetchPriority="high"
-                    onError={handleLogoImageError}
-                    className="h-8 w-auto object-contain"
-                    referrerPolicy="no-referrer"
-                  />
+                  <picture className="inline-flex">
+                    {effectiveLogoWebpUrl && (
+                      <source srcSet={effectiveLogoWebpUrl} type="image/webp" />
+                    )}
+                    <img
+                      src={effectiveLogoUrl}
+                      alt={data.seo.logo_alt || 'RODALEVE'}
+                      width={131}
+                      height={32}
+                      loading="eager"
+                      decoding="async"
+                      fetchPriority="high"
+                      onError={handleLogoImageError}
+                      className="h-8 w-auto object-contain"
+                      referrerPolicy="no-referrer"
+                    />
+                  </picture>
                 ) : (
                   <EditableText
                     textKey="header_brand_text"

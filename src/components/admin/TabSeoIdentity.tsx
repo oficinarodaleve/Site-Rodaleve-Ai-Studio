@@ -30,6 +30,7 @@ import {
   normalizeDomainConfig,
   resolveCanonicalBaseUrl,
 } from '../../utils/seoSchema';
+import { normalizeUnitHoursValue } from '../../utils/mediaUrl';
 import { buildJsonLd } from '../SeoHeadSync';
 
 interface TabSeoIdentityProps {
@@ -115,7 +116,7 @@ function normalizeSeoDraft(seo: SeoSettings): SeoSettings {
       cnpj: u.cnpj || '',
       phone: u.phone || '',
       whatsapp: u.whatsapp || '',
-      hours: u.hours || '',
+      hours: normalizeUnitHoursValue(u.hours),
       gmb_url: u.gmb_url || '',
       street: u.street || '',
       number: u.number || '',
