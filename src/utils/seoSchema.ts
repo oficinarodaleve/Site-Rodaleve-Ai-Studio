@@ -571,19 +571,49 @@ function escapeXml(value: string): string {
     .replace(/'/g, '&apos;');
 }
 
+const INTERNAL_DISALLOW_PATHS = ['/gestor', '/box', '/relatorio', '/seguradoras'];
+
+export function ensureInternalRobotsDisallows(robotsText: string): string {
+  const lines = robotsText.split(/\r?\n/);
+  const existingDisallows = new Set(
+    lines
+      .map((l) => l.trim())
+      .filter((l) => /^Disallow:/i.test(l))
+      .map((l) => l.replace(/^Disallow:\s*/i, '').trim().replace(/\/+$/, ''))
+  );
+
+  const missingDisallows = INTERNAL_DISALLOW_PATHS.filter((p) => !existingDisallows.has(p)).map(
+    (p) => `Disallow: ${p}`
+  );
+  if (missingDisallows.length === 0) return robotsText;
+
+  const sitemapIndex = lines.findIndex((l) => /^Sitemap:/i.test(l.trim()));
+  if (sitemapIndex >= 0) {
+    const before = lines.slice(0, sitemapIndex);
+    while (before.length > 0 && before[before.length - 1].trim() === '') {
+      before.pop();
+    }
+    const after = lines.slice(sitemapIndex);
+    return [...before, ...missingDisallows, '', ...after].join('\n');
+  }
+
+  return `${robotsText.trim()}\n${missingDisallows.join('\n')}`;
+}
+
 export function buildSyncedRobotsTxt(baseUrl: string, existingRobots?: string | null): string {
   const cleanBase = resolveCanonicalBaseUrl({ canonical_url: baseUrl });
   const sitemapLine = `Sitemap: ${cleanBase}/sitemap.xml`;
   const raw = (existingRobots || '').trim();
 
   if (!raw) {
-    return `User-agent: *\nAllow: /\nDisallow: /gestor\n\n${sitemapLine}`;
+    return `User-agent: *\nAllow: /\nDisallow: /gestor\nDisallow: /box\nDisallow: /relatorio\nDisallow: /seguradoras\n\n${sitemapLine}`;
   }
 
-  if (/^Sitemap:/im.test(raw)) {
-    return raw.replace(/^Sitemap:\s*.*$/gim, sitemapLine);
-  }
-  return `${raw}\n\n${sitemapLine}`;
+  const withSitemap = /^Sitemap:/im.test(raw)
+    ? raw.replace(/^Sitemap:\s*.*$/gim, sitemapLine)
+    : `${raw}\n\n${sitemapLine}`;
+
+  return ensureInternalRobotsDisallows(withSitemap);
 }
 
 export function buildSyncedSitemapXml(

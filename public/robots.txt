@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /gestor
+Disallow: /box
+Disallow: /relatorio
+Disallow: /seguradoras
+
+Sitemap: https://oficinarodaleve.ai.studio/sitemap.xml

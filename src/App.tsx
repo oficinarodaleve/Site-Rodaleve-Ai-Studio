@@ -22,8 +22,6 @@ import {
 import {
   clearPanelToken,
   fetchPanelStatus,
-  getPanelToken,
-  hasPanelUnlockedHint,
   logoutPanelSession,
 } from './utils/panelAuth';
 import boxSyncConfig from '../box-sync-config.json';
@@ -55,7 +53,6 @@ const AdminLogin = lazy(() =>
 const BoxPage = lazy(() => import('./components/box/BoxPage'));
 const RelatorioPage = lazy(() => import('./components/relatorio/RelatorioPage'));
 const SeguradorasPage = lazy(() => import('./components/seguradoras/SeguradorasPage'));
-const PanelLockScreen = lazy(() => import('./components/PanelLockScreen'));
 
 function readAdminHint(): boolean {
   return readStaffRoleHint() === 'admin';
@@ -179,10 +176,11 @@ export default function App() {
     () => Boolean(getAdminToken()) || readAdminHint()
   );
   const [authUser, setAuthUser] = useState<AdminUser | null>(null);
-  const [checkingStaffAuth, setCheckingStaffAuth] = useState<boolean>(false);
-  const [panelUnlocked, setPanelUnlocked] = useState<boolean>(
-    () => Boolean(getPanelToken()) || hasPanelUnlockedHint()
-  );
+  const [checkingStaffAuth, setCheckingStaffAuth] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const norm = window.location.pathname.replace(/\/+$/, '');
+    return norm === '/seguradoras' || norm === '/box' || norm === '/relatorio';
+  });
   const [panelModulesStatus, setPanelModulesStatus] = useState<PublicPanelSeoConfig | null>(null);
   const [isEditMode, setIsEditMode] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -383,13 +381,16 @@ export default function App() {
     let active = true;
     let unsubscribeIdToken: (() => void) | undefined;
     const normalizedPath = route.replace(/\/+$/, '');
-    const isSeguradorasPath = normalizedPath === '/seguradoras';
+    const isProtectedInternalPanel =
+      normalizedPath === '/seguradoras' ||
+      normalizedPath === '/box' ||
+      normalizedPath === '/relatorio';
 
     const verifyAdminSession = async () => {
-      if (isSeguradorasPath && active) {
+      if (isProtectedInternalPanel && active) {
         setCheckingStaffAuth(true);
       }
-      const maxCheckTimer = isSeguradorasPath
+      const maxCheckTimer = isProtectedInternalPanel
         ? window.setTimeout(() => {
             if (active) setCheckingStaffAuth(false);
           }, 6500)
@@ -491,7 +492,7 @@ export default function App() {
         // Nunca desloga automaticamente por falha temporária de rede ou do servidor
       } finally {
         if (maxCheckTimer !== null) window.clearTimeout(maxCheckTimer);
-        if (active && isSeguradorasPath) {
+        if (active && isProtectedInternalPanel) {
           setCheckingStaffAuth(false);
         }
       }
@@ -522,13 +523,12 @@ export default function App() {
   useEffect(() => {
     const normalized = route.replace(/\/+$/, '');
     const isPanelRoute = normalized === '/box' || normalized === '/relatorio';
-    if (!isPanelRoute && !hasPanelUnlockedHint() && !readAnyStaffHint()) return;
+    if (!isPanelRoute && !readAnyStaffHint()) return;
 
     let active = true;
     void fetchPanelStatus()
       .then((status) => {
         if (!active) return;
-        setPanelUnlocked(status.unlocked);
         if (status.panelModules) {
           setPanelModulesStatus(status.panelModules);
         }
@@ -677,16 +677,11 @@ export default function App() {
     publicData?.seo?.gestor_logo_url ||
     '/rodaleve-gestor-logo.svg';
 
-  const handlePanelUnlocked = useCallback(() => {
-    setPanelUnlocked(true);
-  }, []);
-
   const handlePanelAuthExpired = useCallback(() => {
     void fetchPanelStatus()
       .then((status) => {
         if (!status.unlocked) {
           clearPanelToken();
-          setPanelUnlocked(false);
         }
       })
       .catch(() => {
@@ -710,13 +705,17 @@ export default function App() {
     } catch {
       // Ignore Firebase logout errors
     }
+    try {
+      window.localStorage?.removeItem('rodaleve_gestor_admin_cache_v1');
+    } catch {
+      // Ignore storage removal errors
+    }
     clearAdminToken();
     clearPanelToken();
     clearStaticSession();
     writeStaffRoleHint(null);
     setAuthUser(null);
     setIsAdminLoggedIn(false);
-    setPanelUnlocked(false);
     setIsEditMode(false);
     setIsHtmlEditMode(false);
   }, []);
@@ -730,12 +729,22 @@ export default function App() {
     setIsAdminLoggedIn(
       Boolean(loggedIn && u?.role !== 'consultant' && u?.role !== 'gestor')
     );
-    setPanelUnlocked(Boolean(loggedIn));
   }, []);
 
   const panelModules = panelModulesStatus || publicData?.panel_modules || null;
-  const effectiveLockEnabled = panelModules?.lock_enabled !== false;
-  const isPanelUnlockedEffective = !effectiveLockEnabled || panelUnlocked || Boolean(authUser);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (isBox || isRelatorio || isSeguradoras || isGestor) {
+      let meta = document.head.querySelector('meta[name="robots"]') as HTMLMetaElement | null;
+      if (!meta) {
+        meta = document.createElement('meta');
+        meta.setAttribute('name', 'robots');
+        document.head.appendChild(meta);
+      }
+      meta.setAttribute('content', 'noindex, nofollow');
+    }
+  }, [isBox, isRelatorio, isSeguradoras, isGestor]);
 
   return (
     <>
@@ -800,7 +809,6 @@ export default function App() {
                   setIsAdminLoggedIn(
                     loggedUser.role !== 'consultant' && loggedUser.role !== 'gestor'
                   );
-                  setPanelUnlocked(true);
                 }}
                 onBackToSite={() => navigate('/')}
               />
@@ -829,7 +837,22 @@ export default function App() {
               </div>
             }
           >
-            {isPanelUnlockedEffective ? (
+            {checkingStaffAuth && !authUser ? (
+              <div className="flex min-h-screen items-center justify-center bg-[#f3f4f6] text-sm text-[#64748b]">
+                Verificando acesso...
+              </div>
+            ) : !authUser ? (
+              <AdminLogin
+                logoUrl={panelLogoUrl}
+                onSuccess={(loggedUser) => {
+                  setAuthUser(loggedUser);
+                  setIsAdminLoggedIn(
+                    loggedUser.role !== 'consultant' && loggedUser.role !== 'gestor'
+                  );
+                }}
+                onBackToSite={() => navigate('/')}
+              />
+            ) : (
               <RelatorioPage
                 logoUrl={panelLogoUrl}
                 authUser={authUser}
@@ -837,14 +860,7 @@ export default function App() {
                 seoConfig={panelModules?.relatorio_seo}
                 onNavigate={navigate}
                 onPanelAuthExpired={handlePanelAuthExpired}
-                onLogoutPanel={effectiveLockEnabled || authUser ? handlePanelLogout : undefined}
-              />
-            ) : (
-              <PanelLockScreen
-                title={panelModules?.relatorio_title || 'Painel de Relatório'}
-                logoUrl={panelLogoUrl}
-                seoConfig={panelModules?.relatorio_seo}
-                onUnlocked={handlePanelUnlocked}
+                onLogoutPanel={handlePanelLogout}
               />
             )}
           </Suspense>
@@ -863,21 +879,29 @@ export default function App() {
               </div>
             }
           >
-            {isPanelUnlockedEffective ? (
+            {checkingStaffAuth && !authUser ? (
+              <div className="flex min-h-screen items-center justify-center bg-[#f3f4f6] text-sm text-[#64748b]">
+                Verificando acesso...
+              </div>
+            ) : !authUser ? (
+              <AdminLogin
+                logoUrl={panelLogoUrl}
+                onSuccess={(loggedUser) => {
+                  setAuthUser(loggedUser);
+                  setIsAdminLoggedIn(
+                    loggedUser.role !== 'consultant' && loggedUser.role !== 'gestor'
+                  );
+                }}
+                onBackToSite={() => navigate('/')}
+              />
+            ) : (
               <BoxPage
                 logoUrl={panelLogoUrl}
                 authUser={authUser}
                 seoConfig={panelModules?.box_seo}
                 onNavigate={navigate}
                 onPanelAuthExpired={handlePanelAuthExpired}
-                onLogoutPanel={effectiveLockEnabled || authUser ? handlePanelLogout : undefined}
-              />
-            ) : (
-              <PanelLockScreen
-                title={panelModules?.box_title || 'Painel BOX'}
-                logoUrl={panelLogoUrl}
-                seoConfig={panelModules?.box_seo}
-                onUnlocked={handlePanelUnlocked}
+                onLogoutPanel={handlePanelLogout}
               />
             )}
           </Suspense>

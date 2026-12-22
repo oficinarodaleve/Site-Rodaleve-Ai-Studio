@@ -1364,7 +1364,7 @@ export const INITIAL_SEO_SETTINGS = {
   youtube_url: 'https://youtube.com/@rodalevehonda',
   facebook_url: 'https://www.facebook.com/concessionariarodaleve/',
   robots_policy: 'index, follow' as const,
-  robots_txt: `User-agent: *\nAllow: /\nDisallow: /gestor\n\nSitemap: https://oficinarodaleve.ai.studio/sitemap.xml`,
+  robots_txt: `User-agent: *\nAllow: /\nDisallow: /gestor\nDisallow: /box\nDisallow: /relatorio\nDisallow: /seguradoras\n\nSitemap: https://oficinarodaleve.ai.studio/sitemap.xml`,
   sitemap_xml: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url>\n    <loc>https://oficinarodaleve.ai.studio/</loc>\n    <changefreq>weekly</changefreq>\n    <priority>1.0</priority>\n  </url>\n</urlset>`,
   head_scripts: '',
   body_scripts: '',

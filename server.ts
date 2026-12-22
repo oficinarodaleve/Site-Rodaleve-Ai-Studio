@@ -56,6 +56,7 @@ import {
   buildJsonLdGraph,
   buildSyncedRobotsTxt,
   buildSyncedSitemapXml,
+  ensureInternalRobotsDisallows,
   LEGACY_CANONICAL_HOST,
   normalizeDomainConfig,
   resolveCanonicalBaseUrl,
@@ -401,6 +402,19 @@ app.use(
   })
 );
 app.use(express.json({ limit: '25mb' }));
+app.use((req, res, next) => {
+  const normalized = req.path.replace(/\/+$/, '');
+  if (
+    normalized === '/box' ||
+    normalized === '/relatorio' ||
+    normalized === '/seguradoras' ||
+    normalized === '/gestor' ||
+    normalized.startsWith('/gestor/')
+  ) {
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+  }
+  next();
+});
 app.get('/uploads/:filename', async (req, res) => {
   const file = await readUploadedFile(req.params.filename);
   if (!file) {
@@ -570,7 +584,9 @@ app.get('/robots.txt', async (req, res) => {
       !seo.robots_txt ||
       rawRobots.includes(LEGACY_CANONICAL_HOST) ||
       Boolean(seo.domain_config?.enabled && seo.domain_config?.custom_domain);
-    const synced = mustSyncDomain ? buildSyncedRobotsTxt(baseUrl, rawRobots) : rawRobots;
+    const synced = mustSyncDomain
+      ? buildSyncedRobotsTxt(baseUrl, rawRobots)
+      : ensureInternalRobotsDisallows(rawRobots);
     res.type('text/plain').send(synced);
   } catch {
     res.type('text/plain').send(INITIAL_SEO_SETTINGS.robots_txt);
@@ -5954,7 +5970,16 @@ async function startServer() {
             'Acesso restrito — Controle de OS de Seguradoras e Associações Rodaleve.'
           );
           html = upsertHtmlMeta(html, 'name', 'robots', 'noindex, nofollow');
-        } else if (!req.path.startsWith('/gestor')) {
+        } else if (req.path.startsWith('/gestor')) {
+          html = html.replace(/<title>[\s\S]*?<\/title>/i, '<title>Gestor Rodaleve</title>');
+          html = upsertHtmlMeta(
+            html,
+            'name',
+            'description',
+            'Gestor Rodaleve — Acesso restrito a funcionários autorizados.'
+          );
+          html = upsertHtmlMeta(html, 'name', 'robots', 'noindex, nofollow');
+        } else {
           const payload = await buildPublicBootstrapPayload().catch(() => null);
           const seo = payload?.seo || INITIAL_SEO_SETTINGS;
           const tracking = payload?.tracking_config || null;

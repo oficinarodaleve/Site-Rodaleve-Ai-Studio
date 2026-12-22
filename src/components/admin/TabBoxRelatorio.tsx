@@ -2,9 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
+  Database,
   ExternalLink,
   Eye,
   EyeOff,
+  FileSpreadsheet,
   Globe,
   KeyRound,
   Lock,
@@ -28,6 +30,14 @@ import type {
   RelatorioModuleConfig,
   SeguradorasModuleConfig,
 } from '../../types';
+import {
+  type DataSourcesConfig,
+  type TabDataSourceMode,
+  DEFAULT_DATA_SOURCES_CONFIG,
+  loadDataSourcesConfig,
+  saveDataSourcesConfig,
+  subscribeDataSourcesConfig,
+} from '../../utils/dataSourcesConfig';
 import { adminFetch, setAdminToken } from '../../utils/adminAuth';
 import { isJsonResponse, markStaticHostMode } from '../../utils/staticFallback';
 import {
@@ -59,6 +69,7 @@ interface EndpointTestResult {
 
 interface TabBoxRelatorioProps {
   initialConfig?: PanelModulesAdminConfig | null;
+  currentUser?: { uid?: string; name?: string; email?: string } | null;
   onSaved: () => Promise<void>;
   onNavigate: (path: string) => void;
   onToast: (type: 'success' | 'error', msg: string) => void;
@@ -160,6 +171,7 @@ function formatCredentialDatePt(iso?: string): string {
 
 export function TabBoxRelatorio({
   initialConfig,
+  currentUser,
   onSaved,
   onNavigate,
   onToast,
@@ -173,6 +185,62 @@ export function TabBoxRelatorio({
 
   const [subTab, setSubTab] = useState<SubTab>('box');
   const [loadingRemote, setLoadingRemote] = useState(!initialConfig);
+
+  // Fonte de Dados das Abas (Importar Excel/CSV vs Usar API MicroWork)
+  const [dataSources, setDataSources] = useState<DataSourcesConfig>(DEFAULT_DATA_SOURCES_CONFIG);
+  const [savingDataSources, setSavingDataSources] = useState(false);
+
+  useEffect(() => {
+    void loadDataSourcesConfig().then((cfg) => {
+      setDataSources(cfg);
+    });
+    const unsub = subscribeDataSourcesConfig((cfg) => {
+      setDataSources(cfg);
+    });
+    return unsub;
+  }, []);
+
+  const handleSetAllDataSources = async (mode: TabDataSourceMode) => {
+    setSavingDataSources(true);
+    try {
+      const updated = await saveDataSourcesConfig(
+        { box: mode, relatorio: mode, seguradoras: mode },
+        currentUser ? { uid: currentUser.uid, name: currentUser.name, email: currentUser.email } : undefined
+      );
+      setDataSources(updated);
+      onToast(
+        'success',
+        `Todas as abas configuradas para "${mode === 'import' ? 'Importar Excel/CSV' : 'Usar API MicroWork'}"!`
+      );
+    } catch {
+      onToast('error', 'Falha ao salvar fonte de dados.');
+    } finally {
+      setSavingDataSources(false);
+    }
+  };
+
+  const handleSetTabDataSource = async (
+    tab: 'box' | 'relatorio' | 'seguradoras',
+    mode: TabDataSourceMode
+  ) => {
+    setSavingDataSources(true);
+    try {
+      const updated = await saveDataSourcesConfig(
+        { [tab]: mode },
+        currentUser ? { uid: currentUser.uid, name: currentUser.name, email: currentUser.email } : undefined
+      );
+      setDataSources(updated);
+      const tabName = tab === 'box' ? 'BOX' : tab === 'relatorio' ? 'Relatório' : 'Seguradoras';
+      onToast(
+        'success',
+        `Aba ${tabName} configurada para "${mode === 'import' ? 'Importar Excel/CSV' : 'Usar API MicroWork'}"!`
+      );
+    } catch {
+      onToast('error', 'Falha ao salvar fonte de dados.');
+    } finally {
+      setSavingDataSources(false);
+    }
+  };
 
   // Access & Titles
   const [lockEnabled, setLockEnabled] = useState<boolean>(seed.access.lock_enabled);
@@ -636,6 +704,210 @@ export function TabBoxRelatorio({
             {saving ? 'Salvando...' : 'Salvar Alterações'}
           </button>
         </div>
+      </div>
+
+      {/* SEÇÃO OBRIGATÓRIA: FONTE DE DADOS DAS ABAS (BOX, RELATÓRIO E SEGURADORAS) */}
+      <div className="glass-card rounded-2xl border border-border/80 bg-surface/50 p-5 shadow-sm">
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border/60 pb-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand-text">
+              <Database className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-display text-base font-bold text-ink">
+                  Fonte de Dados dos Painéis Internos
+                </h3>
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                  <CheckCircle2 className="h-3 w-3" />
+                  Sincronizado no Firestore &amp; Cache
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-ink-muted">
+                Escolha como cada aba obtém seus dados operacionais. Em <strong className="text-ink">Importar Excel/CSV</strong> (padrão recomendado), nenhuma chamada de rede é feita ao MicroWork, nenhum aviso de erro 401 é emitido e os dados importados são salvos no Firestore para todos os funcionários.
+              </p>
+            </div>
+          </div>
+
+          {/* Ações globais rápidas */}
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-ink-muted">Aplicar a todas:</span>
+            <button
+              type="button"
+              disabled={savingDataSources}
+              onClick={() => void handleSetAllDataSources('import')}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
+                dataSources.box === 'import' && dataSources.relatorio === 'import' && dataSources.seguradoras === 'import'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'border border-border bg-card text-ink hover:border-emerald-500 hover:text-emerald-600 dark:hover:text-emerald-400'
+              } disabled:opacity-50`}
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              Importar Excel/CSV (Todas)
+            </button>
+            <button
+              type="button"
+              disabled={savingDataSources}
+              onClick={() => void handleSetAllDataSources('api')}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
+                dataSources.box === 'api' && dataSources.relatorio === 'api' && dataSources.seguradoras === 'api'
+                  ? 'bg-brand text-on-brand shadow-xs'
+                  : 'border border-border bg-card text-ink hover:border-brand hover:text-brand-text'
+              } disabled:opacity-50`}
+            >
+              <Globe className="h-3.5 w-3.5" />
+              Usar API MicroWork (Todas)
+            </button>
+          </div>
+        </div>
+
+        {/* Grade de seleção individual por aba */}
+        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+          {/* BOX */}
+          <div className="rounded-xl border border-border/60 bg-surface p-3.5 transition-all">
+            <div className="flex items-center justify-between">
+              <span className="font-display text-xs font-bold text-ink">Painel BOX (/box)</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  dataSources.box === 'import'
+                    ? 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : 'border border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300'
+                }`}
+              >
+                {dataSources.box === 'import' ? 'Excel/CSV' : 'API MicroWork'}
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] text-ink-muted">
+              {dataSources.box === 'import'
+                ? 'Sem chamadas à API. Alimenta a grade do Box, métricas e consultores via planilha compartilhada.'
+                : 'Consulta endpoints MicroWork em tempo real com Token Bearer.'}
+            </p>
+            <div className="mt-3 flex rounded-lg border border-border bg-card p-0.5">
+              <button
+                type="button"
+                onClick={() => void handleSetTabDataSource('box', 'import')}
+                className={`flex-1 rounded-md py-1 text-center text-xs font-bold transition-all ${
+                  dataSources.box === 'import'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                Importar Excel/CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSetTabDataSource('box', 'api')}
+                className={`flex-1 rounded-md py-1 text-center text-xs font-bold transition-all ${
+                  dataSources.box === 'api'
+                    ? 'bg-brand text-on-brand shadow-xs'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                Usar API MicroWork
+              </button>
+            </div>
+          </div>
+
+          {/* Relatório */}
+          <div className="rounded-xl border border-border/60 bg-surface p-3.5 transition-all">
+            <div className="flex items-center justify-between">
+              <span className="font-display text-xs font-bold text-ink">Painel Relatório (/relatorio)</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  dataSources.relatorio === 'import'
+                    ? 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : 'border border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300'
+                }`}
+              >
+                {dataSources.relatorio === 'import' ? 'Excel/CSV' : 'API MicroWork'}
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] text-ink-muted">
+              {dataSources.relatorio === 'import'
+                ? 'Sem chamadas à API. Alimenta filtros de OS, período, consultor e totais financeiros via planilha compartilhada.'
+                : 'Consulta o endpoint de relatório MicroWork ao vivo com Token Bearer.'}
+            </p>
+            <div className="mt-3 flex rounded-lg border border-border bg-card p-0.5">
+              <button
+                type="button"
+                onClick={() => void handleSetTabDataSource('relatorio', 'import')}
+                className={`flex-1 rounded-md py-1 text-center text-xs font-bold transition-all ${
+                  dataSources.relatorio === 'import'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                Importar Excel/CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSetTabDataSource('relatorio', 'api')}
+                className={`flex-1 rounded-md py-1 text-center text-xs font-bold transition-all ${
+                  dataSources.relatorio === 'api'
+                    ? 'bg-brand text-on-brand shadow-xs'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                Usar API MicroWork
+              </button>
+            </div>
+          </div>
+
+          {/* Seguradoras */}
+          <div className="rounded-xl border border-border/60 bg-surface p-3.5 transition-all">
+            <div className="flex items-center justify-between">
+              <span className="font-display text-xs font-bold text-ink">Seguradoras (/seguradoras)</span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  dataSources.seguradoras === 'import'
+                    ? 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : 'border border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300'
+                }`}
+              >
+                {dataSources.seguradoras === 'import' ? 'Excel/CSV' : 'API MicroWork'}
+              </span>
+            </div>
+            <p className="mt-1 text-[11px] text-ink-muted">
+              {dataSources.seguradoras === 'import'
+                ? 'Sem chamadas à API. Alimenta ranking de seguradoras, valores e tempo de oficina via planilha compartilhada.'
+                : 'Consulta endpoint MicroWork de seguradoras com Token Bearer/Cookie.'}
+            </p>
+            <div className="mt-3 flex rounded-lg border border-border bg-card p-0.5">
+              <button
+                type="button"
+                onClick={() => void handleSetTabDataSource('seguradoras', 'import')}
+                className={`flex-1 rounded-md py-1 text-center text-xs font-bold transition-all ${
+                  dataSources.seguradoras === 'import'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                Importar Excel/CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSetTabDataSource('seguradoras', 'api')}
+                className={`flex-1 rounded-md py-1 text-center text-xs font-bold transition-all ${
+                  dataSources.seguradoras === 'api'
+                    ? 'bg-brand text-on-brand shadow-xs'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                Usar API MicroWork
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {dataSources.updatedAt && (
+          <div className="mt-3 flex items-center justify-between text-[11px] text-ink-muted">
+            <span>
+              Última alteração de fonte: {new Date(dataSources.updatedAt).toLocaleString('pt-BR')}
+              {dataSources.updatedByName ? ` por ${dataSources.updatedByName}` : ''}
+            </span>
+            <span className="font-mono text-[10px]">Doc: /internal_config/data_sources</span>
+          </div>
+        )}
       </div>
 
       {/* Navegação por Sub-Abas */}

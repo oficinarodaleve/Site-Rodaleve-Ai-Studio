@@ -4,11 +4,13 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Cloud,
   FileSpreadsheet,
   Search,
   ShieldCheck,
   Trash2,
   Upload,
+  User,
   X,
 } from 'lucide-react';
 import {
@@ -29,10 +31,30 @@ import {
   loadTabImportState,
   saveTabImportState,
 } from '../../utils/localSpreadsheetStore';
+import {
+  clearSharedTabImportState,
+  isFirebaseAuthConnected,
+  loadSharedTabImportState,
+  saveSharedTabImportState,
+  type SharedImportUserContext,
+} from '../../utils/sharedSpreadsheetStore';
 
 interface LocalExcelImportSectionProps {
   tabKey: LocalImportTabKey;
   variant?: 'slate' | 'glass';
+  externalState?: TabImportState;
+  externalHydrated?: boolean;
+  defaultTableExpanded?: boolean;
+  currentUser?: SharedImportUserContext | null;
+  onStateChange?: (
+    next: TabImportState,
+    meta: {
+      action: 'import' | 'clear';
+      addedCount?: number;
+      duplicateCount?: number;
+      fileName?: string | null;
+    }
+  ) => void;
 }
 
 const PAGE_SIZE = 100;
@@ -55,34 +77,47 @@ function formatLastImportDateTime(iso: string | null): string {
 export function LocalExcelImportSection({
   tabKey,
   variant = 'slate',
+  externalState,
+  externalHydrated,
+  defaultTableExpanded = true,
+  currentUser,
+  onStateChange,
 }: LocalExcelImportSectionProps) {
   const columns = useMemo(() => getColumnsForTab(tabKey), [tabKey]);
   const tabName = useMemo(() => getTabDisplayName(tabKey), [tabKey]);
 
+  const isControlled = externalState !== undefined;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [state, setState] = useState<TabImportState>(() => createEmptyTabImportState(tabKey));
-  const [hydrated, setHydrated] = useState(false);
+  const [internalState, setInternalState] = useState<TabImportState>(() =>
+    createEmptyTabImportState(tabKey)
+  );
+  const [internalHydrated, setInternalHydrated] = useState(false);
   const [importing, setImporting] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [page, setPage] = useState(1);
+  const [tableExpanded, setTableExpanded] = useState(defaultTableExpanded);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [feedback, setFeedback] = useState<{
     kind: 'success' | 'error';
     message: string;
   } | null>(null);
 
+  const state = isControlled ? externalState : internalState;
+  const hydrated = isControlled ? (externalHydrated ?? true) : internalHydrated;
+
   useEffect(() => {
+    if (isControlled) return;
     let active = true;
-    setHydrated(false);
-    void loadTabImportState(tabKey).then((loaded) => {
+    setInternalHydrated(false);
+    void loadSharedTabImportState(tabKey).then((loaded) => {
       if (!active) return;
-      setState(loaded);
-      setHydrated(true);
+      setInternalState(loaded);
+      setInternalHydrated(true);
     });
     return () => {
       active = false;
     };
-  }, [tabKey]);
+  }, [isControlled, tabKey]);
 
   const filteredRows = useMemo(
     () => filterImportedRows(state.rows, searchQuery, tabKey),
@@ -134,35 +169,60 @@ export function LocalExcelImportSection({
           lastImportedAt: nowIso,
           lastFileName: parsed.fileName,
           updatedAt: nowIso,
+          importedByUid: currentUser?.uid || null,
+          importedByName:
+            currentUser?.name || currentUser?.email || (isFirebaseAuthConnected() ? 'Você' : 'Funcionário'),
+          importedByEmail: currentUser?.email || null,
+          cloudSyncStatus: isFirebaseAuthConnected() ? 'synced' : 'local_only',
         };
 
-        await saveTabImportState(tabKey, nextState);
-        setState(nextState);
+        const saveRes = await saveSharedTabImportState(tabKey, nextState, currentUser, parsed.fileName);
+        nextState.cloudSyncStatus = saveRes.cloudSync;
+        if (saveRes.error) {
+          nextState.cloudSyncError = saveRes.error;
+        }
+
+        if (!isControlled) {
+          setInternalState(nextState);
+        }
+        onStateChange?.(nextState, {
+          action: 'import',
+          addedCount: merged.addedCount,
+          duplicateCount: totalDuplicates,
+          fileName: parsed.fileName,
+        });
         setFeedback({
           kind: 'success',
           message:
             totalDuplicates > 0
-              ? `${merged.addedCount} linha(s) importada(s) · ${totalDuplicates} duplicada(s) ignorada(s) (${parsed.fileName}).`
-              : `${merged.addedCount} linha(s) importada(s) com sucesso (${parsed.fileName}).`,
+              ? `${merged.addedCount} linha(s) importada(s) · ${totalDuplicates} duplicada(s) ignorada(s) (${parsed.fileName})${saveRes.cloudSync === 'synced' ? ' — compartilhado no Firebase!' : '.'}`
+              : `${merged.addedCount} linha(s) importada(s) com sucesso (${parsed.fileName})${saveRes.cloudSync === 'synced' ? ' — compartilhado no Firebase!' : '.'}`,
         });
       } finally {
         setImporting(false);
       }
     },
-    [state.rows, tabKey]
+    [currentUser, isControlled, onStateChange, state.rows, tabKey]
   );
 
   const handleConfirmClear = useCallback(async () => {
-    await clearTabImportState(tabKey);
-    setState(createEmptyTabImportState(tabKey));
+    await clearSharedTabImportState(tabKey, currentUser);
+    const emptyState: TabImportState = {
+      ...createEmptyTabImportState(tabKey),
+      cloudSyncStatus: isFirebaseAuthConnected() ? 'synced' : 'local_only',
+    };
+    if (!isControlled) {
+      setInternalState(emptyState);
+    }
+    onStateChange?.(emptyState, { action: 'clear', addedCount: 0, duplicateCount: 0, fileName: null });
     setSearchQuery('');
     setPage(1);
     setConfirmClearOpen(false);
     setFeedback({
       kind: 'success',
-      message: `Dados importados localmente da aba ${tabName} foram limpos.`,
+      message: `Dados da aba ${tabName} foram limpos para todos os funcionários no Firebase.`,
     });
-  }, [tabKey, tabName]);
+  }, [currentUser, isControlled, onStateChange, tabKey, tabName]);
 
   const containerClass =
     variant === 'glass'
@@ -196,21 +256,35 @@ export function LocalExcelImportSection({
             >
               Planilha Local MicroWork — {tabName}
             </h2>
-            <span
-              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
-                variant === 'glass'
-                  ? 'border-emerald-300/70 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300'
-                  : 'border-emerald-200 bg-emerald-50 text-emerald-700'
-              }`}
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              100% local no navegador
-            </span>
+            {isFirebaseAuthConnected() ? (
+              <span
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                  variant === 'glass'
+                    ? 'border-emerald-300/70 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300'
+                    : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                }`}
+              >
+                <Cloud className="h-3.5 w-3.5 text-emerald-600" />
+                Compartilhado no Firebase
+              </span>
+            ) : (
+              <span
+                title="Operando no modo local. Conecte com o Google no login para sincronizar dados no Firebase entre funcionários."
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                  variant === 'glass'
+                    ? 'border-amber-300/70 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300'
+                    : 'border-amber-200 bg-amber-50 text-amber-700'
+                }`}
+              >
+                <ShieldCheck className="h-3.5 w-3.5 text-amber-600" />
+                Salvo Localmente (Sem Nuvem)
+              </span>
+            )}
           </div>
           <p className={`mt-0.5 text-xs ${labelTextClass}`}>
             Importe arquivos <span className="font-mono">.xlsx</span>,{' '}
             <span className="font-mono">.xls</span> ou <span className="font-mono">.csv</span> ({columns.length}{' '}
-            colunas). Nenhum dado é enviado para servidor, API ou banco remoto.
+            colunas). Acesso restrito a funcionários autenticados (Firestore / local).
           </p>
         </div>
 
@@ -255,10 +329,14 @@ export function LocalExcelImportSection({
           aria-labelledby={`confirm-clear-${tabKey}`}
           className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-xs text-red-900"
         >
-          <p id={`confirm-clear-${tabKey}`} className="font-semibold">
-            Limpar os {state.rows.length} registro(s) importados localmente na aba {tabName}? Os dados das
-            outras abas não serão afetados.
-          </p>
+          <div className="max-w-xl">
+            <p id={`confirm-clear-${tabKey}`} className="font-bold">
+              Atenção: Limpar os dados importados da aba {tabName} removerá os registros do Firebase compartilhado para TODOS os funcionários.
+            </p>
+            <p className="mt-0.5 text-[11px] text-red-800">
+              Esta ação apagará {state.rows.length} linha(s) em nuvem e no cache local. Tem certeza de que deseja continuar?
+            </p>
+          </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
@@ -270,9 +348,9 @@ export function LocalExcelImportSection({
             <button
               type="button"
               onClick={() => void handleConfirmClear()}
-              className="cursor-pointer rounded-md bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700"
+              className="cursor-pointer rounded-md bg-red-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-red-700 shadow-sm"
             >
-              Confirmar limpeza
+              Confirmar limpeza para todos
             </button>
           </div>
         </div>
@@ -308,7 +386,7 @@ export function LocalExcelImportSection({
       )}
 
       {/* Cards de resumo recalculados conforme filtro */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-7">
         <div className={cardClass}>
           <span className={`block text-[10px] font-bold uppercase tracking-wider ${labelTextClass}`}>
             {totalLabel}
@@ -357,6 +435,15 @@ export function LocalExcelImportSection({
             {formatLastImportDateTime(state.lastImportedAt)}
           </span>
         </div>
+        <div className={cardClass}>
+          <span className={`block text-[10px] font-bold uppercase tracking-wider ${labelTextClass}`}>
+            Importado por
+          </span>
+          <span className={`mt-1 flex items-center gap-1 truncate text-xs font-bold ${valueTextClass}`}>
+            <User className="h-3 w-3 shrink-0 text-brand-text" />
+            <span className="truncate">{state.importedByName || state.importedByEmail || (state.lastImportedAt ? 'Funcionário' : '—')}</span>
+          </span>
+        </div>
       </div>
 
       {/* Estado vazio ou busca + tabela */}
@@ -387,43 +474,66 @@ export function LocalExcelImportSection({
         </div>
       ) : (
         <div className="space-y-3">
-          {/* Busca em todas as colunas */}
+          {/* Busca em todas as colunas + alternador da tabela bruta */}
           <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="relative w-full max-w-md">
-              <Search
-                className={`pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 ${labelTextClass}`}
-              />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar em qualquer coluna (O.S., placa, pessoa, modelo, técnico...)"
-                aria-label={`Buscar registros importados na aba ${tabName}`}
-                className={`h-9 w-full rounded-lg border pl-8 pr-8 text-xs focus:outline-none focus:ring-2 focus:ring-[#C8102E]/25 ${
-                  variant === 'glass'
-                    ? 'border-border bg-card text-ink placeholder:text-ink-muted focus:border-brand'
-                    : 'border-slate-200 bg-white text-slate-800 placeholder:text-slate-400 focus:border-[#C8102E]'
-                }`}
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="Limpar busca"
-                  className={`absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer rounded p-0.5 ${labelTextClass} hover:opacity-100`}
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-
-            {state.lastFileName && (
-              <span className={`truncate text-[11px] ${labelTextClass}`}>
-                Último arquivo: <strong className={valueTextClass}>{state.lastFileName}</strong>
+            {tableExpanded ? (
+              <div className="relative w-full max-w-md">
+                <Search
+                  className={`pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 ${labelTextClass}`}
+                />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Buscar em qualquer coluna (O.S., placa, pessoa, modelo, técnico...)"
+                  aria-label={`Buscar registros importados na aba ${tabName}`}
+                  className={`h-9 w-full rounded-lg border pl-8 pr-8 text-xs focus:outline-none focus:ring-2 focus:ring-[#C8102E]/25 ${
+                    variant === 'glass'
+                      ? 'border-border bg-card text-ink placeholder:text-ink-muted focus:border-brand'
+                      : 'border-slate-200 bg-white text-slate-800 placeholder:text-slate-400 focus:border-[#C8102E]'
+                  }`}
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Limpar busca"
+                    className={`absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer rounded p-0.5 ${labelTextClass} hover:opacity-100`}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            ) : (
+              <span className={`text-[11px] ${labelTextClass}`}>
+                Dados alimentando todos os cards, filtros, busca e tabela principal da aba {tabName}.
               </span>
             )}
+
+            <div className="flex flex-wrap items-center gap-3">
+              {state.lastFileName && (
+                <span className={`truncate text-[11px] ${labelTextClass}`}>
+                  Último arquivo: <strong className={valueTextClass}>{state.lastFileName}</strong>
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => setTableExpanded((prev) => !prev)}
+                className={`cursor-pointer rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                  variant === 'glass'
+                    ? 'border-border bg-card text-ink hover:bg-surface'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                {tableExpanded
+                  ? 'Ocultar planilha bruta'
+                  : `Ver planilha bruta (${state.rows.length})`}
+              </button>
+            </div>
           </div>
 
+          {tableExpanded && (
+            <>
           {/* Tabela com rolagem horizontal */}
           <div
             className={`overflow-x-auto rounded-lg border ${
@@ -554,6 +664,8 @@ export function LocalExcelImportSection({
                 </button>
               </div>
             </div>
+          )}
+            </>
           )}
         </div>
       )}

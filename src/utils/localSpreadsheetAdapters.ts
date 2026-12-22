@@ -1,0 +1,581 @@
+import type { InsurerOrder } from '../types.ts';
+import type {
+  DailyMetricPoint,
+  PerformancePersonRow,
+  RelatorioFilters,
+  RelatorioPayload,
+} from '../types/relatorio.ts';
+import type { OrdemServico, StatusOS } from './boxNormalize.ts';
+import { getTodayBahiaIsoDate, splitUniqueTecnicoNames } from './boxNormalize.ts';
+import {
+  formatSpreadsheetDateBR,
+  normalizeSearchText,
+  normalizeSpreadsheetDate,
+  parseBrazilianNumber,
+  type ImportedSpreadsheetRow,
+  type LocalImportTabKey,
+} from './localSpreadsheetImport.ts';
+import { normalizePlate, sanitizeInsurerEntityType } from './seguradoras.ts';
+
+const BAHIA_OFFSET_MS = 3 * 60 * 60 * 1000;
+
+function roundCurrency(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function cleanText(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  return String(raw).replace(/\s+/g, ' ').trim();
+}
+
+export function extractIsoDatePart(raw: unknown): string {
+  const normalized = normalizeSpreadsheetDate(raw);
+  if (!normalized) return '';
+  const m = normalized.match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : '';
+}
+
+export function extractTimeHHMMPart(raw: unknown): string {
+  const normalized = normalizeSpreadsheetDate(raw);
+  if (!normalized) return '';
+  const m = normalized.match(/^\d{4}-\d{2}-\d{2}\s+(\d{2}:\d{2})$/);
+  return m ? m[1] : '';
+}
+
+function buildBahiaIsoTimestamp(dateIso: string, hhmm?: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) return new Date().toISOString();
+  const [y, m, d] = dateIso.split('-').map(Number);
+  let hh = 12;
+  let mm = 0;
+  if (hhmm && /^\d{2}:\d{2}$/.test(hhmm)) {
+    const [hStr, mStr] = hhmm.split(':');
+    hh = Number(hStr);
+    mm = Number(mStr);
+  }
+  return new Date(Date.UTC(y, m - 1, d, hh, mm, 0, 0) + BAHIA_OFFSET_MS).toISOString();
+}
+
+function formatDateTimeShortBR(dateIso: string, hhmm?: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) return '--:--';
+  const [, m, d] = dateIso.split('-');
+  return hhmm ? `${d}/${m} ${hhmm}` : `${d}/${m}`;
+}
+
+function formatDurationMinutes(totalMinutes: number): string {
+  const mins = Math.max(1, Math.round(totalMinutes));
+  if (mins < 60) return `${mins} min`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h >= 48) {
+    const days = Math.floor(h / 24);
+    const remH = h % 24;
+    return remH > 0 ? `${days}d ${remH}h` : `${days}d`;
+  }
+  return m > 0 ? `${h}h ${m}min` : `${h}h`;
+}
+
+export interface DerivedBoxStatusResult {
+  status: StatusOS;
+  statusDetalhe?: string;
+  isFinalizada: boolean;
+}
+
+/**
+ * Deriva a categoria de status do BOX preservando o texto original de Situação Apontamento.
+ */
+export function deriveBoxStatusFromImport(
+  situacaoRaw: string,
+  dataEntregaRaw: string,
+  tecnicoRaw: string,
+  todayIso = getTodayBahiaIsoDate(),
+  nowMs = Date.now()
+): DerivedBoxStatusResult {
+  const sitNorm = normalizeSearchText(situacaoRaw);
+  const hasTecnico = Boolean(tecnicoRaw && tecnicoRaw !== '—' && tecnicoRaw !== 'SEM TÉCNICO');
+
+  const isDone =
+    sitNorm.includes('pront') ||
+    sitNorm.includes('conclu') ||
+    sitNorm.includes('finaliz') ||
+    sitNorm.includes('encerr') ||
+    sitNorm.includes('entreg') ||
+    sitNorm.includes('faturad') ||
+    sitNorm.includes('fechad');
+
+  if (isDone) {
+    return { status: 'PRONTA', isFinalizada: true };
+  }
+
+  const deliveryDateIso = extractIsoDatePart(dataEntregaRaw);
+  const deliveryTime = extractTimeHHMMPart(dataEntregaRaw);
+
+  if (deliveryDateIso) {
+    if (deliveryTime) {
+      const targetMs = new Date(buildBahiaIsoTimestamp(deliveryDateIso, deliveryTime)).getTime();
+      const diffMin = Math.round((targetMs - nowMs) / 60_000);
+      if (diffMin < 0) {
+        return {
+          status: 'ATRASADA',
+          statusDetalhe: `Atrasada há ${formatDurationMinutes(Math.abs(diffMin))}`,
+          isFinalizada: false,
+        };
+      }
+      if (diffMin <= 60) {
+        return {
+          status: 'ENTREGA PRÓXIMA',
+          statusDetalhe: diffMin === 0 ? 'Entrega agora' : `Entrega em ${diffMin} min`,
+          isFinalizada: false,
+        };
+      }
+    } else {
+      if (deliveryDateIso < todayIso) {
+        return {
+          status: 'ATRASADA',
+          statusDetalhe: `Previsão ${formatDateTimeShortBR(deliveryDateIso)}`,
+          isFinalizada: false,
+        };
+      }
+      if (deliveryDateIso === todayIso) {
+        return {
+          status: 'ENTREGA PRÓXIMA',
+          statusDetalhe: 'Entrega hoje',
+          isFinalizada: false,
+        };
+      }
+    }
+  }
+
+  const isActiveSit =
+    sitNorm.includes('andamento') ||
+    sitNorm.includes('execuc') ||
+    sitNorm.includes('trabalh') ||
+    sitNorm.includes('iniciad') ||
+    sitNorm.includes('abert') ||
+    sitNorm.includes('box') ||
+    sitNorm.includes('servic') ||
+    sitNorm.includes('aguard');
+
+  if (isActiveSit || hasTecnico) {
+    return { status: 'EM ANDAMENTO', isFinalizada: false };
+  }
+
+  return { status: 'PROGRAMADO', isFinalizada: false };
+}
+
+/**
+ * Retorna a data mais recente (YYYY-MM-DD) encontrada nos registros importados da aba.
+ */
+export function getMostRecentIsoDateFromRows(
+  rows: ImportedSpreadsheetRow[],
+  tabKey: LocalImportTabKey
+): string | null {
+  let latest = '';
+  for (const row of rows) {
+    const candidates =
+      tabKey === 'seguradoras'
+        ? [extractIsoDatePart(row.cells.emissao)]
+        : [extractIsoDatePart(row.cells.dataEntrega), extractIsoDatePart(row.cells.emissao)];
+    for (const d of candidates) {
+      if (d && d > latest) latest = d;
+    }
+  }
+  return latest || null;
+}
+
+/**
+ * Retorna o intervalo completo de datas (YYYY-MM-DD) presente nas linhas importadas.
+ */
+export function getImportedRelatorioDateBounds(rows: ImportedSpreadsheetRow[]): {
+  minDate: string;
+  maxDate: string;
+  hasDates: boolean;
+} {
+  let minDate = '';
+  let maxDate = '';
+  for (const row of rows) {
+    const d = extractIsoDatePart(row.cells.emissao) || extractIsoDatePart(row.cells.dataEntrega);
+    if (!d) continue;
+    if (!minDate || d < minDate) minDate = d;
+    if (!maxDate || d > maxDate) maxDate = d;
+  }
+  if (!minDate || !maxDate) {
+    const today = getTodayBahiaIsoDate();
+    return { minDate: today, maxDate: today, hasDates: false };
+  }
+  return { minDate, maxDate, hasDates: true };
+}
+
+/**
+ * Soma única de valores financeiros para garantir consistência entre cards, resumo e rodapé da tabela.
+ */
+export function sumFinancialTotals(
+  items: Array<{ totalServico?: number; totalMercadoria?: number; valorTotal?: number }>
+): {
+  totalServico: number;
+  totalMercadoria: number;
+  valorTotal: number;
+} {
+  let totalServico = 0;
+  let totalMercadoria = 0;
+  let valorTotal = 0;
+  for (const item of items) {
+    totalServico += Number.isFinite(item.totalServico) ? Number(item.totalServico) : 0;
+    totalMercadoria += Number.isFinite(item.totalMercadoria) ? Number(item.totalMercadoria) : 0;
+    valorTotal += Number.isFinite(item.valorTotal) ? Number(item.valorTotal) : 0;
+  }
+  return {
+    totalServico: roundCurrency(totalServico),
+    totalMercadoria: roundCurrency(totalMercadoria),
+    valorTotal: roundCurrency(valorTotal),
+  };
+}
+
+/**
+ * Adaptador: 15 colunas importadas (Box/Relatórios) -> OrdemServico[] consumido pela aba BOX.
+ */
+export function adaptImportedRowsToBoxOrders(
+  rows: ImportedSpreadsheetRow[],
+  options?: { todayIso?: string; nowMs?: number }
+): OrdemServico[] {
+  const todayIso = options?.todayIso || getTodayBahiaIsoDate();
+  const nowMs = options?.nowMs ?? Date.now();
+
+  return rows.map((row) => {
+    const c = row.cells;
+    const emissaoRaw = cleanText(c.emissao);
+    const dataEntregaRaw = cleanText(c.dataEntrega);
+    const situacaoRaw = cleanText(c.situacaoApontamento);
+    const numeroOs = cleanText(c.numeroOs);
+    const tipoOs = cleanText(c.tipoOs);
+    const pessoa = cleanText(c.pessoa);
+    const modelo = cleanText(c.modelo);
+    const placa = cleanText(c.placa).toUpperCase();
+    const consultor = cleanText(c.consultor);
+    const solicitacao = cleanText(c.solicitacaoCliente);
+    const tecnico = cleanText(c.tecnico);
+    const tmo = cleanText(c.tmoServico);
+
+    const totalServico = parseBrazilianNumber(c.valorServico);
+    const totalMercadoria = parseBrazilianNumber(c.valorMercadoria);
+    const valorTotal = parseBrazilianNumber(c.valorTotal);
+
+    const deliveryDateIso = extractIsoDatePart(dataEntregaRaw);
+    const deliveryTime = extractTimeHHMMPart(dataEntregaRaw);
+    const emissaoDateIso = extractIsoDatePart(emissaoRaw);
+    const dataReferencia = deliveryDateIso || emissaoDateIso || undefined;
+
+    const previsao = deliveryDateIso
+      ? deliveryDateIso === todayIso && deliveryTime
+        ? deliveryTime
+        : formatDateTimeShortBR(deliveryDateIso, deliveryTime)
+      : emissaoDateIso
+        ? formatDateTimeShortBR(emissaoDateIso, extractTimeHHMMPart(emissaoRaw))
+        : '--:--';
+
+    const previsaoEntrega = deliveryDateIso
+      ? buildBahiaIsoTimestamp(deliveryDateIso, deliveryTime)
+      : emissaoDateIso
+        ? buildBahiaIsoTimestamp(emissaoDateIso, extractTimeHHMMPart(emissaoRaw))
+        : undefined;
+
+    const derived = deriveBoxStatusFromImport(situacaoRaw, dataEntregaRaw, tecnico, todayIso, nowMs);
+
+    return {
+      id: `imp-box-${row.id}`,
+      rawId: `imp-box-${row.id}`,
+      status: derived.status,
+      ...(derived.statusDetalhe ? { statusDetalhe: derived.statusDetalhe } : {}),
+      isFinalizada: derived.isFinalizada,
+      situacaoApontamento: situacaoRaw || 'Não informada',
+      previsao,
+      ...(previsaoEntrega ? { previsaoEntrega } : {}),
+      ...(dataReferencia ? { dataReferencia } : {}),
+      ...(emissaoRaw ? { emissao: formatSpreadsheetDateBR(emissaoRaw) } : {}),
+      os: numeroOs || '—',
+      tipo: tipoOs || '—',
+      cliente: pessoa || '—',
+      veiculo: modelo || '—',
+      placa: placa || '—',
+      consultor: consultor || '—',
+      solicitacao: solicitacao || '—',
+      tmo: tmo || '—',
+      tecnico: tecnico || undefined,
+      totalServico,
+      totalMercadoria,
+      valorTotal,
+      dataSource: 'import',
+    };
+  });
+}
+
+function addDistinctOs(map: Map<string, Set<string>>, key: string, osKey: string) {
+  let set = map.get(key);
+  if (!set) {
+    set = new Set<string>();
+    map.set(key, set);
+  }
+  set.add(osKey);
+}
+
+/**
+ * Adaptador: 15 colunas importadas (Box/Relatórios) -> RelatorioPayload completo para a aba Relatórios.
+ */
+export function adaptImportedRowsToRelatorioPayload(
+  rows: ImportedSpreadsheetRow[],
+  filters: RelatorioFilters,
+  options?: { lastImportedAt?: string | null }
+): RelatorioPayload {
+  const consultoresSet = new Set<string>();
+  const tecnicosSet = new Set<string>();
+  const tiposSet = new Set<string>();
+
+  for (const row of rows) {
+    const consultor = cleanText(row.cells.consultor);
+    const tecnicoRaw = cleanText(row.cells.tecnico);
+    const tipo = cleanText(row.cells.tipoOs);
+    if (consultor) consultoresSet.add(consultor);
+    if (tipo) tiposSet.add(tipo);
+    if (tecnicoRaw) {
+      for (const name of splitUniqueTecnicoNames(tecnicoRaw)) {
+        if (name) tecnicosSet.add(name);
+      }
+    }
+  }
+
+  const filterConsultorNorm = normalizeSearchText(filters.consultor);
+  const filterTecnicoNorm = normalizeSearchText(filters.tecnico);
+  const filterTipoNorm = normalizeSearchText(filters.tipoOs);
+  const useDateFilter = Boolean(filters.dataInicial && filters.dataFinal);
+
+  const filtered = rows.filter((row) => {
+    const dateIso =
+      extractIsoDatePart(row.cells.emissao) || extractIsoDatePart(row.cells.dataEntrega);
+
+    if (useDateFilter && dateIso) {
+      if (dateIso < filters.dataInicial || dateIso > filters.dataFinal) return false;
+    }
+
+    if (filters.consultor && filters.consultor !== 'TODOS') {
+      if (normalizeSearchText(row.cells.consultor) !== filterConsultorNorm) return false;
+    }
+
+    if (filters.tecnico && filters.tecnico !== 'TODOS') {
+      const names = splitUniqueTecnicoNames(cleanText(row.cells.tecnico));
+      if (!names.some((n) => normalizeSearchText(n) === filterTecnicoNorm)) return false;
+    }
+
+    if (filters.tipoOs && filters.tipoOs !== 'TODOS') {
+      if (normalizeSearchText(row.cells.tipoOs) !== filterTipoNorm) return false;
+    }
+
+    return true;
+  });
+
+  let vendasGerais = 0;
+  let vendasMaoDeObra = 0;
+  let vendasMercadorias = 0;
+  let revisoes = 0;
+  const distinctOs = new Set<string>();
+
+  const dailyTotals = new Map<string, { faturamento: number; osSet: Set<string> }>();
+  const consultorTotals = new Map<
+    string,
+    { vendas: number; maoDeObra: number; mercadorias: number }
+  >();
+  const consultorOs = new Map<string, Set<string>>();
+  const tecnicoTotals = new Map<
+    string,
+    { vendas: number; maoDeObra: number; mercadorias: number }
+  >();
+  const tecnicoOs = new Map<string, Set<string>>();
+
+  for (let i = 0; i < filtered.length; i += 1) {
+    const row = filtered[i];
+    const vServ = parseBrazilianNumber(row.cells.valorServico);
+    const vMerc = parseBrazilianNumber(row.cells.valorMercadoria);
+    const vTotal = parseBrazilianNumber(row.cells.valorTotal);
+
+    vendasMaoDeObra += vServ;
+    vendasMercadorias += vMerc;
+    vendasGerais += vTotal;
+
+    const numeroOs = cleanText(row.cells.numeroOs).toUpperCase();
+    const osKey = numeroOs || `__ROW_${i}`;
+    if (numeroOs) distinctOs.add(numeroOs);
+
+    const tipoNorm = normalizeSearchText(row.cells.tipoOs);
+    if (tipoNorm.includes('revis')) {
+      revisoes += vTotal;
+    }
+
+    const dateIso =
+      extractIsoDatePart(row.cells.emissao) || extractIsoDatePart(row.cells.dataEntrega);
+    if (dateIso) {
+      const currDay = dailyTotals.get(dateIso) || { faturamento: 0, osSet: new Set<string>() };
+      currDay.faturamento += vTotal;
+      currDay.osSet.add(osKey);
+      dailyTotals.set(dateIso, currDay);
+    }
+
+    const consultor = cleanText(row.cells.consultor) || 'Sem consultor';
+    const currCons = consultorTotals.get(consultor) || {
+      vendas: 0,
+      maoDeObra: 0,
+      mercadorias: 0,
+    };
+    currCons.vendas += vTotal;
+    currCons.maoDeObra += vServ;
+    currCons.mercadorias += vMerc;
+    consultorTotals.set(consultor, currCons);
+    addDistinctOs(consultorOs, consultor, osKey);
+
+    const tecnicoNames = splitUniqueTecnicoNames(cleanText(row.cells.tecnico));
+    const tecKeys = tecnicoNames.length > 0 ? tecnicoNames : ['Sem técnico'];
+    const share = tecKeys.length;
+    for (const tec of tecKeys) {
+      const currTec = tecnicoTotals.get(tec) || {
+        vendas: 0,
+        maoDeObra: 0,
+        mercadorias: 0,
+      };
+      currTec.vendas += vTotal / share;
+      currTec.maoDeObra += vServ / share;
+      currTec.mercadorias += vMerc / share;
+      tecnicoTotals.set(tec, currTec);
+      addDistinctOs(tecnicoOs, tec, osKey);
+    }
+  }
+
+  const passagens = distinctOs.size > 0 ? distinctOs.size : filtered.length;
+  const vendasGeraisRounded = roundCurrency(vendasGerais);
+  const vendasMaoDeObraRounded = roundCurrency(vendasMaoDeObra);
+  const vendasMercadoriasRounded = roundCurrency(vendasMercadorias);
+  const revisoesRounded = roundCurrency(revisoes);
+
+  const serieDiaria: DailyMetricPoint[] = Array.from(dailyTotals.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([dateIso, val]) => {
+      const [, m, d] = dateIso.split('-');
+      return {
+        dateIso,
+        label: `${d}/${m}`,
+        faturamento: roundCurrency(val.faturamento),
+        passagens: val.osSet.size,
+      };
+    });
+
+  const performanceConsultor: PerformancePersonRow[] = Array.from(consultorTotals.entries())
+    .map(([nome, val]) => ({
+      nome,
+      passagens: consultorOs.get(nome)?.size || 0,
+      vendas: roundCurrency(val.vendas),
+      maoDeObra: roundCurrency(val.maoDeObra),
+      mercadorias: roundCurrency(val.mercadorias),
+    }))
+    .sort((a, b) => b.vendas - a.vendas || a.nome.localeCompare(b.nome, 'pt-BR'));
+
+  const performanceTecnico: PerformancePersonRow[] = Array.from(tecnicoTotals.entries())
+    .map(([nome, val]) => ({
+      nome,
+      passagens: tecnicoOs.get(nome)?.size || 0,
+      vendas: roundCurrency(val.vendas),
+      maoDeObra: roundCurrency(val.maoDeObra),
+      mercadorias: roundCurrency(val.mercadorias),
+    }))
+    .sort((a, b) => b.vendas - a.vendas || a.nome.localeCompare(b.nome, 'pt-BR'));
+
+  const bounds = getImportedRelatorioDateBounds(rows);
+
+  return {
+    summary: {
+      vendasGerais: vendasGeraisRounded,
+      vendasMaoDeObra: vendasMaoDeObraRounded,
+      vendasMercadorias: vendasMercadoriasRounded,
+      passagens,
+      ticketPorPassagem: passagens > 0 ? roundCurrency(vendasGeraisRounded / passagens) : 0,
+      revisoes: revisoesRounded,
+    },
+    mixMercadorias: [
+      { key: 'pecas', label: 'Peças', valor: 0, unidades: 0 },
+      { key: 'boutique', label: 'Boutique', valor: 0, unidades: 0 },
+      { key: 'acessorios_originais', label: 'Acessórios Originais', valor: 0, unidades: 0 },
+      { key: 'acessorios_nao_originais', label: 'Acessórios Não Originais', valor: 0, unidades: 0 },
+      { key: 'pneus', label: 'Pneus', valor: 0, unidades: 0 },
+      { key: 'staff', label: 'Staff', valor: 0, unidades: 0 },
+      { key: 'lubrificantes', label: 'Lubrificantes', valor: 0, unidades: 0 },
+      { key: 'nao_classificado', label: 'Não Classificado', valor: 0, unidades: 0 },
+    ],
+    serieDiaria,
+    performanceConsultor,
+    performanceTecnico,
+    topProdutos: [],
+    rentabilidadePecas: {
+      faturamentoPecas: 0,
+      cmvPecas: 0,
+      lucroPecas: 0,
+      rentabilidadePercent: 0,
+    },
+    filterOptions: {
+      consultores: Array.from(consultoresSet).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+      tecnicos: Array.from(tecnicosSet).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+      tiposOs: Array.from(tiposSet).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+    },
+    lastUpdatedAt: options?.lastImportedAt || '',
+    periodStart: useDateFilter ? filters.dataInicial : bounds.minDate,
+    periodEnd: useDateFilter ? filters.dataFinal : bounds.maxDate,
+  };
+}
+
+/**
+ * Adaptador: 10 colunas importadas (Seguradoras) -> InsurerOrder[] consumido pela aba Seguradoras.
+ */
+export function adaptImportedRowsToInsurerOrders(
+  rows: ImportedSpreadsheetRow[],
+  options?: { lastImportedAt?: string | null }
+): InsurerOrder[] {
+  const fallbackTimestamp = options?.lastImportedAt || new Date().toISOString();
+
+  return rows.map((row) => {
+    const c = row.cells;
+    const emissaoRaw = cleanText(c.emissao);
+    const openedAt = extractIsoDatePart(emissaoRaw) || undefined;
+    const emissaoTime = extractTimeHHMMPart(emissaoRaw);
+    const createdAt = openedAt ? buildBahiaIsoTimestamp(openedAt, emissaoTime) : fallbackTimestamp;
+
+    const numeroOs = cleanText(c.numeroOs);
+    const pessoa = cleanText(c.pessoa) || 'Cliente não informado';
+    const seguradora = cleanText(c.seguradora) || 'Não informada';
+    const modelo = cleanText(c.modelo);
+    const placa = normalizePlate(cleanText(c.placa));
+    const chassi = cleanText(c.chassi).toUpperCase();
+    const totalServico = parseBrazilianNumber(c.totalServico);
+    const totalMercadoria = parseBrazilianNumber(c.totalMercadoria);
+    const valorTotal = parseBrazilianNumber(c.valorTotal);
+
+    return {
+      id: `imp-seg-${row.id}`,
+      os_number: numeroOs || 'S/N',
+      plate: placa,
+      bike_model: modelo,
+      customer_name: pessoa,
+      whatsapp: '',
+      insurer_name: seguradora,
+      insurer_type: sanitizeInsurerEntityType(undefined, seguradora),
+      consultant_username: '',
+      consultant_name: '',
+      status: 'Em Aberto',
+      vistoria_status: 'Não necessária',
+      notes: '',
+      checklist: {},
+      ...(openedAt ? { opened_at: openedAt } : {}),
+      ...(chassi ? { chassi } : {}),
+      total_servico: totalServico,
+      total_mercadoria: totalMercadoria,
+      valor_total: valorTotal,
+      data_source: 'import',
+      created_at: createdAt,
+      updated_at: fallbackTimestamp,
+      updated_by: 'Importação Excel/CSV',
+    };
+  });
+}

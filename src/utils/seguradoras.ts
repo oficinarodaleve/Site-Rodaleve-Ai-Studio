@@ -447,6 +447,7 @@ export interface InsurerOrderFilters {
   insurerType?: string;
   vistoriaStatus?: string;
   consultant?: string;
+  openedDate?: string;
 }
 
 export function filterInsurerOrders(
@@ -456,6 +457,7 @@ export function filterInsurerOrders(
   const q = String(filters.search || '')
     .trim()
     .toLowerCase();
+  const qNorm = q.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const qNormalizedPlate = q.replace(/[^a-z0-9]/g, '');
 
   return orders.filter((order) => {
@@ -487,25 +489,42 @@ export function filterInsurerOrders(
         return false;
       }
     }
+    if (filters.openedDate && filters.openedDate !== 'ALL') {
+      const orderDate = sanitizeOpenedAtDate(order.opened_at, order.created_at);
+      if (orderDate !== filters.openedDate) {
+        return false;
+      }
+    }
 
     if (q) {
       const resolvedType = sanitizeInsurerEntityType(order.insurer_type, order.insurer_name);
+      const openedBr = formatDatePtBr(order.opened_at || order.created_at);
       const hay = [
         order.os_number,
         order.plate,
+        order.chassi || '',
         order.bike_model,
         order.customer_name,
         order.consultant_name,
         order.consultant_username,
         order.insurer_name,
         resolvedType,
+        order.status,
+        openedBr,
+        order.opened_at || '',
+        order.notes || '',
       ]
         .join(' ')
         .toLowerCase();
+      const hayNorm = hay.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
       const plateCompact = normalizePlateKey(order.plate).toLowerCase();
-      const matchesPlain = hay.includes(q);
-      const matchesCompactPlate = Boolean(qNormalizedPlate && plateCompact.includes(qNormalizedPlate));
-      if (!matchesPlain && !matchesCompactPlate) {
+      const chassiCompact = String(order.chassi || '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+      const matchesPlain = hay.includes(q) || hayNorm.includes(qNorm);
+      const matchesCompact = Boolean(
+        qNormalizedPlate &&
+          (plateCompact.includes(qNormalizedPlate) || chassiCompact.includes(qNormalizedPlate))
+      );
+      if (!matchesPlain && !matchesCompact) {
         return false;
       }
     }

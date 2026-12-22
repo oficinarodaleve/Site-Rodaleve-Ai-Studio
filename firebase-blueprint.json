@@ -235,6 +235,121 @@
         }
       },
       "required": ["status"]
+    },
+    "InternalImportMetaDoc": {
+      "title": "InternalImportMetaDoc",
+      "description": "Metadata for shared spreadsheet imports across staff members (Box, Relatório, Seguradoras).",
+      "type": "object",
+      "properties": {
+        "tabKey": {
+          "type": "string",
+          "enum": ["box", "relatorio", "seguradoras"]
+        },
+        "lastImportedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "importedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "importedByName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "importedByEmail": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "totalRows": {
+          "type": "number"
+        },
+        "distinctOsCount": {
+          "type": "number"
+        },
+        "totalServico": {
+          "type": "number"
+        },
+        "totalMercadoria": {
+          "type": "number"
+        },
+        "valorTotal": {
+          "type": "number"
+        },
+        "chunkCount": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["tabKey", "importedByUid", "importedByName", "totalRows", "distinctOsCount", "totalServico", "totalMercadoria", "valorTotal", "chunkCount", "updatedAt"]
+    },
+    "InternalImportChunkDoc": {
+      "title": "InternalImportChunkDoc",
+      "description": "Paginated chunk of mapped spreadsheet rows for shared internal imports.",
+      "type": "object",
+      "properties": {
+        "tabKey": {
+          "type": "string",
+          "enum": ["box", "relatorio", "seguradoras"]
+        },
+        "chunkIndex": {
+          "type": "number"
+        },
+        "rows": {
+          "type": "array"
+        },
+        "rowCount": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["tabKey", "chunkIndex", "rows", "rowCount", "updatedAt"]
+    },
+    "InternalConfigDoc": {
+      "title": "InternalConfigDoc",
+      "description": "Internal staff configuration document, including active data source modes per tab.",
+      "type": "object",
+      "properties": {
+        "configId": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "box": {
+          "type": "string",
+          "enum": ["import", "api"]
+        },
+        "relatorio": {
+          "type": "string",
+          "enum": ["import", "api"]
+        },
+        "seguradoras": {
+          "type": "string",
+          "enum": ["import", "api"]
+        },
+        "updatedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "updatedByName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["configId", "box", "relatorio", "seguradoras", "updatedAt"]
     }
   },
   "firestore": {
@@ -253,6 +368,18 @@
     "/gestor_sync_state/{stateId}": {
       "schema": { "$ref": "#/entities/GestorSyncStateDoc" },
       "description": "Shared Gestor Rodaleve non-secret configuration snapshot."
+    },
+    "/internal_imports/{tabKey}": {
+      "schema": { "$ref": "#/entities/InternalImportMetaDoc" },
+      "description": "Metadata for shared spreadsheet imports between authenticated staff members."
+    },
+    "/internal_imports/{tabKey}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/InternalImportChunkDoc" },
+      "description": "Chunked row storage for shared spreadsheet imports."
+    },
+    "/internal_config/{configId}": {
+      "schema": { "$ref": "#/entities/InternalConfigDoc" },
+      "description": "Shared internal configuration for staff (e.g. data source selection)."
     },
     "/test/connection": {
       "schema": { "$ref": "#/entities/ConnectionCheckDoc" },

@@ -663,6 +663,11 @@ export interface InsurerOrder {
   checklist: InsurerChecklistMap;
   opened_at?: string;
   closed_at?: string;
+  chassi?: string;
+  total_servico?: number;
+  total_mercadoria?: number;
+  valor_total?: number;
+  data_source?: 'import' | 'api';
   created_at: string;
   updated_at: string;
   updated_by?: string;

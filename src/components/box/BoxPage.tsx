@@ -6,7 +6,6 @@ import {
   BoxSyncTriggerType,
   fetchBoxConsultores,
   fetchBoxOrderDetail,
-  fetchCachedBoxSnapshot,
   getFallbackConsultoresList,
   getTodayBahiaIsoDate,
   normalizeForSearch,
@@ -34,6 +33,23 @@ import {
 } from "../../utils/boxNormalize";
 import type { AdminUser, PanelPageSeoConfig } from "../../types";
 import { LocalExcelImportSection } from "../internal/LocalExcelImportSection";
+import {
+  adaptImportedRowsToBoxOrders,
+  sumFinancialTotals,
+} from "../../utils/localSpreadsheetAdapters";
+import {
+  createEmptyTabImportState,
+  type TabImportState,
+} from "../../utils/localSpreadsheetImport";
+import { loadTabImportState } from "../../utils/localSpreadsheetStore";
+import {
+  loadSharedTabImportState,
+  subscribeSharedTabImport,
+} from "../../utils/sharedSpreadsheetStore";
+import {
+  loadDataSourcesConfig,
+  subscribeDataSourcesConfig,
+} from "../../utils/dataSourcesConfig";
 
 export type { OrdemServico, StatusOS };
 
@@ -416,6 +432,7 @@ function getColumnSearchText(
         item.status,
         item.statusDetalhe || "",
         item.situacaoApontamento || "",
+        item.emissao || "",
         item.previsao,
         item.os,
         item.itensQtd || "",
@@ -450,6 +467,12 @@ export function BoxPage({
   onLogoutPanel,
 }: BoxPageProps) {
   const hideGestorNav = authUser?.role === "consultant" || authUser?.role === "gestor";
+  const [dataSource, setDataSource] = useState<"import" | "api">("import");
+  const [importState, setImportState] = useState<TabImportState>(() =>
+    createEmptyTabImportState("box")
+  );
+  const [importHydrated, setImportHydrated] = useState(false);
+  const [dateFilterMode, setDateFilterMode] = useState<"all" | "single">("all");
   const [ordens, setOrdens] = useState<OrdemServico[]>([]);
   const [consultoresCatalog, setConsultoresCatalog] = useState<BoxConsultorItem[]>(() =>
     getFallbackConsultoresList()
@@ -474,10 +497,10 @@ export function BoxPage({
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
 
   const [relogio, setRelogio] = useState(obterDataHoraFormatada);
-  const [ultimaAtualizacao, setUltimaAtualizacao] = useState<string>("--:--:--");
+  const [ultimaAtualizacao, setUltimaAtualizacao] = useState<string>("—");
   const [snapshotDate, setSnapshotDate] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
-  const [carregandoInicial, setCarregandoInicial] = useState(true);
+  const [carregandoInicial, setCarregandoInicial] = useState(false);
   const [syncNotice, setSyncNotice] = useState<{
     kind: "info" | "warning" | "error";
     title: string;
@@ -486,6 +509,8 @@ export function BoxPage({
   const [logoImgFailed, setLogoImgFailed] = useState(false);
 
   const mountedRef = useRef(true);
+  const dataSourceRef = useRef<"import" | "api">(dataSource);
+  dataSourceRef.current = dataSource;
   const syncInFlightRef = useRef(false);
   const autoSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retrySleepCancelRef = useRef<(() => void) | null>(null);
@@ -807,6 +832,7 @@ export function BoxPage({
     const previousToday = prevTodayIsoRef.current;
     if (previousToday !== todayIso) {
       prevTodayIsoRef.current = todayIso;
+      if (dataSourceRef.current === "import") return;
       if (selectedDateRef.current === previousToday) {
         setSelectedDate(todayIso);
         selectedDateRef.current = todayIso;
@@ -840,40 +866,148 @@ export function BoxPage({
       setRelogio(obterDataHoraFormatada());
     }, 1000);
 
-    void fetchCachedBoxSnapshot(selectedDateRef.current)
-      .then((cached) => {
-        if (!mountedRef.current || !cached) return;
-        setOrdens((prev) => (prev.length > 0 ? prev : cached.ordens));
-        if (cached.consultores && cached.consultores.length > 0) {
-          setConsultoresCatalog(cached.consultores);
-        }
-        if (cached.lastSuccessAt) {
-          setUltimaAtualizacao((prev) => (prev === "--:--:--" ? cached.lastSuccessAt! : prev));
-        }
-        if (cached.referenceDay) {
-          setSnapshotDate((prev) => prev || cached.referenceDay!);
+    // 1. Sincronização da configuração de fonte de dados (Firestore / Cache)
+    void loadDataSourcesConfig().then((cfg) => {
+      if (!mountedRef.current) return;
+      setDataSource(cfg.box);
+      dataSourceRef.current = cfg.box;
+      if (cfg.box === "api") {
+        void executarSincronizacao("automatic");
+      }
+    });
+
+    const unsubDataSources = subscribeDataSourcesConfig((cfg) => {
+      if (!mountedRef.current) return;
+      const prev = dataSourceRef.current;
+      setDataSource(cfg.box);
+      dataSourceRef.current = cfg.box;
+      if (cfg.box === "import") {
+        clearScheduledAutoSync();
+        setSyncNotice(null);
+      } else if (prev !== "api") {
+        void executarSincronizacao("manual");
+      }
+    });
+
+    // 2. Carregamento inicial do estado compartilhado (Firestore / Cache)
+    void loadSharedTabImportState("box")
+      .then((loaded) => {
+        if (!mountedRef.current) return;
+        setImportState(loaded);
+        setImportHydrated(true);
+        setSyncNotice(null);
+        setCarregandoInicial(false);
+        if (loaded.rows.length > 0 && loaded.lastImportedAt) {
+          const dt = new Date(loaded.lastImportedAt);
+          if (!Number.isNaN(dt.getTime())) {
+            setUltimaAtualizacao(
+              dt.toLocaleString("pt-BR", {
+                day: "2-digit",
+                month: "2-digit",
+                year: "numeric",
+                hour: "2-digit",
+                minute: "2-digit",
+                timeZone: BOX_TIMEZONE,
+              })
+            );
+          }
         }
       })
       .catch(() => {
-        // Mantém estado atual caso o snapshot inicial falhe
+        if (!mountedRef.current) return;
+        setImportHydrated(true);
+        setCarregandoInicial(false);
       });
 
-    void executarSincronizacao("automatic", selectedDateRef.current);
+    // 3. Listener em tempo real para sincronização entre funcionários
+    const unsubRemoteImport = subscribeSharedTabImport("box", (remote) => {
+      if (!mountedRef.current) return;
+      setImportState(remote);
+      setImportHydrated(true);
+      if (dataSourceRef.current === "import") {
+        setSyncNotice(null);
+      }
+      if (remote.rows.length > 0 && remote.lastImportedAt) {
+        const dt = new Date(remote.lastImportedAt);
+        if (!Number.isNaN(dt.getTime())) {
+          setUltimaAtualizacao(
+            dt.toLocaleString("pt-BR", {
+              day: "2-digit",
+              month: "2-digit",
+              year: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+              timeZone: BOX_TIMEZONE,
+            })
+          );
+        }
+      }
+    });
 
     return () => {
       mountedRef.current = false;
       clearInterval(intervalo);
       clearScheduledAutoSync();
       cancelRetrySleep();
+      unsubDataSources();
+      unsubRemoteImport();
     };
-  }, [cancelRetrySleep, clearScheduledAutoSync, executarSincronizacao]);
+  }, [cancelRetrySleep, clearScheduledAutoSync, executarSincronizacao, seoConfig]);
+
+  const handleImportStateChange = useCallback(
+    (next: TabImportState, meta: { action: "import" | "clear" }) => {
+      clearScheduledAutoSync();
+      cancelRetrySleep();
+      setDataSource("import");
+      dataSourceRef.current = "import";
+      setImportState(next);
+      setImportHydrated(true);
+      setSyncNotice(null);
+      setSelectedOrderId(null);
+      setFiltroStatus("TODOS");
+      setFiltroTipo("TODOS");
+      setFiltroConsultores([]);
+      setConsultorMenuOpen(false);
+      setConsultorMenuBusca("");
+      setFiltroTecnico("TODOS");
+      setColumnFilters({});
+      setFilterPopover(null);
+      setDateFilterMode("all");
+
+      if (meta.action === "clear" || next.rows.length === 0) {
+        setUltimaAtualizacao("—");
+        setSnapshotDate(null);
+      } else if (next.lastImportedAt) {
+        const dt = new Date(next.lastImportedAt);
+        setUltimaAtualizacao(
+          Number.isNaN(dt.getTime())
+            ? "—"
+            : dt.toLocaleString("pt-BR", {
+                day: "2-digit",
+                month: "2-digit",
+                year: "numeric",
+                hour: "2-digit",
+                minute: "2-digit",
+                timeZone: BOX_TIMEZONE,
+              })
+        );
+      }
+    },
+    [cancelRetrySleep, clearScheduledAutoSync]
+  );
 
   const ordensComStatusDinamico = useMemo(() => {
     const refNowMs = dynamicClockBucket * 30_000 + 15_000;
+    if (dataSource === "import") {
+      return adaptImportedRowsToBoxOrders(importState.rows, {
+        todayIso,
+        nowMs: refNowMs,
+      });
+    }
     return ordens.map((item) =>
       computeDynamicBoxStatus(item, todayIso, selectedDate, refNowMs)
     );
-  }, [ordens, todayIso, selectedDate, dynamicClockBucket]);
+  }, [dataSource, importState.rows, ordens, todayIso, selectedDate, dynamicClockBucket]);
 
   const consultoresComContagem = useMemo(() => {
     const counts = new Map<string, number>();
@@ -954,6 +1088,14 @@ export function BoxPage({
     );
 
     const filtered = ordensComStatusDinamico.filter((item) => {
+      if (
+        dataSource === "import" &&
+        dateFilterMode === "single" &&
+        selectedDate &&
+        item.dataReferencia !== selectedDate
+      ) {
+        return false;
+      }
       if (filtroStatus !== "TODOS" && item.status !== filtroStatus) return false;
       if (filtroTipo !== "TODOS" && !matchesTipoFilter(item, filtroTipo)) return false;
       if (
@@ -1003,6 +1145,9 @@ export function BoxPage({
     return [...filtered].sort((a, b) => compareOrdersByColumn(a, b, sortConfig));
   }, [
     ordensComStatusDinamico,
+    dataSource,
+    dateFilterMode,
+    selectedDate,
     busca,
     filtroColuna,
     filtroStatus,
@@ -1027,14 +1172,19 @@ export function BoxPage({
     };
   }, [ordensFiltradas]);
 
+  const tableFinancialTotals = useMemo(
+    () => sumFinancialTotals(ordensFiltradas),
+    [ordensFiltradas]
+  );
+
   const selectedOrder = useMemo(
     () => ordensComStatusDinamico.find((o) => o.id === selectedOrderId) || null,
     [ordensComStatusDinamico, selectedOrderId]
   );
 
-  // Hidratação sob demanda dos detalhes da O.S. ao abrir a gaveta lateral quando algum campo não veio completo na grade
+  // Hidratação sob demanda dos detalhes da O.S. somente quando a fonte ativa for a API
   useEffect(() => {
-    if (!selectedOrder) return;
+    if (!selectedOrder || dataSource === "import" || selectedOrder.dataSource === "import") return;
     const needsApontamento =
       !selectedOrder.situacaoApontamento || selectedOrder.situacaoApontamento === "Não informada";
     const needsTecnico =
@@ -1120,12 +1270,16 @@ export function BoxPage({
     if (!isValidIsoDateString(nextDate)) return;
     setSelectedDate(nextDate);
     selectedDateRef.current = nextDate;
+    setDateFilterMode("single");
     setSnapshotDate(formatIsoDateToBR(nextDate));
     setFiltroConsultores([]);
     setConsultorMenuOpen(false);
     setConsultorMenuBusca("");
     setFiltroTecnico("TODOS");
     setSelectedOrderId(null);
+    if (dataSourceRef.current === "import") {
+      return;
+    }
     if (syncInFlightRef.current) {
       pendingDateSyncRef.current = nextDate;
       cancelRetrySleep();
@@ -1134,16 +1288,25 @@ export function BoxPage({
     void executarSincronizacao("manual", nextDate);
   };
 
+  const handleShowAllDates = () => {
+    setDateFilterMode("all");
+    setSelectedOrderId(null);
+  };
+
   const handleResetToToday = () => {
     const hoje = getTodayBahiaIsoDate();
     setSelectedDate(hoje);
     selectedDateRef.current = hoje;
+    setDateFilterMode("single");
     setSnapshotDate(formatIsoDateToBR(hoje));
     setFiltroConsultores([]);
     setConsultorMenuOpen(false);
     setConsultorMenuBusca("");
     setFiltroTecnico("TODOS");
     setSelectedOrderId(null);
+    if (dataSourceRef.current === "import") {
+      return;
+    }
     if (syncInFlightRef.current) {
       pendingDateSyncRef.current = hoje;
       cancelRetrySleep();
@@ -1221,7 +1384,19 @@ export function BoxPage({
 
   const handleAtualizarAgora = () => {
     if (syncInFlightRef.current || isSyncing) return;
+    // Busca via API somente por ação manual explícita do usuário
+    setDataSource("api");
+    dataSourceRef.current = "api";
     void executarSincronizacao("manual", selectedDateRef.current);
+  };
+
+  const handleUseImportSource = () => {
+    clearScheduledAutoSync();
+    cancelRetrySleep();
+    setDataSource("import");
+    dataSourceRef.current = "import";
+    setSyncNotice(null);
+    setDateFilterMode("all");
   };
 
   const handleTelaCheia = () => {
@@ -1466,7 +1641,23 @@ export function BoxPage({
 
       {/* Conteúdo Principal */}
       <main className="flex-1 w-full px-4 sm:px-6 py-5 space-y-5">
-        <LocalExcelImportSection tabKey="box" variant="slate" />
+        <LocalExcelImportSection
+          tabKey="box"
+          variant="slate"
+          externalState={importState}
+          externalHydrated={importHydrated}
+          defaultTableExpanded={false}
+          currentUser={
+            authUser
+              ? {
+                  uid: String(authUser.id),
+                  name: authUser.name,
+                  email: authUser.email,
+                }
+              : undefined
+          }
+          onStateChange={handleImportStateChange}
+        />
 
         {/* Barra de 6 Indicadores (KPIs) calculados sobre as O.S. filtradas */}
         <section className="bg-white border border-slate-200 rounded-lg px-5 py-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
@@ -1735,7 +1926,7 @@ export function BoxPage({
             ))}
           </select>
 
-          {/* Filtro por Data (padrão = dia atual em America/Bahia) + Botão Hoje */}
+          {/* Filtro por Data (em importação inicia exibindo todas as datas) + Botão Todas / Hoje */}
           <div className="flex items-center gap-1.5">
             <label
               htmlFor="box-date-filter"
@@ -1747,16 +1938,36 @@ export function BoxPage({
               id="box-date-filter"
               type="date"
               aria-label="Data das O.S."
-              value={selectedDate}
-              onChange={(e) => handleDateChange(e.target.value)}
+              value={dateFilterMode === "all" && dataSource === "import" ? "" : selectedDate}
+              onChange={(e) => {
+                if (!e.target.value && dataSource === "import") {
+                  handleShowAllDates();
+                  return;
+                }
+                handleDateChange(e.target.value);
+              }}
               className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 tabular-nums focus:outline-none focus:border-slate-400"
             />
+            {dataSource === "import" && (
+              <button
+                type="button"
+                onClick={handleShowAllDates}
+                disabled={dateFilterMode === "all"}
+                className={`h-9 px-3 rounded-md border text-xs font-semibold transition cursor-pointer ${
+                  dateFilterMode === "all"
+                    ? "border-slate-800 bg-slate-800 text-white cursor-default"
+                    : "border-slate-300 bg-white hover:bg-slate-50 text-slate-700"
+                }`}
+              >
+                Todas
+              </button>
+            )}
             <button
               type="button"
               onClick={handleResetToToday}
-              disabled={isTodaySelected && !isSyncing}
+              disabled={dateFilterMode === "single" && isTodaySelected && !isSyncing}
               className={`h-9 px-3 rounded-md border text-xs font-semibold transition cursor-pointer ${
-                isTodaySelected
+                dateFilterMode === "single" && isTodaySelected
                   ? "border-slate-200 bg-slate-100 text-slate-400 cursor-default"
                   : "border-slate-300 bg-white hover:bg-slate-50 text-slate-700"
               }`}
@@ -1775,19 +1986,38 @@ export function BoxPage({
             </button>
           )}
 
+          {dataSource === "api" && (
+            <button
+              type="button"
+              onClick={handleUseImportSource}
+              className="h-9 px-3 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer transition"
+            >
+              Voltar p/ Importação
+            </button>
+          )}
+
           <button
             type="button"
             onClick={handleAtualizarAgora}
             disabled={isSyncing}
             aria-busy={isSyncing}
-            className="h-9 px-4 rounded-md bg-red-600 hover:bg-red-700 disabled:opacity-60 disabled:cursor-not-allowed text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition"
+            title="Ação manual opcional: busca dados diretamente da API do MicroWork"
+            className={`h-9 px-3.5 rounded-md disabled:opacity-60 disabled:cursor-not-allowed text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition ${
+              dataSource === "import"
+                ? "border border-slate-200 bg-white hover:bg-slate-50 text-slate-600"
+                : "bg-red-600 hover:bg-red-700 text-white"
+            }`}
           >
             <span className={isSyncing ? "inline-block animate-spin" : "inline-block"}>↻</span>
-            {isSyncing ? "Atualizando..." : "Atualizar agora"}
+            {isSyncing
+              ? "Consultando API..."
+              : dataSource === "import"
+                ? "Buscar via API MicroWork"
+                : "Atualizar agora"}
           </button>
         </section>
 
-        {syncNotice && (
+        {dataSource === "api" && syncNotice && (
           <section
             role={syncNotice.kind === "error" ? "alert" : "status"}
             className={`rounded-lg px-4 py-3 flex items-center justify-between gap-4 text-xs border ${
@@ -1829,8 +2059,15 @@ export function BoxPage({
             <div className="flex flex-wrap items-center gap-2.5">
               <h2 className="text-sm font-bold text-slate-900">Ordens de serviço</h2>
               <span className="text-[11px] font-medium text-slate-500 bg-slate-100 border border-slate-200 rounded px-2 py-0.5 tabular-nums">
-                {formatIsoDateToBR(selectedDate)}
+                {dataSource === "import" && dateFilterMode === "all"
+                  ? "Todas as datas"
+                  : formatIsoDateToBR(selectedDate)}
               </span>
+              {dataSource === "import" && (
+                <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2 py-0.5">
+                  Fonte: Importação local Excel/CSV
+                </span>
+              )}
               <button
                 type="button"
                 onClick={() => setFiltroTipo((prev) => (prev === "GARANTIA" ? "TODOS" : "GARANTIA"))}
@@ -1978,16 +2215,55 @@ export function BoxPage({
 
                 {ordensFiltradas.length === 0 && (
                   <tr>
-                    <td colSpan={11} className="py-10 text-center text-slate-400 text-xs">
-                      {carregandoInicial && isSyncing
-                        ? "Sincronizando ordens de serviço..."
-                        : `Nenhuma ordem de serviço encontrada para ${formatIsoDateToBR(
-                            selectedDate
-                          )} com os filtros atuais.`}
+                    <td colSpan={11} className="py-10 text-center text-slate-500 text-xs">
+                      {!importHydrated && dataSource === "import"
+                        ? "Carregando dados importados localmente..."
+                        : dataSource === "import" && importState.rows.length === 0
+                          ? 'Nenhuma planilha importada ainda. Clique em "Importar Excel/CSV" acima para alimentar todos os cards, filtros e esta tabela.'
+                          : carregandoInicial && isSyncing
+                            ? "Sincronizando ordens de serviço..."
+                            : dataSource === "import" && dateFilterMode === "all"
+                              ? "Nenhuma ordem de serviço encontrada com os filtros atuais."
+                              : `Nenhuma ordem de serviço encontrada para ${formatIsoDateToBR(
+                                  selectedDate
+                                )} com os filtros atuais.`}
                     </td>
                   </tr>
                 )}
               </tbody>
+              {ordensFiltradas.length > 0 && (
+                <tfoot>
+                  <tr className="border-t-2 border-slate-200 bg-slate-50 text-xs font-bold text-slate-800">
+                    <td colSpan={11} className="px-4 py-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 tabular-nums">
+                          Totais ({ordensFiltradas.length} O.S. exibida(s))
+                        </span>
+                        <div className="flex flex-wrap items-center gap-5 tabular-nums">
+                          <span>
+                            <span className="text-[10px] font-semibold uppercase text-slate-500 mr-1.5">
+                              Serviço
+                            </span>
+                            {formatMoneyBRL(tableFinancialTotals.totalServico)}
+                          </span>
+                          <span>
+                            <span className="text-[10px] font-semibold uppercase text-slate-500 mr-1.5">
+                              Mercadoria
+                            </span>
+                            {formatMoneyBRL(tableFinancialTotals.totalMercadoria)}
+                          </span>
+                          <span className="text-[#C8102E]">
+                            <span className="text-[10px] font-semibold uppercase text-slate-500 mr-1.5">
+                              Valor Total
+                            </span>
+                            {formatMoneyBRL(tableFinancialTotals.valorTotal)}
+                          </span>
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
             </table>
           </div>
         </section>
@@ -2388,10 +2664,16 @@ export function BoxPage({
       )}
 
       {/* Rodapé */}
-      <footer className="border-t border-slate-200 bg-white w-full px-4 sm:px-6 py-2.5 text-[11px] text-slate-400 flex items-center justify-between">
+      <footer className="border-t border-slate-200 bg-white w-full px-4 sm:px-6 py-2.5 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <span className="text-emerald-600 font-bold">✓</span>
-          <span>Snapshot MicroWork · {snapshotDate || formatIsoDateToBR(selectedDate)}</span>
+          <span>
+            {dataSource === "import"
+              ? `Importação local Excel/CSV${
+                  importState.lastFileName ? ` · ${importState.lastFileName}` : ""
+                }${ultimaAtualizacao !== "—" ? ` · ${ultimaAtualizacao}` : ""}`
+              : `Snapshot MicroWork · ${snapshotDate || formatIsoDateToBR(selectedDate)}`}
+          </span>
         </div>
         <span>BOX · VCA</span>
       </footer>

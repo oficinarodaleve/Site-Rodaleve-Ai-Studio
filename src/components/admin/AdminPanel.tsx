@@ -1695,6 +1695,7 @@ export function AdminPanel({
               {!isConsultant && effectiveTab === 'box_relatorio' && (
                 <TabBoxRelatorio
                   initialConfig={adminData.panel_modules}
+                  currentUser={user ? { uid: String(user.id), name: user.name, email: user.email } : undefined}
                   onSaved={handleSavedAndRefresh}
                   onNavigate={onNavigate}
                   onToast={showToast}

@@ -23,6 +23,11 @@ export interface TabImportState {
   lastImportedAt: string | null;
   lastFileName: string | null;
   updatedAt: string | null;
+  importedByUid?: string | null;
+  importedByName?: string | null;
+  importedByEmail?: string | null;
+  cloudSyncStatus?: 'synced' | 'local_only' | 'syncing' | 'error';
+  cloudSyncError?: string | null;
 }
 
 export interface ImportSummaryStats {

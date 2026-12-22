@@ -15,6 +15,23 @@ import {
 import { getTodayBahiaIsoDate, isAllowedTecnico, isValidIsoDateString } from "../../utils/boxNormalize";
 import type { AdminUser, PanelPageSeoConfig } from "../../types";
 import { LocalExcelImportSection } from "../internal/LocalExcelImportSection";
+import {
+  adaptImportedRowsToRelatorioPayload,
+  getImportedRelatorioDateBounds,
+} from "../../utils/localSpreadsheetAdapters";
+import {
+  createEmptyTabImportState,
+  type TabImportState,
+} from "../../utils/localSpreadsheetImport";
+import { loadTabImportState } from "../../utils/localSpreadsheetStore";
+import {
+  loadSharedTabImportState,
+  subscribeSharedTabImport,
+} from "../../utils/sharedSpreadsheetStore";
+import {
+  loadDataSourcesConfig,
+  subscribeDataSourcesConfig,
+} from "../../utils/dataSourcesConfig";
 
 export interface RelatorioPageProps {
   logoUrl?: string;
@@ -236,9 +253,14 @@ export function RelatorioPage({
   onLogoutPanel,
 }: RelatorioPageProps) {
   const hideGestorNav = authUser?.role === "consultant" || authUser?.role === "gestor";
+  const [dataSource, setDataSource] = useState<"import" | "api">("import");
+  const [importState, setImportState] = useState<TabImportState>(() =>
+    createEmptyTabImportState("relatorio")
+  );
+  const [importHydrated, setImportHydrated] = useState(false);
   const [filters, setFilters] = useState<RelatorioFilters>(() => createDefaultRelatorioFilters());
   const [draftFilters, setDraftFilters] = useState<RelatorioFilters>(() => createDefaultRelatorioFilters());
-  const [reportData, setReportData] = useState<RelatorioPayload>(() =>
+  const [apiReportData, setApiReportData] = useState<RelatorioPayload>(() =>
     createEmptyRelatorioPayload(createDefaultRelatorioFilters())
   );
   const [isSyncing, setIsSyncing] = useState(false);
@@ -250,6 +272,8 @@ export function RelatorioPage({
   const [logoImgFailed, setLogoImgFailed] = useState(false);
 
   const mountedRef = useRef(true);
+  const dataSourceRef = useRef<"import" | "api">(dataSource);
+  dataSourceRef.current = dataSource;
   const snapshotImportRef = useRef<HTMLInputElement | null>(null);
   const [uploadingSnapshot, setUploadingSnapshot] = useState(false);
   const syncInFlightRef = useRef(false);
@@ -280,7 +304,7 @@ export function RelatorioPage({
     try {
       const payload = await syncRelatorioFromServer(activeFilters);
       if (!mountedRef.current) return;
-      setReportData(payload);
+      setApiReportData(payload);
       setSyncNotice(null);
     } catch (err) {
       if (!mountedRef.current) return;
@@ -297,7 +321,7 @@ export function RelatorioPage({
 
       if (err instanceof RelatorioSyncError && err.partialFilterOptions) {
         const partial = err.partialFilterOptions;
-        setReportData((prev) => ({
+        setApiReportData((prev) => ({
           ...prev,
           filterOptions: {
             consultores: partial.consultores?.length
@@ -331,7 +355,7 @@ export function RelatorioPage({
       const fallbackSnapshot = await fetchRelatorioSnapshotPayload(activeFilters);
       if (!mountedRef.current) return;
       if (fallbackSnapshot) {
-        setReportData(fallbackSnapshot.payload);
+        setApiReportData(fallbackSnapshot.payload);
         setSyncNotice({
           kind: "warning",
           title: "Exibindo último snapshot válido: ",
@@ -382,6 +406,18 @@ export function RelatorioPage({
     }
   }, []);
 
+  const buildFiltersForImportedRows = useCallback((rows: TabImportState["rows"]): RelatorioFilters => {
+    const bounds = getImportedRelatorioDateBounds(rows);
+    return {
+      mes: "ALL",
+      dataInicial: bounds.minDate,
+      dataFinal: bounds.maxDate,
+      consultor: "TODOS",
+      tecnico: "TODOS",
+      tipoOs: "TODOS",
+    };
+  }, []);
+
   useEffect(() => {
     mountedRef.current = true;
     document.title = seoConfig?.meta_title?.trim() || "Oficina — Relatório | Rodaleve";
@@ -398,27 +434,125 @@ export function RelatorioPage({
       metaRobots.setAttribute("content", seoConfig?.robots_policy || "noindex, nofollow");
     }
 
-    void executarSync(filtersRef.current);
+    // 1. Sincronização da configuração de fonte de dados (Firestore / Cache)
+    void loadDataSourcesConfig().then((cfg) => {
+      if (!mountedRef.current) return;
+      setDataSource(cfg.relatorio);
+      dataSourceRef.current = cfg.relatorio;
+      if (cfg.relatorio === "api") {
+        void executarSync(draftFiltersRef.current);
+      }
+    });
+
+    const unsubDataSources = subscribeDataSourcesConfig((cfg) => {
+      if (!mountedRef.current) return;
+      const prev = dataSourceRef.current;
+      setDataSource(cfg.relatorio);
+      dataSourceRef.current = cfg.relatorio;
+      if (cfg.relatorio === "import") {
+        setSyncNotice(null);
+      } else if (prev !== "api") {
+        void executarSync(draftFiltersRef.current);
+      }
+    });
+
+    // 2. Carregamento inicial do estado compartilhado (Firestore / Cache)
+    void loadSharedTabImportState("relatorio")
+      .then((loaded) => {
+        if (!mountedRef.current) return;
+        setImportState(loaded);
+        setImportHydrated(true);
+        setSyncNotice(null);
+        if (loaded.rows.length > 0) {
+          const nextFilters = buildFiltersForImportedRows(loaded.rows);
+          setFilters(nextFilters);
+          setDraftFilters(nextFilters);
+          filtersRef.current = nextFilters;
+          draftFiltersRef.current = nextFilters;
+        }
+      })
+      .catch(() => {
+        if (!mountedRef.current) return;
+        setImportHydrated(true);
+      });
+
+    // 3. Listener em tempo real para sincronização entre funcionários
+    const unsubRemoteImport = subscribeSharedTabImport("relatorio", (remote) => {
+      if (!mountedRef.current) return;
+      setImportState(remote);
+      setImportHydrated(true);
+      if (dataSourceRef.current === "import") {
+        setSyncNotice(null);
+      }
+      if (remote.rows.length > 0) {
+        const nextFilters = buildFiltersForImportedRows(remote.rows);
+        setFilters(nextFilters);
+        setDraftFilters(nextFilters);
+        filtersRef.current = nextFilters;
+        draftFiltersRef.current = nextFilters;
+      }
+    });
 
     return () => {
       mountedRef.current = false;
+      unsubDataSources();
+      unsubRemoteImport();
     };
-  }, [executarSync]);
+  }, [buildFiltersForImportedRows, executarSync, seoConfig]);
+
+  const handleImportStateChange = useCallback(
+    (next: TabImportState, meta: { action: "import" | "clear" }) => {
+      setDataSource("import");
+      dataSourceRef.current = "import";
+      setImportState(next);
+      setImportHydrated(true);
+      setSyncNotice(null);
+      const nextFilters =
+        meta.action === "clear" || next.rows.length === 0
+          ? createDefaultRelatorioFilters()
+          : buildFiltersForImportedRows(next.rows);
+      setFilters(nextFilters);
+      setDraftFilters(nextFilters);
+      filtersRef.current = nextFilters;
+      draftFiltersRef.current = nextFilters;
+    },
+    [buildFiltersForImportedRows]
+  );
+
+  const reportData = useMemo(() => {
+    if (dataSource === "import") {
+      return adaptImportedRowsToRelatorioPayload(importState.rows, filters, {
+        lastImportedAt: importState.lastImportedAt,
+      });
+    }
+    return apiReportData;
+  }, [apiReportData, dataSource, filters, importState.lastImportedAt, importState.rows]);
 
   const applyFiltersAndSync = (nextFilters: RelatorioFilters) => {
     setFilters(nextFilters);
     setDraftFilters(nextFilters);
     filtersRef.current = nextFilters;
     draftFiltersRef.current = nextFilters;
+    if (dataSourceRef.current === "import") {
+      return;
+    }
     void executarSync(nextFilters);
   };
 
   const handleMonthChange = (nextMes: string) => {
     if (nextMes === "ALL") {
-      setDraftFilters((prev) => ({
-        ...prev,
-        mes: "ALL",
-      }));
+      const next =
+        dataSourceRef.current === "import" && importState.rows.length > 0
+          ? {
+              ...draftFiltersRef.current,
+              mes: "ALL",
+              ...(() => {
+                const b = getImportedRelatorioDateBounds(importState.rows);
+                return { dataInicial: b.minDate, dataFinal: b.maxDate };
+              })(),
+            }
+          : { ...draftFiltersRef.current, mes: "ALL" };
+      setDraftFilters(next);
       return;
     }
     const { dataInicial, dataFinal } = getMonthRangeBahia(nextMes);
@@ -456,11 +590,20 @@ export function RelatorioPage({
   };
 
   const handleResetFilters = () => {
-    const defaults = createDefaultRelatorioFilters();
+    const defaults =
+      dataSourceRef.current === "import" && importState.rows.length > 0
+        ? buildFiltersForImportedRows(importState.rows)
+        : createDefaultRelatorioFilters();
     applyFiltersAndSync(defaults);
   };
 
-  const defaultFilters = useMemo(() => createDefaultRelatorioFilters(), []);
+  const defaultFilters = useMemo(
+    () =>
+      dataSource === "import" && importState.rows.length > 0
+        ? buildFiltersForImportedRows(importState.rows)
+        : createDefaultRelatorioFilters(),
+    [buildFiltersForImportedRows, dataSource, importState.rows]
+  );
   const hasCustomFilters =
     draftFilters.mes !== defaultFilters.mes ||
     draftFilters.dataInicial !== defaultFilters.dataInicial ||
@@ -479,7 +622,24 @@ export function RelatorioPage({
 
   const handleAtualizarDados = () => {
     if (syncInFlightRef.current || isSyncing) return;
-    applyFiltersAndSync(draftFiltersRef.current);
+    // Busca via API somente por ação manual explícita do usuário
+    setDataSource("api");
+    dataSourceRef.current = "api";
+    void executarSync(draftFiltersRef.current);
+  };
+
+  const handleUseImportSource = () => {
+    setDataSource("import");
+    dataSourceRef.current = "import";
+    setSyncNotice(null);
+    const nextFilters =
+      importState.rows.length > 0
+        ? buildFiltersForImportedRows(importState.rows)
+        : createDefaultRelatorioFilters();
+    setFilters(nextFilters);
+    setDraftFilters(nextFilters);
+    filtersRef.current = nextFilters;
+    draftFiltersRef.current = nextFilters;
   };
 
   const handleImportObterDadosSnapshot = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -492,7 +652,9 @@ export function RelatorioPage({
       const parsed = JSON.parse(rawText) as unknown;
       const result = await uploadRelatorioObterDadosSnapshot(parsed, filtersRef.current);
       if (!mountedRef.current) return;
-      setReportData(result.payload);
+      setDataSource("api");
+      dataSourceRef.current = "api";
+      setApiReportData(result.payload);
       setSyncNotice({
         kind: "warning",
         title: "Snapshot ObterDados importado: ",
@@ -517,6 +679,34 @@ export function RelatorioPage({
 
   const { summary, mixMercadorias, serieDiaria, performanceConsultor, performanceTecnico, topProdutos, rentabilidadePecas, filterOptions } =
     reportData;
+
+  const consultorTableTotals = useMemo(
+    () =>
+      performanceConsultor.reduce(
+        (acc, row) => ({
+          passagens: acc.passagens + row.passagens,
+          vendas: acc.vendas + row.vendas,
+          maoDeObra: acc.maoDeObra + row.maoDeObra,
+          mercadorias: acc.mercadorias + row.mercadorias,
+        }),
+        { passagens: 0, vendas: 0, maoDeObra: 0, mercadorias: 0 }
+      ),
+    [performanceConsultor]
+  );
+
+  const tecnicoTableTotals = useMemo(
+    () =>
+      performanceTecnico.reduce(
+        (acc, row) => ({
+          passagens: acc.passagens + row.passagens,
+          vendas: acc.vendas + row.vendas,
+          maoDeObra: acc.maoDeObra + row.maoDeObra,
+          mercadorias: acc.mercadorias + row.mercadorias,
+        }),
+        { passagens: 0, vendas: 0, maoDeObra: 0, mercadorias: 0 }
+      ),
+    [performanceTecnico]
+  );
 
   return (
     <div className="min-h-screen bg-[#f8f9fa] text-slate-800 flex flex-col font-sans antialiased">
@@ -615,9 +805,13 @@ export function RelatorioPage({
           {/* Zona 3: Última atualização + Botão Atualizar Dados */}
           <div className="flex items-center gap-3 shrink-0">
             <div className="text-right leading-tight">
-              <div className="text-[11px] text-slate-400">Última atualização</div>
+              <div className="text-[11px] text-slate-400">
+                {dataSource === "import" ? "Última importação" : "Última atualização"}
+              </div>
               <div className="text-xs font-semibold text-slate-700 tabular-nums">
-                {formatRelatorioLastUpdated(reportData.lastUpdatedAt)}
+                {dataSource === "import" && !importState.lastImportedAt
+                  ? "Nenhuma importação"
+                  : formatRelatorioLastUpdated(reportData.lastUpdatedAt)}
               </div>
             </div>
 
@@ -639,15 +833,34 @@ export function RelatorioPage({
               {uploadingSnapshot ? "Importando..." : "Importar JSON"}
             </button>
 
+            {dataSource === "api" && (
+              <button
+                type="button"
+                onClick={handleUseImportSource}
+                className="h-9 px-3 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              >
+                Voltar p/ Importação
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleAtualizarDados}
               disabled={isSyncing}
               aria-busy={isSyncing}
-              className="h-9 px-4 rounded-md bg-[#C8102E] hover:bg-[#A50D25] disabled:opacity-60 disabled:cursor-not-allowed text-white text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              title="Ação manual opcional: consulta diretamente a API do MicroWork"
+              className={`h-9 px-3.5 rounded-md disabled:opacity-60 disabled:cursor-not-allowed text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                dataSource === "import"
+                  ? "border border-slate-200 bg-white hover:bg-slate-50 text-slate-600"
+                  : "bg-[#C8102E] hover:bg-[#A50D25] text-white"
+              }`}
             >
               <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`} />
-              {isSyncing ? "Atualizando..." : "Atualizar Dados"}
+              {isSyncing
+                ? "Consultando API..."
+                : dataSource === "import"
+                  ? "Buscar via API MicroWork"
+                  : "Atualizar Dados"}
             </button>
             {authUser?.name && (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 py-1 pl-1.5 pr-2.5 text-xs font-semibold text-slate-700 whitespace-nowrap">
@@ -677,7 +890,23 @@ export function RelatorioPage({
 
       {/* Conteúdo Principal */}
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-6 py-6 space-y-6">
-        <LocalExcelImportSection tabKey="relatorio" variant="slate" />
+        <LocalExcelImportSection
+          tabKey="relatorio"
+          variant="slate"
+          externalState={importState}
+          externalHydrated={importHydrated}
+          defaultTableExpanded={false}
+          currentUser={
+            authUser
+              ? {
+                  uid: String(authUser.id),
+                  name: authUser.name,
+                  email: authUser.email,
+                }
+              : undefined
+          }
+          onStateChange={handleImportStateChange}
+        />
 
         {/* Barra de Filtros */}
         <section className="bg-white border border-slate-200 rounded-lg p-4">
@@ -762,7 +991,7 @@ export function RelatorioPage({
                 >
                   <option value="TODOS">Todos</option>
                   {filterOptions.tecnicos
-                    .filter((t) => isAllowedTecnico(t))
+                    .filter((t) => (dataSource === "import" ? true : isAllowedTecnico(t)))
                     .map((t) => (
                       <option key={t} value={t}>
                         {t}
@@ -820,7 +1049,7 @@ export function RelatorioPage({
           </form>
         </section>
 
-        {syncNotice && (
+        {dataSource === "api" && syncNotice && (
           <section
             role={syncNotice.kind === "warning" ? "status" : "alert"}
             className={`rounded-lg px-4 py-3 flex items-center justify-between gap-4 text-xs border ${
@@ -884,7 +1113,9 @@ export function RelatorioPage({
                 {summary.passagens.toLocaleString("pt-BR")}
               </div>
               <div className="text-[11px] text-slate-400 mt-1">
-                Quantidade informada pelo MicroWork
+                {dataSource === "import"
+                  ? "O.S. distintas importadas"
+                  : "Quantidade informada pelo MicroWork"}
               </div>
             </div>
 
@@ -998,13 +1229,36 @@ export function RelatorioPage({
                   {performanceConsultor.length === 0 && (
                     <tr>
                       <td colSpan={5} className="py-8 text-center text-slate-400 text-xs">
-                        {isSyncing
-                          ? "Carregando performance por consultor..."
-                          : "Nenhum registro por consultor encontrado no período."}
+                        {!importHydrated && dataSource === "import"
+                          ? "Carregando dados importados localmente..."
+                          : dataSource === "import" && importState.rows.length === 0
+                            ? 'Nenhuma planilha importada ainda. Clique em "Importar Excel/CSV" acima para alimentar todos os indicadores.'
+                            : isSyncing
+                              ? "Carregando performance por consultor..."
+                              : "Nenhum registro por consultor encontrado no período."}
                       </td>
                     </tr>
                   )}
                 </tbody>
+                {performanceConsultor.length > 0 && (
+                  <tfoot>
+                    <tr className="border-t-2 border-slate-200 bg-slate-50 text-xs font-bold text-slate-900">
+                      <td className="py-2.5 px-4">Total</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">
+                        {consultorTableTotals.passagens.toLocaleString("pt-BR")}
+                      </td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">
+                        {formatCurrencyBRL(consultorTableTotals.vendas)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">
+                        {formatCurrencyBRL(consultorTableTotals.maoDeObra)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right tabular-nums">
+                        {formatCurrencyBRL(consultorTableTotals.mercadorias)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
               </table>
             </div>
           </div>
@@ -1049,13 +1303,36 @@ export function RelatorioPage({
                   {performanceTecnico.length === 0 && (
                     <tr>
                       <td colSpan={5} className="py-8 text-center text-slate-400 text-xs">
-                        {isSyncing
-                          ? "Carregando performance por técnico..."
-                          : "Nenhum registro por técnico encontrado no período."}
+                        {!importHydrated && dataSource === "import"
+                          ? "Carregando dados importados localmente..."
+                          : dataSource === "import" && importState.rows.length === 0
+                            ? 'Nenhuma planilha importada ainda. Clique em "Importar Excel/CSV" acima para alimentar todos os indicadores.'
+                            : isSyncing
+                              ? "Carregando performance por técnico..."
+                              : "Nenhum registro por técnico encontrado no período."}
                       </td>
                     </tr>
                   )}
                 </tbody>
+                {performanceTecnico.length > 0 && (
+                  <tfoot>
+                    <tr className="border-t-2 border-slate-200 bg-slate-50 text-xs font-bold text-slate-900">
+                      <td className="py-2.5 px-4">Total</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">
+                        {tecnicoTableTotals.passagens.toLocaleString("pt-BR")}
+                      </td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">
+                        {formatCurrencyBRL(tecnicoTableTotals.vendas)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">
+                        {formatCurrencyBRL(tecnicoTableTotals.maoDeObra)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right tabular-nums">
+                        {formatCurrencyBRL(tecnicoTableTotals.mercadorias)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
               </table>
             </div>
           </div>
@@ -1174,7 +1451,13 @@ export function RelatorioPage({
       {/* Rodapé discreto */}
       <footer className="border-t border-slate-200 bg-white px-6 py-3 text-[11px] text-slate-400">
         <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
-          <span>Rodaleve Honda · Relatório de Performance da Oficina</span>
+          <span>
+            {dataSource === "import"
+              ? `Rodaleve Honda · Fonte: Importação local Excel/CSV${
+                  importState.lastFileName ? ` (${importState.lastFileName})` : ""
+                }`
+              : "Rodaleve Honda · Relatório de Performance da Oficina"}
+          </span>
           <span className="tabular-nums">
             Período: {filters.dataInicial} a {filters.dataFinal}
           </span>

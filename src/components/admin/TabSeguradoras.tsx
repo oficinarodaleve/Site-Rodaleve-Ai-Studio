@@ -37,6 +37,24 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '../../lib/firebase';
 import { LocalExcelImportSection } from '../internal/LocalExcelImportSection';
 import {
+  adaptImportedRowsToInsurerOrders,
+  sumFinancialTotals,
+} from '../../utils/localSpreadsheetAdapters';
+import {
+  createEmptyTabImportState,
+  formatCurrencyBRL,
+  type TabImportState,
+} from '../../utils/localSpreadsheetImport';
+import { loadTabImportState } from '../../utils/localSpreadsheetStore';
+import {
+  loadSharedTabImportState,
+  subscribeSharedTabImport,
+} from '../../utils/sharedSpreadsheetStore';
+import {
+  loadDataSourcesConfig,
+  subscribeDataSourcesConfig,
+} from '../../utils/dataSourcesConfig';
+import {
   canUseFirestoreClientSync,
   deleteOrderFromFirestore,
   subscribeFirestoreOrders,
@@ -254,7 +272,12 @@ export function TabSeguradoras({
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [staticMode, setStaticMode] = useState<boolean>(() => isStaticHostMode());
-  const [loading, setLoading] = useState<boolean>(true);
+  const [dataSource, setDataSource] = useState<'import' | 'cloud'>('import');
+  const [importState, setImportState] = useState<TabImportState>(() =>
+    createEmptyTabImportState('seguradoras')
+  );
+  const [importHydrated, setImportHydrated] = useState<boolean>(false);
+  const [loading, setLoading] = useState<boolean>(false);
   const [syncing, setSyncing] = useState<boolean>(false);
   const [syncingMicroWork, setSyncingMicroWork] = useState<boolean>(false);
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
@@ -267,6 +290,7 @@ export function TabSeguradoras({
   const [filterInsurer, setFilterInsurer] = useState('ALL');
   const [filterVistoria, setFilterVistoria] = useState('ALL');
   const [filterConsultant, setFilterConsultant] = useState('ALL');
+  const [filterOpenedDate, setFilterOpenedDate] = useState('');
 
   // Modal Criar / Editar OS
   const [orderModalOpen, setOrderModalOpen] = useState(false);
@@ -565,13 +589,80 @@ export function TabSeguradoras({
     }
   }, [effectiveCloudConfig, fetchServerState, onToast]);
 
-  // Carga inicial + listeners online/offline
+  // Hidratação compartilhada da planilha Excel/CSV (Firestore / Cache)
   useEffect(() => {
-    void fetchServerState();
+    let cancelled = false;
+
+    void loadDataSourcesConfig().then((cfg) => {
+      if (cancelled) return;
+      if (cfg.seguradoras === 'api') {
+        setDataSource('cloud');
+      } else {
+        setDataSource('import');
+      }
+    });
+
+    const unsubDataSources = subscribeDataSourcesConfig((cfg) => {
+      if (cancelled) return;
+      if (cfg.seguradoras === 'api') {
+        setDataSource('cloud');
+      } else {
+        setDataSource('import');
+      }
+    });
+
+    loadSharedTabImportState('seguradoras')
+      .then((loaded) => {
+        if (cancelled) return;
+        setImportState(loaded);
+        setImportHydrated(true);
+        setLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setImportHydrated(true);
+        setLoading(false);
+      });
+
+    const unsubRemote = subscribeSharedTabImport('seguradoras', (remote) => {
+      if (cancelled) return;
+      setImportState(remote);
+      setImportHydrated(true);
+    });
+
+    return () => {
+      cancelled = true;
+      unsubDataSources();
+      unsubRemote();
+    };
+  }, []);
+
+  const handleImportStateChange = useCallback(
+    (next: TabImportState, meta: { action: 'import' | 'clear' }) => {
+      setImportState(next);
+      setDataSource('import');
+      setLastSyncError(null);
+      if (meta.action === 'clear') {
+        setFilterOpenedDate('');
+        setFilterInsurer('ALL');
+        setFilterInsurerType('ALL');
+        setFilterConsultant('ALL');
+      }
+    },
+    []
+  );
+
+  // Listeners online/offline; carga do servidor somente quando usuário ativar fonte nuvem/API
+  useEffect(() => {
+    if (dataSource === 'cloud') {
+      void fetchServerState();
+    }
 
     const handleOnline = () => {
       setOnline(true);
-      void flushOutbox();
+      if (dataSource === 'cloud') {
+        void flushOutbox();
+      }
     };
     const handleOffline = () => {
       setOnline(false);
@@ -583,11 +674,13 @@ export function TabSeguradoras({
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [fetchServerState, flushOutbox]);
+  }, [dataSource, fetchServerState, flushOutbox]);
 
-  // Sincronização em tempo real via SSE do servidor (desativado em hospedagem puramente estática)
+  // Sincronização em tempo real via SSE do servidor (somente em modo nuvem/API)
   useEffect(() => {
-    if (!online || staticMode || typeof EventSource === 'undefined') return;
+    if (dataSource !== 'cloud' || !online || staticMode || typeof EventSource === 'undefined') {
+      return;
+    }
 
     let es: EventSource | null = null;
     try {
@@ -608,11 +701,12 @@ export function TabSeguradoras({
     return () => {
       es?.close();
     };
-  }, [fetchServerState, online, staticMode]);
+  }, [dataSource, fetchServerState, online, staticMode]);
 
-  // Sincronização em tempo real via Firebase Firestore (quando ativo + Admin Google)
+  // Sincronização em tempo real via Firebase Firestore (somente em modo nuvem/API)
   useEffect(() => {
     if (
+      dataSource !== 'cloud' ||
       !online ||
       !effectiveCloudConfig?.enabled ||
       effectiveCloudConfig.provider !== 'firebase' ||
@@ -648,11 +742,12 @@ export function TabSeguradoras({
     );
 
     return () => unsubscribe();
-  }, [effectiveCloudConfig, firebaseSignedIn, online]);
+  }, [dataSource, effectiveCloudConfig, firebaseSignedIn, online]);
 
-  // Sincronização periódica com Supabase (quando configurado e ativo)
+  // Sincronização periódica com Supabase (somente em modo nuvem/API)
   useEffect(() => {
     if (
+      dataSource !== 'cloud' ||
       !online ||
       !effectiveCloudConfig?.enabled ||
       effectiveCloudConfig.provider !== 'supabase'
@@ -680,7 +775,7 @@ export function TabSeguradoras({
       cancelled = true;
       window.clearInterval(interval);
     };
-  }, [effectiveCloudConfig, online]);
+  }, [dataSource, effectiveCloudConfig, online]);
 
   const cloudStatus = useMemo(
     () =>
@@ -694,22 +789,34 @@ export function TabSeguradoras({
     [effectiveCloudConfig, firebaseSignedIn, lastSyncError, online, outbox.length]
   );
 
+  const importedOrders = useMemo(
+    () =>
+      adaptImportedRowsToInsurerOrders(importState.rows, {
+        lastImportedAt: importState.lastImportedAt,
+      }),
+    [importState.lastImportedAt, importState.rows]
+  );
+
+  const activeOrders = dataSource === 'import' ? importedOrders : orders;
+
   const loggedConsultantKey = isConsultant
     ? normalizeConsultantUsername(user.username || '')
     : '';
 
   const visibleScopeOrders = useMemo(() => {
-    if (!isConsultant || !loggedConsultantKey) return orders;
-    return orders.filter(
+    if (dataSource === 'import') return activeOrders;
+    if (!isConsultant || !loggedConsultantKey) return activeOrders;
+    return activeOrders.filter(
       (order) => normalizeConsultantUsername(order.consultant_username) === loggedConsultantKey
     );
-  }, [isConsultant, loggedConsultantKey, orders]);
+  }, [activeOrders, dataSource, isConsultant, loggedConsultantKey]);
 
   const kpis = useMemo(() => computeInsurerKpis(visibleScopeOrders), [visibleScopeOrders]);
 
-  const effectiveConsultantFilter = isConsultant
-    ? loggedConsultantKey || 'ALL'
-    : filterConsultant;
+  const effectiveConsultantFilter =
+    isConsultant && dataSource !== 'import'
+      ? loggedConsultantKey || 'ALL'
+      : filterConsultant;
 
   const filteredOrders = useMemo(
     () =>
@@ -720,11 +827,13 @@ export function TabSeguradoras({
         insurer: filterInsurer,
         vistoriaStatus: filterVistoria,
         consultant: effectiveConsultantFilter,
+        openedDate: filterOpenedDate || 'ALL',
       }),
     [
       effectiveConsultantFilter,
       filterInsurer,
       filterInsurerType,
+      filterOpenedDate,
       filterStatus,
       filterVistoria,
       search,
@@ -732,10 +841,46 @@ export function TabSeguradoras({
     ]
   );
 
+  const filteredFinancialTotals = useMemo(
+    () =>
+      sumFinancialTotals(
+        filteredOrders.map((order) => ({
+          totalServico: order.total_servico,
+          totalMercadoria: order.total_mercadoria,
+          valorTotal: order.valor_total,
+        }))
+      ),
+    [filteredOrders]
+  );
+
   const consultantOnlyProfiles = useMemo(
     () => consultants.filter((c) => c.role !== 'gestor' && c.username !== 'rafaelsertao'),
     [consultants]
   );
+
+  const importedConsultantOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const order of visibleScopeOrders) {
+      const label = (order.consultant_name || order.consultant_username || '').trim();
+      if (!label) continue;
+      const key = normalizeConsultantUsername(order.consultant_username || label);
+      if (key && !map.has(key)) map.set(key, label);
+    }
+    return Array.from(map.entries())
+      .map(([username, display_name]) => ({ username, display_name }))
+      .sort((a, b) => a.display_name.localeCompare(b.display_name, 'pt-BR'));
+  }, [visibleScopeOrders]);
+
+  const statusFilterOptions = useMemo(() => {
+    if (dataSource !== 'import') return INSURER_STATUS_OPTIONS;
+    const distinct = new Set<string>();
+    for (const o of visibleScopeOrders) {
+      if (o.status) distinct.add(o.status);
+    }
+    return distinct.size > 0
+      ? Array.from(distinct).sort((a, b) => a.localeCompare(b, 'pt-BR'))
+      : INSURER_STATUS_OPTIONS;
+  }, [dataSource, visibleScopeOrders]);
 
   const gestorProfiles = useMemo(
     () => consultants.filter((c) => c.role === 'gestor' || c.username === 'rafaelsertao'),
@@ -758,6 +903,28 @@ export function TabSeguradoras({
   }, [activeInsurers]);
 
   const groupedFilterInsurers = useMemo(() => {
+    if (dataSource === 'import') {
+      const map = new Map<string, { id: string; name: string; entity_type: InsurerEntityType }>();
+      for (const order of visibleScopeOrders) {
+        const name = (order.insurer_name || '').trim();
+        if (!name) continue;
+        const key = normalizeInsurerNameKey(name);
+        if (!key || map.has(key)) continue;
+        map.set(key, {
+          id: `imp-ins-${key}`,
+          name,
+          entity_type: sanitizeInsurerEntityType(order.insurer_type, name),
+        });
+      }
+      const list = Array.from(map.values()).sort((a, b) =>
+        a.name.localeCompare(b.name, 'pt-BR')
+      );
+      return {
+        associations: list.filter((i) => i.entity_type === 'Associação'),
+        seguradoras: list.filter((i) => i.entity_type === 'Seguradora'),
+      };
+    }
+
     const associations = insurers.filter(
       (i) => sanitizeInsurerEntityType(i.entity_type, i.name) === 'Associação'
     );
@@ -765,7 +932,7 @@ export function TabSeguradoras({
       (i) => sanitizeInsurerEntityType(i.entity_type, i.name) === 'Seguradora'
     );
     return { associations, seguradoras };
-  }, [insurers]);
+  }, [dataSource, insurers, visibleScopeOrders]);
 
   useEffect(() => {
     if (!insurerPickerOpen) return;
@@ -783,11 +950,20 @@ export function TabSeguradoras({
 
   const persistOrderMutation = useCallback(
     async (candidate: InsurerOrder, isNew: boolean) => {
+      if (candidate.data_source === 'import' || candidate.id.startsWith('imp-seg-')) {
+        onToast(
+          'error',
+          'Dados importados localmente (Excel/CSV) são somente leitura e nunca são enviados ao servidor ou nuvem.'
+        );
+        return { order: candidate, synced: false };
+      }
+
       const nextOrders = [
         candidate,
         ...orders.filter((o) => o.id !== candidate.id),
       ].sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
 
+      setDataSource('cloud');
       setOrders(nextOrders);
       persistLocalSnapshot(nextOrders, insurers, consultants);
 
@@ -1154,6 +1330,14 @@ export function TabSeguradoras({
     const target = orderToDelete;
     setOrderToDelete(null);
 
+    if (target.data_source === 'import' || target.id.startsWith('imp-seg-')) {
+      onToast(
+        'error',
+        'OS vinda da importação local Excel/CSV. Use o botão "Limpar" na seção de importação para remover os dados importados.'
+      );
+      return;
+    }
+
     const prevOrders = orders;
     const nextOrders = orders.filter((o) => o.id !== target.id);
     setOrders(nextOrders);
@@ -1389,6 +1573,7 @@ export function TabSeguradoras({
         throw new Error('SERVER_UNAVAILABLE');
       }
       const result = (await res.json()) as MergeInsurerOrdersResult;
+      setDataSource('cloud');
       setOrders(result.mergedOrders);
       persistLocalSnapshot(result.mergedOrders, insurers, consultants);
       if (effectiveCloudConfig?.enabled) {
@@ -1419,6 +1604,7 @@ export function TabSeguradoras({
       } else {
         // Mesclagem local de contingência caso offline
         const localMerge = pendingMergePreview.preview;
+        setDataSource('cloud');
         setOrders(localMerge.mergedOrders);
         persistLocalSnapshot(localMerge.mergedOrders, insurers, consultants);
         let nextOutbox = loadSeguradorasOutbox();
@@ -1791,6 +1977,7 @@ export function TabSeguradoras({
   };
 
   const handleSyncFromMicroWorkAgent = async () => {
+    setDataSource('cloud');
     setSyncingMicroWork(true);
     try {
       const res = await adminFetch('/api/mw/seguradoras', {
@@ -1900,7 +2087,8 @@ export function TabSeguradoras({
     filterInsurerType !== 'ALL' ||
     filterInsurer !== 'ALL' ||
     filterVistoria !== 'ALL' ||
-    (!isConsultant && filterConsultant !== 'ALL');
+    Boolean(filterOpenedDate) ||
+    ((!isConsultant || dataSource === 'import') && filterConsultant !== 'ALL');
 
   const modelSuggestions = useMemo(
     () => models.map((m) => m.name).filter(Boolean),
@@ -1966,47 +2154,86 @@ export function TabSeguradoras({
                 </span>
               </span>
 
-              {/* Indicador claro de status na nuvem */}
-              <span
-                title={cloudStatus.detail}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${
-                  cloudStatus.tone === 'connected'
-                    ? 'border-emerald-300/70 bg-emerald-500/10 text-emerald-700 dark:border-emerald-700/60 dark:text-emerald-300'
-                    : cloudStatus.tone === 'error'
-                      ? 'border-brand/40 bg-brand-soft text-brand-text'
-                      : 'border-amber-300/70 bg-amber-500/10 text-amber-800 dark:border-amber-700/60 dark:text-amber-300'
-                }`}
-              >
-                {cloudStatus.tone === 'connected' ? (
-                  <Cloud className="h-3.5 w-3.5" />
-                ) : cloudStatus.tone === 'warning' && cloudStatus.syncedToCloud ? (
-                  <Cloud className="h-3.5 w-3.5" />
-                ) : (
-                  <CloudOff className="h-3.5 w-3.5" />
-                )}
-                {cloudStatus.label}
-                {outbox.length > 0 && (
-                  <span className="ml-1 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] tabular-nums">
-                    {outbox.length} pendente(s)
-                  </span>
-                )}
-              </span>
+              {/* Indicador claro de fonte / status */}
+              {dataSource === 'import' ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/70 bg-emerald-500/10 px-3 py-1 text-xs font-bold text-emerald-700 dark:border-emerald-700/60 dark:text-emerald-300">
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  Fonte: Importação local Excel/CSV
+                </span>
+              ) : (
+                <span
+                  title={cloudStatus.detail}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${
+                    cloudStatus.tone === 'connected'
+                      ? 'border-emerald-300/70 bg-emerald-500/10 text-emerald-700 dark:border-emerald-700/60 dark:text-emerald-300'
+                      : cloudStatus.tone === 'error'
+                        ? 'border-brand/40 bg-brand-soft text-brand-text'
+                        : 'border-amber-300/70 bg-amber-500/10 text-amber-800 dark:border-amber-700/60 dark:text-amber-300'
+                  }`}
+                >
+                  {cloudStatus.tone === 'connected' ? (
+                    <Cloud className="h-3.5 w-3.5" />
+                  ) : cloudStatus.tone === 'warning' && cloudStatus.syncedToCloud ? (
+                    <Cloud className="h-3.5 w-3.5" />
+                  ) : (
+                    <CloudOff className="h-3.5 w-3.5" />
+                  )}
+                  {cloudStatus.label}
+                  {outbox.length > 0 && (
+                    <span className="ml-1 rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] tabular-nums">
+                      {outbox.length} pendente(s)
+                    </span>
+                  )}
+                </span>
+              )}
             </div>
             <p className="mt-1.5 text-xs text-ink-muted">
-              {cloudStatus.detail}
-              {cloudStatus.lastTestedAt ? (
-                <span className="ml-2 font-mono text-[11px] opacity-80">
-                  · Verificado: {formatDateTimePt(cloudStatus.lastTestedAt)}
-                </span>
-              ) : null}
+              {dataSource === 'import' ? (
+                <>
+                  Dados lidos 100% no navegador (sem chamadas automáticas à API MicroWork).
+                  {importState.lastImportedAt ? (
+                    <span className="ml-2 font-mono text-[11px] opacity-80">
+                      · Última importação: {formatDateTimePt(importState.lastImportedAt)}
+                    </span>
+                  ) : (
+                    <span className="ml-2 text-[11px] opacity-80">
+                      · Nenhuma planilha importada ainda
+                    </span>
+                  )}
+                </>
+              ) : (
+                <>
+                  {cloudStatus.detail}
+                  {cloudStatus.lastTestedAt ? (
+                    <span className="ml-2 font-mono text-[11px] opacity-80">
+                      · Verificado: {formatDateTimePt(cloudStatus.lastTestedAt)}
+                    </span>
+                  ) : null}
+                </>
+              )}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {dataSource === 'cloud' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDataSource('import');
+                  setLastSyncError(null);
+                }}
+                className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-300/70 bg-emerald-500/10 px-3 py-2 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-500/20 dark:border-emerald-700/60 dark:text-emerald-300"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Voltar p/ Importação
+              </button>
+            )}
+
             <button
               type="button"
               disabled={syncing}
               onClick={() => {
+                setDataSource('cloud');
                 void flushOutbox().then(() => fetchServerState());
               }}
               className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text disabled:opacity-50"
@@ -2019,11 +2246,11 @@ export function TabSeguradoras({
               type="button"
               onClick={() => void handleSyncFromMicroWorkAgent()}
               disabled={syncingMicroWork}
-              title="Consultar OS de seguradoras via agente intermediário MicroWork (/api/mw/seguradoras) com fallback para o último snapshot válido"
+              title="Buscar OS de seguradoras manualmente via API MicroWork (/api/mw/seguradoras)"
               className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text disabled:opacity-50"
             >
               <Cloud className={`h-3.5 w-3.5 text-brand-text ${syncingMicroWork ? 'animate-pulse' : ''}`} />
-              {syncingMicroWork ? 'Buscando MicroWork...' : 'MicroWork (OS)'}
+              {syncingMicroWork ? 'Buscando API...' : 'Buscar via API MicroWork'}
             </button>
 
             <button
@@ -2104,7 +2331,23 @@ export function TabSeguradoras({
         </div>
       </div>
 
-      <LocalExcelImportSection tabKey="seguradoras" variant="glass" />
+      <LocalExcelImportSection
+        tabKey="seguradoras"
+        variant="glass"
+        externalState={importState}
+        externalHydrated={importHydrated}
+        defaultTableExpanded={false}
+        currentUser={
+          user
+            ? {
+                uid: String(user.id),
+                name: user.name,
+                email: user.email,
+              }
+            : undefined
+        }
+        onStateChange={handleImportStateChange}
+      />
 
       {/* 5 Cards de Resumo KPI (tabular-nums) */}
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-5">
@@ -2203,17 +2446,26 @@ export function TabSeguradoras({
 
       {/* Barra de Busca e Filtros */}
       <div className="glass-card rounded-2xl border p-4">
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-7">
-          <div className="relative xl:col-span-2">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
+          <div className="relative lg:col-span-2">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar por placa, nº OS, cliente, moto, associação/seguradora ou consultor..."
+              placeholder="Buscar por placa, chassi, nº OS, cliente, moto, seguradora ou consultor..."
               className="w-full rounded-xl border border-border bg-card py-2 pl-9 pr-3 text-xs text-ink placeholder:text-ink-muted focus:border-brand focus:outline-none"
             />
           </div>
+
+          <input
+            type="date"
+            value={filterOpenedDate}
+            onChange={(e) => setFilterOpenedDate(e.target.value)}
+            aria-label="Filtrar por data de emissão"
+            title="Filtrar por data de emissão (vazio = todas as datas)"
+            className="rounded-xl border border-border bg-card px-3 py-2 text-xs font-medium text-ink focus:border-brand focus:outline-none"
+          />
 
           <select
             value={filterStatus}
@@ -2222,7 +2474,7 @@ export function TabSeguradoras({
             className="rounded-xl border border-border bg-card px-3 py-2 text-xs font-medium text-ink focus:border-brand focus:outline-none"
           >
             <option value="ALL">Todos os status</option>
-            {INSURER_STATUS_OPTIONS.map((st) => (
+            {statusFilterOptions.map((st) => (
               <option key={st} value={st}>
                 {st}
               </option>
@@ -2289,7 +2541,7 @@ export function TabSeguradoras({
             ))}
           </select>
 
-          {isConsultant ? (
+          {isConsultant && dataSource !== 'import' ? (
             <select
               value={user.username || ''}
               disabled
@@ -2307,11 +2559,13 @@ export function TabSeguradoras({
               className="rounded-xl border border-border bg-card px-3 py-2 text-xs font-medium text-ink focus:border-brand focus:outline-none"
             >
               <option value="ALL">Todos os consultores</option>
-              {consultantOnlyProfiles.map((c) => (
-                <option key={c.username} value={c.username}>
-                  {c.display_name}
-                </option>
-              ))}
+              {(dataSource === 'import' ? importedConsultantOptions : consultantOnlyProfiles).map(
+                (c) => (
+                  <option key={c.username} value={c.username}>
+                    {c.display_name}
+                  </option>
+                )
+              )}
             </select>
           )}
         </div>
@@ -2320,17 +2574,19 @@ export function TabSeguradoras({
           <span className="tabular-nums">
             Exibindo <strong>{filteredOrders.length}</strong> de{' '}
             <strong>{visibleScopeOrders.length}</strong> OS
+            {filterOpenedDate ? ` · Emissão: ${formatDatePtBr(filterOpenedDate)}` : ''}
           </span>
           {hasActiveFilters && (
             <button
               type="button"
               onClick={() => {
                 setSearch('');
+                setFilterOpenedDate('');
                 setFilterStatus('ALL');
                 setFilterInsurerType('ALL');
                 setFilterInsurer('ALL');
                 setFilterVistoria('ALL');
-                if (!isConsultant) {
+                if (!isConsultant || dataSource === 'import') {
                   setFilterConsultant('ALL');
                 }
               }}
@@ -2351,12 +2607,16 @@ export function TabSeguradoras({
         <div className="glass-card rounded-2xl border p-10 text-center">
           <ShieldCheck className="mx-auto h-10 w-10 text-brand-text/70" />
           <h3 className="mt-3 font-display text-base font-bold text-ink">
-            Nenhuma OS de seguradora encontrada
+            {dataSource === 'import' && importState.rows.length === 0
+              ? 'Nenhuma planilha importada ainda'
+              : 'Nenhuma OS de seguradora encontrada'}
           </h3>
           <p className="mt-1 text-xs text-ink-muted">
             {hasActiveFilters
               ? 'Ajuste os filtros acima para visualizar outros atendimentos.'
-              : `Clique em "+ Nova OS (Seg. / Assoc.)" para iniciar o acompanhamento das ${INSURER_CHECKLIST_STEPS.length} etapas.`}
+              : dataSource === 'import' && importState.rows.length === 0
+                ? 'Clique em "Importar Excel/CSV" acima para carregar as ordens de seguradoras 100% no navegador (sem depender da API MicroWork).'
+                : `Clique em "+ Nova OS (Seg. / Assoc.)" para iniciar o acompanhamento das ${INSURER_CHECKLIST_STEPS.length} etapas.`}
           </p>
         </div>
       ) : (
@@ -2388,6 +2648,11 @@ export function TabSeguradoras({
                         {order.plate && (
                           <span className="rounded-lg border border-border bg-surface-neutral px-2.5 py-0.5 font-mono text-xs font-bold uppercase text-ink">
                             {order.plate}
+                          </span>
+                        )}
+                        {order.chassi && (
+                          <span className="rounded-lg border border-border bg-surface px-2 py-0.5 font-mono text-[11px] font-semibold uppercase text-ink-muted">
+                            Chassi: {order.chassi}
                           </span>
                         )}
                         <span
@@ -2481,6 +2746,34 @@ export function TabSeguradoras({
                           {order.updated_by ? ` por ${order.updated_by}` : ''}
                         </span>
                       </div>
+
+                      {(typeof order.total_servico === 'number' ||
+                        typeof order.total_mercadoria === 'number' ||
+                        typeof order.valor_total === 'number') && (
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] tabular-nums">
+                          {typeof order.total_servico === 'number' && (
+                            <span className="rounded-lg border border-border bg-surface px-2 py-0.5 text-ink-muted">
+                              Serviço:{' '}
+                              <strong className="text-ink">
+                                {formatCurrencyBRL(order.total_servico)}
+                              </strong>
+                            </span>
+                          )}
+                          {typeof order.total_mercadoria === 'number' && (
+                            <span className="rounded-lg border border-border bg-surface px-2 py-0.5 text-ink-muted">
+                              Mercadoria:{' '}
+                              <strong className="text-ink">
+                                {formatCurrencyBRL(order.total_mercadoria)}
+                              </strong>
+                            </span>
+                          )}
+                          {typeof order.valor_total === 'number' && (
+                            <span className="rounded-lg border border-emerald-300/70 bg-emerald-500/10 px-2 py-0.5 font-semibold text-emerald-800 dark:border-emerald-700/60 dark:text-emerald-300">
+                              Total: {formatCurrencyBRL(order.valor_total)}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
@@ -2680,6 +2973,37 @@ export function TabSeguradoras({
               </div>
             );
           })}
+
+          {(dataSource === 'import' ||
+            filteredFinancialTotals.totalServico > 0 ||
+            filteredFinancialTotals.totalMercadoria > 0 ||
+            filteredFinancialTotals.valorTotal > 0) && (
+            <div className="glass-card flex flex-col justify-between gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center">
+              <div className="text-xs text-ink-muted">
+                <strong className="text-ink">Totais financeiros (visão filtrada)</strong>
+                <span className="ml-2 tabular-nums">
+                  {filteredOrders.length} OS listada(s)
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-4 text-xs tabular-nums">
+                <span className="text-ink-muted">
+                  Total Serviço:{' '}
+                  <strong className="text-ink">
+                    {formatCurrencyBRL(filteredFinancialTotals.totalServico)}
+                  </strong>
+                </span>
+                <span className="text-ink-muted">
+                  Total Mercadoria:{' '}
+                  <strong className="text-ink">
+                    {formatCurrencyBRL(filteredFinancialTotals.totalMercadoria)}
+                  </strong>
+                </span>
+                <span className="rounded-xl border border-emerald-300/70 bg-emerald-500/10 px-3 py-1 font-bold text-emerald-800 dark:border-emerald-700/60 dark:text-emerald-300">
+                  Valor Total: {formatCurrencyBRL(filteredFinancialTotals.valorTotal)}
+                </span>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
