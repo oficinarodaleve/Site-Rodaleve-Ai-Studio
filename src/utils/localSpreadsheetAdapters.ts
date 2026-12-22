@@ -1,4 +1,4 @@
-import type { InsurerOrder } from '../types.ts';
+import type { InsurerChecklistMap, InsurerOrder, InsurerOsGeneralStatus } from '../types.ts';
 import type {
   DailyMetricPoint,
   PerformancePersonRow,
@@ -9,13 +9,14 @@ import type { OrdemServico, StatusOS } from './boxNormalize.ts';
 import { getTodayBahiaIsoDate, splitUniqueTecnicoNames } from './boxNormalize.ts';
 import {
   formatSpreadsheetDateBR,
+  isValidSeguradoraOsNumber,
   normalizeSearchText,
   normalizeSpreadsheetDate,
   parseBrazilianNumber,
   type ImportedSpreadsheetRow,
   type LocalImportTabKey,
 } from './localSpreadsheetImport.ts';
-import { normalizePlate, sanitizeInsurerEntityType } from './seguradoras.ts';
+import { areAllChecklistStepsCompleted, normalizePlate, sanitizeInsurerEntityType } from './seguradoras.ts';
 
 const BAHIA_OFFSET_MS = 3 * 60 * 60 * 1000;
 
@@ -528,14 +529,19 @@ export function adaptImportedRowsToRelatorioPayload(
 
 /**
  * Mapeia texto de situação/status da planilha de Seguradoras para os status internos do painel.
- * Garante que CONCLUÍDA/CONCLUIDA mapeie exatamente para 'Concluída' para o filtro padrão funcionar.
+ * Normaliza acentos e caixa alta/baixa para mapear CONCLUÍDA, ABERTA, PENDENTE, FECHADA e variações.
  */
 export function mapSpreadsheetStatusToInsurerStatus(
   raw: unknown
-): 'Em Aberto' | 'Pendente' | 'Fechado' | 'Concluída' {
+): InsurerOsGeneralStatus {
   const norm = normalizeSearchText(raw);
   if (!norm) return 'Em Aberto';
-  if (norm.includes('conclu') || norm.includes('entreg') || norm.includes('finaliz')) {
+  if (
+    norm.includes('conclu') ||
+    norm.includes('entreg') ||
+    norm.includes('finaliz') ||
+    norm.includes('baixad')
+  ) {
     return 'Concluída';
   }
   if (norm.includes('fechad') || norm.includes('faturad') || norm.includes('encerr')) {
@@ -544,26 +550,86 @@ export function mapSpreadsheetStatusToInsurerStatus(
   if (norm.includes('pendent') || norm.includes('aguard')) {
     return 'Pendente';
   }
+  if (norm.includes('abert') || norm.includes('execuc') || norm.includes('andamento')) {
+    return 'Em Aberto';
+  }
   return 'Em Aberto';
+}
+
+function fnv1aSlug(input: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+/**
+ * Gera um ID determinístico no Firestore para `/seguradoras_checklists/{checklistId}`
+ * baseado no Nº da O.S. (normalizado) para nunca perder o checklist em reimportações.
+ */
+export function buildSeguradoraChecklistDocId(order: {
+  os_number?: string;
+  plate?: string;
+  id?: string;
+}): string {
+  const rawOs = cleanText(order.os_number).toUpperCase();
+  if (rawOs && isValidSeguradoraOsNumber(rawOs)) {
+    const safeOs = rawOs.replace(/[^A-Z0-9_-]/g, '_').replace(/^_+|_+$/g, '');
+    if (safeOs && safeOs.length <= 72) {
+      return `os_${safeOs}`;
+    }
+    return `os_${fnv1aSlug(rawOs)}`;
+  }
+
+  const plateClean = cleanText(order.plate).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (plateClean) {
+    return `pl_${plateClean.slice(0, 20)}`;
+  }
+
+  const safeId = cleanText(order.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80);
+  return safeId ? `ord_${safeId}` : `ord_${fnv1aSlug(JSON.stringify(order))}`;
+}
+
+export function deriveOrderStatusWithChecklist(
+  baseStatus: InsurerOsGeneralStatus,
+  checklist?: InsurerChecklistMap
+): InsurerOsGeneralStatus {
+  if (baseStatus === 'Concluída') return 'Concluída';
+  if (!checklist) return baseStatus;
+  if (areAllChecklistStepsCompleted(checklist) || checklist.veiculo_entregue?.completed) {
+    return 'Concluída';
+  }
+  if (checklist.cliente_avisado_pagamento_retirada?.completed && baseStatus === 'Em Aberto') {
+    return 'Fechado';
+  }
+  return baseStatus;
 }
 
 /**
  * Adaptador: 10+ colunas importadas (Seguradoras, incluindo cabeçalhos agrupados) -> InsurerOrder[].
+ * Exclui automaticamente linhas sem Nº O.S. válido (como linha de total / S/N).
  */
 export function adaptImportedRowsToInsurerOrders(
   rows: ImportedSpreadsheetRow[],
   options?: { lastImportedAt?: string | null }
 ): InsurerOrder[] {
   const fallbackTimestamp = options?.lastImportedAt || new Date().toISOString();
+  const orders: InsurerOrder[] = [];
 
-  return rows.map((row) => {
+  for (const row of rows) {
     const c = row.cells;
+    const numeroOs = cleanText(c.numeroOs);
+    if (!isValidSeguradoraOsNumber(numeroOs)) {
+      continue;
+    }
+
     const emissaoRaw = cleanText(c.emissao);
     const openedAt = extractIsoDatePart(emissaoRaw) || undefined;
     const emissaoTime = extractTimeHHMMPart(emissaoRaw);
     const createdAt = openedAt ? buildBahiaIsoTimestamp(openedAt, emissaoTime) : fallbackTimestamp;
 
-    const numeroOs = cleanText(c.numeroOs);
     const pessoa = cleanText(c.pessoa) || 'Cliente não informado';
     const seguradora = cleanText(c.seguradora) || 'Não informada';
     const modelo = cleanText(c.modelo);
@@ -581,9 +647,9 @@ export function adaptImportedRowsToInsurerOrders(
       ? normalizeSearchText(consultor).replace(/[^a-z0-9]/g, '')
       : '';
 
-    return {
+    orders.push({
       id: `imp-seg-${row.id}`,
-      os_number: numeroOs || 'S/N',
+      os_number: numeroOs,
       plate: placa,
       bike_model: modelo,
       customer_name: pessoa,
@@ -605,6 +671,8 @@ export function adaptImportedRowsToInsurerOrders(
       created_at: createdAt,
       updated_at: fallbackTimestamp,
       updated_by: 'Importação Excel/CSV',
-    };
-  });
+    });
+  }
+
+  return orders;
 }

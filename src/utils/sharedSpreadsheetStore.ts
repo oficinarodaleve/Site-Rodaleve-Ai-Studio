@@ -40,13 +40,16 @@ import {
 } from './localSpreadsheetStore.ts';
 
 /**
- * Limites conservadores para evitar o teto de 1 MiB/documento e 10 MiB/commit do Firestore:
- * - 100 linhas compactadas por chunk (~40–65 KB típicos, >15x abaixo de 1 MiB)
- * - No máximo 4 chunks ou ~400 KB estimados por writeBatch sequencial (>25x abaixo de 10 MiB)
+ * Formato compacto v2 para reduzir drasticamente o nº de documentos/gravações no Firestore:
+ * - Cada chunk armazena `cols` (1x por documento) e `rows: string[]` (tuplas JSON compactas, SEM arrays aninhados)
+ * - Empacotamento dinâmico por orçamento de bytes (~450 KB UTF-8 ou 2.000 linhas/chunk, <50% do limite de 1 MiB)
+ * - Batches sequenciais pequenos (<= 2 ops e <= 600 KB por commit) -> ~21-26 chunks para 41.243 linhas em vez de 413
  */
-export const CHUNK_SIZE = 100;
-export const MAX_BATCH_OPS = 4;
-export const MAX_BATCH_BYTES = 400_000;
+export const CHUNK_FORMAT_VERSION = 2;
+export const MAX_CHUNK_ROWS = 2000;
+export const MAX_CHUNK_BYTES = 450_000;
+export const MAX_BATCH_OPS = 2;
+export const MAX_BATCH_BYTES = 600_000;
 export const MAX_DOC_SAFE_BYTES = 850_000;
 export const BATCH_TIMEOUT_MS = 25_000;
 export const READ_TIMEOUT_MS = 20_000;
@@ -72,6 +75,7 @@ export interface SharedImportMeta {
   totalMercadoria: number;
   valorTotal: number;
   chunkCount: number;
+  chunkRowCounts?: number[];
   statusCounts?: Record<string, number>;
   lastReport?: ImportReportStats | null;
   updatedAt: string;
@@ -140,12 +144,23 @@ export function getChunkDocId(chunkIdx: number): string {
   return `chunk_${String(chunkIdx).padStart(5, '0')}`;
 }
 
+export interface CompactPackedChunk {
+  chunkIndex: number;
+  v: number;
+  cols: string[];
+  rows: string[];
+  rowCount: number;
+  startRowIndex: number;
+  endRowIndex: number;
+  estimatedBytes: number;
+}
+
 /**
  * Estima tamanho serializado aproximado em bytes UTF-8 de um payload JSON.
  */
 export function estimateJsonBytes(value: unknown): number {
   try {
-    const str = JSON.stringify(value);
+    const str = typeof value === 'string' ? value : JSON.stringify(value);
     if (typeof TextEncoder !== 'undefined') {
       return new TextEncoder().encode(str).length;
     }
@@ -155,9 +170,278 @@ export function estimateJsonBytes(value: unknown): number {
   }
 }
 
+function utf8ByteLength(str: string): number {
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(str).length;
+  }
+  return str.length * 2;
+}
+
+/**
+ * Compacta uma linha para formato posicional v2 em string JSON (evita chaves repetidas e
+ * arrays aninhados proibidos no Firestore).
+ */
+export function encodeCompactRowTuple(
+  row: ImportedSpreadsheetRow,
+  colKeys: string[]
+): string {
+  const tuple: Array<string | number> = [row.id];
+  for (let i = 0; i < colKeys.length; i += 1) {
+    const val = row.cells[colKeys[i]];
+    tuple.push(val === undefined || val === null ? '' : val);
+  }
+  while (tuple.length > 1) {
+    const last = tuple[tuple.length - 1];
+    if (last === '' || last === 0) {
+      tuple.pop();
+    } else {
+      break;
+    }
+  }
+  return JSON.stringify(tuple);
+}
+
+/**
+ * Reconstrói objeto `ImportedSpreadsheetRow` a partir de uma tupla compacta v2.
+ */
+export function decodeCompactRowTuple(
+  rawItem: string | Array<string | number>,
+  colKeys: string[],
+  tabKey: LocalImportTabKey,
+  columns: SpreadsheetColumnDef[],
+  fallbackIdx: number
+): ImportedSpreadsheetRow {
+  let parsed: unknown[] = [];
+  if (typeof rawItem === 'string') {
+    try {
+      const dec = JSON.parse(rawItem);
+      if (Array.isArray(dec)) parsed = dec;
+    } catch {
+      parsed = [];
+    }
+  } else if (Array.isArray(rawItem)) {
+    parsed = rawItem;
+  }
+
+  const colTypeByKey = new Map<string, SpreadsheetColumnDef['type']>();
+  for (const col of columns) {
+    colTypeByKey.set(col.key, col.type);
+  }
+
+  const id =
+    typeof parsed[0] === 'string' && parsed[0]
+      ? parsed[0]
+      : `row-${tabKey}-${fallbackIdx}`;
+  const cells: Record<string, string | number> = {};
+  for (let i = 0; i < colKeys.length; i += 1) {
+    const key = colKeys[i];
+    const val = parsed[i + 1];
+    const colType = colTypeByKey.get(key);
+    if (colType === 'currency') {
+      cells[key] = typeof val === 'number' && Number.isFinite(val) ? val : 0;
+    } else {
+      cells[key] = val === undefined || val === null ? '' : String(val);
+    }
+  }
+
+  return {
+    id,
+    stableKey: buildStableRowKey(cells, tabKey),
+    dedupKey: buildRowDeduplicationKey(cells, columns),
+    cells,
+  };
+}
+
+/**
+ * Empacota linhas em chunks v2 por orçamento de bytes (~450 KB) e máximo de linhas (2.000).
+ * Se `existingChunkRowCounts` for informado (atualização parcial incremental), preserva as fronteiras
+ * dos chunks existentes para não regravar histórico intocado e só cria novos chunks no final.
+ */
+export function packRowsIntoCompactChunks(
+  rows: ImportedSpreadsheetRow[],
+  columns: SpreadsheetColumnDef[],
+  options?: {
+    maxChunkRows?: number;
+    maxChunkBytes?: number;
+    maxDocSafeBytes?: number;
+    existingChunkRowCounts?: number[] | null;
+    changedIndexes?: number[];
+  }
+): {
+  chunks: CompactPackedChunk[];
+  chunkRowCounts: number[];
+  dirtyChunkIndexes: number[];
+} {
+  const maxChunkRows = options?.maxChunkRows ?? MAX_CHUNK_ROWS;
+  const maxChunkBytes = options?.maxChunkBytes ?? MAX_CHUNK_BYTES;
+  const maxDocSafeBytes = options?.maxDocSafeBytes ?? MAX_DOC_SAFE_BYTES;
+  const colKeys = columns.map((c) => c.key);
+  const colsOverheadBytes = utf8ByteLength(JSON.stringify(colKeys)) + 180;
+
+  if (rows.length === 0) {
+    return { chunks: [], chunkRowCounts: [], dirtyChunkIndexes: [] };
+  }
+
+  const prevCounts = Array.isArray(options?.existingChunkRowCounts)
+    ? options!.existingChunkRowCounts.filter((n) => Number.isInteger(n) && n > 0)
+    : null;
+
+  // Verifica se podemos aproveitar fronteiras incrementais (atualizações parciais sem regravar histórico)
+  const changedList = options?.changedIndexes;
+  if (prevCounts && prevCounts.length > 0 && changedList !== undefined) {
+    const prevTotal = prevCounts.reduce((acc, n) => acc + n, 0);
+    if (rows.length >= prevTotal) {
+      const dirtySet = new Set<number>();
+      const chunkRanges: Array<{ start: number; end: number }> = [];
+      let cursor = 0;
+      for (const count of prevCounts) {
+        chunkRanges.push({ start: cursor, end: cursor + count });
+        cursor += count;
+      }
+
+      // Marca chunks tocados por changedIndexes
+      for (const rowIdx of changedList) {
+        if (rowIdx >= prevTotal) continue;
+        for (let ci = 0; ci < chunkRanges.length; ci += 1) {
+          if (rowIdx >= chunkRanges[ci].start && rowIdx < chunkRanges[ci].end) {
+            dirtySet.add(ci);
+            break;
+          }
+        }
+      }
+
+      const chunks: CompactPackedChunk[] = [];
+      let incrementalValid = true;
+
+      for (let ci = 0; ci < chunkRanges.length; ci += 1) {
+        const range = chunkRanges[ci];
+        const isLastExisting = ci === chunkRanges.length - 1;
+        const encodedRows: string[] = [];
+        let bytes = colsOverheadBytes;
+
+        for (let r = range.start; r < range.end; r += 1) {
+          const enc = encodeCompactRowTuple(rows[r], colKeys);
+          bytes += utf8ByteLength(enc) + 3;
+          encodedRows.push(enc);
+        }
+
+        // Anexa novas linhas ao último chunk se ainda couberem dentro do orçamento seguro
+        let effectiveEnd = range.end;
+        if (isLastExisting && cursor < rows.length) {
+          while (cursor < rows.length) {
+            const nextEnc = encodeCompactRowTuple(rows[cursor], colKeys);
+            const nextBytes = utf8ByteLength(nextEnc) + 3;
+            if (encodedRows.length >= maxChunkRows || bytes + nextBytes > maxChunkBytes) {
+              break;
+            }
+            encodedRows.push(nextEnc);
+            bytes += nextBytes;
+            cursor += 1;
+            effectiveEnd = cursor;
+            dirtySet.add(ci);
+          }
+        }
+
+        if (bytes > maxDocSafeBytes || encodedRows.length > 3000) {
+          incrementalValid = false;
+          break;
+        }
+
+        chunks.push({
+          chunkIndex: ci,
+          v: CHUNK_FORMAT_VERSION,
+          cols: colKeys,
+          rows: encodedRows,
+          rowCount: encodedRows.length,
+          startRowIndex: range.start,
+          endRowIndex: effectiveEnd,
+          estimatedBytes: bytes,
+        });
+      }
+
+      if (incrementalValid) {
+        // Empacota linhas novas excedentes após o último chunk existente
+        while (cursor < rows.length) {
+          const start = cursor;
+          const encodedRows: string[] = [];
+          let bytes = colsOverheadBytes;
+          while (cursor < rows.length) {
+            const enc = encodeCompactRowTuple(rows[cursor], colKeys);
+            const encBytes = utf8ByteLength(enc) + 3;
+            if (encodedRows.length > 0 && (encodedRows.length >= maxChunkRows || bytes + encBytes > maxChunkBytes)) {
+              break;
+            }
+            encodedRows.push(enc);
+            bytes += encBytes;
+            cursor += 1;
+          }
+          const ci = chunks.length;
+          dirtySet.add(ci);
+          chunks.push({
+            chunkIndex: ci,
+            v: CHUNK_FORMAT_VERSION,
+            cols: colKeys,
+            rows: encodedRows,
+            rowCount: encodedRows.length,
+            startRowIndex: start,
+            endRowIndex: cursor,
+            estimatedBytes: bytes,
+          });
+        }
+
+        return {
+          chunks,
+          chunkRowCounts: chunks.map((c) => c.rowCount),
+          dirtyChunkIndexes: Array.from(dirtySet).sort((a, b) => a - b),
+        };
+      }
+    }
+  }
+
+  // Empacotamento completo por orçamento de bytes (~450 KB / até 2.000 linhas)
+  const chunks: CompactPackedChunk[] = [];
+  let cursor = 0;
+  while (cursor < rows.length) {
+    const start = cursor;
+    const encodedRows: string[] = [];
+    let bytes = colsOverheadBytes;
+
+    while (cursor < rows.length) {
+      const enc = encodeCompactRowTuple(rows[cursor], colKeys);
+      const encBytes = utf8ByteLength(enc) + 3;
+      if (
+        encodedRows.length > 0 &&
+        (encodedRows.length >= maxChunkRows || bytes + encBytes > maxChunkBytes)
+      ) {
+        break;
+      }
+      encodedRows.push(enc);
+      bytes += encBytes;
+      cursor += 1;
+    }
+
+    chunks.push({
+      chunkIndex: chunks.length,
+      v: CHUNK_FORMAT_VERSION,
+      cols: colKeys,
+      rows: encodedRows,
+      rowCount: encodedRows.length,
+      startRowIndex: start,
+      endRowIndex: cursor,
+      estimatedBytes: bytes,
+    });
+  }
+
+  return {
+    chunks,
+    chunkRowCounts: chunks.map((c) => c.rowCount),
+    dirtyChunkIndexes: chunks.map((c) => c.chunkIndex),
+  };
+}
+
 /**
  * Compacta uma linha para gravação no Firestore removendo strings duplicadas
- * (dedupKey e stableKey são reconstruídas na leitura, reduzindo ~60% do tamanho).
+ * (mantida para compatibilidade de testes e leitura v1).
  */
 export function compactRowForFirestore(row: ImportedSpreadsheetRow): {
   id: string;
@@ -170,7 +454,7 @@ export function compactRowForFirestore(row: ImportedSpreadsheetRow): {
 }
 
 /**
- * Reconstrói stableKey e dedupKey ao ler linhas compactadas do Firestore.
+ * Reconstrói stableKey e dedupKey ao ler linhas compactadas (v1 objetos ou v2 tuplas).
  */
 export function hydrateRowFromFirestore(
   raw: { id?: string; dedupKey?: string; stableKey?: string; cells?: Record<string, string | number> },
@@ -192,6 +476,51 @@ export function hydrateRowFromFirestore(
       ? raw.id
       : `row-${tabKey}-${fallbackIdx}`;
   return { id, stableKey, dedupKey, cells };
+}
+
+/**
+ * Hidrata um documento de chunk vindo do Firestore suportando tanto v2 (tuplas em `string[]`)
+ * quanto legado v1 (`{ id, cells }[]`).
+ */
+export function hydrateChunkFromFirestore(
+  chunkData: Record<string, unknown>,
+  tabKey: LocalImportTabKey,
+  columns: SpreadsheetColumnDef[],
+  startFallbackIdx: number
+): ImportedSpreadsheetRow[] {
+  const rawRows = chunkData.rows;
+  if (!Array.isArray(rawRows)) return [];
+
+  if (Number(chunkData.v) === 2 && Array.isArray(chunkData.cols)) {
+    const colKeys = chunkData.cols.map((c) => String(c));
+    return rawRows.map((item, i) =>
+      decodeCompactRowTuple(
+        item as string | Array<string | number>,
+        colKeys,
+        tabKey,
+        columns,
+        startFallbackIdx + i
+      )
+    );
+  }
+
+  return rawRows.map((rawRow, i) => {
+    if (typeof rawRow === 'string') {
+      const colKeys = columns.map((c) => c.key);
+      return decodeCompactRowTuple(rawRow, colKeys, tabKey, columns, startFallbackIdx + i);
+    }
+    return hydrateRowFromFirestore(
+      (rawRow || {}) as {
+        id?: string;
+        dedupKey?: string;
+        stableKey?: string;
+        cells?: Record<string, string | number>;
+      },
+      tabKey,
+      columns,
+      startFallbackIdx + i
+    );
+  });
 }
 
 export function computeStatusCounts(
@@ -664,16 +993,10 @@ export async function loadSharedTabImportState(
 
     const remoteRows: ImportedSpreadsheetRow[] = [];
     chunksSnap.forEach((chunkDoc) => {
-      const cdata = chunkDoc.data();
-      if (Array.isArray(cdata.rows)) {
-        for (const rawRow of cdata.rows as Array<{
-          id?: string;
-          dedupKey?: string;
-          stableKey?: string;
-          cells?: Record<string, string | number>;
-        }>) {
-          remoteRows.push(hydrateRowFromFirestore(rawRow, tabKey, columns, remoteRows.length));
-        }
+      const cdata = chunkDoc.data() as Record<string, unknown>;
+      const hydratedChunk = hydrateChunkFromFirestore(cdata, tabKey, columns, remoteRows.length);
+      for (const item of hydratedChunk) {
+        remoteRows.push(item);
       }
     });
 
@@ -775,7 +1098,7 @@ export async function saveSharedTabImportState(
   const resolvedFileName = (fileName || state.lastFileName || 'planilha.xlsx').trim().slice(0, 255);
   const summary = computeImportedSummary(state.rows, state.rows.length, tabKey);
   const statusCounts = computeStatusCounts(state.rows, tabKey);
-  const newChunkCount = Math.ceil(state.rows.length / CHUNK_SIZE);
+  const columns = getColumnsForTab(tabKey);
   const lastReport = options?.lastReport ?? state.lastReport ?? null;
   const confirmedSet = new Set<number>(options?.alreadyConfirmedChunkIndexes || []);
   const targetInfo = getActiveFirestoreTargetInfo();
@@ -785,6 +1108,7 @@ export async function saveSharedTabImportState(
 
     let prevChunkCount = options?.previousChunkCount;
     let prevTotalRows = 0;
+    let prevChunkRowCounts: number[] | null = null;
     if (prevChunkCount === undefined) {
       try {
         const prevMetaSnap = await withTimeout(
@@ -796,6 +1120,9 @@ export async function saveSharedTabImportState(
           const prevData = prevMetaSnap.data();
           prevChunkCount = Number(prevData.chunkCount || 0);
           prevTotalRows = Number(prevData.totalRows || 0);
+          if (Array.isArray(prevData.chunkRowCounts)) {
+            prevChunkRowCounts = prevData.chunkRowCounts.map((n: unknown) => Number(n || 0));
+          }
         } else {
           prevChunkCount = 0;
         }
@@ -808,22 +1135,25 @@ export async function saveSharedTabImportState(
       }
     }
 
-    // Se a nuvem ainda está vazia (0 chunks), nunca confia em changedIndexes parcial
-    const allDirtyChunkIndexes = computeDirtyChunkIndexes(
-      state.rows.length,
-      CHUNK_SIZE,
-      prevChunkCount > 0 ? options?.changedIndexes : undefined,
-      prevChunkCount
-    );
+    const packed = packRowsIntoCompactChunks(state.rows, columns, {
+      existingChunkRowCounts: prevChunkCount > 0 ? prevChunkRowCounts : null,
+      changedIndexes:
+        prevChunkCount > 0 && prevChunkRowCounts && prevChunkRowCounts.length > 0
+          ? options?.changedIndexes
+          : undefined,
+    });
 
+    const newChunkCount = packed.chunks.length;
+    const allDirtyChunkIndexes = packed.dirtyChunkIndexes;
     const pendingChunkIndexes = allDirtyChunkIndexes.filter((idx) => !confirmedSet.has(idx));
 
-    // Atalho incremental leve: se já existe base na nuvem e nada mudou (100% duplicadas)
+    // Atalho incremental leve: se já existe base v2 na nuvem e nada mudou (100% duplicadas)
     if (
       prevChunkCount > 0 &&
+      prevChunkRowCounts &&
+      prevChunkRowCounts.length === newChunkCount &&
       prevTotalRows === state.rows.length &&
-      allDirtyChunkIndexes.length === 0 &&
-      (prevChunkCount <= newChunkCount)
+      allDirtyChunkIndexes.length === 0
     ) {
       options?.onProgress?.({
         phase: 'done',
@@ -849,26 +1179,22 @@ export async function saveSharedTabImportState(
       | { type: 'delete'; ref: DocumentReference; chunkIndex: number }
     > = [];
 
-    // 1. Prepara chunks compactados e valida teto individual de 850 KB por documento
+    // 1. Prepara chunks v2 compactados por orçamento de bytes e valida teto seguro por documento
     for (const chunkIdx of pendingChunkIndexes) {
-      const start = chunkIdx * CHUNK_SIZE;
-      const slice = state.rows.slice(start, start + CHUNK_SIZE).map(compactRowForFirestore);
+      const packedChunk = packed.chunks[chunkIdx];
+      if (!packedChunk) continue;
       const payload: Record<string, unknown> = {
         tabKey,
-        chunkIndex: chunkIdx,
-        rows: slice,
-        rowCount: slice.length,
+        v: packedChunk.v,
+        chunkIndex: packedChunk.chunkIndex,
+        cols: packedChunk.cols,
+        rows: packedChunk.rows,
+        rowCount: packedChunk.rowCount,
         updatedAt: serverTimestamp(),
       };
-      const estimatedDocBytes = estimateJsonBytes({
-        tabKey,
-        chunkIndex: chunkIdx,
-        rows: slice,
-        rowCount: slice.length,
-      });
-      if (estimatedDocBytes > MAX_DOC_SAFE_BYTES) {
+      if (packedChunk.estimatedBytes > MAX_DOC_SAFE_BYTES) {
         const err = new Error(
-          `Lote ${getChunkDocId(chunkIdx)} excede o limite seguro (${Math.round(estimatedDocBytes / 1024)} KB > ${Math.round(MAX_DOC_SAFE_BYTES / 1024)} KB). Reduza textos muito longos nesse trecho.`
+          `Lote ${getChunkDocId(chunkIdx)} excede o limite seguro (${Math.round(packedChunk.estimatedBytes / 1024)} KB > ${Math.round(MAX_DOC_SAFE_BYTES / 1024)} KB). Reduza textos muito longos nesse trecho.`
         ) as Error & { code?: string };
         err.code = 'invalid-argument';
         throw err;
@@ -889,7 +1215,7 @@ export async function saveSharedTabImportState(
       });
     }
 
-    // 2. Remove apenas chunks excedentes caso a base tenha diminuído
+    // 2. Remove chunks excedentes (inclusive sobras de formato legado 100 linhas/chunk)
     if (prevChunkCount && prevChunkCount > newChunkCount) {
       for (let i = newChunkCount; i < prevChunkCount; i += 1) {
         const orphanRef = doc(
@@ -918,13 +1244,13 @@ export async function saveSharedTabImportState(
     );
 
     const totalBatches = Math.max(1, plannedBatchesPreview.length);
-    console.info('[sharedSpreadsheetStore] Iniciando envio sequencial ao Firestore', {
+    console.info('[sharedSpreadsheetStore] Iniciando envio sequencial v2 ao Firestore', {
       ...targetInfo,
       tabKey,
       totalRows: state.rows.length,
-      chunkSize: CHUNK_SIZE,
-      maxBatchOps: MAX_BATCH_OPS,
-      maxBatchBytes: MAX_BATCH_BYTES,
+      totalChunks: newChunkCount,
+      maxChunkRows: MAX_CHUNK_ROWS,
+      maxChunkBytes: MAX_CHUNK_BYTES,
       dirtyChunks: pendingChunkIndexes.length,
       alreadyConfirmed: alreadyDoneChunks,
       totalBatches: plannedBatchesPreview.length,
@@ -942,8 +1268,8 @@ export async function saveSharedTabImportState(
       total: totalChunksToSend,
       message:
         alreadyDoneChunks > 0
-          ? `Retomando envio: ${pendingChunkIndexes.length} lote(s) pendente(s) em ${totalBatches} requisição(ões)...`
-          : `Enviando ${pendingChunkIndexes.length} chunk(s) em ${totalBatches} lote(s) pequenos...`,
+          ? `Retomando envio: ${pendingChunkIndexes.length} lote(s) compacto(s) pendente(s)...`
+          : `Enviando ${pendingChunkIndexes.length} chunk(s) compacto(s) em ${totalBatches} lote(s)...`,
     });
 
     let writtenChunksCount = alreadyDoneChunks;
@@ -1026,6 +1352,7 @@ export async function saveSharedTabImportState(
       totalMercadoria: summary.totalMercadoria,
       valorTotal: summary.valorTotal,
       chunkCount: newChunkCount,
+      chunkRowCounts: packed.chunkRowCounts,
       statusCounts,
       ...(lastReport ? { lastReport } : {}),
       lastImportedAt: serverTimestamp(),
@@ -1168,7 +1495,6 @@ export async function migrateLocalImportsToFirestore(
       };
     }
 
-    const prevChunkCount = Math.ceil(remote.rows.length / CHUNK_SIZE);
     const saveRes = await saveSharedTabImportState(
       tabKey,
       {
@@ -1182,7 +1508,6 @@ export async function migrateLocalImportsToFirestore(
       local.lastFileName || remote.lastFileName || 'migracao-local.xlsx',
       {
         changedIndexes: merged.changedIndexes,
-        previousChunkCount: prevChunkCount,
         lastReport: {
           addedCount: merged.addedCount,
           updatedCount: merged.updatedCount,
@@ -1291,6 +1616,7 @@ export async function clearSharedTabImportState(
       totalMercadoria: 0,
       valorTotal: 0,
       chunkCount: 0,
+      chunkRowCounts: [],
       statusCounts: {},
       lastImportedAt: null,
       updatedAt: serverTimestamp(),

@@ -283,6 +283,11 @@
         "chunkCount": {
           "type": "number"
         },
+        "chunkRowCounts": {
+          "type": "array",
+          "items": { "type": "number" },
+          "description": "Row count per compact chunk document for incremental partial updates."
+        },
         "statusCounts": {
           "type": "object",
           "description": "Pre-aggregated count per status string."
@@ -300,7 +305,7 @@
     },
     "InternalImportChunkDoc": {
       "title": "InternalImportChunkDoc",
-      "description": "Paginated chunk of mapped spreadsheet rows for shared internal imports.",
+      "description": "Paginated compact chunk (v1 objects or v2 string tuple rows with cols header) for shared internal imports.",
       "type": "object",
       "properties": {
         "tabKey": {
@@ -310,8 +315,18 @@
         "chunkIndex": {
           "type": "number"
         },
+        "v": {
+          "type": "number",
+          "description": "Compact chunk format version (2 for JSON tuple strings)."
+        },
+        "cols": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Ordered column keys stored once per v2 chunk."
+        },
         "rows": {
-          "type": "array"
+          "type": "array",
+          "description": "Array of v2 JSON-encoded tuple strings or v1 row objects."
         },
         "rowCount": {
           "type": "number"
@@ -388,6 +403,50 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["email", "name", "role", "active", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "SeguradoraChecklistDoc": {
+      "title": "SeguradoraChecklistDoc",
+      "description": "Persistent 8-stage workflow checklist and vistoria complementar state per Seguradoras O.S., preserved across spreadsheet re-imports.",
+      "type": "object",
+      "properties": {
+        "checklistId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "os_number": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "plate": { "type": "string", "maxLength": 20 },
+        "checklist": {
+          "type": "object",
+          "description": "8-stage checklist completion map with actor and timestamp."
+        },
+        "vistoria_status": {
+          "type": "string",
+          "enum": [
+            "Não necessária",
+            "Aguardando solicitação",
+            "Solicitada — Aguardando autorização",
+            "Autorizada",
+            "Negada"
+          ]
+        },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "updatedByEmail": { "type": "string", "format": "email", "maxLength": 180 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "checklistId",
+        "os_number",
+        "checklist",
+        "vistoria_status",
+        "updatedByUid",
+        "updatedByName",
+        "updatedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -406,6 +465,10 @@
     "/seguradoras_orders/{orderId}": {
       "schema": { "$ref": "#/entities/SeguradoraOrderDoc" },
       "description": "Restricted insurer service orders synced across authorized devices."
+    },
+    "/seguradoras_checklists/{checklistId}": {
+      "schema": { "$ref": "#/entities/SeguradoraChecklistDoc" },
+      "description": "Persistent 8-stage workflow checklists per Seguradora O.S., shared between Consultants, Gestors, and Admins."
     },
     "/seguradoras_insurers/{insurerId}": {
       "schema": { "$ref": "#/entities/SeguradoraInsurerDoc" },

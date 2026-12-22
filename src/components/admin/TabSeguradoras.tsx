@@ -38,6 +38,8 @@ import { auth } from '../../lib/firebase';
 import { LocalExcelImportSection } from '../internal/LocalExcelImportSection';
 import {
   adaptImportedRowsToInsurerOrders,
+  buildSeguradoraChecklistDocId,
+  deriveOrderStatusWithChecklist,
   sumFinancialTotals,
 } from '../../utils/localSpreadsheetAdapters';
 import {
@@ -62,6 +64,11 @@ import {
   syncInsurerToFirestore,
   syncOrderToFirestore,
 } from '../../lib/firestoreSync';
+import {
+  saveSeguradoraChecklistUpdate,
+  subscribeSeguradoraChecklists,
+  type SeguradoraChecklistRecord,
+} from '../../lib/seguradorasChecklistSync';
 import {
   deleteRodaleveSeguradorasOsViaSdk,
   fetchRodaleveSeguradorasOsViaSdk,
@@ -283,6 +290,8 @@ export function TabSeguradoras({
   const [syncingMicroWork, setSyncingMicroWork] = useState<boolean>(false);
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
   const [expandedOrderIds, setExpandedOrderIds] = useState<Record<string, boolean>>({});
+  const [checklistsByDocId, setChecklistsByDocId] = useState<Record<string, SeguradoraChecklistRecord>>({});
+  const [savingChecklistId, setSavingChecklistId] = useState<string | null>(null);
 
   // Filtros e busca
   const [search, setSearch] = useState('');
@@ -664,10 +673,28 @@ export function TabSeguradoras({
       setImportHydrated(true);
     });
 
+    const unsubChecklists = firebaseSignedIn
+      ? subscribeSeguradoraChecklists(
+          (records) => {
+            if (!cancelled) {
+              setChecklistsByDocId(records);
+            }
+          },
+          (err, meta) => {
+            console.error('[Seguradoras Checklists Sync ERROR]', {
+              code: meta?.code,
+              httpStatus: meta?.httpStatus,
+              message: err.message,
+            });
+          }
+        )
+      : () => {};
+
     return () => {
       cancelled = true;
       unsubDataSources();
       unsubRemote();
+      unsubChecklists();
     };
   }, [firebaseSignedIn, isAdmin, isGestor, onToast, user.email, user.id, user.name, user.role]);
 
@@ -831,7 +858,35 @@ export function TabSeguradoras({
     [importState.lastImportedAt, importState.rows]
   );
 
-  const activeOrders = dataSource === 'import' ? importedOrders : orders;
+  const baseOrdersForSource = dataSource === 'import' ? importedOrders : orders;
+
+  const activeOrders = useMemo(() => {
+    if (Object.keys(checklistsByDocId).length === 0) {
+      return baseOrdersForSource;
+    }
+    return baseOrdersForSource.map((order) => {
+      const checklistId = buildSeguradoraChecklistDocId(order);
+      const remote = checklistsByDocId[checklistId];
+      if (!remote) return order;
+      const mergedChecklist = {
+        ...(order.checklist || {}),
+        ...(remote.checklist || {}),
+      };
+      const nextStatus = deriveOrderStatusWithChecklist(order.status, mergedChecklist);
+      const nextUpdatedAt =
+        remote.updatedAt && (!order.updated_at || remote.updatedAt > order.updated_at)
+          ? remote.updatedAt
+          : order.updated_at;
+      return {
+        ...order,
+        checklist: mergedChecklist,
+        vistoria_status: remote.vistoria_status || order.vistoria_status,
+        status: nextStatus,
+        updated_at: nextUpdatedAt,
+        updated_by: remote.updatedByName || order.updated_by,
+      };
+    });
+  }, [baseOrdersForSource, checklistsByDocId]);
 
   const loggedConsultantKey = isConsultant
     ? normalizeConsultantUsername(user.username || '')
@@ -1314,27 +1369,107 @@ export function TabSeguradoras({
     }
   };
 
+  const persistChecklistToCloud = useCallback(
+    async (updatedOrder: InsurerOrder): Promise<{ ok: boolean; error?: string }> => {
+      if (!firebaseSignedIn || !auth.currentUser?.uid) {
+        onToast('error', 'Faça login com Google para salvar o checklist na nuvem compartilhada.');
+        return { ok: false, error: 'Login Google necessário.' };
+      }
+
+      const checklistId = buildSeguradoraChecklistDocId(updatedOrder);
+      const prevRecord = checklistsByDocId[checklistId];
+      const actorEmail = (auth.currentUser.email || user.email || '').trim().toLowerCase();
+      const optimisticRecord: SeguradoraChecklistRecord = {
+        checklistId,
+        os_number: updatedOrder.os_number || 'S/N',
+        plate: updatedOrder.plate || '',
+        checklist: updatedOrder.checklist,
+        vistoria_status: updatedOrder.vistoria_status,
+        updatedByUid: auth.currentUser.uid,
+        updatedByName: user.name,
+        updatedByEmail: actorEmail,
+        createdAt: prevRecord?.createdAt || updatedOrder.created_at || updatedOrder.updated_at,
+        updatedAt: updatedOrder.updated_at,
+      };
+
+      setChecklistsByDocId((prev) => ({
+        ...prev,
+        [checklistId]: optimisticRecord,
+      }));
+      setSavingChecklistId(checklistId);
+
+      try {
+        const res = await saveSeguradoraChecklistUpdate({
+          order: updatedOrder,
+          checklist: updatedOrder.checklist,
+          vistoria_status: updatedOrder.vistoria_status,
+          actor: {
+            uid: auth.currentUser.uid,
+            name: user.name,
+            email: actorEmail,
+          },
+        });
+
+        if (!res.ok) {
+          setChecklistsByDocId((prev) => {
+            const copy = { ...prev };
+            if (prevRecord) copy[checklistId] = prevRecord;
+            else delete copy[checklistId];
+            return copy;
+          });
+          onToast('error', res.error || 'Não foi possível salvar o checklist no Firebase.');
+          return { ok: false, error: res.error };
+        }
+
+        if (res.record) {
+          setChecklistsByDocId((prev) => ({
+            ...prev,
+            [checklistId]: res.record!,
+          }));
+        }
+
+        if (updatedOrder.data_source !== 'import' && !isConsultant) {
+          void persistOrderMutation(updatedOrder, false).catch(() => {});
+        }
+        return { ok: true };
+      } finally {
+        setSavingChecklistId((curr) => (curr === checklistId ? null : curr));
+      }
+    },
+    [checklistsByDocId, firebaseSignedIn, isConsultant, onToast, persistOrderMutation, user.email, user.name]
+  );
+
   const handleToggleChecklistStep = async (
     order: InsurerOrder,
     stepKey: InsurerChecklistStepKey,
     nextChecked: boolean
   ) => {
-    const updated = toggleInsurerChecklistStep(order, stepKey, nextChecked, user.name);
+    const actorUid = auth.currentUser?.uid || '';
+    const actorEmail = (auth.currentUser?.email || user.email || '').trim().toLowerCase();
+    const updatedBase = toggleInsurerChecklistStep(order, stepKey, nextChecked, user.name);
+    const updated: InsurerOrder = {
+      ...updatedBase,
+      checklist: {
+        ...updatedBase.checklist,
+        [stepKey]: {
+          ...updatedBase.checklist[stepKey]!,
+          ...(nextChecked && actorUid ? { completed_by_uid: actorUid } : {}),
+          ...(nextChecked && actorEmail ? { completed_by_email: actorEmail } : {}),
+        },
+      },
+    };
     try {
-      const result = await persistOrderMutation(updated, false);
+      const result = await persistChecklistToCloud(updated);
+      if (!result.ok) return;
       if (areAllChecklistStepsCompleted(updated.checklist) && updated.status === 'Concluída') {
         onToast(
           'success',
-          result.synced
-            ? 'Todas as 8 etapas concluídas! Veículo entregue e OS marcada como Concluída.'
-            : 'Todas as 8 etapas concluídas! OS marcada como Concluída localmente.'
+          'Todas as 8 etapas concluídas! Veículo entregue e OS marcada como Concluída na nuvem.'
         );
       } else if (stepKey === 'cliente_avisado_pagamento_retirada' && nextChecked) {
         onToast(
           'success',
-          result.synced
-            ? 'Etapa 7 concluída e OS fechada automaticamente!'
-            : 'Etapa 7 marcada e OS fechada localmente (pendente de envio).'
+          'Etapa 7 concluída e OS fechada automaticamente no checklist compartilhado!'
         );
       }
     } catch (err) {
@@ -1353,12 +1488,11 @@ export function TabSeguradoras({
       updated_by: user.name,
     };
     try {
-      const result = await persistOrderMutation(updated, false);
+      const result = await persistChecklistToCloud(updated);
+      if (!result.ok) return;
       onToast(
         'success',
-        result.synced
-          ? `Vistoria complementar atualizada para "${nextVistoria}".`
-          : 'Vistoria salva localmente.'
+        `Vistoria complementar atualizada para "${nextVistoria}" e salva na nuvem.`
       );
     } catch (err) {
       onToast('error', err instanceof Error ? err.message : 'Erro ao atualizar vistoria.');
@@ -1375,15 +1509,30 @@ export function TabSeguradoras({
   };
 
   const handleTriggerStep7WhatsApp = async (order: InsurerOrder) => {
-    const updated = toggleInsurerChecklistStep(
+    const actorUid = auth.currentUser?.uid || '';
+    const actorEmail = (auth.currentUser?.email || user.email || '').trim().toLowerCase();
+    const updatedBase = toggleInsurerChecklistStep(
       order,
       'cliente_avisado_pagamento_retirada',
       true,
       user.name
     );
+    const updated: InsurerOrder = {
+      ...updatedBase,
+      checklist: {
+        ...updatedBase.checklist,
+        cliente_avisado_pagamento_retirada: {
+          ...updatedBase.checklist.cliente_avisado_pagamento_retirada!,
+          ...(actorUid ? { completed_by_uid: actorUid } : {}),
+          ...(actorEmail ? { completed_by_email: actorEmail } : {}),
+        },
+      },
+    };
     try {
-      await persistOrderMutation(updated, false);
-      onToast('success', 'Etapa 7 marcada como concluída e OS fechada automaticamente.');
+      const result = await persistChecklistToCloud(updated);
+      if (result.ok) {
+        onToast('success', 'Etapa 7 marcada como concluída e OS fechada na nuvem.');
+      }
     } catch (err) {
       onToast('error', err instanceof Error ? err.message : 'Falha ao concluir etapa 7.');
     }
@@ -2325,7 +2474,7 @@ export function TabSeguradoras({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {dataSource === 'cloud' && (
+            {!isConsultant && dataSource === 'cloud' && (
               <button
                 type="button"
                 onClick={() => {
@@ -2339,54 +2488,58 @@ export function TabSeguradoras({
               </button>
             )}
 
-            <button
-              type="button"
-              disabled={syncing}
-              onClick={() => {
-                setDataSource('cloud');
-                void flushOutbox().then(() => fetchServerState());
-              }}
-              className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-              Sincronizar
-            </button>
+            {!isConsultant && (
+              <>
+                <button
+                  type="button"
+                  disabled={syncing}
+                  onClick={() => {
+                    setDataSource('cloud');
+                    void flushOutbox().then(() => fetchServerState());
+                  }}
+                  className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                  Sincronizar
+                </button>
 
-            <button
-              type="button"
-              onClick={() => void handleSyncFromMicroWorkAgent()}
-              disabled={syncingMicroWork}
-              title="Buscar OS de seguradoras manualmente via API MicroWork (/api/mw/seguradoras)"
-              className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text disabled:opacity-50"
-            >
-              <Cloud className={`h-3.5 w-3.5 text-brand-text ${syncingMicroWork ? 'animate-pulse' : ''}`} />
-              {syncingMicroWork ? 'Buscando API...' : 'Buscar via API MicroWork'}
-            </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSyncFromMicroWorkAgent()}
+                  disabled={syncingMicroWork}
+                  title="Buscar OS de seguradoras manualmente via API MicroWork (/api/mw/seguradoras)"
+                  className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text disabled:opacity-50"
+                >
+                  <Cloud className={`h-3.5 w-3.5 text-brand-text ${syncingMicroWork ? 'animate-pulse' : ''}`} />
+                  {syncingMicroWork ? 'Buscando API...' : 'Buscar via API MicroWork'}
+                </button>
 
-            <button
-              type="button"
-              onClick={handleExportOrdersJson}
-              className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text"
-            >
-              <Download className="h-3.5 w-3.5 text-brand-text" />
-              Exportar OS (JSON)
-            </button>
+                <button
+                  type="button"
+                  onClick={handleExportOrdersJson}
+                  className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text"
+                >
+                  <Download className="h-3.5 w-3.5 text-brand-text" />
+                  Exportar OS (JSON)
+                </button>
 
-            <input
-              ref={importInputRef}
-              type="file"
-              accept=".json,application/json"
-              className="hidden"
-              onChange={handleSelectMergeFile}
-            />
-            <button
-              type="button"
-              onClick={() => importInputRef.current?.click()}
-              className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text"
-            >
-              <Upload className="h-3.5 w-3.5 text-ink-muted" />
-              Mesclar / Importar OS
-            </button>
+                <input
+                  ref={importInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="hidden"
+                  onChange={handleSelectMergeFile}
+                />
+                <button
+                  type="button"
+                  onClick={() => importInputRef.current?.click()}
+                  className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text"
+                >
+                  <Upload className="h-3.5 w-3.5 text-ink-muted" />
+                  Mesclar / Importar OS
+                </button>
+              </>
+            )}
 
             {canEditOwnProfile && (
               <button
@@ -2429,14 +2582,16 @@ export function TabSeguradoras({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={openNewOrderModal}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-xs font-bold text-on-brand shadow-sm transition-colors hover:bg-brand-hover"
-            >
-              <Plus className="h-4 w-4" />
-              Nova OS (Seg. / Assoc.)
-            </button>
+            {!isConsultant && (
+              <button
+                type="button"
+                onClick={openNewOrderModal}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-xs font-bold text-on-brand shadow-sm transition-colors hover:bg-brand-hover"
+              >
+                <Plus className="h-4 w-4" />
+                Nova OS (Seg. / Assoc.)
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -2553,7 +2708,9 @@ export function TabSeguradoras({
             {kpis.completedCount}
           </p>
           <p className="mt-1 text-[11px] text-ink-muted tabular-nums">
-            8/8 etapas · de {kpis.total} OS no painel
+            {hiddenCompletedCount > 0
+              ? `Ocultas por padrão (${hiddenCompletedCount} no histórico)`
+              : `8/8 etapas · de ${kpis.total} OS no painel`}
           </p>
         </div>
       </div>
@@ -2948,26 +3105,30 @@ export function TabSeguradoras({
                         )}
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() => openEditOrderModal(order)}
-                        title="Editar dados da OS"
-                        className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-ink hover:bg-surface-neutral"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                        Editar
-                      </button>
+                      {!isConsultant && order.data_source !== 'import' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => openEditOrderModal(order)}
+                            title="Editar dados da OS"
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-ink hover:bg-surface-neutral"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            Editar
+                          </button>
 
-                      {canDelete && (
-                        <button
-                          type="button"
-                          onClick={() => setOrderToDelete(order)}
-                          title="Excluir OS"
-                          aria-label={`Excluir OS ${order.os_number || order.plate}`}
-                          className="inline-flex cursor-pointer items-center rounded-xl border border-border bg-card p-1.5 text-ink-muted hover:border-brand/40 hover:bg-brand-soft hover:text-brand-text"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                          {canDelete && (
+                            <button
+                              type="button"
+                              onClick={() => setOrderToDelete(order)}
+                              title="Excluir OS"
+                              aria-label={`Excluir OS ${order.os_number || order.plate}`}
+                              className="inline-flex cursor-pointer items-center rounded-xl border border-border bg-card p-1.5 text-ink-muted hover:border-brand/40 hover:bg-brand-soft hover:text-brand-text"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
@@ -3000,10 +3161,11 @@ export function TabSeguradoras({
                               <input
                                 type="checkbox"
                                 checked={checked}
+                                disabled={savingChecklistId === buildSeguradoraChecklistDocId(order)}
                                 onChange={(e) =>
                                   void handleToggleChecklistStep(order, step.key, e.target.checked)
                                 }
-                                className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded accent-brand"
+                                className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded accent-brand disabled:opacity-50"
                               />
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-2">
@@ -3042,13 +3204,14 @@ export function TabSeguradoras({
                                 </span>
                                 <select
                                   value={order.vistoria_status}
+                                  disabled={savingChecklistId === buildSeguradoraChecklistDocId(order)}
                                   onChange={(e) =>
                                     void handleInlineVistoriaChange(
                                       order,
                                       e.target.value as VistoriaComplementarStatus
                                     )
                                   }
-                                  className="rounded-xl border border-border bg-surface px-2.5 py-1.5 text-xs font-semibold text-ink focus:border-brand focus:outline-none"
+                                  className="rounded-xl border border-border bg-surface px-2.5 py-1.5 text-xs font-semibold text-ink focus:border-brand focus:outline-none disabled:opacity-50"
                                 >
                                   {VISTORIA_STATUS_OPTIONS.map((v) => (
                                     <option key={v} value={v}>

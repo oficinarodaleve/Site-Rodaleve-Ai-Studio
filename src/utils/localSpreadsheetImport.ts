@@ -336,13 +336,26 @@ export const SEGURADORAS_COLUMNS: SpreadsheetColumnDef[] = [
     minWidthClass: 'min-w-[120px]',
     optional: true,
     aliases: [
+      'sit',
+      'situac',
       'situacao',
       'situacao os',
       'situacao da os',
-      'status',
-      'status os',
+      'situacao atual',
+      'situacao servico',
+      'situacao do servico',
+      'situacao atendimento',
+      'situacao ordem servico',
       'situacao apontamento',
       'sit os',
+      'sit da os',
+      'sit apontamento',
+      'status',
+      'status os',
+      'status da os',
+      'estado',
+      'posicao',
+      'andamento',
     ],
   },
   {
@@ -766,6 +779,9 @@ export function parseCsvText(csvText: string, explicitDelimiter?: ';' | ','): un
   return rows.filter((row) => row.some((cell) => String(cell ?? '').trim().length > 0));
 }
 
+const STATUS_VALUE_HINT_REGEX =
+  /\b(conclu[ií]d[oa]|abert[oa]|em aberto|pendent[ea]|fechad[oa]|encerrad[oa]|finalizad[oa]|entregue|faturad[oa]|cancelad[oa]|aguardando|em andamento)\b/i;
+
 function matchHeaderToColumnIndex(
   headerRow: unknown[],
   columns: SpreadsheetColumnDef[]
@@ -780,12 +796,22 @@ function matchHeaderToColumnIndex(
     let matchedIdx = normalizedHeaders.findIndex(
       (h, idx) => !usedIndexes.has(idx) && h.length > 0 && candidates.includes(h)
     );
-    // 2) Fallback: contém/inicia quando for muito específico (>= 5 chars)
+    // 2) Fallback: prefixo/contém para abreviações (ex.: "Sit.", "Situac.") ou nomes estendidos
     if (matchedIdx < 0) {
       matchedIdx = normalizedHeaders.findIndex((h, idx) => {
-        if (usedIndexes.has(idx) || h.length < 4) return false;
+        if (usedIndexes.has(idx) || h.length < 3) return false;
+        if (
+          col.key === 'situacao' &&
+          (h === 'sit' ||
+            h.startsWith('sit ') ||
+            h.startsWith('situac') ||
+            h === 'status' ||
+            h.startsWith('status '))
+        ) {
+          return true;
+        }
         return candidates.some(
-          (cand) => cand.length >= 6 && (h === cand || h.includes(cand))
+          (cand) => cand.length >= 5 && (h === cand || h.includes(cand))
         );
       });
     }
@@ -799,11 +825,112 @@ function matchHeaderToColumnIndex(
   return { mapping, missing };
 }
 
+function rowLooksLikeHeaderContinuation(row: unknown[]): boolean {
+  const nonEmpty = row.map(normalizeCellText).filter(Boolean);
+  if (nonEmpty.length === 0) return false;
+  // Se contém data BR ou valor monetário, provavelmente é linha de dados e não continuação de cabeçalho
+  return !nonEmpty.some(
+    (txt) => /^\d{1,2}\/\d{1,2}\/\d{2,4}/.test(txt) || /^R\$\s*[\d.,]+$/.test(txt)
+  );
+}
+
+function isLikelyStatusText(val: unknown): boolean {
+  const norm = normalizeSearchText(val);
+  if (!norm || norm.length > 48) return false;
+  return STATUS_VALUE_HINT_REGEX.test(norm);
+}
+
+function refineHeaderMappingWithSampleRows(
+  nonEmptyRows: unknown[][],
+  headerRowIdx: number,
+  columns: SpreadsheetColumnDef[],
+  mapping: Map<string, number>,
+  tabKey: LocalImportTabKey
+): Map<string, number> {
+  const refined = new Map(mapping);
+  const usedIndexes = new Set<number>(refined.values());
+
+  // 1) Verifica linha adjacente de cabeçalho mesclado (rowIndex + 1 / rowIndex - 1) para colunas faltantes
+  const missingCols = columns.filter((c) => !refined.has(c.key));
+  if (missingCols.length > 0) {
+    for (const adjIdx of [headerRowIdx + 1, headerRowIdx - 1]) {
+      const adjRow = nonEmptyRows[adjIdx];
+      if (!adjRow || !rowLooksLikeHeaderContinuation(adjRow)) continue;
+      const adjMatch = matchHeaderToColumnIndex(adjRow, missingCols);
+      for (const [k, colIdx] of adjMatch.mapping.entries()) {
+        if (!refined.has(k) && !usedIndexes.has(colIdx)) {
+          refined.set(k, colIdx);
+          usedIndexes.add(colIdx);
+        }
+      }
+    }
+  }
+
+  // 2) Para Seguradoras, garante que `situacao` não esteja apontando para coluna deslocada por célula mesclada
+  if (tabKey === 'seguradoras') {
+    const sampleRows = nonEmptyRows.slice(headerRowIdx + 1, headerRowIdx + 65);
+    const currentSitIdx = refined.get('situacao');
+
+    const countValuesInCol = (colIdx: number) => {
+      let filled = 0;
+      let statusLike = 0;
+      for (const r of sampleRows) {
+        if (!Array.isArray(r) || extractGroupHeaderValue(r)) continue;
+        const txt = normalizeCellText(r[colIdx]);
+        if (!txt) continue;
+        filled += 1;
+        if (isLikelyStatusText(txt)) statusLike += 1;
+      }
+      return { filled, statusLike };
+    };
+
+    if (currentSitIdx !== undefined) {
+      const stats = countValuesInCol(currentSitIdx);
+      if (stats.filled === 0) {
+        // Cabeçalho possivelmente mesclado horizontalmente (valor na coluna vizinha)
+        for (const offset of [1, -1, 2]) {
+          const neighbor = currentSitIdx + offset;
+          if (neighbor < 0 || usedIndexes.has(neighbor)) continue;
+          const nStats = countValuesInCol(neighbor);
+          if (nStats.filled >= 1 && nStats.statusLike >= Math.max(1, Math.floor(nStats.filled * 0.4))) {
+            usedIndexes.delete(currentSitIdx);
+            usedIndexes.add(neighbor);
+            refined.set('situacao', neighbor);
+            break;
+          }
+        }
+      }
+    }
+
+    if (!refined.has('situacao')) {
+      const maxCols = sampleRows.reduce((m, r) => (Array.isArray(r) ? Math.max(m, r.length) : m), 0);
+      let bestCol = -1;
+      let bestScore = 0;
+      for (let c = 0; c < maxCols; c += 1) {
+        if (usedIndexes.has(c)) continue;
+        const cStats = countValuesInCol(c);
+        if (cStats.filled >= 2 && cStats.statusLike >= Math.ceil(cStats.filled * 0.5)) {
+          if (cStats.statusLike > bestScore) {
+            bestScore = cStats.statusLike;
+            bestCol = c;
+          }
+        }
+      }
+      if (bestCol >= 0) {
+        refined.set('situacao', bestCol);
+      }
+    }
+  }
+
+  return refined;
+}
+
 function findBestHeaderRow(
   matrix: unknown[][],
-  columns: SpreadsheetColumnDef[]
+  columns: SpreadsheetColumnDef[],
+  tabKey: LocalImportTabKey
 ): { rowIndex: number; mapping: Map<string, number>; missing: SpreadsheetColumnDef[] } {
-  const scanLimit = Math.min(matrix.length, 10);
+  const scanLimit = Math.min(matrix.length, 15);
   let best = {
     rowIndex: 0,
     mapping: new Map<string, number>(),
@@ -818,8 +945,22 @@ function findBestHeaderRow(
       best = { rowIndex: r, mapping: result.mapping, missing: result.missing };
     }
     if (result.missing.length === 0) {
-      return { rowIndex: r, mapping: result.mapping, missing: [] };
+      best = { rowIndex: r, mapping: result.mapping, missing: [] };
+      break;
     }
+  }
+
+  if (best.missing.length === 0) {
+    best = {
+      ...best,
+      mapping: refineHeaderMappingWithSampleRows(
+        matrix,
+        best.rowIndex,
+        columns,
+        best.mapping,
+        tabKey
+      ),
+    };
   }
 
   return best;
@@ -890,18 +1031,19 @@ export function buildStableRowKey(
   return [tabKey, '', emissao, pessoa, placa, tipoOs, consultor, tecnico, solicitacao].join('\u001f');
 }
 
-function generateRowId(key: string, seq: number): string {
+function generateRowId(key: string, collisionSeq = 0): string {
   let hash = 2166136261;
   for (let i = 0; i < key.length; i += 1) {
     hash ^= key.charCodeAt(i);
     hash = Math.imul(hash, 16777619);
   }
-  return `row-${(hash >>> 0).toString(36)}-${seq}`;
+  const base = `row-${(hash >>> 0).toString(36)}`;
+  return collisionSeq > 0 ? `${base}-${collisionSeq}` : base;
 }
 
 function extractGroupHeaderValue(
   rawRow: unknown[]
-): { kind: 'tipoOs' | 'consultor'; value: string } | null {
+): { kind: 'tipoOs' | 'consultor' | 'situacao'; value: string } | null {
   let nonEmptyCount = 0;
   let firstText = '';
   for (let c = 0; c < rawRow.length; c += 1) {
@@ -909,56 +1051,105 @@ function extractGroupHeaderValue(
     if (!txt) continue;
     nonEmptyCount += 1;
     if (!firstText) firstText = txt;
-    // Verifica se a célula inteira ou primeira célula preenchida é um cabeçalho de agrupamento
-    if (nonEmptyCount > 3) break;
+    if (nonEmptyCount > 4) break;
   }
   if (!firstText || nonEmptyCount === 0) return null;
 
-  // Linhas de agrupamento do MicroWork normalmente têm apenas 1–2 células com "Tipo O.S.: ..." ou "Consultor: ..."
+  // Linhas de agrupamento do MicroWork normalmente têm apenas 1–3 células com "Tipo O.S.: ..." ou "Consultor: ..."
   const tipoMatch = firstText.match(/^tipo\s*(?:de\s*)?o\.?\s*s\.?\s*[:\-]\s*(.+)$/i);
-  if (tipoMatch && nonEmptyCount <= 3) {
+  if (tipoMatch && nonEmptyCount <= 4) {
     const val = tipoMatch[1].trim();
     if (val) return { kind: 'tipoOs', value: val };
   }
 
-  const consultorMatch = firstText.match(/^consultor(?:\s+t[eé]cnico|\s+de\s+servi[çc]o)?\s*[:\-]\s*(.+)$/i);
-  if (consultorMatch && nonEmptyCount <= 3) {
+  const consultorMatch = firstText.match(
+    /^consultor(?:\s+t[eé]cnico|\s+de\s+servi[çc]o)?\s*[:\-]\s*(.+)$/i
+  );
+  if (consultorMatch && nonEmptyCount <= 4) {
     const val = consultorMatch[1].trim();
     if (val) return { kind: 'consultor', value: val };
   }
 
+  const situacaoMatch = firstText.match(
+    /^situa[çc][ãa]o(?:\s+(?:da\s+)?o\.?\s*s\.?)?\s*[:\-]\s*(.+)$/i
+  );
+  if (situacaoMatch && nonEmptyCount <= 4) {
+    const val = situacaoMatch[1].trim();
+    if (val) return { kind: 'situacao', value: val };
+  }
+
   // Trata casos onde o rótulo está na célula 0 ("Tipo O.S.:") e o valor na célula seguinte
-  if (nonEmptyCount <= 3) {
-    const labelOnlyTipo = firstText.match(/^tipo\s*(?:de\s*)?o\.?\s*s\.?\s*:?$/i);
-    if (labelOnlyTipo) {
-      const nextVal = rawRow.slice(1).map(normalizeCellText).find(Boolean) || '';
-      if (nextVal) return { kind: 'tipoOs', value: nextVal };
-    }
-    const labelOnlyConsultor = firstText.match(/^consultor\s*:?$/i);
-    if (labelOnlyConsultor) {
-      const nextVal = rawRow.slice(1).map(normalizeCellText).find(Boolean) || '';
-      if (nextVal) return { kind: 'consultor', value: nextVal };
+  if (nonEmptyCount <= 4) {
+    const nextVal =
+      rawRow
+        .slice(1)
+        .map(normalizeCellText)
+        .find((v) => v && v !== ':' && v !== '-') || '';
+    if (nextVal) {
+      if (/^tipo\s*(?:de\s*)?o\.?\s*s\.?\s*:?$/i.test(firstText)) {
+        return { kind: 'tipoOs', value: nextVal };
+      }
+      if (/^consultor(?:\s+t[eé]cnico|\s+de\s+servi[çc]o)?\s*:?$/i.test(firstText)) {
+        return { kind: 'consultor', value: nextVal };
+      }
+      if (/^situa[çc][ãa]o(?:\s+(?:da\s+)?o\.?\s*s\.?)?\s*:?$/i.test(firstText)) {
+        return { kind: 'situacao', value: nextVal };
+      }
     }
   }
 
   return null;
 }
 
-function isSummaryOrFooterRow(rawRow: unknown[], numeroOsVal: string): boolean {
+const INVALID_SEGURADORA_OS_REGEX = /^(s\/?n|n\/?a|-+|—+|sem\s+os|total.*)$/i;
+const SUMMARY_TEXT_PATTERN =
+  /^(total|totais|subtotal|totaliz|total geral|total do|total da|total por|geral|registros|qtd|qtde|quantidade|resumo|pagina|emitido em|filtro|periodo|empresa\s*:|media|os\s*s\/?n)/;
+const INLINE_SUMMARY_PATTERN =
+  /\b(total geral|subtotal|totalizador|totalizacao|totais|total de o\.?\s*s\.?|qtd\.?\s*(?:de\s*)?(?:os|registros)|quantidade\s+(?:de\s+)?(?:os|registros))\b/;
+
+export function isValidSeguradoraOsNumber(raw: unknown): boolean {
+  const val = normalizeCellText(raw);
+  if (!val) return false;
+  if (INVALID_SEGURADORA_OS_REGEX.test(val)) return false;
+  if (SUMMARY_TEXT_PATTERN.test(normalizeSearchText(val))) return false;
+  return true;
+}
+
+function isSummaryOrFooterRow(
+  rawRow: unknown[],
+  numeroOsVal: string,
+  tabKey: LocalImportTabKey
+): boolean {
   const nonEmptyTexts = rawRow.map(normalizeCellText).filter(Boolean);
   if (nonEmptyTexts.length === 0) return true;
-  const summaryPattern =
-    /^(total|subtotal|total geral|total do|total da|total por|registros|qtd|quantidade|resumo|pagina|emitido em|filtro|periodo|empresa\s*:)/;
-  const first = normalizeSearchText(nonEmptyTexts[0]);
-  if (summaryPattern.test(first)) {
+
+  // Em Seguradoras, toda O.S. real possui Nº O.S. válido — linhas sem OS / "S/N" são totalizações ou rodapés
+  if (tabKey === 'seguradoras' && !isValidSeguradoraOsNumber(numeroOsVal)) {
     return true;
   }
+
+  const first = normalizeSearchText(nonEmptyTexts[0]);
+  if (SUMMARY_TEXT_PATTERN.test(first)) {
+    return true;
+  }
+
   if (numeroOsVal) {
     const normOs = normalizeSearchText(numeroOsVal);
-    if (summaryPattern.test(normOs)) {
+    if (SUMMARY_TEXT_PATTERN.test(normOs)) {
       return true;
     }
   }
+
+  // Se não houver Nº O.S. válido, verifica se qualquer célula da linha traz marcador de total/resumo
+  if (!numeroOsVal || INVALID_SEGURADORA_OS_REGEX.test(numeroOsVal)) {
+    for (const txt of nonEmptyTexts) {
+      const norm = normalizeSearchText(txt);
+      if (SUMMARY_TEXT_PATTERN.test(norm) || INLINE_SUMMARY_PATTERN.test(norm)) {
+        return true;
+      }
+    }
+  }
+
   return false;
 }
 
@@ -967,7 +1158,7 @@ function mapSingleMatrixRow(
   columns: SpreadsheetColumnDef[],
   mapping: Map<string, number>,
   tabKey: LocalImportTabKey,
-  groupContext: { tipoOs: string; consultor: string }
+  groupContext: { tipoOs: string; consultor: string; situacao: string }
 ):
   | { kind: 'row'; cells: Record<string, string | number> }
   | { kind: 'group_header' }
@@ -980,8 +1171,10 @@ function mapSingleMatrixRow(
   if (groupHeader) {
     if (groupHeader.kind === 'tipoOs') {
       groupContext.tipoOs = groupHeader.value;
-    } else {
+    } else if (groupHeader.kind === 'consultor') {
       groupContext.consultor = groupHeader.value;
+    } else if (groupHeader.kind === 'situacao') {
+      groupContext.situacao = groupHeader.value;
     }
     return { kind: 'group_header' };
   }
@@ -1016,7 +1209,7 @@ function mapSingleMatrixRow(
   if (!hasAnyValue) return { kind: 'empty' };
 
   const numeroOsVal = String(cells.numeroOs ?? '').trim();
-  if (isSummaryOrFooterRow(rawRow, numeroOsVal)) {
+  if (isSummaryOrFooterRow(rawRow, numeroOsVal, tabKey)) {
     return { kind: 'summary' };
   }
 
@@ -1024,21 +1217,15 @@ function mapSingleMatrixRow(
     return { kind: 'summary' };
   }
 
-  // Aplica o contexto de agrupamento (Tipo O.S. / Consultor) em linhas de Seguradoras e também quando vazio
-  if (tabKey === 'seguradoras' || !cells.tipoOs) {
-    if (!String(cells.tipoOs || '').trim() && groupContext.tipoOs) {
-      cells.tipoOs = groupContext.tipoOs;
-    }
+  // Aplica o contexto de agrupamento (Tipo O.S. / Consultor / Situação) quando a coluna vier em branco
+  if (!String(cells.tipoOs || '').trim() && groupContext.tipoOs) {
+    cells.tipoOs = groupContext.tipoOs;
   }
-  if (tabKey === 'seguradoras' || !cells.consultor) {
-    if (!String(cells.consultor || '').trim() && groupContext.consultor) {
-      cells.consultor = groupContext.consultor;
-    }
+  if (!String(cells.consultor || '').trim() && groupContext.consultor) {
+    cells.consultor = groupContext.consultor;
   }
-
-  // Se a linha de seguradoras tiver coluna Emissão vazia e Nº O.S. vazio, ignora como lixo/rodapé
-  if (tabKey === 'seguradoras' && !numeroOsVal && !String(cells.pessoa || '').trim() && !String(cells.placa || '').trim()) {
-    return { kind: 'summary' };
+  if (tabKey === 'seguradoras' && !String(cells.situacao || '').trim() && groupContext.situacao) {
+    cells.situacao = groupContext.situacao;
   }
 
   return { kind: 'row', cells };
@@ -1062,7 +1249,7 @@ export function parseRowsMatrixForTab(
     };
   }
 
-  const bestHeader = findBestHeaderRow(nonEmptyRows, columns);
+  const bestHeader = findBestHeaderRow(nonEmptyRows, columns, tabKey);
   if (bestHeader.missing.length > 0) {
     const missingNames = bestHeader.missing.map((c) => c.label);
     return {
@@ -1088,7 +1275,7 @@ export function parseRowsMatrixForTab(
   let errorCount = 0;
   let skippedGroupHeaders = 0;
   let skippedSummaryRows = 0;
-  const groupContext = { tipoOs: '', consultor: '' };
+  const groupContext = { tipoOs: '', consultor: '', situacao: '' };
 
   for (let i = 0; i < dataRows.length; i += 1) {
     const res = mapSingleMatrixRow(dataRows[i], columns, bestHeader.mapping, tabKey, groupContext);
@@ -1129,7 +1316,7 @@ export function parseRowsMatrixForTab(
 
     seenByStable.set(stableKey, rows.length);
     rows.push({
-      id: generateRowId(stableKey, rows.length),
+      id: generateRowId(stableKey, 0),
       dedupKey,
       stableKey,
       cells: res.cells,
@@ -1163,6 +1350,7 @@ export function parseRowsMatrixForTab(
  * - Mesma chave estável com status/valores/entrega alterados: atualizada no lugar (`updatedCount`).
  * - Linha idêntica: ignorada (`duplicateCount`).
  * - Linhas fora do período do arquivo são preservadas intactas.
+ * - Remove automaticamente eventuais linhas de total/S/N herdadas na aba Seguradoras.
  */
 export function upsertRowsWithReport(
   existingRows: ImportedSpreadsheetRow[],
@@ -1180,6 +1368,9 @@ export function upsertRowsWithReport(
   const mergedRows: ImportedSpreadsheetRow[] = [];
 
   for (const row of existingRows) {
+    if (tabKey === 'seguradoras' && !isValidSeguradoraOsNumber(row.cells?.numeroOs)) {
+      continue;
+    }
     const stableKey = row.stableKey || buildStableRowKey(row.cells, tabKey);
     const dedupKey = row.dedupKey || buildRowDeduplicationKey(row.cells, columns);
     if (!indexByStable.has(stableKey)) {
@@ -1198,6 +1389,9 @@ export function upsertRowsWithReport(
   const changedIndexSet = new Set<number>();
 
   for (const row of incomingRows) {
+    if (tabKey === 'seguradoras' && !isValidSeguradoraOsNumber(row.cells?.numeroOs)) {
+      continue;
+    }
     const stableKey = row.stableKey || buildStableRowKey(row.cells, tabKey);
     const dedupKey = row.dedupKey || buildRowDeduplicationKey(row.cells, columns);
     const existingIdx = indexByStable.get(stableKey);
@@ -1230,7 +1424,7 @@ export function upsertRowsWithReport(
     const newIdx = mergedRows.length;
     indexByStable.set(stableKey, newIdx);
     mergedRows.push({
-      id: generateRowId(stableKey, newIdx),
+      id: row.id || generateRowId(stableKey, 0),
       stableKey,
       dedupKey,
       cells: row.cells,
@@ -1367,7 +1561,7 @@ async function parseRowsMatrixForTabAsync(
     };
   }
 
-  const bestHeader = findBestHeaderRow(nonEmptyRows, columns);
+  const bestHeader = findBestHeaderRow(nonEmptyRows, columns, tabKey);
   if (bestHeader.missing.length > 0) {
     const missingNames = bestHeader.missing.map((c) => c.label);
     return {
@@ -1393,7 +1587,7 @@ async function parseRowsMatrixForTabAsync(
   let errorCount = 0;
   let skippedGroupHeaders = 0;
   let skippedSummaryRows = 0;
-  const groupContext = { tipoOs: '', consultor: '' };
+  const groupContext = { tipoOs: '', consultor: '', situacao: '' };
   const sliceSize = 1500;
 
   for (let i = 0; i < dataRows.length; i += 1) {
@@ -1422,7 +1616,7 @@ async function parseRowsMatrixForTabAsync(
       } else {
         seenByStable.set(stableKey, rows.length);
         rows.push({
-          id: generateRowId(stableKey, rows.length),
+          id: generateRowId(stableKey, 0),
           dedupKey,
           stableKey,
           cells: res.cells,

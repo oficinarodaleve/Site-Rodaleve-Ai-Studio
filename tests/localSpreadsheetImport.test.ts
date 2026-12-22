@@ -145,27 +145,30 @@ test('Mesclagem por chave estável ignora duplicadas exatas e atualiza OS com va
   assert.equal(first.rows[0].cells.totalMercadoria, 310);
   assert.equal(first.rows[0].cells.valorTotal, 510);
 
-  // Importação sucessiva com 1 existente (mesma OS 5001) e 2 novas (OS 5002 e sem OS)
+  // Importação sucessiva com 1 existente (mesma OS 5001), 2 novas (OS 5002 e 5003) e linhas de total/S/N (excluídas em Seguradoras)
   const matrix2 = [
     headers,
     ['01/02/2026', '5001', 'Cliente A', 'Seg Alpha', 'Moto 1', 'BBB-1B11', 'CHASSI0001', '200,00', '310,00', '510,00'],
     ['02/02/2026', '5002', 'Cliente B', 'Seg Beta', 'Moto 2', 'CCC-2C22', 'CHASSI0002', '100,00', '50,00', '150,00'],
-    ['02/02/2026', '', 'Cliente Sem OS', 'Seg Beta', 'Moto 3', 'DDD-3D33', 'CHASSI0003', '40,00', '10,00', '50,00'],
+    ['02/02/2026', '5003', 'Cliente C', 'Seg Beta', 'Moto 3', 'DDD-3D33', 'CHASSI0003', '40,00', '10,00', '50,00'],
+    ['', 'S/N', 'Total S/N', '', '', '', '', '9999,00', '9999,00', '19998,00'],
+    ['Total Geral', '', '', '', '', '', '', '340,00', '370,00', '710,00'],
   ];
   const second = parseRowsMatrixForTab(matrix2, 'seguradoras', 'lote2.csv');
   assert.equal(second.ok, true);
   if (!second.ok) return;
+  assert.equal(second.rows.length, 3, 'linhas S/N e Total Geral não podem entrar nos dados');
 
   const merged = mergeAndDeduplicateRows(first.rows, second.rows, 'seguradoras');
   assert.equal(merged.addedCount, 2);
   assert.equal(merged.duplicateCount, 1);
   assert.equal(merged.mergedRows.length, 3);
 
-  // Resumo total (OS distintas ignora vazio -> 5001 e 5002 = 2)
+  // Resumo total (OS 5001, 5002 e 5003 = 3) sem somar linhas S/N/Total
   const allStats = computeImportedSummary(merged.mergedRows, merged.mergedRows.length, 'seguradoras');
   assert.equal(allStats.displayedRows, 3);
   assert.equal(allStats.totalRows, 3);
-  assert.equal(allStats.distinctOsCount, 2);
+  assert.equal(allStats.distinctOsCount, 3);
   assert.equal(allStats.totalServico, 340);
   assert.equal(allStats.totalMercadoria, 370);
   assert.equal(allStats.valorTotal, 710);
@@ -175,7 +178,7 @@ test('Mesclagem por chave estável ignora duplicadas exatas e atualiza OS com va
   const filteredStats = computeImportedSummary(filtered, merged.mergedRows.length, 'seguradoras');
   assert.equal(filteredStats.displayedRows, 2);
   assert.equal(filteredStats.totalRows, 3);
-  assert.equal(filteredStats.distinctOsCount, 1);
+  assert.equal(filteredStats.distinctOsCount, 2);
   assert.equal(filteredStats.totalServico, 140);
   assert.equal(filteredStats.totalMercadoria, 60);
   assert.equal(filteredStats.valorTotal, 200);

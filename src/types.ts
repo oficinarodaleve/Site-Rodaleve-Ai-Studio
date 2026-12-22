@@ -640,6 +640,8 @@ export type InsurerChecklistStepKey =
 export interface InsurerChecklistStepState {
   completed: boolean;
   completed_by: string;
+  completed_by_uid?: string;
+  completed_by_email?: string;
   completed_at: string;
   notes?: string;
 }
