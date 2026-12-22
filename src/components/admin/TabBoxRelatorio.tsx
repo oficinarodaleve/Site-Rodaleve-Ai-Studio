@@ -40,6 +40,7 @@ import {
 } from '../../utils/dataSourcesConfig';
 import { adminFetch, setAdminToken } from '../../utils/adminAuth';
 import { isJsonResponse, markStaticHostMode } from '../../utils/staticFallback';
+import { StaffAccessPanel } from './StaffAccessPanel';
 import {
   DEFAULT_BOX_CONSULTORES_BODY_TEMPLATE,
   DEFAULT_BOX_GRID_BODY_TEMPLATE,
@@ -2285,6 +2286,9 @@ export function TabBoxRelatorio({
               </div>
             </div>
           </div>
+
+          {/* Gestão de Equipe Autorizada (Google / Firebase Auth) */}
+          <StaffAccessPanel onToast={onToast} />
         </div>
       )}
 

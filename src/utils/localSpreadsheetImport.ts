@@ -9,13 +9,30 @@ export interface SpreadsheetColumnDef {
   aliases: string[];
   alignRight?: boolean;
   minWidthClass?: string;
+  optional?: boolean;
 }
 
 export interface ImportedSpreadsheetRow {
   id: string;
   dedupKey: string;
+  stableKey?: string;
   cells: Record<string, string | number>;
 }
+
+export interface ImportReportStats {
+  addedCount: number;
+  updatedCount: number;
+  duplicateCount: number;
+  errorCount: number;
+}
+
+export type CloudSyncState =
+  | 'synced'
+  | 'pending'
+  | 'error'
+  | 'not_authenticated'
+  | 'syncing'
+  | 'local_only';
 
 export interface TabImportState {
   tabKey: LocalImportTabKey;
@@ -26,8 +43,9 @@ export interface TabImportState {
   importedByUid?: string | null;
   importedByName?: string | null;
   importedByEmail?: string | null;
-  cloudSyncStatus?: 'synced' | 'local_only' | 'syncing' | 'error';
+  cloudSyncStatus?: CloudSyncState;
   cloudSyncError?: string | null;
+  lastReport?: ImportReportStats | null;
 }
 
 export interface ImportSummaryStats {
@@ -39,6 +57,14 @@ export interface ImportSummaryStats {
   distinctOsCount: number;
 }
 
+export interface SpreadsheetParseProgress {
+  phase: 'reading' | 'parsing' | 'merging' | 'uploading' | 'done';
+  percent: number;
+  processed: number;
+  total: number;
+  message: string;
+}
+
 export type ParseSpreadsheetResult =
   | {
       ok: true;
@@ -46,7 +72,10 @@ export type ParseSpreadsheetResult =
       fileName: string;
       totalParsed: number;
       internalDuplicates: number;
+      errorCount: number;
       detectedColumns: string[];
+      skippedGroupHeaders?: number;
+      skippedSummaryRows?: number;
     }
   | {
       ok: false;
@@ -299,6 +328,38 @@ export const SEGURADORAS_COLUMNS: SpreadsheetColumnDef[] = [
     minWidthClass: 'min-w-[126px]',
     alignRight: true,
     aliases: ['valor total', 'vlr total', 'vl total', 'total geral', 'total os', 'total'],
+  },
+  {
+    key: 'situacao',
+    label: 'Situação',
+    type: 'text',
+    minWidthClass: 'min-w-[120px]',
+    optional: true,
+    aliases: [
+      'situacao',
+      'situacao os',
+      'situacao da os',
+      'status',
+      'status os',
+      'situacao apontamento',
+      'sit os',
+    ],
+  },
+  {
+    key: 'tipoOs',
+    label: 'Tipo O.S.',
+    type: 'text',
+    minWidthClass: 'min-w-[130px]',
+    optional: true,
+    aliases: ['tipo os', 'tipo da os', 'tipo ordem servico', 'tipo'],
+  },
+  {
+    key: 'consultor',
+    label: 'Consultor',
+    type: 'text',
+    minWidthClass: 'min-w-[155px]',
+    optional: true,
+    aliases: ['consultor', 'consultor tecnico', 'consultor servico', 'recepcionista', 'atendente'],
   },
 ];
 
@@ -734,7 +795,7 @@ function matchHeaderToColumnIndex(
     }
   }
 
-  const missing = columns.filter((col) => !mapping.has(col.key));
+  const missing = columns.filter((col) => !col.optional && !mapping.has(col.key));
   return { mapping, missing };
 }
 
@@ -787,13 +848,200 @@ export function buildRowDeduplicationKey(
     .join('\u001f');
 }
 
-function generateRowId(dedupKey: string, seq: number): string {
+/**
+ * Constrói uma chave estável de identificação da linha para mesclagem/upsert entre períodos.
+ * Exclui campos voláteis (situação/status, valores monetários, data de entrega) para que
+ * reimportações atualizem registros existentes em vez de duplicá-los.
+ */
+export function buildStableRowKey(
+  cells: Record<string, string | number>,
+  tabKey: LocalImportTabKey
+): string {
+  const norm = (val: unknown) => normalizeCellText(val).toUpperCase();
+  const dateOnly = (val: unknown) => {
+    const d = normalizeSpreadsheetDate(val);
+    return d ? d.slice(0, 10) : '';
+  };
+
+  if (tabKey === 'seguradoras') {
+    const os = norm(cells.numeroOs);
+    const emissao = dateOnly(cells.emissao);
+    const seguradora = norm(cells.seguradora);
+    const placa = norm(cells.placa);
+    const chassi = norm(cells.chassi);
+    const pessoa = norm(cells.pessoa);
+    const tipoOs = norm(cells.tipoOs);
+    const consultor = norm(cells.consultor);
+    return [tabKey, os, emissao, seguradora, placa || chassi || pessoa, tipoOs, consultor].join('\u001f');
+  }
+
+  const os = norm(cells.numeroOs);
+  const emissao = dateOnly(cells.emissao);
+  const tipoOs = norm(cells.tipoOs);
+  const consultor = norm(cells.consultor);
+  const tecnico = norm(cells.tecnico);
+  const solicitacao = norm(cells.solicitacaoCliente);
+  const pessoa = norm(cells.pessoa);
+  const placa = norm(cells.placa);
+
+  if (os) {
+    return [tabKey, os, emissao, tipoOs, consultor, tecnico, solicitacao].join('\u001f');
+  }
+  return [tabKey, '', emissao, pessoa, placa, tipoOs, consultor, tecnico, solicitacao].join('\u001f');
+}
+
+function generateRowId(key: string, seq: number): string {
   let hash = 2166136261;
-  for (let i = 0; i < dedupKey.length; i += 1) {
-    hash ^= dedupKey.charCodeAt(i);
+  for (let i = 0; i < key.length; i += 1) {
+    hash ^= key.charCodeAt(i);
     hash = Math.imul(hash, 16777619);
   }
   return `row-${(hash >>> 0).toString(36)}-${seq}`;
+}
+
+function extractGroupHeaderValue(
+  rawRow: unknown[]
+): { kind: 'tipoOs' | 'consultor'; value: string } | null {
+  let nonEmptyCount = 0;
+  let firstText = '';
+  for (let c = 0; c < rawRow.length; c += 1) {
+    const txt = normalizeCellText(rawRow[c]);
+    if (!txt) continue;
+    nonEmptyCount += 1;
+    if (!firstText) firstText = txt;
+    // Verifica se a célula inteira ou primeira célula preenchida é um cabeçalho de agrupamento
+    if (nonEmptyCount > 3) break;
+  }
+  if (!firstText || nonEmptyCount === 0) return null;
+
+  // Linhas de agrupamento do MicroWork normalmente têm apenas 1–2 células com "Tipo O.S.: ..." ou "Consultor: ..."
+  const tipoMatch = firstText.match(/^tipo\s*(?:de\s*)?o\.?\s*s\.?\s*[:\-]\s*(.+)$/i);
+  if (tipoMatch && nonEmptyCount <= 3) {
+    const val = tipoMatch[1].trim();
+    if (val) return { kind: 'tipoOs', value: val };
+  }
+
+  const consultorMatch = firstText.match(/^consultor(?:\s+t[eé]cnico|\s+de\s+servi[çc]o)?\s*[:\-]\s*(.+)$/i);
+  if (consultorMatch && nonEmptyCount <= 3) {
+    const val = consultorMatch[1].trim();
+    if (val) return { kind: 'consultor', value: val };
+  }
+
+  // Trata casos onde o rótulo está na célula 0 ("Tipo O.S.:") e o valor na célula seguinte
+  if (nonEmptyCount <= 3) {
+    const labelOnlyTipo = firstText.match(/^tipo\s*(?:de\s*)?o\.?\s*s\.?\s*:?$/i);
+    if (labelOnlyTipo) {
+      const nextVal = rawRow.slice(1).map(normalizeCellText).find(Boolean) || '';
+      if (nextVal) return { kind: 'tipoOs', value: nextVal };
+    }
+    const labelOnlyConsultor = firstText.match(/^consultor\s*:?$/i);
+    if (labelOnlyConsultor) {
+      const nextVal = rawRow.slice(1).map(normalizeCellText).find(Boolean) || '';
+      if (nextVal) return { kind: 'consultor', value: nextVal };
+    }
+  }
+
+  return null;
+}
+
+function isSummaryOrFooterRow(rawRow: unknown[], numeroOsVal: string): boolean {
+  const nonEmptyTexts = rawRow.map(normalizeCellText).filter(Boolean);
+  if (nonEmptyTexts.length === 0) return true;
+  const summaryPattern =
+    /^(total|subtotal|total geral|total do|total da|total por|registros|qtd|quantidade|resumo|pagina|emitido em|filtro|periodo|empresa\s*:)/;
+  const first = normalizeSearchText(nonEmptyTexts[0]);
+  if (summaryPattern.test(first)) {
+    return true;
+  }
+  if (numeroOsVal) {
+    const normOs = normalizeSearchText(numeroOsVal);
+    if (summaryPattern.test(normOs)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function mapSingleMatrixRow(
+  rawRow: unknown[],
+  columns: SpreadsheetColumnDef[],
+  mapping: Map<string, number>,
+  tabKey: LocalImportTabKey,
+  groupContext: { tipoOs: string; consultor: string }
+):
+  | { kind: 'row'; cells: Record<string, string | number> }
+  | { kind: 'group_header' }
+  | { kind: 'summary' }
+  | { kind: 'empty' }
+  | { kind: 'error' } {
+  if (!Array.isArray(rawRow)) return { kind: 'error' };
+
+  const groupHeader = extractGroupHeaderValue(rawRow);
+  if (groupHeader) {
+    if (groupHeader.kind === 'tipoOs') {
+      groupContext.tipoOs = groupHeader.value;
+    } else {
+      groupContext.consultor = groupHeader.value;
+    }
+    return { kind: 'group_header' };
+  }
+
+  const cells: Record<string, string | number> = {};
+  let hasAnyValue = false;
+  let hasRequiredIdentity = false;
+
+  for (const col of columns) {
+    const idx = mapping.get(col.key);
+    const rawValue = idx !== undefined ? rawRow[idx] : undefined;
+    if (col.type === 'currency') {
+      const num = parseBrazilianNumber(rawValue);
+      cells[col.key] = num;
+      if (String(rawValue ?? '').trim().length > 0) hasAnyValue = true;
+    } else if (col.type === 'date') {
+      const normalizedDate = normalizeSpreadsheetDate(rawValue);
+      cells[col.key] = normalizedDate;
+      if (normalizedDate.length > 0) hasAnyValue = true;
+    } else {
+      const text = normalizeCellText(rawValue);
+      cells[col.key] = text;
+      if (text.length > 0) {
+        hasAnyValue = true;
+        if (col.key === 'numeroOs' || col.key === 'placa' || col.key === 'pessoa' || col.key === 'chassi') {
+          hasRequiredIdentity = true;
+        }
+      }
+    }
+  }
+
+  if (!hasAnyValue) return { kind: 'empty' };
+
+  const numeroOsVal = String(cells.numeroOs ?? '').trim();
+  if (isSummaryOrFooterRow(rawRow, numeroOsVal)) {
+    return { kind: 'summary' };
+  }
+
+  if (!hasRequiredIdentity) {
+    return { kind: 'summary' };
+  }
+
+  // Aplica o contexto de agrupamento (Tipo O.S. / Consultor) em linhas de Seguradoras e também quando vazio
+  if (tabKey === 'seguradoras' || !cells.tipoOs) {
+    if (!String(cells.tipoOs || '').trim() && groupContext.tipoOs) {
+      cells.tipoOs = groupContext.tipoOs;
+    }
+  }
+  if (tabKey === 'seguradoras' || !cells.consultor) {
+    if (!String(cells.consultor || '').trim() && groupContext.consultor) {
+      cells.consultor = groupContext.consultor;
+    }
+  }
+
+  // Se a linha de seguradoras tiver coluna Emissão vazia e Nº O.S. vazio, ignora como lixo/rodapé
+  if (tabKey === 'seguradoras' && !numeroOsVal && !String(cells.pessoa || '').trim() && !String(cells.placa || '').trim()) {
+    return { kind: 'summary' };
+  }
+
+  return { kind: 'row', cells };
 }
 
 export function parseRowsMatrixForTab(
@@ -810,7 +1058,7 @@ export function parseRowsMatrixForTab(
     return {
       ok: false,
       error: 'O arquivo selecionado está vazio. Nenhum dado existente foi alterado.',
-      missingColumns: columns.map((c) => c.label),
+      missingColumns: columns.filter((c) => !c.optional).map((c) => c.label),
     };
   }
 
@@ -833,49 +1081,58 @@ export function parseRowsMatrixForTab(
     };
   }
 
-  const seen = new Set<string>();
+  const seenByStable = new Map<string, number>();
   const rows: ImportedSpreadsheetRow[] = [];
   let internalDuplicates = 0;
   let totalParsed = 0;
+  let errorCount = 0;
+  let skippedGroupHeaders = 0;
+  let skippedSummaryRows = 0;
+  const groupContext = { tipoOs: '', consultor: '' };
 
   for (let i = 0; i < dataRows.length; i += 1) {
-    const rawRow = dataRows[i];
-    if (!Array.isArray(rawRow)) continue;
-
-    const cells: Record<string, string | number> = {};
-    let hasAnyValue = false;
-
-    for (const col of columns) {
-      const idx = bestHeader.mapping.get(col.key)!;
-      const rawValue = rawRow[idx];
-      if (col.type === 'currency') {
-        const num = parseBrazilianNumber(rawValue);
-        cells[col.key] = num;
-        if (String(rawValue ?? '').trim().length > 0) hasAnyValue = true;
-      } else if (col.type === 'date') {
-        const normalizedDate = normalizeSpreadsheetDate(rawValue);
-        cells[col.key] = normalizedDate;
-        if (normalizedDate.length > 0) hasAnyValue = true;
-      } else {
-        const text = normalizeCellText(rawValue);
-        cells[col.key] = text;
-        if (text.length > 0) hasAnyValue = true;
-      }
-    }
-
-    if (!hasAnyValue) continue;
-    totalParsed += 1;
-
-    const dedupKey = buildRowDeduplicationKey(cells, columns);
-    if (seen.has(dedupKey)) {
-      internalDuplicates += 1;
+    const res = mapSingleMatrixRow(dataRows[i], columns, bestHeader.mapping, tabKey, groupContext);
+    if (res.kind === 'group_header') {
+      skippedGroupHeaders += 1;
       continue;
     }
-    seen.add(dedupKey);
+    if (res.kind === 'summary') {
+      skippedSummaryRows += 1;
+      continue;
+    }
+    if (res.kind === 'empty') continue;
+    if (res.kind === 'error') {
+      errorCount += 1;
+      continue;
+    }
+
+    totalParsed += 1;
+    const dedupKey = buildRowDeduplicationKey(res.cells, columns);
+    const stableKey = buildStableRowKey(res.cells, tabKey);
+
+    const existingIdx = seenByStable.get(stableKey);
+    if (existingIdx !== undefined) {
+      if (rows[existingIdx].dedupKey === dedupKey) {
+        internalDuplicates += 1;
+      } else {
+        // Mesma OS/linha dentro do mesmo arquivo com informação mais recente -> substitui
+        rows[existingIdx] = {
+          id: rows[existingIdx].id,
+          dedupKey,
+          stableKey,
+          cells: res.cells,
+        };
+        internalDuplicates += 1;
+      }
+      continue;
+    }
+
+    seenByStable.set(stableKey, rows.length);
     rows.push({
-      id: generateRowId(dedupKey, i),
+      id: generateRowId(stableKey, rows.length),
       dedupKey,
-      cells,
+      stableKey,
+      cells: res.cells,
     });
   }
 
@@ -893,13 +1150,106 @@ export function parseRowsMatrixForTab(
     fileName,
     totalParsed,
     internalDuplicates,
-    detectedColumns: columns.map((c) => c.label),
+    errorCount,
+    skippedGroupHeaders,
+    skippedSummaryRows,
+    detectedColumns: columns.filter((c) => bestHeader.mapping.has(c.key)).map((c) => c.label),
   };
 }
 
 /**
- * Mescla novas linhas com as existentes da aba ignorando linhas 100% idênticas
- * (todas as colunas iguais após normalização).
+ * Mescla/atualiza novas linhas com a base histórica existente usando chave estável (upsert).
+ * - Linha nova: inserida (`addedCount`).
+ * - Mesma chave estável com status/valores/entrega alterados: atualizada no lugar (`updatedCount`).
+ * - Linha idêntica: ignorada (`duplicateCount`).
+ * - Linhas fora do período do arquivo são preservadas intactas.
+ */
+export function upsertRowsWithReport(
+  existingRows: ImportedSpreadsheetRow[],
+  incomingRows: ImportedSpreadsheetRow[],
+  tabKey: LocalImportTabKey
+): {
+  mergedRows: ImportedSpreadsheetRow[];
+  addedCount: number;
+  updatedCount: number;
+  duplicateCount: number;
+  changedIndexes: number[];
+} {
+  const columns = getColumnsForTab(tabKey);
+  const indexByStable = new Map<string, number>();
+  const mergedRows: ImportedSpreadsheetRow[] = [];
+
+  for (const row of existingRows) {
+    const stableKey = row.stableKey || buildStableRowKey(row.cells, tabKey);
+    const dedupKey = row.dedupKey || buildRowDeduplicationKey(row.cells, columns);
+    if (!indexByStable.has(stableKey)) {
+      indexByStable.set(stableKey, mergedRows.length);
+      mergedRows.push(
+        row.stableKey && row.dedupKey
+          ? row
+          : { ...row, stableKey, dedupKey }
+      );
+    }
+  }
+
+  let addedCount = 0;
+  let updatedCount = 0;
+  let duplicateCount = 0;
+  const changedIndexSet = new Set<number>();
+
+  for (const row of incomingRows) {
+    const stableKey = row.stableKey || buildStableRowKey(row.cells, tabKey);
+    const dedupKey = row.dedupKey || buildRowDeduplicationKey(row.cells, columns);
+    const existingIdx = indexByStable.get(stableKey);
+
+    if (existingIdx !== undefined) {
+      const current = mergedRows[existingIdx];
+      if (current.dedupKey === dedupKey) {
+        duplicateCount += 1;
+        continue;
+      }
+      // Preserva campos de agrupamento antigos se o novo registro veio sem eles
+      const mergedCells: Record<string, string | number> = { ...current.cells, ...row.cells };
+      if (!String(row.cells.tipoOs || '').trim() && String(current.cells.tipoOs || '').trim()) {
+        mergedCells.tipoOs = current.cells.tipoOs;
+      }
+      if (!String(row.cells.consultor || '').trim() && String(current.cells.consultor || '').trim()) {
+        mergedCells.consultor = current.cells.consultor;
+      }
+      mergedRows[existingIdx] = {
+        id: current.id,
+        stableKey,
+        dedupKey: buildRowDeduplicationKey(mergedCells, columns),
+        cells: mergedCells,
+      };
+      changedIndexSet.add(existingIdx);
+      updatedCount += 1;
+      continue;
+    }
+
+    const newIdx = mergedRows.length;
+    indexByStable.set(stableKey, newIdx);
+    mergedRows.push({
+      id: generateRowId(stableKey, newIdx),
+      stableKey,
+      dedupKey,
+      cells: row.cells,
+    });
+    changedIndexSet.add(newIdx);
+    addedCount += 1;
+  }
+
+  return {
+    mergedRows,
+    addedCount,
+    updatedCount,
+    duplicateCount,
+    changedIndexes: Array.from(changedIndexSet).sort((a, b) => a - b),
+  };
+}
+
+/**
+ * Mescla novas linhas com as existentes da aba (wrapper retrocompatível sobre upsertRowsWithReport).
  */
 export function mergeAndDeduplicateRows(
   existingRows: ImportedSpreadsheetRow[],
@@ -908,37 +1258,16 @@ export function mergeAndDeduplicateRows(
 ): {
   mergedRows: ImportedSpreadsheetRow[];
   addedCount: number;
+  updatedCount: number;
   duplicateCount: number;
 } {
-  const columns = getColumnsForTab(tabKey);
-  const seen = new Set<string>();
-  const mergedRows: ImportedSpreadsheetRow[] = [];
-
-  for (const row of existingRows) {
-    const key = row.dedupKey || buildRowDeduplicationKey(row.cells, columns);
-    if (!seen.has(key)) {
-      seen.add(key);
-      mergedRows.push(row.dedupKey ? row : { ...row, dedupKey: key });
-    }
-  }
-
-  let addedCount = 0;
-  let duplicateCount = 0;
-
-  for (const row of incomingRows) {
-    const key = row.dedupKey || buildRowDeduplicationKey(row.cells, columns);
-    if (seen.has(key)) {
-      duplicateCount += 1;
-      continue;
-    }
-    seen.add(key);
-    mergedRows.push(
-      row.dedupKey ? { ...row, id: generateRowId(key, mergedRows.length) } : { ...row, dedupKey: key }
-    );
-    addedCount += 1;
-  }
-
-  return { mergedRows, addedCount, duplicateCount };
+  const res = upsertRowsWithReport(existingRows, incomingRows, tabKey);
+  return {
+    mergedRows: res.mergedRows,
+    addedCount: res.addedCount,
+    updatedCount: res.updatedCount,
+    duplicateCount: res.duplicateCount,
+  };
 }
 
 /**
@@ -1003,13 +1332,146 @@ export function computeImportedSummary(
   };
 }
 
+async function parseRowsMatrixForTabAsync(
+  matrix: unknown[][],
+  tabKey: LocalImportTabKey,
+  fileName: string,
+  onProgress?: (progress: SpreadsheetParseProgress) => void
+): Promise<ParseSpreadsheetResult> {
+  const columns = getColumnsForTab(tabKey);
+  const nonEmptyRows: unknown[][] = [];
+
+  const totalMatrixRows = matrix.length;
+  for (let i = 0; i < totalMatrixRows; i += 1) {
+    const row = matrix[i];
+    if (Array.isArray(row) && row.some((cell) => String(cell ?? '').trim().length > 0)) {
+      nonEmptyRows.push(row);
+    }
+    if (i > 0 && i % 4000 === 0) {
+      onProgress?.({
+        phase: 'parsing',
+        percent: Math.min(20, Math.round((i / Math.max(1, totalMatrixRows)) * 20)),
+        processed: i,
+        total: totalMatrixRows,
+        message: `Preparando linhas (${i.toLocaleString('pt-BR')} / ${totalMatrixRows.toLocaleString('pt-BR')})...`,
+      });
+      await new Promise((r) => setTimeout(r, 0));
+    }
+  }
+
+  if (nonEmptyRows.length === 0) {
+    return {
+      ok: false,
+      error: 'O arquivo selecionado está vazio. Nenhum dado existente foi alterado.',
+      missingColumns: columns.filter((c) => !c.optional).map((c) => c.label),
+    };
+  }
+
+  const bestHeader = findBestHeaderRow(nonEmptyRows, columns);
+  if (bestHeader.missing.length > 0) {
+    const missingNames = bestHeader.missing.map((c) => c.label);
+    return {
+      ok: false,
+      error: `Colunas obrigatórias não encontradas para ${getTabDisplayName(tabKey)}: ${missingNames.join(', ')}. Os dados já importados foram preservados.`,
+      missingColumns: missingNames,
+    };
+  }
+
+  const dataRows = nonEmptyRows.slice(bestHeader.rowIndex + 1);
+  if (dataRows.length === 0) {
+    return {
+      ok: false,
+      error: 'O arquivo contém o cabeçalho esperado, mas nenhuma linha de dados para importar.',
+      missingColumns: [],
+    };
+  }
+
+  const seenByStable = new Map<string, number>();
+  const rows: ImportedSpreadsheetRow[] = [];
+  let internalDuplicates = 0;
+  let totalParsed = 0;
+  let errorCount = 0;
+  let skippedGroupHeaders = 0;
+  let skippedSummaryRows = 0;
+  const groupContext = { tipoOs: '', consultor: '' };
+  const sliceSize = 1500;
+
+  for (let i = 0; i < dataRows.length; i += 1) {
+    const res = mapSingleMatrixRow(dataRows[i], columns, bestHeader.mapping, tabKey, groupContext);
+    if (res.kind === 'group_header') {
+      skippedGroupHeaders += 1;
+    } else if (res.kind === 'summary') {
+      skippedSummaryRows += 1;
+    } else if (res.kind === 'error') {
+      errorCount += 1;
+    } else if (res.kind === 'row') {
+      totalParsed += 1;
+      const dedupKey = buildRowDeduplicationKey(res.cells, columns);
+      const stableKey = buildStableRowKey(res.cells, tabKey);
+      const existingIdx = seenByStable.get(stableKey);
+      if (existingIdx !== undefined) {
+        if (rows[existingIdx].dedupKey !== dedupKey) {
+          rows[existingIdx] = {
+            id: rows[existingIdx].id,
+            dedupKey,
+            stableKey,
+            cells: res.cells,
+          };
+        }
+        internalDuplicates += 1;
+      } else {
+        seenByStable.set(stableKey, rows.length);
+        rows.push({
+          id: generateRowId(stableKey, rows.length),
+          dedupKey,
+          stableKey,
+          cells: res.cells,
+        });
+      }
+    }
+
+    if (i > 0 && i % sliceSize === 0) {
+      const pct = 20 + Math.round((i / Math.max(1, dataRows.length)) * 75);
+      onProgress?.({
+        phase: 'parsing',
+        percent: Math.min(95, pct),
+        processed: i,
+        total: dataRows.length,
+        message: `Processando ${i.toLocaleString('pt-BR')} de ${dataRows.length.toLocaleString('pt-BR')} linhas...`,
+      });
+      await new Promise((r) => setTimeout(r, 0));
+    }
+  }
+
+  if (rows.length === 0) {
+    return {
+      ok: false,
+      error: 'Nenhuma linha válida foi encontrada abaixo do cabeçalho. Os dados existentes foram preservados.',
+      missingColumns: [],
+    };
+  }
+
+  return {
+    ok: true,
+    rows,
+    fileName,
+    totalParsed,
+    internalDuplicates,
+    errorCount,
+    skippedGroupHeaders,
+    skippedSummaryRows,
+    detectedColumns: columns.filter((c) => bestHeader.mapping.has(c.key)).map((c) => c.label),
+  };
+}
+
 /**
- * Lê um arquivo Excel (.xlsx/.xls) ou CSV (.csv) 100% no navegador.
+ * Lê um arquivo Excel (.xlsx/.xls) ou CSV (.csv) 100% no navegador com progresso assíncrono em lotes.
  * A biblioteca SheetJS (`xlsx`) é carregada de forma lazy apenas quando um arquivo Excel é selecionado.
  */
-export async function parseSpreadsheetFile(
+export async function parseSpreadsheetFileWithProgress(
   file: File,
-  tabKey: LocalImportTabKey
+  tabKey: LocalImportTabKey,
+  onProgress?: (progress: SpreadsheetParseProgress) => void
 ): Promise<ParseSpreadsheetResult> {
   const fileName = file.name || 'arquivo';
   const ext = fileName.toLowerCase().split('.').pop() || '';
@@ -1029,12 +1491,20 @@ export async function parseSpreadsheetFile(
   }
 
   try {
+    onProgress?.({
+      phase: 'reading',
+      percent: 5,
+      processed: 0,
+      total: 1,
+      message: `Lendo arquivo ${fileName}...`,
+    });
+
     const buffer = await file.arrayBuffer();
 
     if (isCsv) {
       const text = decodeCsvBytes(new Uint8Array(buffer));
       const matrix = parseCsvText(text);
-      return parseRowsMatrixForTab(matrix, tabKey, fileName);
+      return await parseRowsMatrixForTabAsync(matrix, tabKey, fileName, onProgress);
     }
 
     // Dynamic import garante que SheetJS nunca entre no bundle público inicial
@@ -1066,7 +1536,7 @@ export async function parseSpreadsheetFile(
       defval: '',
     });
 
-    return parseRowsMatrixForTab(matrix, tabKey, fileName);
+    return await parseRowsMatrixForTabAsync(matrix, tabKey, fileName, onProgress);
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Erro desconhecido ao ler o arquivo.';
     return {
@@ -1075,4 +1545,11 @@ export async function parseSpreadsheetFile(
       missingColumns: [],
     };
   }
+}
+
+export async function parseSpreadsheetFile(
+  file: File,
+  tabKey: LocalImportTabKey
+): Promise<ParseSpreadsheetResult> {
+  return parseSpreadsheetFileWithProgress(file, tabKey);
 }

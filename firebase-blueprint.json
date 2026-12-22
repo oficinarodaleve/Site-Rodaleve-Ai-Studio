@@ -283,6 +283,14 @@
         "chunkCount": {
           "type": "number"
         },
+        "statusCounts": {
+          "type": "object",
+          "description": "Pre-aggregated count per status string."
+        },
+        "lastReport": {
+          "type": "object",
+          "description": "Summary counts from the most recent import (added, updated, duplicates, errors)."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -350,12 +358,50 @@
         }
       },
       "required": ["configId", "box", "relatorio", "seguradoras", "updatedAt"]
+    },
+    "StaffProfileDoc": {
+      "title": "StaffProfileDoc",
+      "description": "Verified Firebase Auth employee profile and RBAC role.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "name": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["superadmin", "admin", "gestor", "consultant"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "name", "role", "active", "createdAt", "updatedAt"]
+    },
+    "StaffInviteDoc": {
+      "title": "StaffInviteDoc",
+      "description": "Admin-managed Google email allowlist mapping employees to RBAC roles.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "name": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["superadmin", "admin", "gestor", "consultant"] },
+        "active": { "type": "boolean" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "name", "role", "active", "createdByUid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminUserDoc" },
       "description": "Authorized Rodaleve administrator profiles."
+    },
+    "/staff_profiles/{uid}": {
+      "schema": { "$ref": "#/entities/StaffProfileDoc" },
+      "description": "Verified Firebase Auth employee profiles for RBAC across Box, Relatório, and Seguradoras."
+    },
+    "/staff_invites/{emailId}": {
+      "schema": { "$ref": "#/entities/StaffInviteDoc" },
+      "description": "Admin-managed email allowlist for staff Google login."
     },
     "/seguradoras_orders/{orderId}": {
       "schema": { "$ref": "#/entities/SeguradoraOrderDoc" },
@@ -371,7 +417,7 @@
     },
     "/internal_imports/{tabKey}": {
       "schema": { "$ref": "#/entities/InternalImportMetaDoc" },
-      "description": "Metadata for shared spreadsheet imports between authenticated staff members."
+      "description": "Metadata for shared spreadsheet imports between authorized staff members."
     },
     "/internal_imports/{tabKey}/chunks/{chunkId}": {
       "schema": { "$ref": "#/entities/InternalImportChunkDoc" },

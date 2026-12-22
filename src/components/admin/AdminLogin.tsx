@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { auth, googleAuthProvider } from '../../lib/firebase';
 import { ensureFirestoreAdminDoc } from '../../lib/firestoreSync';
+import { isAdminRole, resolveCurrentFirebaseStaffProfile } from '../../lib/staffProfiles';
 import { AdminUser } from '../../types';
 import {
   adminFetch,
@@ -421,21 +422,33 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
       const idToken = await credential.user.getIdToken();
       setAdminToken(idToken);
 
+      const staffProfile = await resolveCurrentFirebaseStaffProfile();
       const res = await adminFetch('/api/auth/me');
       if (!isJsonResponse(res)) {
         markStaticHostMode();
+        if (!staffProfile) {
+          clearAdminToken();
+          writeStaffRoleHint(null);
+          await signOut(auth).catch(() => {});
+          setError(
+            'Esta conta Google não está cadastrada como funcionário autorizado. Solicite ao Administrador o cadastro do seu e-mail.'
+          );
+          return;
+        }
         const fbUser: AdminUser = {
           id: 0,
-          email: credential.user.email || 'admin@rodaleve.local',
-          name: credential.user.displayName || credential.user.email || 'Administrador Rodaleve',
-          role: 'admin',
+          email: staffProfile.email,
+          name: staffProfile.name || credential.user.displayName || staffProfile.email,
+          role: staffProfile.role,
           avatar_url: credential.user.photoURL || '',
         };
         setStaticSessionUser(fbUser);
         setStaticPanelUnlocked(true);
         setPanelUnlockedHint(true);
-        writeStaffRoleHint('admin');
-        void ensureFirestoreAdminDoc(fbUser).catch(() => {});
+        writeStaffRoleHint(isAdminRole(staffProfile.role) ? 'admin' : staffProfile.role === 'gestor' ? 'gestor' : 'consultant');
+        if (isAdminRole(staffProfile.role)) {
+          void ensureFirestoreAdminDoc(fbUser).catch(() => {});
+        }
         await onSuccess(fbUser);
         return;
       }
@@ -446,19 +459,39 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
       };
 
       if (!res.ok || !data.user) {
+        if (staffProfile) {
+          const fbUser: AdminUser = {
+            id: 0,
+            email: staffProfile.email,
+            name: staffProfile.name || credential.user.displayName || staffProfile.email,
+            role: staffProfile.role,
+            avatar_url: credential.user.photoURL || '',
+          };
+          setPanelUnlockedHint(true);
+          writeStaffRoleHint(isAdminRole(staffProfile.role) ? 'admin' : staffProfile.role === 'gestor' ? 'gestor' : 'consultant');
+          await onSuccess(fbUser);
+          return;
+        }
         clearAdminToken();
         writeStaffRoleHint(null);
         await signOut(auth).catch(() => {});
         setError(
           data.error ||
-            'Esta conta Google não possui permissão de acesso ao painel administrativo.'
+            'Esta conta Google não possui permissão de acesso ao painel interno.'
         );
         return;
       }
 
-      writeStaffRoleHint('admin');
-      void ensureFirestoreAdminDoc(data.user).catch(() => {});
-      await onSuccess(data.user);
+      const resolvedRole = staffProfile?.role || data.user.role || 'admin';
+      const mergedUser: AdminUser = {
+        ...data.user,
+        role: resolvedRole,
+      };
+      writeStaffRoleHint(isAdminRole(resolvedRole) ? 'admin' : resolvedRole === 'gestor' ? 'gestor' : 'consultant');
+      if (isAdminRole(resolvedRole)) {
+        void ensureFirestoreAdminDoc(mergedUser).catch(() => {});
+      }
+      await onSuccess(mergedUser);
     } catch (err) {
       clearAdminToken();
       const code =

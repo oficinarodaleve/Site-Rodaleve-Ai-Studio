@@ -527,7 +527,28 @@ export function adaptImportedRowsToRelatorioPayload(
 }
 
 /**
- * Adaptador: 10 colunas importadas (Seguradoras) -> InsurerOrder[] consumido pela aba Seguradoras.
+ * Mapeia texto de situação/status da planilha de Seguradoras para os status internos do painel.
+ * Garante que CONCLUÍDA/CONCLUIDA mapeie exatamente para 'Concluída' para o filtro padrão funcionar.
+ */
+export function mapSpreadsheetStatusToInsurerStatus(
+  raw: unknown
+): 'Em Aberto' | 'Pendente' | 'Fechado' | 'Concluída' {
+  const norm = normalizeSearchText(raw);
+  if (!norm) return 'Em Aberto';
+  if (norm.includes('conclu') || norm.includes('entreg') || norm.includes('finaliz')) {
+    return 'Concluída';
+  }
+  if (norm.includes('fechad') || norm.includes('faturad') || norm.includes('encerr')) {
+    return 'Fechado';
+  }
+  if (norm.includes('pendent') || norm.includes('aguard')) {
+    return 'Pendente';
+  }
+  return 'Em Aberto';
+}
+
+/**
+ * Adaptador: 10+ colunas importadas (Seguradoras, incluindo cabeçalhos agrupados) -> InsurerOrder[].
  */
 export function adaptImportedRowsToInsurerOrders(
   rows: ImportedSpreadsheetRow[],
@@ -548,9 +569,17 @@ export function adaptImportedRowsToInsurerOrders(
     const modelo = cleanText(c.modelo);
     const placa = normalizePlate(cleanText(c.placa));
     const chassi = cleanText(c.chassi).toUpperCase();
+    const consultor = cleanText(c.consultor);
+    const tipoOs = cleanText(c.tipoOs);
+    const situacaoRaw = cleanText(c.situacao || c.situacaoApontamento || c.status);
+    const mappedStatus = mapSpreadsheetStatusToInsurerStatus(situacaoRaw);
     const totalServico = parseBrazilianNumber(c.totalServico);
     const totalMercadoria = parseBrazilianNumber(c.totalMercadoria);
     const valorTotal = parseBrazilianNumber(c.valorTotal);
+
+    const consultorUsername = consultor
+      ? normalizeSearchText(consultor).replace(/[^a-z0-9]/g, '')
+      : '';
 
     return {
       id: `imp-seg-${row.id}`,
@@ -561,11 +590,11 @@ export function adaptImportedRowsToInsurerOrders(
       whatsapp: '',
       insurer_name: seguradora,
       insurer_type: sanitizeInsurerEntityType(undefined, seguradora),
-      consultant_username: '',
-      consultant_name: '',
-      status: 'Em Aberto',
+      consultant_username: consultorUsername,
+      consultant_name: consultor,
+      status: mappedStatus,
       vistoria_status: 'Não necessária',
-      notes: '',
+      notes: tipoOs ? `Tipo O.S.: ${tipoOs}` : '',
       checklist: {},
       ...(openedAt ? { opened_at: openedAt } : {}),
       ...(chassi ? { chassi } : {}),

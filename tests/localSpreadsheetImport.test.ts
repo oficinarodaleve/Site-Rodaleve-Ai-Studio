@@ -128,26 +128,27 @@ test('Colunas faltantes retornam erro amigável listando exatamente o que falta'
   assert.ok(parsed.error.includes('Seguradora'));
 });
 
-test('Deduplicação ignora linhas 100% idênticas e preserva linhas que diferem em qualquer coluna', () => {
+test('Mesclagem por chave estável ignora duplicadas exatas e atualiza OS com valor alterado sem duplicar', () => {
   const headers = SEGURADORAS_COLUMNS.map((c) => c.label);
   const matrix1 = [
     headers,
     ['01/02/2026', '5001', 'Cliente A', 'Seg Alpha', 'Moto 1', 'BBB-1B11', 'CHASSI0001', '200,00', '300,00', '500,00'],
     [' 01/02/2026 ', '5001', 'cliente   a', 'SEG ALPHA', 'Moto 1', 'bbb-1b11', 'chassi0001', '200.00', 'R$ 300,00', '500'],
-    // Difere apenas em Valor Mercadoria (310,00 != 300,00) -> DEVE SER PRESERVADA!
+    // Mesma chave estável (OS 5001), valor alterado -> ATUALIZA no lugar (sem duplicar)
     ['01/02/2026', '5001', 'Cliente A', 'Seg Alpha', 'Moto 1', 'BBB-1B11', 'CHASSI0001', '200,00', '310,00', '510,00'],
   ];
 
   const first = parseRowsMatrixForTab(matrix1, 'seguradoras', 'lote1.csv');
   assert.equal(first.ok, true);
   if (!first.ok) return;
-  assert.equal(first.rows.length, 2);
-  assert.equal(first.internalDuplicates, 1);
+  assert.equal(first.rows.length, 1);
+  assert.equal(first.rows[0].cells.totalMercadoria, 310);
+  assert.equal(first.rows[0].cells.valorTotal, 510);
 
-  // Importação sucessiva com 1 duplicada e 1 nova (com O.S. distinta)
+  // Importação sucessiva com 1 existente (mesma OS 5001) e 2 novas (OS 5002 e sem OS)
   const matrix2 = [
     headers,
-    ['01/02/2026', '5001', 'Cliente A', 'Seg Alpha', 'Moto 1', 'BBB-1B11', 'CHASSI0001', '200,00', '300,00', '500,00'],
+    ['01/02/2026', '5001', 'Cliente A', 'Seg Alpha', 'Moto 1', 'BBB-1B11', 'CHASSI0001', '200,00', '310,00', '510,00'],
     ['02/02/2026', '5002', 'Cliente B', 'Seg Beta', 'Moto 2', 'CCC-2C22', 'CHASSI0002', '100,00', '50,00', '150,00'],
     ['02/02/2026', '', 'Cliente Sem OS', 'Seg Beta', 'Moto 3', 'DDD-3D33', 'CHASSI0003', '40,00', '10,00', '50,00'],
   ];
@@ -158,22 +159,22 @@ test('Deduplicação ignora linhas 100% idênticas e preserva linhas que diferem
   const merged = mergeAndDeduplicateRows(first.rows, second.rows, 'seguradoras');
   assert.equal(merged.addedCount, 2);
   assert.equal(merged.duplicateCount, 1);
-  assert.equal(merged.mergedRows.length, 4);
+  assert.equal(merged.mergedRows.length, 3);
 
   // Resumo total (OS distintas ignora vazio -> 5001 e 5002 = 2)
   const allStats = computeImportedSummary(merged.mergedRows, merged.mergedRows.length, 'seguradoras');
-  assert.equal(allStats.displayedRows, 4);
-  assert.equal(allStats.totalRows, 4);
+  assert.equal(allStats.displayedRows, 3);
+  assert.equal(allStats.totalRows, 3);
   assert.equal(allStats.distinctOsCount, 2);
-  assert.equal(allStats.totalServico, 540);
-  assert.equal(allStats.totalMercadoria, 670);
-  assert.equal(allStats.valorTotal, 1210);
+  assert.equal(allStats.totalServico, 340);
+  assert.equal(allStats.totalMercadoria, 370);
+  assert.equal(allStats.valorTotal, 710);
 
   // Filtro sem acento/maiúscula recalcula totais e O.S. distintas
   const filtered = filterImportedRows(merged.mergedRows, 'seg beta', 'seguradoras');
   const filteredStats = computeImportedSummary(filtered, merged.mergedRows.length, 'seguradoras');
   assert.equal(filteredStats.displayedRows, 2);
-  assert.equal(filteredStats.totalRows, 4);
+  assert.equal(filteredStats.totalRows, 3);
   assert.equal(filteredStats.distinctOsCount, 1);
   assert.equal(filteredStats.totalServico, 140);
   assert.equal(filteredStats.totalMercadoria, 60);

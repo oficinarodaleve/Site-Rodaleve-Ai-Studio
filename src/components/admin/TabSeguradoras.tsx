@@ -48,6 +48,7 @@ import {
 import { loadTabImportState } from '../../utils/localSpreadsheetStore';
 import {
   loadSharedTabImportState,
+  migrateLocalImportsToFirestore,
   subscribeSharedTabImport,
 } from '../../utils/sharedSpreadsheetStore';
 import {
@@ -286,11 +287,13 @@ export function TabSeguradoras({
   // Filtros e busca
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState('ALL');
+  const [showCompleted, setShowCompleted] = useState(false);
   const [filterInsurerType, setFilterInsurerType] = useState('ALL');
   const [filterInsurer, setFilterInsurer] = useState('ALL');
   const [filterVistoria, setFilterVistoria] = useState('ALL');
   const [filterConsultant, setFilterConsultant] = useState('ALL');
   const [filterOpenedDate, setFilterOpenedDate] = useState('');
+  const [ordersPage, setOrdersPage] = useState(1);
 
   // Modal Criar / Editar OS
   const [orderModalOpen, setOrderModalOpen] = useState(false);
@@ -589,7 +592,21 @@ export function TabSeguradoras({
     }
   }, [effectiveCloudConfig, fetchServerState, onToast]);
 
-  // Hidratação compartilhada da planilha Excel/CSV (Firestore / Cache)
+  // Hidratação compartilhada da planilha Excel/CSV (Firestore) + migração automática ao logar com Google
+  const reloadSharedImport = useCallback(() => {
+    setLoading(true);
+    loadSharedTabImportState('seguradoras')
+      .then((loaded) => {
+        setImportState(loaded);
+        setImportHydrated(true);
+        setLoading(false);
+      })
+      .catch(() => {
+        setImportHydrated(true);
+        setLoading(false);
+      });
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
 
@@ -611,18 +628,35 @@ export function TabSeguradoras({
       }
     });
 
-    loadSharedTabImportState('seguradoras')
-      .then((loaded) => {
+    const init = async () => {
+      if (firebaseSignedIn && (isAdmin || isGestor)) {
+        const mig = await migrateLocalImportsToFirestore('seguradoras', {
+          uid: auth.currentUser?.uid || String(user.id),
+          name: user.name,
+          email: user.email,
+          role: user.role,
+        });
+        if (!cancelled && mig.migrated) {
+          onToast(
+            'success',
+            `Migração automática concluída: ${mig.addedCount} linha(s) local(is) enviadas ao Firebase.`
+          );
+        }
+      }
+      if (cancelled) return;
+      try {
+        const loaded = await loadSharedTabImportState('seguradoras');
         if (cancelled) return;
         setImportState(loaded);
-        setImportHydrated(true);
-        setLoading(false);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setImportHydrated(true);
-        setLoading(false);
-      });
+      } finally {
+        if (!cancelled) {
+          setImportHydrated(true);
+          setLoading(false);
+        }
+      }
+    };
+
+    void init();
 
     const unsubRemote = subscribeSharedTabImport('seguradoras', (remote) => {
       if (cancelled) return;
@@ -635,7 +669,7 @@ export function TabSeguradoras({
       unsubDataSources();
       unsubRemote();
     };
-  }, []);
+  }, [firebaseSignedIn, isAdmin, isGestor, onToast, user.email, user.id, user.name, user.role]);
 
   const handleImportStateChange = useCallback(
     (next: TabImportState, meta: { action: 'import' | 'clear' }) => {
@@ -803,13 +837,24 @@ export function TabSeguradoras({
     ? normalizeConsultantUsername(user.username || '')
     : '';
 
-  const visibleScopeOrders = useMemo(() => {
+  const baseScopeOrders = useMemo(() => {
     if (dataSource === 'import') return activeOrders;
     if (!isConsultant || !loggedConsultantKey) return activeOrders;
     return activeOrders.filter(
       (order) => normalizeConsultantUsername(order.consultant_username) === loggedConsultantKey
     );
   }, [activeOrders, dataSource, isConsultant, loggedConsultantKey]);
+
+  // Por padrão, NÃO exibe OS com status CONCLUÍDA (exceto quando "Mostrar concluídas" marcado ou filtro explícito = Concluída)
+  const visibleScopeOrders = useMemo(() => {
+    if (showCompleted || filterStatus === 'Concluída') return baseScopeOrders;
+    return baseScopeOrders.filter((order) => order.status !== 'Concluída');
+  }, [baseScopeOrders, filterStatus, showCompleted]);
+
+  const hiddenCompletedCount = useMemo(() => {
+    if (showCompleted || filterStatus === 'Concluída') return 0;
+    return baseScopeOrders.length - visibleScopeOrders.length;
+  }, [baseScopeOrders.length, filterStatus, showCompleted, visibleScopeOrders.length]);
 
   const kpis = useMemo(() => computeInsurerKpis(visibleScopeOrders), [visibleScopeOrders]);
 
@@ -841,6 +886,28 @@ export function TabSeguradoras({
     ]
   );
 
+  const ORDERS_PAGE_SIZE = 50;
+  const totalOrderPages = Math.max(1, Math.ceil(filteredOrders.length / ORDERS_PAGE_SIZE));
+  const safeOrdersPage = Math.min(ordersPage, totalOrderPages);
+  const pagedOrders = useMemo(() => {
+    const start = (safeOrdersPage - 1) * ORDERS_PAGE_SIZE;
+    return filteredOrders.slice(start, start + ORDERS_PAGE_SIZE);
+  }, [filteredOrders, safeOrdersPage]);
+
+  useEffect(() => {
+    setOrdersPage(1);
+  }, [
+    search,
+    filterStatus,
+    showCompleted,
+    filterInsurerType,
+    filterInsurer,
+    filterVistoria,
+    filterConsultant,
+    filterOpenedDate,
+    dataSource,
+  ]);
+
   const filteredFinancialTotals = useMemo(
     () =>
       sumFinancialTotals(
@@ -860,7 +927,7 @@ export function TabSeguradoras({
 
   const importedConsultantOptions = useMemo(() => {
     const map = new Map<string, string>();
-    for (const order of visibleScopeOrders) {
+    for (const order of baseScopeOrders) {
       const label = (order.consultant_name || order.consultant_username || '').trim();
       if (!label) continue;
       const key = normalizeConsultantUsername(order.consultant_username || label);
@@ -869,18 +936,15 @@ export function TabSeguradoras({
     return Array.from(map.entries())
       .map(([username, display_name]) => ({ username, display_name }))
       .sort((a, b) => a.display_name.localeCompare(b.display_name, 'pt-BR'));
-  }, [visibleScopeOrders]);
+  }, [baseScopeOrders]);
 
   const statusFilterOptions = useMemo(() => {
-    if (dataSource !== 'import') return INSURER_STATUS_OPTIONS;
-    const distinct = new Set<string>();
-    for (const o of visibleScopeOrders) {
+    const distinct = new Set<string>(INSURER_STATUS_OPTIONS);
+    for (const o of baseScopeOrders) {
       if (o.status) distinct.add(o.status);
     }
-    return distinct.size > 0
-      ? Array.from(distinct).sort((a, b) => a.localeCompare(b, 'pt-BR'))
-      : INSURER_STATUS_OPTIONS;
-  }, [dataSource, visibleScopeOrders]);
+    return Array.from(distinct);
+  }, [baseScopeOrders]);
 
   const gestorProfiles = useMemo(
     () => consultants.filter((c) => c.role === 'gestor' || c.username === 'rafaelsertao'),
@@ -2154,12 +2218,24 @@ export function TabSeguradoras({
                 </span>
               </span>
 
-              {/* Indicador claro de fonte / status */}
+              {/* Indicador claro e honesto de fonte / nuvem */}
               {dataSource === 'import' ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/70 bg-emerald-500/10 px-3 py-1 text-xs font-bold text-emerald-700 dark:border-emerald-700/60 dark:text-emerald-300">
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  Fonte: Importação local Excel/CSV
-                </span>
+                firebaseSignedIn && importState.cloudSyncStatus === 'synced' ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/70 bg-emerald-500/10 px-3 py-1 text-xs font-bold text-emerald-700 dark:border-emerald-700/60 dark:text-emerald-300">
+                    <Cloud className="h-3.5 w-3.5" />
+                    Salvo no Firebase (Nuvem)
+                  </span>
+                ) : importState.cloudSyncStatus === 'pending' ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/70 bg-amber-500/10 px-3 py-1 text-xs font-bold text-amber-800 dark:border-amber-700/60 dark:text-amber-300">
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    Pendente de sincronização
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/70 bg-amber-500/10 px-3 py-1 text-xs font-bold text-amber-800 dark:border-amber-700/60 dark:text-amber-300">
+                    <CloudOff className="h-3.5 w-3.5" />
+                    Login Google necessário
+                  </span>
+                )
               ) : (
                 <span
                   title={cloudStatus.detail}
@@ -2189,18 +2265,23 @@ export function TabSeguradoras({
             </div>
             <p className="mt-1.5 text-xs text-ink-muted">
               {dataSource === 'import' ? (
-                <>
-                  Dados lidos 100% no navegador (sem chamadas automáticas à API MicroWork).
-                  {importState.lastImportedAt ? (
-                    <span className="ml-2 font-mono text-[11px] opacity-80">
-                      · Última importação: {formatDateTimePt(importState.lastImportedAt)}
-                    </span>
-                  ) : (
-                    <span className="ml-2 text-[11px] opacity-80">
-                      · Nenhuma planilha importada ainda
-                    </span>
-                  )}
-                </>
+                isConsultant ? (
+                  <>Acompanhamento de Ordens de Serviço de Seguradoras e Associações.</>
+                ) : (
+                  <>
+                    Fonte: Planilha Excel/CSV compartilhada no Firebase (sem chamadas automáticas à API MicroWork).
+                    {importState.lastImportedAt ? (
+                      <span className="ml-2 font-mono text-[11px] opacity-80">
+                        · Última importação: {formatDateTimePt(importState.lastImportedAt)}
+                        {importState.importedByName ? ` (${importState.importedByName})` : ''}
+                      </span>
+                    ) : firebaseSignedIn ? (
+                      <span className="ml-2 text-[11px] opacity-80">
+                        · Nenhuma planilha importada na nuvem ainda
+                      </span>
+                    ) : null}
+                  </>
+                )
               ) : (
                 <>
                   {cloudStatus.detail}
@@ -2337,12 +2418,16 @@ export function TabSeguradoras({
         externalState={importState}
         externalHydrated={importHydrated}
         defaultTableExpanded={false}
+        canManageImport={isAdmin || isGestor}
+        firebaseAuthenticated={firebaseSignedIn}
+        onGoogleLoginSuccess={reloadSharedImport}
         currentUser={
           user
             ? {
-                uid: String(user.id),
+                uid: auth.currentUser?.uid || String(user.id),
                 name: user.name,
                 email: user.email,
+                role: user.role,
               }
             : undefined
         }
@@ -2570,12 +2655,27 @@ export function TabSeguradoras({
           )}
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
-          <span className="tabular-nums">
-            Exibindo <strong>{filteredOrders.length}</strong> de{' '}
-            <strong>{visibleScopeOrders.length}</strong> OS
-            {filterOpenedDate ? ` · Emissão: ${formatDatePtBr(filterOpenedDate)}` : ''}
-          </span>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-ink-muted">
+          <div className="flex flex-wrap items-center gap-4">
+            <span className="tabular-nums">
+              Exibindo <strong>{filteredOrders.length}</strong> de{' '}
+              <strong>{visibleScopeOrders.length}</strong> OS
+              {filterOpenedDate ? ` · Emissão: ${formatDatePtBr(filterOpenedDate)}` : ''}
+              {hiddenCompletedCount > 0
+                ? ` (${hiddenCompletedCount} concluída(s) oculta(s))`
+                : ''}
+            </span>
+
+            <label className="inline-flex cursor-pointer select-none items-center gap-2 rounded-lg border border-border bg-surface px-2.5 py-1 text-xs font-semibold text-ink transition-colors hover:border-brand/40">
+              <input
+                type="checkbox"
+                checked={showCompleted}
+                onChange={(e) => setShowCompleted(e.target.checked)}
+                className="h-3.5 w-3.5 cursor-pointer accent-[#C8102E]"
+              />
+              <span>Mostrar concluídas</span>
+            </label>
+          </div>
           {hasActiveFilters && (
             <button
               type="button"
@@ -2615,13 +2715,15 @@ export function TabSeguradoras({
             {hasActiveFilters
               ? 'Ajuste os filtros acima para visualizar outros atendimentos.'
               : dataSource === 'import' && importState.rows.length === 0
-                ? 'Clique em "Importar Excel/CSV" acima para carregar as ordens de seguradoras 100% no navegador (sem depender da API MicroWork).'
+                ? isConsultant
+                  ? 'Nenhuma Ordem de Serviço disponível no momento. Aguarde a atualização pelo Gestor ou Administrador.'
+                  : 'Clique em "Importar Excel/CSV" acima para enviar as ordens de seguradoras ao Firebase compartilhado (sem depender da API MicroWork).'
                 : `Clique em "+ Nova OS (Seg. / Assoc.)" para iniciar o acompanhamento das ${INSURER_CHECKLIST_STEPS.length} etapas.`}
           </p>
         </div>
       ) : (
         <div className="space-y-3.5">
-          {filteredOrders.map((order) => {
+          {pagedOrders.map((order) => {
             const completedCount = countCompletedSteps(order.checklist);
             const isExpanded = Boolean(expandedOrderIds[order.id]);
             const canDelete =
@@ -2973,6 +3075,35 @@ export function TabSeguradoras({
               </div>
             );
           })}
+
+          {totalOrderPages > 1 && (
+            <div className="glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs text-ink-muted">
+              <span className="tabular-nums">
+                Página <strong>{safeOrdersPage}</strong> de <strong>{totalOrderPages}</strong> ·{' '}
+                exibindo {(safeOrdersPage - 1) * ORDERS_PAGE_SIZE + 1}–
+                {Math.min(safeOrdersPage * ORDERS_PAGE_SIZE, filteredOrders.length)} de{' '}
+                {filteredOrders.length} OS
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={safeOrdersPage <= 1}
+                  onClick={() => setOrdersPage((p) => Math.max(1, p - 1))}
+                  className="cursor-pointer rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold text-ink disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  Anterior
+                </button>
+                <button
+                  type="button"
+                  disabled={safeOrdersPage >= totalOrderPages}
+                  onClick={() => setOrdersPage((p) => Math.min(totalOrderPages, p + 1))}
+                  className="cursor-pointer rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold text-ink disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  Próxima
+                </button>
+              </div>
+            </div>
+          )}
 
           {(dataSource === 'import' ||
             filteredFinancialTotals.totalServico > 0 ||

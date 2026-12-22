@@ -24,8 +24,11 @@ import {
   type TabImportState,
 } from "../../utils/localSpreadsheetImport";
 import { loadTabImportState } from "../../utils/localSpreadsheetStore";
+import { onAuthStateChanged } from "firebase/auth";
+import { auth } from "../../lib/firebase";
 import {
   loadSharedTabImportState,
+  migrateLocalImportsToFirestore,
   subscribeSharedTabImport,
 } from "../../utils/sharedSpreadsheetStore";
 import {
@@ -253,6 +256,13 @@ export function RelatorioPage({
   onLogoutPanel,
 }: RelatorioPageProps) {
   const hideGestorNav = authUser?.role === "consultant" || authUser?.role === "gestor";
+  const canManageImport =
+    authUser?.role === "admin" ||
+    authUser?.role === "superadmin" ||
+    authUser?.role === "gestor";
+  const [firebaseSignedIn, setFirebaseSignedIn] = useState<boolean>(() =>
+    Boolean(auth.currentUser && auth.currentUser.uid && auth.currentUser.emailVerified)
+  );
   const [dataSource, setDataSource] = useState<"import" | "api">("import");
   const [importState, setImportState] = useState<TabImportState>(() =>
     createEmptyTabImportState("relatorio")
@@ -456,10 +466,42 @@ export function RelatorioPage({
       }
     });
 
-    // 2. Carregamento inicial do estado compartilhado (Firestore / Cache)
-    void loadSharedTabImportState("relatorio")
-      .then((loaded) => {
-        if (!mountedRef.current) return;
+    return () => {
+      mountedRef.current = false;
+      unsubDataSources();
+    };
+  }, [executarSync, seoConfig]);
+
+  // 2. Listener de Firebase Auth (isolado)
+  useEffect(() => {
+    const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
+      setFirebaseSignedIn(Boolean(fbUser && fbUser.uid && fbUser.emailVerified));
+    });
+    return () => unsubAuth();
+  }, []);
+
+  // 3. Migração automática + carregamento inicial + listener em tempo real no Firestore
+  const authUserId = authUser ? String(authUser.id) : null;
+  const authUserName = authUser?.name;
+  const authUserEmail = authUser?.email;
+  const authUserRole = authUser?.role;
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadCloudRelatorio = async () => {
+      if (firebaseSignedIn && canManageImport) {
+        await migrateLocalImportsToFirestore("relatorio", {
+          uid: auth.currentUser?.uid || authUserId,
+          name: authUserName,
+          email: authUserEmail,
+          role: authUserRole,
+        });
+      }
+      if (cancelled) return;
+      try {
+        const loaded = await loadSharedTabImportState("relatorio");
+        if (cancelled) return;
         setImportState(loaded);
         setImportHydrated(true);
         setSyncNotice(null);
@@ -470,15 +512,16 @@ export function RelatorioPage({
           filtersRef.current = nextFilters;
           draftFiltersRef.current = nextFilters;
         }
-      })
-      .catch(() => {
-        if (!mountedRef.current) return;
+      } catch {
+        if (cancelled) return;
         setImportHydrated(true);
-      });
+      }
+    };
 
-    // 3. Listener em tempo real para sincronização entre funcionários
+    void loadCloudRelatorio();
+
     const unsubRemoteImport = subscribeSharedTabImport("relatorio", (remote) => {
-      if (!mountedRef.current) return;
+      if (cancelled) return;
       setImportState(remote);
       setImportHydrated(true);
       if (dataSourceRef.current === "import") {
@@ -494,11 +537,18 @@ export function RelatorioPage({
     });
 
     return () => {
-      mountedRef.current = false;
-      unsubDataSources();
+      cancelled = true;
       unsubRemoteImport();
     };
-  }, [buildFiltersForImportedRows, executarSync, seoConfig]);
+  }, [
+    authUserEmail,
+    authUserId,
+    authUserName,
+    authUserRole,
+    buildFiltersForImportedRows,
+    canManageImport,
+    firebaseSignedIn,
+  ]);
 
   const handleImportStateChange = useCallback(
     (next: TabImportState, meta: { action: "import" | "clear" }) => {
@@ -896,12 +946,22 @@ export function RelatorioPage({
           externalState={importState}
           externalHydrated={importHydrated}
           defaultTableExpanded={false}
+          canManageImport={canManageImport}
+          firebaseAuthenticated={firebaseSignedIn}
+          onGoogleLoginSuccess={() => {
+            void loadSharedTabImportState("relatorio").then((loaded) => {
+              if (!mountedRef.current) return;
+              setImportState(loaded);
+              setImportHydrated(true);
+            });
+          }}
           currentUser={
             authUser
               ? {
-                  uid: String(authUser.id),
+                  uid: auth.currentUser?.uid || String(authUser.id),
                   name: authUser.name,
                   email: authUser.email,
+                  role: authUser.role,
                 }
               : undefined
           }

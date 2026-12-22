@@ -42,8 +42,11 @@ import {
   type TabImportState,
 } from "../../utils/localSpreadsheetImport";
 import { loadTabImportState } from "../../utils/localSpreadsheetStore";
+import { onAuthStateChanged } from "firebase/auth";
+import { auth } from "../../lib/firebase";
 import {
   loadSharedTabImportState,
+  migrateLocalImportsToFirestore,
   subscribeSharedTabImport,
 } from "../../utils/sharedSpreadsheetStore";
 import {
@@ -467,6 +470,13 @@ export function BoxPage({
   onLogoutPanel,
 }: BoxPageProps) {
   const hideGestorNav = authUser?.role === "consultant" || authUser?.role === "gestor";
+  const canManageImport =
+    authUser?.role === "admin" ||
+    authUser?.role === "superadmin" ||
+    authUser?.role === "gestor";
+  const [firebaseSignedIn, setFirebaseSignedIn] = useState<boolean>(() =>
+    Boolean(auth.currentUser && auth.currentUser.uid && auth.currentUser.emailVerified)
+  );
   const [dataSource, setDataSource] = useState<"import" | "api">("import");
   const [importState, setImportState] = useState<TabImportState>(() =>
     createEmptyTabImportState("box")
@@ -889,10 +899,45 @@ export function BoxPage({
       }
     });
 
-    // 2. Carregamento inicial do estado compartilhado (Firestore / Cache)
-    void loadSharedTabImportState("box")
-      .then((loaded) => {
-        if (!mountedRef.current) return;
+    return () => {
+      mountedRef.current = false;
+      clearInterval(intervalo);
+      clearScheduledAutoSync();
+      cancelRetrySleep();
+      unsubDataSources();
+    };
+  }, [cancelRetrySleep, clearScheduledAutoSync, executarSincronizacao, seoConfig]);
+
+  // 2. Listener de Firebase Auth (isolado para não reiniciar relógio/API)
+  useEffect(() => {
+    const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
+      setFirebaseSignedIn(Boolean(fbUser && fbUser.uid && fbUser.emailVerified));
+    });
+    return () => unsubAuth();
+  }, []);
+
+  // 3. Migração automática + carregamento inicial + listener em tempo real no Firestore
+  const authUserId = authUser ? String(authUser.id) : null;
+  const authUserName = authUser?.name;
+  const authUserEmail = authUser?.email;
+  const authUserRole = authUser?.role;
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadCloudBox = async () => {
+      if (firebaseSignedIn && canManageImport) {
+        await migrateLocalImportsToFirestore("box", {
+          uid: auth.currentUser?.uid || authUserId,
+          name: authUserName,
+          email: authUserEmail,
+          role: authUserRole,
+        });
+      }
+      if (cancelled) return;
+      try {
+        const loaded = await loadSharedTabImportState("box");
+        if (cancelled) return;
         setImportState(loaded);
         setImportHydrated(true);
         setSyncNotice(null);
@@ -912,16 +957,17 @@ export function BoxPage({
             );
           }
         }
-      })
-      .catch(() => {
-        if (!mountedRef.current) return;
+      } catch {
+        if (cancelled) return;
         setImportHydrated(true);
         setCarregandoInicial(false);
-      });
+      }
+    };
 
-    // 3. Listener em tempo real para sincronização entre funcionários
+    void loadCloudBox();
+
     const unsubRemoteImport = subscribeSharedTabImport("box", (remote) => {
-      if (!mountedRef.current) return;
+      if (cancelled) return;
       setImportState(remote);
       setImportHydrated(true);
       if (dataSourceRef.current === "import") {
@@ -945,14 +991,10 @@ export function BoxPage({
     });
 
     return () => {
-      mountedRef.current = false;
-      clearInterval(intervalo);
-      clearScheduledAutoSync();
-      cancelRetrySleep();
-      unsubDataSources();
+      cancelled = true;
       unsubRemoteImport();
     };
-  }, [cancelRetrySleep, clearScheduledAutoSync, executarSincronizacao, seoConfig]);
+  }, [authUserEmail, authUserId, authUserName, authUserRole, canManageImport, firebaseSignedIn]);
 
   const handleImportStateChange = useCallback(
     (next: TabImportState, meta: { action: "import" | "clear" }) => {
@@ -1647,12 +1689,22 @@ export function BoxPage({
           externalState={importState}
           externalHydrated={importHydrated}
           defaultTableExpanded={false}
+          canManageImport={canManageImport}
+          firebaseAuthenticated={firebaseSignedIn}
+          onGoogleLoginSuccess={() => {
+            void loadSharedTabImportState("box").then((loaded) => {
+              if (!mountedRef.current) return;
+              setImportState(loaded);
+              setImportHydrated(true);
+            });
+          }}
           currentUser={
             authUser
               ? {
-                  uid: String(authUser.id),
+                  uid: auth.currentUser?.uid || String(authUser.id),
                   name: authUser.name,
                   email: authUser.email,
+                  role: authUser.role,
                 }
               : undefined
           }
