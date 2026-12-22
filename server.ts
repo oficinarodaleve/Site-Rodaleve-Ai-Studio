@@ -63,6 +63,12 @@ import {
 import { normalizeLegacyHoursInFaqAnswer } from './src/utils/mediaUrl.ts';
 import { verifyDomainConnection } from './src/server/domainCheck.ts';
 import {
+  buildPlacesCorsHeaders,
+  handlePlacesAutocompleteRequest,
+  handlePlacesDetailsRequest,
+  resolveAllowedCorsOrigin,
+} from './src/server/placesProxy.ts';
+import {
   analyticsEvents,
   faqs,
   integrations,
@@ -1209,10 +1215,6 @@ async function buildPublicBootstrapPayload() {
     getExtraSiteConfig(),
   ]);
 
-  const mapsCfg = mapsRow ? JSON.parse(mapsRow.configJson) : { custom_api_key: '' };
-  const envMapsKey = process.env.VITE_GOOGLE_MAPS_API_KEY || process.env.GOOGLE_MAPS_API_KEY || '';
-  const resolvedMapsKey = (mapsCfg.custom_api_key || '').trim() || envMapsKey;
-
   const allCustom = customRow
     ? (JSON.parse(customRow.configJson) as Array<{
         id: string;
@@ -1240,7 +1242,7 @@ async function buildPublicBootstrapPayload() {
     last_price_sync: lastPriceSync,
     maps_config: {
       active: mapsRow ? Boolean(mapsRow.active) : true,
-      api_key: resolvedMapsKey,
+      api_key: '',
     },
     public_integrations: publicIntegrations,
     tracking_config: trackingConfig,
@@ -1251,6 +1253,118 @@ async function buildPublicBootstrapPayload() {
   };
 }
 
+async function resolveServerPlacesApiKey(): Promise<string> {
+  const envServerKey = (process.env.GOOGLE_MAPS_API_KEY || '').trim();
+  if (envServerKey) return envServerKey;
+  try {
+    const mapsRow = await getIntegrationRow('google_maps');
+    if (mapsRow?.configJson) {
+      const parsed = JSON.parse(mapsRow.configJson) as { custom_api_key?: string };
+      const dbKey = (parsed.custom_api_key || '').trim();
+      if (dbKey) return dbKey;
+    }
+  } catch {
+    // Segue para fallback de ambiente
+  }
+  return (process.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
+}
+
+// Public Places Autocomplete & Details Proxy (chave exclusivamente no servidor + CORS por allowlist)
+app.options('/api/places/autocomplete', (req, res) => {
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+  const host =
+    typeof req.headers['x-forwarded-host'] === 'string'
+      ? req.headers['x-forwarded-host']
+      : typeof req.headers.host === 'string'
+        ? req.headers.host
+        : undefined;
+  const cors = resolveAllowedCorsOrigin(origin, host);
+  if (!cors.allowed) {
+    res.setHeader('Vary', 'Origin');
+    res.status(403).json({ ok: false, error: 'Origem não autorizada.', code: 'ORIGIN_NOT_ALLOWED' });
+    return;
+  }
+  const corsHeaders = buildPlacesCorsHeaders(cors.originHeader);
+  for (const [k, v] of Object.entries(corsHeaders)) res.setHeader(k, v);
+  res.status(204).end();
+});
+
+app.all('/api/places/autocomplete', async (req, res) => {
+  if (req.method !== 'GET' && req.method !== 'POST') {
+    res.setHeader('Allow', 'GET, POST, OPTIONS');
+    res.status(405).json({ ok: false, error: 'Método não permitido.', code: 'METHOD_NOT_ALLOWED' });
+    return;
+  }
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+  const host =
+    typeof req.headers['x-forwarded-host'] === 'string'
+      ? req.headers['x-forwarded-host']
+      : typeof req.headers.host === 'string'
+        ? req.headers.host
+        : undefined;
+  const body = req.method === 'POST' && req.body && typeof req.body === 'object'
+    ? (req.body as Record<string, unknown>)
+    : {};
+  const apiKey = await resolveServerPlacesApiKey();
+  const result = await handlePlacesAutocompleteRequest({
+    origin,
+    requestHost: host,
+    clientIp: req.ip || req.socket.remoteAddress || 'unknown',
+    rawQuery: req.method === 'POST' ? (body.q ?? body.input) : req.query.q,
+    rawLat: req.method === 'POST' ? body.lat : req.query.lat,
+    rawLng: req.method === 'POST' ? body.lng : req.query.lng,
+    rawSessionToken: req.method === 'POST' ? body.sessionToken : req.query.sessionToken,
+    apiKey,
+  });
+  for (const [k, v] of Object.entries(result.headers)) res.setHeader(k, v);
+  res.status(result.status).json(result.body);
+});
+
+app.options('/api/places/details', (req, res) => {
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+  const host =
+    typeof req.headers['x-forwarded-host'] === 'string'
+      ? req.headers['x-forwarded-host']
+      : typeof req.headers.host === 'string'
+        ? req.headers.host
+        : undefined;
+  const cors = resolveAllowedCorsOrigin(origin, host);
+  if (!cors.allowed) {
+    res.setHeader('Vary', 'Origin');
+    res.status(403).json({ ok: false, error: 'Origem não autorizada.', code: 'ORIGIN_NOT_ALLOWED' });
+    return;
+  }
+  const corsHeaders = buildPlacesCorsHeaders(cors.originHeader);
+  for (const [k, v] of Object.entries(corsHeaders)) res.setHeader(k, v);
+  res.status(204).end();
+});
+
+app.all('/api/places/details', async (req, res) => {
+  if (req.method !== 'GET') {
+    res.setHeader('Allow', 'GET, OPTIONS');
+    res.status(405).json({ ok: false, error: 'Método não permitido.', code: 'METHOD_NOT_ALLOWED' });
+    return;
+  }
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+  const host =
+    typeof req.headers['x-forwarded-host'] === 'string'
+      ? req.headers['x-forwarded-host']
+      : typeof req.headers.host === 'string'
+        ? req.headers.host
+        : undefined;
+  const apiKey = await resolveServerPlacesApiKey();
+  const result = await handlePlacesDetailsRequest({
+    origin,
+    requestHost: host,
+    clientIp: req.ip || req.socket.remoteAddress || 'unknown',
+    rawPlaceId: req.query.placeId,
+    rawSessionToken: req.query.sessionToken,
+    apiKey,
+  });
+  for (const [k, v] of Object.entries(result.headers)) res.setHeader(k, v);
+  res.status(result.status).json(result.body);
+});
+
 // Public Bootstrap (permite leitura cross-origin segura de preços para build estático sem expor chaves de API)
 app.options('/api/public/bootstrap', (_req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -1260,33 +1374,13 @@ app.options('/api/public/bootstrap', (_req, res) => {
   res.status(204).end();
 });
 
-app.get('/api/public/bootstrap', async (req, res) => {
+app.get('/api/public/bootstrap', async (_req, res) => {
   try {
     const payload = await buildPublicBootstrapPayload();
-    const requestOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
-    const requestHost = typeof req.headers.host === 'string' ? req.headers.host.trim().toLowerCase() : '';
-    let isCrossOrigin = false;
-    if (requestOrigin) {
-      try {
-        isCrossOrigin = new URL(requestOrigin).host.toLowerCase() !== requestHost;
-      } catch {
-        isCrossOrigin = true;
-      }
-    }
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
     res.setHeader('Vary', 'Origin');
     res.setHeader('Cache-Control', 'no-cache, must-revalidate');
-    if (isCrossOrigin) {
-      res.json({
-        ...payload,
-        maps_config: {
-          ...payload.maps_config,
-          api_key: '',
-        },
-      });
-      return;
-    }
     res.json(payload);
   } catch (err) {
     console.error('Error in /api/public/bootstrap:', err);

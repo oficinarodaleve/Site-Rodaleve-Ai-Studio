@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { UnitLocation } from '../types';
 import { LANGUAGE_META, SiteLanguage, UI_TRANSLATIONS } from '../utils/i18n';
+import { OFFICIAL_PUBLIC_ORIGIN, isOfficialOrDevOrigin } from '../utils/mediaUrl';
 import { ErrorBoundary } from './ErrorBoundary';
 import { WhatsAppIcon, buildWhatsAppHref, getUnitWhatsAppNumber } from './WhatsAppIcon';
 
@@ -88,15 +89,54 @@ function resolveUnitMapsHref(unit: UnitLocation): string {
   return gmb || buildDirectMapsUrl(unit);
 }
 
-function buildDirectionsUrl(unit: UnitLocation): string {
-  if (hasValidCoords(unit)) {
-    return `https://www.google.com/maps/dir/?api=1&destination=${Number(unit.lat)},${Number(unit.lng)}`;
+function resolvePlacesProxyBaseUrl(): string {
+  try {
+    const override = (import.meta.env.VITE_PLACES_PROXY_URL || '').trim();
+    if (override) {
+      return override.replace(/\/+$/, '');
+    }
+  } catch {
+    // Ignore env access errors
   }
-  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(buildUnitPlaceQuery(unit))}`;
+  if (isOfficialOrDevOrigin()) {
+    return '';
+  }
+  return OFFICIAL_PUBLIC_ORIGIN;
 }
 
-function buildEmbedMapsUrl(unit: UnitLocation): string {
+function formatOriginParam(origin?: string | google.maps.LatLngLiteral | null): string {
+  if (!origin) return '';
+  if (typeof origin === 'string') return origin.trim();
+  const lat = Number(origin.lat);
+  const lng = Number(origin.lng);
+  if (Number.isFinite(lat) && Number.isFinite(lng)) {
+    return `${lat},${lng}`;
+  }
+  return '';
+}
+
+function buildDirectionsUrl(
+  unit: UnitLocation,
+  origin?: string | google.maps.LatLngLiteral | null
+): string {
+  const dest = hasValidCoords(unit)
+    ? `${Number(unit.lat)},${Number(unit.lng)}`
+    : encodeURIComponent(buildUnitPlaceQuery(unit));
+  const originStr = formatOriginParam(origin);
+  const originPart = originStr ? `&origin=${encodeURIComponent(originStr)}` : '';
+  return `https://www.google.com/maps/dir/?api=1${originPart}&destination=${dest}`;
+}
+
+function buildEmbedMapsUrl(
+  unit: UnitLocation,
+  origin?: string | google.maps.LatLngLiteral | null
+): string {
   const query = buildUnitPlaceQuery(unit);
+  const originStr = formatOriginParam(origin);
+  if (originStr) {
+    const dest = hasValidCoords(unit) ? `${Number(unit.lat)},${Number(unit.lng)}` : query;
+    return `https://www.google.com/maps?saddr=${encodeURIComponent(originStr)}&daddr=${encodeURIComponent(dest)}&output=embed`;
+  }
   return `https://www.google.com/maps?q=${encodeURIComponent(query)}&output=embed`;
 }
 
@@ -921,6 +961,297 @@ function OriginAutocompleteInput({
   );
 }
 
+interface ProxySuggestionItem {
+  placeId: string;
+  mainText: string;
+  secondaryText: string;
+  description: string;
+}
+
+function createSessionToken(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+  } catch {
+    // Fallback below
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function ProxyOriginAutocompleteInput({
+  value,
+  onChange,
+  onSelectOrigin,
+  onClear,
+  biasCenter,
+  placeholder,
+  clearAddressLabel,
+  autoFocus,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  onSelectOrigin: (label: string, origin: string | google.maps.LatLngLiteral) => void;
+  onClear: () => void;
+  biasCenter: google.maps.LatLngLiteral;
+  placeholder: string;
+  clearAddressLabel: string;
+  autoFocus?: boolean;
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const sessionTokenRef = useRef<string | null>(null);
+  const skipNextFetchRef = useRef(false);
+  const requestIdRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const [suggestions, setSuggestions] = useState<ProxySuggestionItem[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [isOpen, setIsOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+
+  useEffect(() => {
+    const onPointerDown = (ev: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(ev.target as Node)) {
+        setIsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (skipNextFetchRef.current) {
+      skipNextFetchRef.current = false;
+      return;
+    }
+
+    const trimmed = value.trim();
+    const isCoordString = /^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/.test(trimmed);
+    if (trimmed.length < 3 || isCoordString) {
+      abortRef.current?.abort();
+      setSuggestions([]);
+      setIsLoading(false);
+      setIsOpen(false);
+      return;
+    }
+
+    const reqId = ++requestIdRef.current;
+    setIsLoading(true);
+
+    const timer = setTimeout(async () => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const timeoutId = setTimeout(() => controller.abort(), 6000);
+
+      try {
+        if (!sessionTokenRef.current) {
+          sessionTokenRef.current = createSessionToken();
+        }
+        const proxyBase = resolvePlacesProxyBaseUrl();
+        const params = new URLSearchParams({
+          q: trimmed,
+          lat: String(biasCenter.lat),
+          lng: String(biasCenter.lng),
+          sessionToken: sessionTokenRef.current,
+        });
+        const res = await fetch(`${proxyBase}/api/places/autocomplete?${params.toString()}`, {
+          method: 'GET',
+          signal: controller.signal,
+          headers: { Accept: 'application/json' },
+        });
+        if (!res.ok) {
+          if (reqId === requestIdRef.current) {
+            setSuggestions([]);
+            setIsLoading(false);
+            setIsOpen(false);
+          }
+          return;
+        }
+        const data = (await res.json()) as {
+          suggestions?: Array<{
+            placeId?: string;
+            mainText?: string;
+            secondaryText?: string;
+            description?: string;
+          }>;
+        };
+        const items: ProxySuggestionItem[] = Array.isArray(data?.suggestions)
+          ? data.suggestions
+              .filter((s) => Boolean(s && (s.placeId || s.description || s.mainText)))
+              .slice(0, 5)
+              .map((s) => {
+                const desc = String(s.description || s.mainText || '').trim();
+                return {
+                  placeId: String(s.placeId || ''),
+                  mainText: String(s.mainText || desc).trim(),
+                  secondaryText: String(s.secondaryText || '').trim(),
+                  description: desc,
+                };
+              })
+          : [];
+
+        if (reqId !== requestIdRef.current) return;
+        setSuggestions(items);
+        setActiveIndex(-1);
+        setIsLoading(false);
+        setIsOpen(items.length > 0);
+      } catch {
+        // Silenciosamente permite continuar digitando o endereço manualmente
+        if (reqId !== requestIdRef.current) return;
+        setSuggestions([]);
+        setIsLoading(false);
+        setIsOpen(false);
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    }, 220);
+
+    return () => clearTimeout(timer);
+  }, [value, biasCenter.lat, biasCenter.lng]);
+
+  const handleSelectItem = useCallback(
+    async (item: ProxySuggestionItem) => {
+      skipNextFetchRef.current = true;
+      setIsOpen(false);
+      setSuggestions([]);
+      setActiveIndex(-1);
+
+      const currentToken = sessionTokenRef.current;
+      sessionTokenRef.current = null;
+
+      if (!item.placeId) {
+        onSelectOrigin(item.description, item.description);
+        return;
+      }
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 6000);
+      try {
+        const proxyBase = resolvePlacesProxyBaseUrl();
+        const params = new URLSearchParams({ placeId: item.placeId });
+        if (currentToken) params.set('sessionToken', currentToken);
+        const res = await fetch(`${proxyBase}/api/places/details?${params.toString()}`, {
+          method: 'GET',
+          signal: controller.signal,
+          headers: { Accept: 'application/json' },
+        });
+        if (!res.ok) {
+          onSelectOrigin(item.description, item.description);
+          return;
+        }
+        const data = (await res.json()) as {
+          formattedAddress?: string;
+          location?: { lat?: number; lng?: number } | null;
+          lat?: number;
+          lng?: number;
+        };
+        const label = (data.formattedAddress || '').trim() || item.description;
+        const lat = Number(data.location?.lat ?? data.lat);
+        const lng = Number(data.location?.lng ?? data.lng);
+        const hasCoords = Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0);
+        onSelectOrigin(label, hasCoords ? { lat, lng } : label);
+      } catch {
+        onSelectOrigin(item.description, item.description);
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    },
+    [onSelectOrigin]
+  );
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!isOpen || suggestions.length === 0) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActiveIndex((prev) => (prev + 1) % suggestions.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActiveIndex((prev) => (prev <= 0 ? suggestions.length - 1 : prev - 1));
+    } else if (e.key === 'Enter' && activeIndex >= 0) {
+      e.preventDefault();
+      void handleSelectItem(suggestions[activeIndex]);
+    } else if (e.key === 'Escape') {
+      setIsOpen(false);
+    }
+  };
+
+  return (
+    <div ref={containerRef} className="relative">
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
+        <input
+          type="text"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onFocus={() => {
+            if (suggestions.length > 0) setIsOpen(true);
+          }}
+          onKeyDown={handleKeyDown}
+          autoComplete="off"
+          autoFocus={autoFocus}
+          placeholder={placeholder}
+          aria-autocomplete="list"
+          aria-expanded={isOpen}
+          className="w-full rounded-xl border border-border bg-card py-2.5 pl-9 pr-9 text-sm text-ink placeholder:text-ink-muted focus:border-brand focus:outline-none"
+        />
+        {isLoading ? (
+          <Loader2 className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-ink-muted" />
+        ) : value ? (
+          <button
+            type="button"
+            onClick={() => {
+              setSuggestions([]);
+              setIsOpen(false);
+              onClear();
+            }}
+            aria-label={clearAddressLabel}
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-0.5 text-ink-muted hover:text-ink"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        ) : null}
+      </div>
+
+      {isOpen && suggestions.length > 0 && (
+        <ul
+          role="listbox"
+          className="absolute left-0 right-0 top-full z-40 mt-1.5 max-h-64 overflow-y-auto rounded-xl border border-border bg-card py-1 shadow-xl"
+        >
+          {suggestions.map((item, idx) => (
+            <li key={item.placeId || `proxy-sug-${idx}`} role="option" aria-selected={idx === activeIndex}>
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  void handleSelectItem(item);
+                }}
+                className={`flex w-full items-start gap-2.5 px-3 py-2 text-left transition-colors ${
+                  idx === activeIndex ? 'bg-brand-soft' : 'hover:bg-surface'
+                }`}
+              >
+                <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-brand-text" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-semibold text-ink">{item.mainText}</p>
+                  {item.secondaryText && (
+                    <p className="truncate text-[11px] text-ink-muted">{item.secondaryText}</p>
+                  )}
+                </div>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function MapCameraController({
   units,
   coordsById,
@@ -1202,6 +1533,26 @@ export function UnitsMapSection({
                   clearAddressLabel={dict.clearAddress}
                   autoFocus={inputFocusedRef.current}
                 />
+              ) : !canLoadInteractiveMap ? (
+                <ProxyOriginAutocompleteInput
+                  value={originInput}
+                  onChange={(next) => setOriginInput(next)}
+                  onSelectOrigin={(label, origin) => {
+                    setOriginInput(label);
+                    setRouteError(null);
+                    setActiveOrigin(origin);
+                  }}
+                  onClear={() => {
+                    setOriginInput('');
+                    setActiveOrigin(null);
+                    setRouteSummary(null);
+                    setRouteError(null);
+                  }}
+                  biasCenter={activeUnitCoords}
+                  placeholder={dict.originPlaceholder}
+                  clearAddressLabel={dict.clearAddress}
+                  autoFocus={inputFocusedRef.current}
+                />
               ) : (
                 <input
                   type="text"
@@ -1320,7 +1671,7 @@ export function UnitsMapSection({
                       {dict.focusOnMap}
                     </button>
                     <a
-                      href={buildDirectionsUrl(unit)}
+                      href={buildDirectionsUrl(unit, activeUnit.id === unit.id ? activeOrigin : null)}
                       target="_blank"
                       rel="noopener noreferrer"
                       onClick={() => onTrackUnitsClick?.(`directions:${unit.id}`)}
@@ -1492,8 +1843,8 @@ export function UnitsMapSection({
                 </div>
               )}
               <iframe
-                key={`deferred-${activeUnit.id}`}
-                src={buildEmbedMapsUrl(activeUnit)}
+                key={`deferred-${activeUnit.id}-${formatOriginParam(activeOrigin) || 'dest'}`}
+                src={buildEmbedMapsUrl(activeUnit, activeOrigin)}
                 title={`Mapa — ${activeUnit.name}`}
                 loading="lazy"
                 referrerPolicy="no-referrer-when-downgrade"
@@ -1517,7 +1868,7 @@ export function UnitsMapSection({
                     Ativar mapa interativo
                   </button>
                   <a
-                    href={buildDirectionsUrl(activeUnit)}
+                    href={buildDirectionsUrl(activeUnit, activeOrigin)}
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => onTrackUnitsClick?.(`directions:${activeUnit.id}`)}
@@ -1554,8 +1905,8 @@ export function UnitsMapSection({
               )}
 
               <iframe
-                key={activeUnit.id}
-                src={buildEmbedMapsUrl(activeUnit)}
+                key={`${activeUnit.id}-${formatOriginParam(activeOrigin) || 'dest'}`}
+                src={buildEmbedMapsUrl(activeUnit, activeOrigin)}
                 title={`Mapa — ${activeUnit.name}`}
                 loading="lazy"
                 referrerPolicy="no-referrer-when-downgrade"
@@ -1572,7 +1923,7 @@ export function UnitsMapSection({
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <a
-                    href={buildDirectionsUrl(activeUnit)}
+                    href={buildDirectionsUrl(activeUnit, activeOrigin)}
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => onTrackUnitsClick?.(`directions:${activeUnit.id}`)}
