@@ -1,0 +1,1073 @@
+export type LocalImportTabKey = 'box' | 'relatorio' | 'seguradoras';
+
+export type SpreadsheetColumnType = 'text' | 'date' | 'currency';
+
+export interface SpreadsheetColumnDef {
+  key: string;
+  label: string;
+  type: SpreadsheetColumnType;
+  aliases: string[];
+  alignRight?: boolean;
+  minWidthClass?: string;
+}
+
+export interface ImportedSpreadsheetRow {
+  id: string;
+  dedupKey: string;
+  cells: Record<string, string | number>;
+}
+
+export interface TabImportState {
+  tabKey: LocalImportTabKey;
+  rows: ImportedSpreadsheetRow[];
+  lastImportedAt: string | null;
+  lastFileName: string | null;
+  updatedAt: string | null;
+}
+
+export interface ImportSummaryStats {
+  totalServico: number;
+  totalMercadoria: number;
+  valorTotal: number;
+  displayedRows: number;
+  totalRows: number;
+  distinctOsCount: number;
+}
+
+export type ParseSpreadsheetResult =
+  | {
+      ok: true;
+      rows: ImportedSpreadsheetRow[];
+      fileName: string;
+      totalParsed: number;
+      internalDuplicates: number;
+      detectedColumns: string[];
+    }
+  | {
+      ok: false;
+      error: string;
+      missingColumns: string[];
+    };
+
+export const BOX_RELATORIO_COLUMNS: SpreadsheetColumnDef[] = [
+  {
+    key: 'emissao',
+    label: 'Emissão',
+    type: 'date',
+    minWidthClass: 'min-w-[112px]',
+    aliases: ['emissao', 'data emissao', 'data de emissao', 'dt emissao'],
+  },
+  {
+    key: 'situacaoApontamento',
+    label: 'Situação Apontamento',
+    type: 'text',
+    minWidthClass: 'min-w-[165px]',
+    aliases: [
+      'situacao apontamento',
+      'situacao do apontamento',
+      'sit apontamento',
+      'status apontamento',
+      'situacao',
+    ],
+  },
+  {
+    key: 'dataEntrega',
+    label: 'Data Entrega',
+    type: 'date',
+    minWidthClass: 'min-w-[118px]',
+    aliases: [
+      'data entrega',
+      'data de entrega',
+      'dt entrega',
+      'previsao entrega',
+      'data previsao entrega',
+      'entrega',
+    ],
+  },
+  {
+    key: 'numeroOs',
+    label: 'Nº O.S.',
+    type: 'text',
+    minWidthClass: 'min-w-[96px]',
+    aliases: [
+      'n os',
+      'no os',
+      'nro os',
+      'num os',
+      'numero os',
+      'numero da os',
+      'os',
+      'ordem servico',
+      'ordem de servico',
+    ],
+  },
+  {
+    key: 'tipoOs',
+    label: 'Tipo O.S.',
+    type: 'text',
+    minWidthClass: 'min-w-[130px]',
+    aliases: ['tipo os', 'tipo da os', 'tipo ordem servico', 'tipo'],
+  },
+  {
+    key: 'pessoa',
+    label: 'Pessoa',
+    type: 'text',
+    minWidthClass: 'min-w-[190px]',
+    aliases: ['pessoa', 'cliente', 'nome cliente', 'proprietario', 'razao social'],
+  },
+  {
+    key: 'modelo',
+    label: 'Modelo',
+    type: 'text',
+    minWidthClass: 'min-w-[160px]',
+    aliases: ['modelo', 'veiculo', 'modelo veiculo', 'moto'],
+  },
+  {
+    key: 'placa',
+    label: 'Placa',
+    type: 'text',
+    minWidthClass: 'min-w-[100px]',
+    aliases: ['placa', 'placa veiculo'],
+  },
+  {
+    key: 'consultor',
+    label: 'Consultor',
+    type: 'text',
+    minWidthClass: 'min-w-[155px]',
+    aliases: ['consultor', 'consultor tecnico', 'consultor servico', 'recepcionista', 'atendente'],
+  },
+  {
+    key: 'solicitacaoCliente',
+    label: 'Solicitação Cliente',
+    type: 'text',
+    minWidthClass: 'min-w-[230px]',
+    aliases: [
+      'solicitacao cliente',
+      'solicitacao do cliente',
+      'solicitacao',
+      'reclamacao cliente',
+      'observacao cliente',
+    ],
+  },
+  {
+    key: 'tecnico',
+    label: 'Técnico',
+    type: 'text',
+    minWidthClass: 'min-w-[150px]',
+    aliases: ['tecnico', 'mecanico', 'produtivo', 'executante'],
+  },
+  {
+    key: 'tmoServico',
+    label: 'TMO Serviço',
+    type: 'text',
+    minWidthClass: 'min-w-[108px]',
+    alignRight: true,
+    aliases: ['tmo servico', 'tmo do servico', 'tmo', 'tempo servico', 'horas tmo'],
+  },
+  {
+    key: 'valorServico',
+    label: 'Valor Serviço',
+    type: 'currency',
+    minWidthClass: 'min-w-[126px]',
+    alignRight: true,
+    aliases: ['valor servico', 'valor do servico', 'vlr servico', 'vl servico', 'total servico'],
+  },
+  {
+    key: 'valorMercadoria',
+    label: 'Valor Mercadoria',
+    type: 'currency',
+    minWidthClass: 'min-w-[136px]',
+    alignRight: true,
+    aliases: [
+      'valor mercadoria',
+      'valor da mercadoria',
+      'vlr mercadoria',
+      'vl mercadoria',
+      'valor pecas',
+      'total mercadoria',
+    ],
+  },
+  {
+    key: 'valorTotal',
+    label: 'Valor Total',
+    type: 'currency',
+    minWidthClass: 'min-w-[126px]',
+    alignRight: true,
+    aliases: ['valor total', 'vlr total', 'vl total', 'total geral', 'total os', 'total'],
+  },
+];
+
+export const SEGURADORAS_COLUMNS: SpreadsheetColumnDef[] = [
+  {
+    key: 'emissao',
+    label: 'Emissão',
+    type: 'date',
+    minWidthClass: 'min-w-[112px]',
+    aliases: ['emissao', 'data emissao', 'data de emissao', 'dt emissao'],
+  },
+  {
+    key: 'numeroOs',
+    label: 'Nº O.S.',
+    type: 'text',
+    minWidthClass: 'min-w-[96px]',
+    aliases: [
+      'n os',
+      'no os',
+      'nro os',
+      'num os',
+      'numero os',
+      'numero da os',
+      'os',
+      'ordem servico',
+      'ordem de servico',
+    ],
+  },
+  {
+    key: 'pessoa',
+    label: 'Pessoa',
+    type: 'text',
+    minWidthClass: 'min-w-[190px]',
+    aliases: ['pessoa', 'cliente', 'nome cliente', 'segurado'],
+  },
+  {
+    key: 'seguradora',
+    label: 'Seguradora',
+    type: 'text',
+    minWidthClass: 'min-w-[180px]',
+    aliases: ['seguradora', 'associacao', 'seguradora associacao', 'convenio'],
+  },
+  {
+    key: 'modelo',
+    label: 'Modelo',
+    type: 'text',
+    minWidthClass: 'min-w-[160px]',
+    aliases: ['modelo', 'veiculo', 'modelo veiculo', 'moto'],
+  },
+  {
+    key: 'placa',
+    label: 'Placa',
+    type: 'text',
+    minWidthClass: 'min-w-[100px]',
+    aliases: ['placa', 'placa veiculo'],
+  },
+  {
+    key: 'chassi',
+    label: 'Chassi',
+    type: 'text',
+    minWidthClass: 'min-w-[165px]',
+    aliases: ['chassi', 'chassis', 'vin'],
+  },
+  {
+    key: 'totalServico',
+    label: 'Total Serviço',
+    type: 'currency',
+    minWidthClass: 'min-w-[126px]',
+    alignRight: true,
+    aliases: [
+      'total servico',
+      'total de servico',
+      'total servicos',
+      'valor servico',
+      'vlr servico',
+      'vl servico',
+    ],
+  },
+  {
+    key: 'totalMercadoria',
+    label: 'Total Mercadoria',
+    type: 'currency',
+    minWidthClass: 'min-w-[136px]',
+    alignRight: true,
+    aliases: [
+      'total mercadoria',
+      'total de mercadoria',
+      'total mercadorias',
+      'valor mercadoria',
+      'vlr mercadoria',
+      'vl mercadoria',
+    ],
+  },
+  {
+    key: 'valorTotal',
+    label: 'Valor Total',
+    type: 'currency',
+    minWidthClass: 'min-w-[126px]',
+    alignRight: true,
+    aliases: ['valor total', 'vlr total', 'vl total', 'total geral', 'total os', 'total'],
+  },
+];
+
+export function getColumnsForTab(tabKey: LocalImportTabKey): SpreadsheetColumnDef[] {
+  return tabKey === 'seguradoras' ? SEGURADORAS_COLUMNS : BOX_RELATORIO_COLUMNS;
+}
+
+export function getTabDisplayName(tabKey: LocalImportTabKey): string {
+  if (tabKey === 'box') return 'Box';
+  if (tabKey === 'relatorio') return 'Relatórios';
+  return 'Seguradoras';
+}
+
+export function getCurrencyFieldKeys(tabKey: LocalImportTabKey): {
+  servicoKey: string;
+  mercadoriaKey: string;
+  totalKey: string;
+} {
+  if (tabKey === 'seguradoras') {
+    return {
+      servicoKey: 'totalServico',
+      mercadoriaKey: 'totalMercadoria',
+      totalKey: 'valorTotal',
+    };
+  }
+  return {
+    servicoKey: 'valorServico',
+    mercadoriaKey: 'valorMercadoria',
+    totalKey: 'valorTotal',
+  };
+}
+
+export function createEmptyTabImportState(tabKey: LocalImportTabKey): TabImportState {
+  return {
+    tabKey,
+    rows: [],
+    lastImportedAt: null,
+    lastFileName: null,
+    updatedAt: null,
+  };
+}
+
+const BRL_CURRENCY_FORMATTER = new Intl.NumberFormat('pt-BR', {
+  style: 'currency',
+  currency: 'BRL',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+export function formatCurrencyBRL(value: number | string | undefined | null): string {
+  const num = typeof value === 'number' ? value : parseBrazilianNumber(value);
+  return BRL_CURRENCY_FORMATTER.format(Number.isFinite(num) ? num : 0);
+}
+
+/**
+ * Normaliza texto para comparação sem acentos, minúsculo e sem espaços duplicados.
+ */
+export function normalizeSearchText(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  return String(raw)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Normaliza cabeçalhos tolerando acentos, "Nº"/"No"/"N.", pontos, barras, hifens e espaços.
+ */
+export function normalizeHeaderKey(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  let s = String(raw)
+    .replace(/^\uFEFF/, '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  // Trata abreviações comuns de número antes de remover pontuação (ex.: "Nº O.S." -> "no os")
+  s = s
+    .replace(/\bn[º°ª.]?\s*(?=(o\.?\s*s\.?|ordem))/g, 'n ')
+    .replace(/\bno\.?\s+(?=(o\.?\s*s\.?|ordem))/g, 'no ')
+    .replace(/\bo\.?\s*s\.?\b/g, 'os')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return s;
+}
+
+/**
+ * Converte valores numéricos brasileiros (1.234,56), americanos (1234.56) ou números do Excel.
+ */
+export function parseBrazilianNumber(raw: unknown): number {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? roundCurrency(raw) : 0;
+  }
+  if (raw === null || raw === undefined) return 0;
+
+  let text = String(raw).trim();
+  if (!text || text === '-' || text === '—') return 0;
+
+  let negative = false;
+  if (/^\(.*\)$/.test(text)) {
+    negative = true;
+    text = text.slice(1, -1).trim();
+  }
+  if (text.startsWith('-')) {
+    negative = true;
+    text = text.slice(1).trim();
+  } else if (text.endsWith('-')) {
+    negative = true;
+    text = text.slice(0, -1).trim();
+  }
+
+  // Remove símbolo de moeda, espaços comuns e não quebráveis
+  text = text.replace(/R\$/gi, '').replace(/[\s\u00A0]+/g, '');
+  if (!text) return 0;
+
+  const hasComma = text.includes(',');
+  const hasDot = text.includes('.');
+
+  let normalized = text;
+  if (hasComma && hasDot) {
+    // O último separador indica a casa decimal
+    if (text.lastIndexOf(',') > text.lastIndexOf('.')) {
+      normalized = text.replace(/\./g, '').replace(',', '.');
+    } else {
+      normalized = text.replace(/,/g, '');
+    }
+  } else if (hasComma) {
+    const commaParts = text.split(',');
+    if (commaParts.length === 2 && commaParts[1].length <= 4) {
+      normalized = text.replace(',', '.');
+    } else if (commaParts.length > 2) {
+      // Múltiplas vírgulas -> separador de milhar
+      normalized = text.replace(/,/g, '');
+    } else {
+      normalized = text.replace(',', '.');
+    }
+  } else if (hasDot) {
+    const dotParts = text.split('.');
+    // "1.234" ou "1.234.567" -> ponto como milhar quando todos os grupos após o primeiro têm 3 dígitos
+    if (dotParts.length > 2 && dotParts.slice(1).every((p) => p.length === 3)) {
+      normalized = text.replace(/\./g, '');
+    } else if (dotParts.length === 2 && dotParts[1].length === 3 && dotParts[0].length <= 3) {
+      normalized = text.replace(/\./g, '');
+    }
+  }
+
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed)) return 0;
+  return roundCurrency(negative ? -parsed : parsed);
+}
+
+function roundCurrency(num: number): number {
+  return Math.round((num + Number.EPSILON) * 100) / 100;
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function isValidYmd(year: number, month: number, day: number): boolean {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return false;
+  if (year < 1900 || year > 2150 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const d = new Date(Date.UTC(year, month - 1, day));
+  return (
+    d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day
+  );
+}
+
+function excelSerialToIso(serial: number): string | null {
+  if (!Number.isFinite(serial) || serial < 1 || serial > 100000) return null;
+  // Excel epoch: 1899-12-30 (considerando o bug de 1900 do Lotus 1-2-3)
+  const utcDays = Math.floor(serial);
+  const frac = serial - utcDays;
+  const epochMs = Date.UTC(1899, 11, 30);
+  const wholeDayMs = epochMs + utcDays * 86_400_000;
+  const totalSeconds = Math.round(frac * 86_400);
+  const dateObj = new Date(wholeDayMs + totalSeconds * 1000);
+  const y = dateObj.getUTCFullYear();
+  const m = dateObj.getUTCMonth() + 1;
+  const d = dateObj.getUTCDate();
+  if (!isValidYmd(y, m, d)) return null;
+  const base = `${y}-${pad2(m)}-${pad2(d)}`;
+  if (totalSeconds > 0) {
+    const hh = dateObj.getUTCHours();
+    const mm = dateObj.getUTCMinutes();
+    if (hh > 0 || mm > 0) {
+      return `${base} ${pad2(hh)}:${pad2(mm)}`;
+    }
+  }
+  return base;
+}
+
+/**
+ * Normaliza datas vindas do Excel (serial/Date), formato brasileiro (dd/mm/aaaa [hh:mm]) ou ISO.
+ * Retorna string canônica `YYYY-MM-DD` (ou `YYYY-MM-DD HH:mm` quando houver hora).
+ */
+export function normalizeSpreadsheetDate(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
+    const y = raw.getFullYear();
+    const m = raw.getMonth() + 1;
+    const d = raw.getDate();
+    if (!isValidYmd(y, m, d)) return '';
+    const base = `${y}-${pad2(m)}-${pad2(d)}`;
+    const hh = raw.getHours();
+    const mm = raw.getMinutes();
+    return hh > 0 || mm > 0 ? `${base} ${pad2(hh)}:${pad2(mm)}` : base;
+  }
+
+  if (typeof raw === 'number') {
+    return excelSerialToIso(raw) ?? String(raw).trim();
+  }
+
+  const trimmed = String(raw).trim();
+  if (!trimmed) return '';
+
+  // Serial numérico em string dentro de célula (ex.: "45678" ou "45678.5")
+  if (/^\d{5}(?:[.,]\d+)?$/.test(trimmed)) {
+    const serialNum = Number(trimmed.replace(',', '.'));
+    const converted = excelSerialToIso(serialNum);
+    if (converted) return converted;
+  }
+
+  // Formato brasileiro: dd/mm/aaaa [hh:mm[:ss]] ou dd-mm-aaaa
+  const brMatch = trimmed.match(
+    /^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/
+  );
+  if (brMatch) {
+    const day = Number(brMatch[1]);
+    const month = Number(brMatch[2]);
+    let year = Number(brMatch[3]);
+    if (year < 100) year += year >= 70 ? 1900 : 2000;
+    if (isValidYmd(year, month, day)) {
+      const base = `${year}-${pad2(month)}-${pad2(day)}`;
+      if (brMatch[4] !== undefined && brMatch[5] !== undefined) {
+        const hh = Number(brMatch[4]);
+        const mm = Number(brMatch[5]);
+        if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59 && (hh > 0 || mm > 0)) {
+          return `${base} ${pad2(hh)}:${pad2(mm)}`;
+        }
+      }
+      return base;
+    }
+  }
+
+  // Formato ISO: yyyy-mm-dd[T hh:mm[:ss]]
+  const isoMatch = trimmed.match(
+    /^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2})(?::\d{2})?(?:\.\d+)?Z?)?$/
+  );
+  if (isoMatch) {
+    const year = Number(isoMatch[1]);
+    const month = Number(isoMatch[2]);
+    const day = Number(isoMatch[3]);
+    if (isValidYmd(year, month, day)) {
+      const base = `${year}-${pad2(month)}-${pad2(day)}`;
+      if (isoMatch[4] !== undefined && isoMatch[5] !== undefined) {
+        const hh = Number(isoMatch[4]);
+        const mm = Number(isoMatch[5]);
+        if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59 && (hh > 0 || mm > 0)) {
+          return `${base} ${pad2(hh)}:${pad2(mm)}`;
+        }
+      }
+      return base;
+    }
+  }
+
+  return trimmed.replace(/\s+/g, ' ');
+}
+
+export function formatSpreadsheetDateBR(raw: unknown): string {
+  const normalized = normalizeSpreadsheetDate(raw);
+  if (!normalized) return '—';
+  const m = normalized.match(/^(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{2}:\d{2}))?$/);
+  if (!m) return normalized;
+  return m[4] ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}` : `${m[3]}/${m[2]}/${m[1]}`;
+}
+
+function normalizeCellText(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  return String(raw).replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Decodifica bytes de arquivo CSV detectando BOM (UTF-8 / UTF-16) e fazendo fallback
+ * de UTF-8 estrito para Windows-1252 / Latin-1.
+ */
+export function decodeCsvBytes(bytes: Uint8Array): string {
+  if (bytes.length === 0) return '';
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    return new TextDecoder('utf-8').decode(bytes.subarray(3));
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return new TextDecoder('utf-16le').decode(bytes.subarray(2));
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    try {
+      return new TextDecoder('utf-16be').decode(bytes.subarray(2));
+    } catch {
+      // fallback abaixo
+    }
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    try {
+      return new TextDecoder('windows-1252').decode(bytes);
+    } catch {
+      return new TextDecoder('iso-8859-1').decode(bytes);
+    }
+  }
+}
+
+export function detectCsvDelimiter(csvText: string): ';' | ',' {
+  const sampleLines = csvText
+    .replace(/^\uFEFF/, '')
+    .split(/\r\n|\n|\r/)
+    .filter((line) => line.trim().length > 0)
+    .slice(0, 8);
+
+  let semiCount = 0;
+  let commaCount = 0;
+
+  for (const line of sampleLines) {
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i += 1) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          i += 1;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (!inQuotes) {
+        if (ch === ';') semiCount += 1;
+        else if (ch === ',') commaCount += 1;
+      }
+    }
+  }
+
+  return semiCount >= commaCount ? ';' : ',';
+}
+
+/**
+ * Parser CSV RFC 4180 com suporte a delimitadores ";" e ",", aspas escapadas e quebras internas.
+ */
+export function parseCsvText(csvText: string, explicitDelimiter?: ';' | ','): unknown[][] {
+  const cleaned = csvText.replace(/^\uFEFF/, '');
+  if (!cleaned.trim()) return [];
+  const delimiter = explicitDelimiter ?? detectCsvDelimiter(cleaned);
+
+  const rows: string[][] = [];
+  let currentRow: string[] = [];
+  let currentField = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const ch = cleaned[i];
+    const next = cleaned[i + 1];
+
+    if (inQuotes) {
+      if (ch === '"') {
+        if (next === '"') {
+          currentField += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        currentField += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"' && currentField.length === 0) {
+      inQuotes = true;
+    } else if (ch === delimiter) {
+      currentRow.push(currentField);
+      currentField = '';
+    } else if (ch === '\r' && next === '\n') {
+      currentRow.push(currentField);
+      rows.push(currentRow);
+      currentRow = [];
+      currentField = '';
+      i += 1;
+    } else if (ch === '\n' || ch === '\r') {
+      currentRow.push(currentField);
+      rows.push(currentRow);
+      currentRow = [];
+      currentField = '';
+    } else {
+      currentField += ch;
+    }
+  }
+
+  if (currentField.length > 0 || currentRow.length > 0) {
+    currentRow.push(currentField);
+    rows.push(currentRow);
+  }
+
+  return rows.filter((row) => row.some((cell) => String(cell ?? '').trim().length > 0));
+}
+
+function matchHeaderToColumnIndex(
+  headerRow: unknown[],
+  columns: SpreadsheetColumnDef[]
+): { mapping: Map<string, number>; missing: SpreadsheetColumnDef[] } {
+  const normalizedHeaders = headerRow.map((cell) => normalizeHeaderKey(cell));
+  const usedIndexes = new Set<number>();
+  const mapping = new Map<string, number>();
+
+  for (const col of columns) {
+    const candidates = [normalizeHeaderKey(col.label), ...col.aliases.map((a) => normalizeHeaderKey(a))];
+    // 1) Busca correspondência exata
+    let matchedIdx = normalizedHeaders.findIndex(
+      (h, idx) => !usedIndexes.has(idx) && h.length > 0 && candidates.includes(h)
+    );
+    // 2) Fallback: contém/inicia quando for muito específico (>= 5 chars)
+    if (matchedIdx < 0) {
+      matchedIdx = normalizedHeaders.findIndex((h, idx) => {
+        if (usedIndexes.has(idx) || h.length < 4) return false;
+        return candidates.some(
+          (cand) => cand.length >= 6 && (h === cand || h.includes(cand))
+        );
+      });
+    }
+    if (matchedIdx >= 0) {
+      usedIndexes.add(matchedIdx);
+      mapping.set(col.key, matchedIdx);
+    }
+  }
+
+  const missing = columns.filter((col) => !mapping.has(col.key));
+  return { mapping, missing };
+}
+
+function findBestHeaderRow(
+  matrix: unknown[][],
+  columns: SpreadsheetColumnDef[]
+): { rowIndex: number; mapping: Map<string, number>; missing: SpreadsheetColumnDef[] } {
+  const scanLimit = Math.min(matrix.length, 10);
+  let best = {
+    rowIndex: 0,
+    mapping: new Map<string, number>(),
+    missing: columns,
+  };
+
+  for (let r = 0; r < scanLimit; r += 1) {
+    const row = matrix[r];
+    if (!Array.isArray(row) || row.every((c) => String(c ?? '').trim() === '')) continue;
+    const result = matchHeaderToColumnIndex(row, columns);
+    if (result.mapping.size > best.mapping.size) {
+      best = { rowIndex: r, mapping: result.mapping, missing: result.missing };
+    }
+    if (result.missing.length === 0) {
+      return { rowIndex: r, mapping: result.mapping, missing: [] };
+    }
+  }
+
+  return best;
+}
+
+/**
+ * Gera chave de deduplicação considerando TODAS as colunas da aba após normalização.
+ * Linhas que diferem em qualquer coluna produzem chaves diferentes.
+ */
+export function buildRowDeduplicationKey(
+  cells: Record<string, string | number>,
+  columns: SpreadsheetColumnDef[]
+): string {
+  return columns
+    .map((col) => {
+      const val = cells[col.key];
+      if (col.type === 'currency') {
+        const num = typeof val === 'number' ? val : parseBrazilianNumber(val);
+        return num.toFixed(2);
+      }
+      if (col.type === 'date') {
+        return normalizeSpreadsheetDate(val);
+      }
+      return normalizeCellText(val).toUpperCase();
+    })
+    .join('\u001f');
+}
+
+function generateRowId(dedupKey: string, seq: number): string {
+  let hash = 2166136261;
+  for (let i = 0; i < dedupKey.length; i += 1) {
+    hash ^= dedupKey.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `row-${(hash >>> 0).toString(36)}-${seq}`;
+}
+
+export function parseRowsMatrixForTab(
+  matrix: unknown[][],
+  tabKey: LocalImportTabKey,
+  fileName: string
+): ParseSpreadsheetResult {
+  const columns = getColumnsForTab(tabKey);
+  const nonEmptyRows = matrix.filter(
+    (row) => Array.isArray(row) && row.some((cell) => String(cell ?? '').trim().length > 0)
+  );
+
+  if (nonEmptyRows.length === 0) {
+    return {
+      ok: false,
+      error: 'O arquivo selecionado está vazio. Nenhum dado existente foi alterado.',
+      missingColumns: columns.map((c) => c.label),
+    };
+  }
+
+  const bestHeader = findBestHeaderRow(nonEmptyRows, columns);
+  if (bestHeader.missing.length > 0) {
+    const missingNames = bestHeader.missing.map((c) => c.label);
+    return {
+      ok: false,
+      error: `Colunas obrigatórias não encontradas para ${getTabDisplayName(tabKey)}: ${missingNames.join(', ')}. Os dados já importados foram preservados.`,
+      missingColumns: missingNames,
+    };
+  }
+
+  const dataRows = nonEmptyRows.slice(bestHeader.rowIndex + 1);
+  if (dataRows.length === 0) {
+    return {
+      ok: false,
+      error: 'O arquivo contém o cabeçalho esperado, mas nenhuma linha de dados para importar.',
+      missingColumns: [],
+    };
+  }
+
+  const seen = new Set<string>();
+  const rows: ImportedSpreadsheetRow[] = [];
+  let internalDuplicates = 0;
+  let totalParsed = 0;
+
+  for (let i = 0; i < dataRows.length; i += 1) {
+    const rawRow = dataRows[i];
+    if (!Array.isArray(rawRow)) continue;
+
+    const cells: Record<string, string | number> = {};
+    let hasAnyValue = false;
+
+    for (const col of columns) {
+      const idx = bestHeader.mapping.get(col.key)!;
+      const rawValue = rawRow[idx];
+      if (col.type === 'currency') {
+        const num = parseBrazilianNumber(rawValue);
+        cells[col.key] = num;
+        if (String(rawValue ?? '').trim().length > 0) hasAnyValue = true;
+      } else if (col.type === 'date') {
+        const normalizedDate = normalizeSpreadsheetDate(rawValue);
+        cells[col.key] = normalizedDate;
+        if (normalizedDate.length > 0) hasAnyValue = true;
+      } else {
+        const text = normalizeCellText(rawValue);
+        cells[col.key] = text;
+        if (text.length > 0) hasAnyValue = true;
+      }
+    }
+
+    if (!hasAnyValue) continue;
+    totalParsed += 1;
+
+    const dedupKey = buildRowDeduplicationKey(cells, columns);
+    if (seen.has(dedupKey)) {
+      internalDuplicates += 1;
+      continue;
+    }
+    seen.add(dedupKey);
+    rows.push({
+      id: generateRowId(dedupKey, i),
+      dedupKey,
+      cells,
+    });
+  }
+
+  if (rows.length === 0) {
+    return {
+      ok: false,
+      error: 'Nenhuma linha válida foi encontrada abaixo do cabeçalho. Os dados existentes foram preservados.',
+      missingColumns: [],
+    };
+  }
+
+  return {
+    ok: true,
+    rows,
+    fileName,
+    totalParsed,
+    internalDuplicates,
+    detectedColumns: columns.map((c) => c.label),
+  };
+}
+
+/**
+ * Mescla novas linhas com as existentes da aba ignorando linhas 100% idênticas
+ * (todas as colunas iguais após normalização).
+ */
+export function mergeAndDeduplicateRows(
+  existingRows: ImportedSpreadsheetRow[],
+  incomingRows: ImportedSpreadsheetRow[],
+  tabKey: LocalImportTabKey
+): {
+  mergedRows: ImportedSpreadsheetRow[];
+  addedCount: number;
+  duplicateCount: number;
+} {
+  const columns = getColumnsForTab(tabKey);
+  const seen = new Set<string>();
+  const mergedRows: ImportedSpreadsheetRow[] = [];
+
+  for (const row of existingRows) {
+    const key = row.dedupKey || buildRowDeduplicationKey(row.cells, columns);
+    if (!seen.has(key)) {
+      seen.add(key);
+      mergedRows.push(row.dedupKey ? row : { ...row, dedupKey: key });
+    }
+  }
+
+  let addedCount = 0;
+  let duplicateCount = 0;
+
+  for (const row of incomingRows) {
+    const key = row.dedupKey || buildRowDeduplicationKey(row.cells, columns);
+    if (seen.has(key)) {
+      duplicateCount += 1;
+      continue;
+    }
+    seen.add(key);
+    mergedRows.push(
+      row.dedupKey ? { ...row, id: generateRowId(key, mergedRows.length) } : { ...row, dedupKey: key }
+    );
+    addedCount += 1;
+  }
+
+  return { mergedRows, addedCount, duplicateCount };
+}
+
+/**
+ * Filtra linhas por busca textual em qualquer coluna (sem diferenciar acentos ou maiúsculas).
+ */
+export function filterImportedRows(
+  rows: ImportedSpreadsheetRow[],
+  query: string,
+  tabKey: LocalImportTabKey
+): ImportedSpreadsheetRow[] {
+  const normalizedQuery = normalizeSearchText(query);
+  if (!normalizedQuery) return rows;
+
+  const columns = getColumnsForTab(tabKey);
+  return rows.filter((row) => {
+    for (const col of columns) {
+      const val = row.cells[col.key];
+      if (val === null || val === undefined || val === '') continue;
+      if (normalizeSearchText(val).includes(normalizedQuery)) return true;
+      if (col.type === 'currency') {
+        if (normalizeSearchText(formatCurrencyBRL(val)).includes(normalizedQuery)) return true;
+      } else if (col.type === 'date') {
+        if (normalizeSearchText(formatSpreadsheetDateBR(val)).includes(normalizedQuery)) return true;
+      }
+    }
+    return false;
+  });
+}
+
+/**
+ * Calcula totais monetários, contagem de linhas e O.S. distintas (não vazias) sobre o conjunto filtrado.
+ */
+export function computeImportedSummary(
+  filteredRows: ImportedSpreadsheetRow[],
+  totalRows: number,
+  tabKey: LocalImportTabKey
+): ImportSummaryStats {
+  const { servicoKey, mercadoriaKey, totalKey } = getCurrencyFieldKeys(tabKey);
+  let totalServico = 0;
+  let totalMercadoria = 0;
+  let valorTotal = 0;
+  const distinctOs = new Set<string>();
+
+  for (const row of filteredRows) {
+    totalServico += parseBrazilianNumber(row.cells[servicoKey]);
+    totalMercadoria += parseBrazilianNumber(row.cells[mercadoriaKey]);
+    valorTotal += parseBrazilianNumber(row.cells[totalKey]);
+
+    const osRaw = normalizeCellText(row.cells.numeroOs).toUpperCase();
+    if (osRaw) {
+      distinctOs.add(osRaw);
+    }
+  }
+
+  return {
+    totalServico: roundCurrency(totalServico),
+    totalMercadoria: roundCurrency(totalMercadoria),
+    valorTotal: roundCurrency(valorTotal),
+    displayedRows: filteredRows.length,
+    totalRows,
+    distinctOsCount: distinctOs.size,
+  };
+}
+
+/**
+ * Lê um arquivo Excel (.xlsx/.xls) ou CSV (.csv) 100% no navegador.
+ * A biblioteca SheetJS (`xlsx`) é carregada de forma lazy apenas quando um arquivo Excel é selecionado.
+ */
+export async function parseSpreadsheetFile(
+  file: File,
+  tabKey: LocalImportTabKey
+): Promise<ParseSpreadsheetResult> {
+  const fileName = file.name || 'arquivo';
+  const ext = fileName.toLowerCase().split('.').pop() || '';
+  const isCsv =
+    ext === 'csv' ||
+    file.type === 'text/csv' ||
+    file.type === 'application/csv' ||
+    file.type === 'text/plain';
+  const isExcel = ext === 'xlsx' || ext === 'xls';
+
+  if (!isCsv && !isExcel) {
+    return {
+      ok: false,
+      error: 'Formato não suportado. Selecione um arquivo .xlsx, .xls ou .csv.',
+      missingColumns: [],
+    };
+  }
+
+  try {
+    const buffer = await file.arrayBuffer();
+
+    if (isCsv) {
+      const text = decodeCsvBytes(new Uint8Array(buffer));
+      const matrix = parseCsvText(text);
+      return parseRowsMatrixForTab(matrix, tabKey, fileName);
+    }
+
+    // Dynamic import garante que SheetJS nunca entre no bundle público inicial
+    const XLSX = await import('xlsx');
+    const workbook = XLSX.read(buffer, {
+      type: 'array',
+      cellDates: false,
+      raw: true,
+    });
+
+    const firstSheetName =
+      workbook.SheetNames.find((name) => {
+        const sheet = workbook.Sheets[name];
+        return Boolean(sheet && sheet['!ref']);
+      }) || workbook.SheetNames[0];
+
+    if (!firstSheetName) {
+      return {
+        ok: false,
+        error: 'A planilha não contém nenhuma aba legível.',
+        missingColumns: [],
+      };
+    }
+
+    const sheet = workbook.Sheets[firstSheetName];
+    const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+      header: 1,
+      raw: true,
+      defval: '',
+    });
+
+    return parseRowsMatrixForTab(matrix, tabKey, fileName);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Erro desconhecido ao ler o arquivo.';
+    return {
+      ok: false,
+      error: `Não foi possível ler o arquivo "${fileName}". Verifique se não está corrompido ou protegido por senha. (${msg})`,
+      missingColumns: [],
+    };
+  }
+}

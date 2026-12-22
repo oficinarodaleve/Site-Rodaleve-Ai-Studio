@@ -33,6 +33,7 @@ import {
   splitUniqueTecnicoNames,
 } from "../../utils/boxNormalize";
 import type { AdminUser, PanelPageSeoConfig } from "../../types";
+import { LocalExcelImportSection } from "../internal/LocalExcelImportSection";
 
 export type { OrdemServico, StatusOS };
 
@@ -1465,6 +1466,8 @@ export function BoxPage({
 
       {/* Conteúdo Principal */}
       <main className="flex-1 w-full px-4 sm:px-6 py-5 space-y-5">
+        <LocalExcelImportSection tabKey="box" variant="slate" />
+
         {/* Barra de 6 Indicadores (KPIs) calculados sobre as O.S. filtradas */}
         <section className="bg-white border border-slate-200 rounded-lg px-5 py-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
           <div className="px-2">

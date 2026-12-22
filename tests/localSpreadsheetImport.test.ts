@@ -1,0 +1,181 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  BOX_RELATORIO_COLUMNS,
+  SEGURADORAS_COLUMNS,
+  computeImportedSummary,
+  decodeCsvBytes,
+  filterImportedRows,
+  formatCurrencyBRL,
+  formatSpreadsheetDateBR,
+  mergeAndDeduplicateRows,
+  normalizeHeaderKey,
+  normalizeSpreadsheetDate,
+  parseBrazilianNumber,
+  parseCsvText,
+  parseRowsMatrixForTab,
+} from '../src/utils/localSpreadsheetImport.ts';
+
+test('normalizeHeaderKey reconhece variações de Nº O.S., acentos e pontuação', () => {
+  assert.equal(normalizeHeaderKey('Nº O.S.'), 'n os');
+  assert.equal(normalizeHeaderKey('No OS'), 'no os');
+  assert.equal(normalizeHeaderKey('N O.S.'), 'n os');
+  assert.equal(normalizeHeaderKey('Situação Apontamento'), 'situacao apontamento');
+  assert.equal(normalizeHeaderKey('  Emissão  '), 'emissao');
+});
+
+test('parseBrazilianNumber converte formatos BR, R$, negativos e números nativos', () => {
+  assert.equal(parseBrazilianNumber('1.234,56'), 1234.56);
+  assert.equal(parseBrazilianNumber('R$ 2.345,67'), 2345.67);
+  assert.equal(parseBrazilianNumber('-100,50'), -100.5);
+  assert.equal(parseBrazilianNumber('(50,25)'), -50.25);
+  assert.equal(parseBrazilianNumber('1.200'), 1200);
+  assert.equal(parseBrazilianNumber(450.5), 450.5);
+  assert.equal(parseBrazilianNumber(''), 0);
+});
+
+test('normalizeSpreadsheetDate e formatSpreadsheetDateBR tratam datas BR, ISO e serial Excel', () => {
+  assert.equal(normalizeSpreadsheetDate('05/03/2026'), '2026-03-05');
+  assert.equal(normalizeSpreadsheetDate('05/03/2026 14:30'), '2026-03-05 14:30');
+  assert.equal(normalizeSpreadsheetDate('2026-03-05T00:00:00Z'), '2026-03-05');
+  // Excel serial 46086 = 2026-03-05 (1899-12-30 + 46086 days)
+  assert.equal(normalizeSpreadsheetDate(46086), '2026-03-05');
+  assert.equal(formatSpreadsheetDateBR('2026-03-05'), '05/03/2026');
+  assert.equal(formatSpreadsheetDateBR('2026-03-05 14:30'), '05/03/2026 14:30');
+});
+
+test('decodeCsvBytes suporta BOM UTF-8 e fallback Latin-1/Windows-1252', () => {
+  const utf8Bom = new Uint8Array([0xef, 0xbb, 0xbf, ...Buffer.from('Emissão;Situação', 'utf8')]);
+  assert.equal(decodeCsvBytes(utf8Bom), 'Emissão;Situação');
+
+  // "Emissão" em Latin-1 (0xE3 = 'ã')
+  const latin1 = new Uint8Array([0x45, 0x6d, 0x69, 0x73, 0x73, 0xe3, 0x6f]);
+  assert.equal(decodeCsvBytes(latin1), 'Emissão');
+});
+
+test('parseCsvText suporta delimitadores ";" e ",", aspas e delimitador interno', () => {
+  const semi = 'A;B;C\n"Item; 1";"Texto ""citado""";1.234,56';
+  const rSemi = parseCsvText(semi);
+  assert.equal(rSemi.length, 2);
+  assert.deepEqual(rSemi[1], ['Item; 1', 'Texto "citado"', '1.234,56']);
+
+  const comma = 'A,B,C\n"Item, 1",Valor,100';
+  const rComma = parseCsvText(comma);
+  assert.equal(rComma.length, 2);
+  assert.deepEqual(rComma[1], ['Item, 1', 'Valor', '100']);
+});
+
+test('Box/Relatórios aceita 15 colunas com variações de cabeçalho e linha de título antes', () => {
+  const matrix = [
+    ['Relatório MicroWork Exportado'],
+    [
+      'emissao',
+      'situacao do apontamento',
+      'Data de Entrega',
+      'No OS',
+      'Tipo OS',
+      'Pessoa',
+      'Modelo',
+      'Placa',
+      'Consultor',
+      'Solicitacao Cliente',
+      'Tecnico',
+      'TMO Servico',
+      'Valor Servico',
+      'Valor Mercadoria',
+      'Valor Total',
+    ],
+    [
+      '10/01/2026',
+      'Em andamento',
+      '11/01/2026',
+      '900001',
+      'Revisão',
+      'Cliente Exemplo A',
+      'Modelo Teste X',
+      'AAA-0A01',
+      'Consultor Um',
+      'Revisão periódica',
+      'Técnico Um',
+      '1,0',
+      '150,00',
+      '80,50',
+      '230,50',
+    ],
+  ];
+
+  const parsed = parseRowsMatrixForTab(matrix, 'box', 'teste_box.csv');
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  assert.equal(parsed.detectedColumns.length, BOX_RELATORIO_COLUMNS.length);
+  assert.equal(parsed.rows.length, 1);
+  assert.equal(parsed.rows[0].cells.numeroOs, '900001');
+  assert.equal(parsed.rows[0].cells.valorTotal, 230.5);
+  assert.equal(formatCurrencyBRL(parsed.rows[0].cells.valorTotal), 'R$\u00a0230,50');
+});
+
+test('Colunas faltantes retornam erro amigável listando exatamente o que falta', () => {
+  const incomplete = [
+    ['Emissão', 'Nº O.S.', 'Pessoa'],
+    ['10/01/2026', '900001', 'Cliente Teste'],
+  ];
+  const parsed = parseRowsMatrixForTab(incomplete, 'seguradoras', 'incompleto.csv');
+  assert.equal(parsed.ok, false);
+  if (parsed.ok) return;
+  assert.ok(parsed.missingColumns.includes('Seguradora'));
+  assert.ok(parsed.missingColumns.includes('Chassi'));
+  assert.ok(parsed.missingColumns.includes('Valor Total'));
+  assert.ok(parsed.error.includes('Seguradora'));
+});
+
+test('Deduplicação ignora linhas 100% idênticas e preserva linhas que diferem em qualquer coluna', () => {
+  const headers = SEGURADORAS_COLUMNS.map((c) => c.label);
+  const matrix1 = [
+    headers,
+    ['01/02/2026', '5001', 'Cliente A', 'Seg Alpha', 'Moto 1', 'BBB-1B11', 'CHASSI0001', '200,00', '300,00', '500,00'],
+    [' 01/02/2026 ', '5001', 'cliente   a', 'SEG ALPHA', 'Moto 1', 'bbb-1b11', 'chassi0001', '200.00', 'R$ 300,00', '500'],
+    // Difere apenas em Valor Mercadoria (310,00 != 300,00) -> DEVE SER PRESERVADA!
+    ['01/02/2026', '5001', 'Cliente A', 'Seg Alpha', 'Moto 1', 'BBB-1B11', 'CHASSI0001', '200,00', '310,00', '510,00'],
+  ];
+
+  const first = parseRowsMatrixForTab(matrix1, 'seguradoras', 'lote1.csv');
+  assert.equal(first.ok, true);
+  if (!first.ok) return;
+  assert.equal(first.rows.length, 2);
+  assert.equal(first.internalDuplicates, 1);
+
+  // Importação sucessiva com 1 duplicada e 1 nova (com O.S. distinta)
+  const matrix2 = [
+    headers,
+    ['01/02/2026', '5001', 'Cliente A', 'Seg Alpha', 'Moto 1', 'BBB-1B11', 'CHASSI0001', '200,00', '300,00', '500,00'],
+    ['02/02/2026', '5002', 'Cliente B', 'Seg Beta', 'Moto 2', 'CCC-2C22', 'CHASSI0002', '100,00', '50,00', '150,00'],
+    ['02/02/2026', '', 'Cliente Sem OS', 'Seg Beta', 'Moto 3', 'DDD-3D33', 'CHASSI0003', '40,00', '10,00', '50,00'],
+  ];
+  const second = parseRowsMatrixForTab(matrix2, 'seguradoras', 'lote2.csv');
+  assert.equal(second.ok, true);
+  if (!second.ok) return;
+
+  const merged = mergeAndDeduplicateRows(first.rows, second.rows, 'seguradoras');
+  assert.equal(merged.addedCount, 2);
+  assert.equal(merged.duplicateCount, 1);
+  assert.equal(merged.mergedRows.length, 4);
+
+  // Resumo total (OS distintas ignora vazio -> 5001 e 5002 = 2)
+  const allStats = computeImportedSummary(merged.mergedRows, merged.mergedRows.length, 'seguradoras');
+  assert.equal(allStats.displayedRows, 4);
+  assert.equal(allStats.totalRows, 4);
+  assert.equal(allStats.distinctOsCount, 2);
+  assert.equal(allStats.totalServico, 540);
+  assert.equal(allStats.totalMercadoria, 670);
+  assert.equal(allStats.valorTotal, 1210);
+
+  // Filtro sem acento/maiúscula recalcula totais e O.S. distintas
+  const filtered = filterImportedRows(merged.mergedRows, 'seg beta', 'seguradoras');
+  const filteredStats = computeImportedSummary(filtered, merged.mergedRows.length, 'seguradoras');
+  assert.equal(filteredStats.displayedRows, 2);
+  assert.equal(filteredStats.totalRows, 4);
+  assert.equal(filteredStats.distinctOsCount, 1);
+  assert.equal(filteredStats.totalServico, 140);
+  assert.equal(filteredStats.totalMercadoria, 60);
+  assert.equal(filteredStats.valorTotal, 200);
+});

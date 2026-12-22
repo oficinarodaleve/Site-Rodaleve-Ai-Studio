@@ -35,6 +35,7 @@ import {
 } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '../../lib/firebase';
+import { LocalExcelImportSection } from '../internal/LocalExcelImportSection';
 import {
   canUseFirestoreClientSync,
   deleteOrderFromFirestore,
@@ -2102,6 +2103,8 @@ export function TabSeguradoras({
           </div>
         </div>
       </div>
+
+      <LocalExcelImportSection tabKey="seguradoras" variant="glass" />
 
       {/* 5 Cards de Resumo KPI (tabular-nums) */}
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-5">

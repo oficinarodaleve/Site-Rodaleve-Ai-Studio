@@ -14,6 +14,7 @@ import {
 } from "../../utils/relatorioSync";
 import { getTodayBahiaIsoDate, isAllowedTecnico, isValidIsoDateString } from "../../utils/boxNormalize";
 import type { AdminUser, PanelPageSeoConfig } from "../../types";
+import { LocalExcelImportSection } from "../internal/LocalExcelImportSection";
 
 export interface RelatorioPageProps {
   logoUrl?: string;
@@ -676,6 +677,8 @@ export function RelatorioPage({
 
       {/* Conteúdo Principal */}
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-6 py-6 space-y-6">
+        <LocalExcelImportSection tabKey="relatorio" variant="slate" />
+
         {/* Barra de Filtros */}
         <section className="bg-white border border-slate-200 rounded-lg p-4">
           <form onSubmit={handleApplyFiltersSubmit} className="space-y-3">
