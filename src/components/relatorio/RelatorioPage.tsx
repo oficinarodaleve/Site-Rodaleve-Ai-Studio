@@ -856,12 +856,16 @@ export function RelatorioPage({
           <div className="flex items-center gap-3 shrink-0">
             <div className="text-right leading-tight">
               <div className="text-[11px] text-slate-400">
-                {dataSource === "import" ? "Última importação" : "Última atualização"}
+                {dataSource === "import" ? "Última atualização na nuvem" : "Última atualização"}
               </div>
               <div className="text-xs font-semibold text-slate-700 tabular-nums">
                 {dataSource === "import" && !importState.lastImportedAt
                   ? "Nenhuma importação"
-                  : formatRelatorioLastUpdated(reportData.lastUpdatedAt)}
+                  : `${formatRelatorioLastUpdated(reportData.lastUpdatedAt)}${
+                      dataSource === "import" && importState.importedByName && importState.lastImportedAt
+                        ? ` · ${importState.importedByName}`
+                        : ""
+                    }`}
               </div>
             </div>
 

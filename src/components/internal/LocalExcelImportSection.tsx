@@ -122,6 +122,16 @@ export function LocalExcelImportSection({
   const [tableExpanded, setTableExpanded] = useState(defaultTableExpanded);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [lastReport, setLastReport] = useState<ImportReportStats | null>(null);
+  const [pendingResume, setPendingResume] = useState<{
+    candidateState: TabImportState;
+    changedIndexes: number[];
+    confirmedChunkIndexes: number[];
+    fileName: string;
+    report: ImportReportStats;
+    chunksTotal: number;
+    skippedGroupHeaders?: number;
+  } | null>(null);
+  const [retryingRead, setRetryingRead] = useState(false);
   const [feedback, setFeedback] = useState<{
     kind: 'success' | 'error' | 'warning';
     message: string;
@@ -220,6 +230,140 @@ export function LocalExcelImportSection({
     }
   }, [onGoogleLoginSuccess, onRequireGoogleLogin]);
 
+  const handleRetryReadCloud = useCallback(async () => {
+    if (!isFirebaseAuthConnected()) return;
+    setRetryingRead(true);
+    setFeedback(null);
+    try {
+      const reloaded = await loadSharedTabImportState(tabKey, {
+        skipLocalCache: true,
+        onProgress: (p) => setProgress(p),
+      });
+      if (!isControlled) {
+        setInternalState(reloaded);
+        setInternalHydrated(true);
+      } else {
+        onStateChange?.(reloaded, { action: 'import' });
+      }
+      if (reloaded.cloudSyncStatus === 'error' || reloaded.cloudSyncStatus === 'pending') {
+        setFeedback({
+          kind: reloaded.cloudSyncStatus === 'pending' ? 'warning' : 'error',
+          message: reloaded.cloudSyncError || 'Falha ao consultar dados no Firebase.',
+        });
+      } else {
+        setFeedback({
+          kind: 'success',
+          message: `Leitura confirmada no Firebase (${reloaded.rows.length.toLocaleString('pt-BR')} linha(s)).`,
+        });
+      }
+    } finally {
+      setRetryingRead(false);
+      setProgress(null);
+    }
+  }, [isControlled, onStateChange, tabKey]);
+
+  const executeUploadWithResume = useCallback(
+    async (payload: {
+      candidateState: TabImportState;
+      changedIndexes: number[];
+      confirmedChunkIndexes: number[];
+      fileName: string;
+      report: ImportReportStats;
+      skippedGroupHeaders?: number;
+    }) => {
+      setImporting(true);
+      setFeedback(null);
+      const trackedConfirmed = new Set<number>(payload.confirmedChunkIndexes);
+
+      try {
+        const saveRes = await saveSharedTabImportState(
+          tabKey,
+          payload.candidateState,
+          currentUser,
+          payload.fileName,
+          {
+            changedIndexes: payload.changedIndexes,
+            alreadyConfirmedChunkIndexes: Array.from(trackedConfirmed),
+            lastReport: payload.report,
+            onChunkBatchConfirmed: (confirmedList) => {
+              for (const ci of confirmedList) trackedConfirmed.add(ci);
+            },
+            onProgress: (p) => {
+              setProgress({
+                ...p,
+                percent: Math.min(99, p.percent),
+              });
+            },
+          }
+        );
+
+        if (!saveRes.ok) {
+          const updatedConfirmed = saveRes.confirmedChunkIndexes || Array.from(trackedConfirmed);
+          setPendingResume({
+            candidateState: payload.candidateState,
+            changedIndexes: payload.changedIndexes,
+            confirmedChunkIndexes: updatedConfirmed,
+            fileName: payload.fileName,
+            report: payload.report,
+            chunksTotal: saveRes.chunksTotal || 0,
+            skippedGroupHeaders: payload.skippedGroupHeaders,
+          });
+          setFeedback({
+            kind: saveRes.cloudSync === 'pending' ? 'warning' : 'error',
+            message:
+              saveRes.error ||
+              'Falha ao salvar no Firebase. Nenhum dado foi marcado como sincronizado.',
+          });
+          return;
+        }
+
+        setPendingResume(null);
+        const confirmedState: TabImportState = {
+          ...payload.candidateState,
+          lastImportedAt: saveRes.lastImportedAt || new Date().toISOString(),
+          updatedAt: saveRes.updatedAt || new Date().toISOString(),
+          cloudSyncStatus: 'synced',
+          cloudSyncError: null,
+          lastReport: payload.report,
+        };
+
+        setLastReport(payload.report);
+        if (!isControlled) {
+          setInternalState(confirmedState);
+        }
+        onStateChange?.(confirmedState, {
+          action: 'import',
+          addedCount: payload.report.addedCount,
+          updatedCount: payload.report.updatedCount,
+          duplicateCount: payload.report.duplicateCount,
+          errorCount: payload.report.errorCount,
+          fileName: payload.fileName,
+        });
+
+        const groupInfo =
+          payload.skippedGroupHeaders && payload.skippedGroupHeaders > 0
+            ? ` (${payload.skippedGroupHeaders} cabeçalho(s) de agrupamento ignorado(s))`
+            : '';
+
+        if (saveRes.skippedNoChanges) {
+          setFeedback({
+            kind: 'success',
+            message: `Base na nuvem já está atualizada — ${payload.fileName}${groupInfo}. Nenhuma alteração nova foi necessária (Duplicadas ignoradas: ${payload.report.duplicateCount} · Erros: ${payload.report.errorCount}).`,
+          });
+        } else {
+          setFeedback({
+            kind: 'success',
+            message: `Salvo no Firebase (Nuvem) — ${payload.fileName}${groupInfo}. Importadas: ${payload.report.addedCount} · Atualizadas: ${payload.report.updatedCount} · Duplicadas ignoradas: ${payload.report.duplicateCount} · Erros: ${payload.report.errorCount} · Chunks gravados: ${saveRes.chunksWritten ?? 0}.`,
+          });
+        }
+      } finally {
+        setImporting(false);
+        setProgress(null);
+      }
+    },
+    [currentUser, isControlled, onStateChange, tabKey]
+  );
+
   const handleSelectFile = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
@@ -246,6 +390,7 @@ export function LocalExcelImportSection({
       setImporting(true);
       setFeedback(null);
       setLastReport(null);
+      setPendingResume(null);
       setProgress({
         phase: 'reading',
         percent: 5,
@@ -255,10 +400,33 @@ export function LocalExcelImportSection({
       });
 
       try {
+        // Garante que estamos mesclando contra a base atual do Firebase antes de subir arquivo parcial
+        let baseState = state;
+        if (!hydrated || state.cloudSyncStatus === 'error' || state.cloudSyncStatus === 'pending') {
+          setProgress({
+            phase: 'reading',
+            percent: 8,
+            processed: 0,
+            total: 1,
+            message: 'Sincronizando base atual da nuvem antes de mesclar...',
+          });
+          const latestRemote = await loadSharedTabImportState(tabKey, { skipLocalCache: false });
+          if (latestRemote.cloudSyncStatus === 'error' || latestRemote.cloudSyncStatus === 'pending') {
+            setFeedback({
+              kind: latestRemote.cloudSyncStatus === 'pending' ? 'warning' : 'error',
+              message: `Não foi possível ler a base atual do Firebase antes da mesclagem (${latestRemote.cloudSyncError || 'erro de rede'}). Tente novamente para não perder histórico.`,
+            });
+            setImporting(false);
+            setProgress(null);
+            return;
+          }
+          baseState = latestRemote;
+        }
+
         const parsed = await parseSpreadsheetFileWithProgress(file, tabKey, (p) => {
           setProgress({
             ...p,
-            percent: Math.min(50, Math.round(p.percent * 0.5)),
+            percent: Math.min(45, Math.max(10, Math.round(p.percent * 0.45))),
           });
         });
         if (!parsed.ok) {
@@ -266,21 +434,22 @@ export function LocalExcelImportSection({
             kind: 'error',
             message: parsed.error,
           });
+          setImporting(false);
+          setProgress(null);
           return;
         }
 
         setProgress({
           phase: 'merging',
-          percent: 55,
+          percent: 50,
           processed: 0,
           total: parsed.rows.length,
-          message: `Mesclando ${parsed.rows.length.toLocaleString('pt-BR')} linha(s) com o histórico (${state.rows.length.toLocaleString('pt-BR')})...`,
+          message: `Mesclando ${parsed.rows.length.toLocaleString('pt-BR')} linha(s) com o histórico (${baseState.rows.length.toLocaleString('pt-BR')})...`,
         });
 
         await new Promise((r) => setTimeout(r, 0));
 
-        // Atualiza sempre contra a base mais recente carregada (sem substituir histórico fora do período)
-        const merged = upsertRowsWithReport(state.rows, parsed.rows, tabKey);
+        const merged = upsertRowsWithReport(baseState.rows, parsed.rows, tabKey);
         const totalDuplicates = parsed.internalDuplicates + merged.duplicateCount;
         const report: ImportReportStats = {
           addedCount: merged.addedCount,
@@ -292,9 +461,9 @@ export function LocalExcelImportSection({
         const candidateState: TabImportState = {
           tabKey,
           rows: merged.mergedRows,
-          lastImportedAt: state.lastImportedAt,
+          lastImportedAt: baseState.lastImportedAt,
           lastFileName: parsed.fileName,
-          updatedAt: state.updatedAt,
+          updatedAt: baseState.updatedAt,
           importedByUid: auth.currentUser?.uid || currentUser?.uid || null,
           importedByName:
             currentUser?.name ||
@@ -307,71 +476,37 @@ export function LocalExcelImportSection({
           lastReport: report,
         };
 
-        const saveRes = await saveSharedTabImportState(
-          tabKey,
+        await executeUploadWithResume({
           candidateState,
-          currentUser,
-          parsed.fileName,
-          {
-            changedIndexes: merged.changedIndexes,
-            lastReport: report,
-            onProgress: (p) => {
-              setProgress({
-                ...p,
-                percent: 60 + Math.round(p.percent * 0.4),
-              });
-            },
-          }
-        );
-
-        if (!saveRes.ok) {
-          setFeedback({
-            kind: saveRes.cloudSync === 'pending' ? 'warning' : 'error',
-            message:
-              saveRes.error ||
-              'Falha ao salvar no Firebase. Nenhum dado foi marcado como sincronizado.',
-          });
-          return;
-        }
-
-        const confirmedState: TabImportState = {
-          ...candidateState,
-          lastImportedAt: saveRes.lastImportedAt || new Date().toISOString(),
-          updatedAt: saveRes.updatedAt || new Date().toISOString(),
-          cloudSyncStatus: 'synced',
-          cloudSyncError: null,
-          lastReport: report,
-        };
-
-        setLastReport(report);
-        if (!isControlled) {
-          setInternalState(confirmedState);
-        }
-        onStateChange?.(confirmedState, {
-          action: 'import',
-          addedCount: report.addedCount,
-          updatedCount: report.updatedCount,
-          duplicateCount: report.duplicateCount,
-          errorCount: report.errorCount,
+          changedIndexes: merged.changedIndexes,
+          confirmedChunkIndexes: [],
           fileName: parsed.fileName,
+          report,
+          skippedGroupHeaders: parsed.skippedGroupHeaders,
         });
-
-        const groupInfo =
-          parsed.skippedGroupHeaders && parsed.skippedGroupHeaders > 0
-            ? ` (${parsed.skippedGroupHeaders} cabeçalho(s) de agrupamento ignorado(s))`
-            : '';
-
+      } catch (err) {
         setFeedback({
-          kind: 'success',
-          message: `Salvo no Firebase (Nuvem) — ${parsed.fileName}${groupInfo}. Importadas: ${report.addedCount} · Atualizadas: ${report.updatedCount} · Duplicadas ignoradas: ${report.duplicateCount} · Erros: ${report.errorCount}.`,
+          kind: 'error',
+          message: err instanceof Error ? err.message : 'Erro inesperado durante a importação.',
         });
-      } finally {
         setImporting(false);
         setProgress(null);
       }
     },
-    [currentUser, isControlled, onStateChange, resolvedCanManage, state.lastImportedAt, state.rows, state.updatedAt, tabKey]
+    [currentUser, executeUploadWithResume, hydrated, resolvedCanManage, state, tabKey]
   );
+
+  const handleResumeUpload = useCallback(() => {
+    if (!pendingResume || importing) return;
+    void executeUploadWithResume({
+      candidateState: pendingResume.candidateState,
+      changedIndexes: pendingResume.changedIndexes,
+      confirmedChunkIndexes: pendingResume.confirmedChunkIndexes,
+      fileName: pendingResume.fileName,
+      report: pendingResume.report,
+      skippedGroupHeaders: pendingResume.skippedGroupHeaders,
+    });
+  }, [executeUploadWithResume, importing, pendingResume]);
 
   const handleConfirmClear = useCallback(async () => {
     if (!resolvedCanManage) return;
@@ -448,7 +583,7 @@ export function LocalExcelImportSection({
 
   const displayReport = lastReport || state.lastReport || null;
 
-  // Selo honesto de sincronização na nuvem (nunca exibe "Salvo Localmente" como sucesso)
+  // Selo honesto de sincronização na nuvem: só exibe verde após confirmação real de gravação/leitura
   const renderCloudBadge = () => {
     if (!isFbConnected || state.cloudSyncStatus === 'not_authenticated') {
       return (
@@ -466,10 +601,28 @@ export function LocalExcelImportSection({
       );
     }
 
-    if (state.cloudSyncStatus === 'pending') {
+    if (importing || clearing || state.cloudSyncStatus === 'syncing') {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-600" />
+          {clearing ? 'Limpando Firebase...' : 'Enviando para o Firebase...'}
+        </span>
+      );
+    }
+
+    if (!hydrated || retryingRead) {
+      return (
+        <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-500" />
+          Sincronizando...
+        </span>
+      );
+    }
+
+    if (pendingResume || state.cloudSyncStatus === 'pending') {
       return (
         <span
-          title={state.cloudSyncError || 'Aguardando confirmação de rede com o Firebase.'}
+          title={state.cloudSyncError || 'Aguardando confirmação dos lotes pendentes no Firebase.'}
           className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
         >
           <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
@@ -490,16 +643,25 @@ export function LocalExcelImportSection({
       );
     }
 
+    if (state.cloudSyncStatus === 'synced' && (state.rows.length > 0 || state.lastImportedAt)) {
+      return (
+        <span
+          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+            variant === 'glass'
+              ? 'border-emerald-300/70 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+          }`}
+        >
+          <Cloud className="h-3.5 w-3.5 text-emerald-600" />
+          Salvo no Firebase (Nuvem)
+        </span>
+      );
+    }
+
     return (
-      <span
-        className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
-          variant === 'glass'
-            ? 'border-emerald-300/70 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300'
-            : 'border-emerald-200 bg-emerald-50 text-emerald-700'
-        }`}
-      >
-        <Cloud className="h-3.5 w-3.5 text-emerald-600" />
-        Salvo no Firebase (Nuvem)
+      <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+        <Cloud className="h-3.5 w-3.5 text-slate-400" />
+        Aguardando importação
       </span>
     );
   };
@@ -673,6 +835,60 @@ export function LocalExcelImportSection({
         </div>
       )}
 
+      {/* Botão de retomada segura quando um envio é interrompido no meio */}
+      {pendingResume && !importing && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950"
+        >
+          <div>
+            <p className="font-bold">
+              Envio interrompido: {pendingResume.confirmedChunkIndexes.length} de {pendingResume.chunksTotal || '?'} chunk(s) já foram confirmados no Firebase.
+            </p>
+            <p className="mt-0.5 text-[11px] text-amber-900">
+              Clique em retomar para enviar apenas os lotes pendentes sem regravar o que já foi confirmado.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setPendingResume(null)}
+              className="cursor-pointer rounded-md border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+            >
+              Descartar retomada
+            </button>
+            <button
+              type="button"
+              onClick={handleResumeUpload}
+              className="cursor-pointer rounded-md bg-amber-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-800"
+            >
+              Retomar envio pendente
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Erro de leitura inicial da nuvem com botão Tentar novamente */}
+      {hydrated && !importing && (state.cloudSyncStatus === 'error' || state.cloudSyncStatus === 'pending') && state.cloudSyncError && !feedback && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-xs text-red-900"
+        >
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+            <span>{state.cloudSyncError}</span>
+          </div>
+          <button
+            type="button"
+            disabled={retryingRead}
+            onClick={() => void handleRetryReadCloud()}
+            className="cursor-pointer rounded-md bg-red-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-800 disabled:opacity-60"
+          >
+            {retryingRead ? 'Tentando...' : 'Tentar novamente'}
+          </button>
+        </div>
+      )}
+
       {/* Feedback de importação / erro */}
       {feedback && (
         <div
@@ -750,7 +966,7 @@ export function LocalExcelImportSection({
         </div>
         <div className={cardClass}>
           <span className={`block text-[10px] font-bold uppercase tracking-wider ${labelTextClass}`}>
-            Última Importação
+            Última atualização na nuvem
           </span>
           <span className={`mt-1 block truncate text-xs font-bold tabular-nums ${valueTextClass}`}>
             {formatLastImportDateTime(state.lastImportedAt)}

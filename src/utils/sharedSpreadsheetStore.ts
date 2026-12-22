@@ -10,17 +10,26 @@ import {
   writeBatch,
   type DocumentReference,
 } from 'firebase/firestore';
-import { auth, firestore } from '../lib/firebase.ts';
+import {
+  auth,
+  connectedFirebaseSummary,
+  firestore,
+  mapFirestoreErrorCodeToHttpStatus,
+} from '../lib/firebase.ts';
 import { isGestorOrAdminRole } from '../lib/staffProfiles.ts';
 import {
+  buildRowDeduplicationKey,
+  buildStableRowKey,
   computeImportedSummary,
   createEmptyTabImportState,
+  getColumnsForTab,
   normalizeSearchText,
   upsertRowsWithReport,
   type CloudSyncState,
   type ImportedSpreadsheetRow,
   type ImportReportStats,
   type LocalImportTabKey,
+  type SpreadsheetColumnDef,
   type SpreadsheetParseProgress,
   type TabImportState,
 } from './localSpreadsheetImport.ts';
@@ -30,8 +39,18 @@ import {
   saveTabImportState,
 } from './localSpreadsheetStore.ts';
 
-export const CHUNK_SIZE = 250;
-export const MAX_BATCH_OPS = 400;
+/**
+ * Limites conservadores para evitar o teto de 1 MiB/documento e 10 MiB/commit do Firestore:
+ * - 100 linhas compactadas por chunk (~40–65 KB típicos, >15x abaixo de 1 MiB)
+ * - No máximo 4 chunks ou ~400 KB estimados por writeBatch sequencial (>25x abaixo de 10 MiB)
+ */
+export const CHUNK_SIZE = 100;
+export const MAX_BATCH_OPS = 4;
+export const MAX_BATCH_BYTES = 400_000;
+export const MAX_DOC_SAFE_BYTES = 850_000;
+export const BATCH_TIMEOUT_MS = 25_000;
+export const READ_TIMEOUT_MS = 20_000;
+export const MAX_BATCH_RETRIES = 2;
 
 export interface SharedImportUserContext {
   uid?: string | null;
@@ -63,9 +82,16 @@ export interface SaveSharedImportResult {
   cloudSync: CloudSyncState | 'forbidden';
   blockedReason?: 'auth_required' | 'forbidden';
   error?: string;
+  errorCode?: string;
+  httpStatus?: number;
   updatedAt?: string;
   lastImportedAt?: string;
   chunksWritten?: number;
+  chunksTotal?: number;
+  confirmedChunkIndexes?: number[];
+  failedBatchNumber?: number;
+  totalBatches?: number;
+  skippedNoChanges?: boolean;
 }
 
 export interface MigrationReport {
@@ -77,12 +103,95 @@ export interface MigrationReport {
   error?: string;
 }
 
+export interface PlannedFirestoreOp {
+  type: 'set' | 'delete';
+  ref: DocumentReference;
+  data?: Record<string, unknown>;
+  chunkIndex?: number;
+  estimatedBytes: number;
+}
+
+export interface PlannedFirestoreBatch {
+  batchIndex: number;
+  ops: PlannedFirestoreOp[];
+  estimatedBytes: number;
+  chunkIndexes: number[];
+}
+
+// Evita re-download desnecessário na mesma aba que acabou de gravar com sucesso
+const lastSelfConfirmedUpdatedByTab = new Map<LocalImportTabKey, string>();
+
 export function isFirebaseAuthConnected(): boolean {
   return Boolean(auth.currentUser && auth.currentUser.uid && auth.currentUser.emailVerified);
 }
 
 export function canUserManageImport(role?: string | null): boolean {
   return isGestorOrAdminRole(role);
+}
+
+export function getActiveFirestoreTargetInfo(): { projectId: string; databaseId: string } {
+  return {
+    projectId: connectedFirebaseSummary.project_id || '',
+    databaseId: connectedFirebaseSummary.firestore_database_id || '(default)',
+  };
+}
+
+export function getChunkDocId(chunkIdx: number): string {
+  return `chunk_${String(chunkIdx).padStart(5, '0')}`;
+}
+
+/**
+ * Estima tamanho serializado aproximado em bytes UTF-8 de um payload JSON.
+ */
+export function estimateJsonBytes(value: unknown): number {
+  try {
+    const str = JSON.stringify(value);
+    if (typeof TextEncoder !== 'undefined') {
+      return new TextEncoder().encode(str).length;
+    }
+    return str.length * 2;
+  } catch {
+    return MAX_BATCH_BYTES;
+  }
+}
+
+/**
+ * Compacta uma linha para gravação no Firestore removendo strings duplicadas
+ * (dedupKey e stableKey são reconstruídas na leitura, reduzindo ~60% do tamanho).
+ */
+export function compactRowForFirestore(row: ImportedSpreadsheetRow): {
+  id: string;
+  cells: Record<string, string | number>;
+} {
+  return {
+    id: row.id,
+    cells: row.cells,
+  };
+}
+
+/**
+ * Reconstrói stableKey e dedupKey ao ler linhas compactadas do Firestore.
+ */
+export function hydrateRowFromFirestore(
+  raw: { id?: string; dedupKey?: string; stableKey?: string; cells?: Record<string, string | number> },
+  tabKey: LocalImportTabKey,
+  columns: SpreadsheetColumnDef[],
+  fallbackIdx: number
+): ImportedSpreadsheetRow {
+  const cells = raw.cells && typeof raw.cells === 'object' ? raw.cells : {};
+  const stableKey =
+    typeof raw.stableKey === 'string' && raw.stableKey
+      ? raw.stableKey
+      : buildStableRowKey(cells, tabKey);
+  const dedupKey =
+    typeof raw.dedupKey === 'string' && raw.dedupKey
+      ? raw.dedupKey
+      : buildRowDeduplicationKey(cells, columns);
+  const id =
+    typeof raw.id === 'string' && raw.id
+      ? raw.id
+      : `row-${tabKey}-${fallbackIdx}`;
+  return { id, stableKey, dedupKey, cells };
 }
 
 export function computeStatusCounts(
@@ -135,15 +244,27 @@ function toIsoTimestamp(value: unknown, fallback: string | null = null): string 
   return fallback;
 }
 
-function isNetworkOrOfflineError(err: unknown): boolean {
-  const msg = normalizeSearchText(err instanceof Error ? err.message : String(err || ''));
-  const code =
-    typeof err === 'object' && err !== null && 'code' in err
-      ? String((err as { code?: unknown }).code || '').toLowerCase()
-      : '';
-  return (
+function extractFirestoreErrorCode(err: unknown): string {
+  if (typeof err === 'object' && err !== null && 'code' in err) {
+    return String((err as { code?: unknown }).code || '').trim().toLowerCase();
+  }
+  return '';
+}
+
+function isRetryableFirestoreError(err: unknown): boolean {
+  const code = extractFirestoreErrorCode(err);
+  if (
     code === 'unavailable' ||
     code === 'deadline-exceeded' ||
+    code === 'aborted' ||
+    code === 'internal'
+  ) {
+    return true;
+  }
+  const msg = normalizeSearchText(err instanceof Error ? err.message : String(err || ''));
+  return (
+    msg.includes('timeout') ||
+    msg.includes('tempo limite') ||
     msg.includes('offline') ||
     msg.includes('network') ||
     msg.includes('failed to fetch') ||
@@ -151,36 +272,257 @@ function isNetworkOrOfflineError(err: unknown): boolean {
   );
 }
 
+function isNetworkOrOfflineError(err: unknown): boolean {
+  const code = extractFirestoreErrorCode(err);
+  if (code === 'unavailable' || code === 'deadline-exceeded') return true;
+  const msg = normalizeSearchText(err instanceof Error ? err.message : String(err || ''));
+  return (
+    msg.includes('timeout') ||
+    msg.includes('tempo limite') ||
+    msg.includes('offline') ||
+    msg.includes('network') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('unavailable')
+  );
+}
+
+export function formatFirestoreErrorDetails(
+  err: unknown,
+  context: 'leitura' | 'gravação' | 'limpeza'
+): {
+  code: string;
+  httpStatus: number;
+  message: string;
+  isOffline: boolean;
+} {
+  const code = extractFirestoreErrorCode(err) || 'unknown';
+  const httpStatus = mapFirestoreErrorCodeToHttpStatus(code);
+  const rawMessage = err instanceof Error ? err.message : String(err || 'Erro desconhecido.');
+  const isOffline = isNetworkOrOfflineError(err);
+
+  let cause = rawMessage;
+  if (code === 'permission-denied') {
+    cause =
+      'Permissão negada pelo Firestore. Confirme se seu e-mail Google está ativo em Equipe Autorizada (/staff_invites ou /staff_profiles) com perfil Gestor ou Administrador e se as regras estão publicadas.';
+  } else if (code === 'unauthenticated') {
+    cause = 'Sessão Google/Firebase Auth expirada ou inválida. Faça login novamente com Google.';
+  } else if (code === 'resource-exhausted') {
+    cause =
+      'Limite de cota diária ou taxa de gravação do Firestore atingido. Aguarde alguns minutos ou verifique a cota do projeto.';
+  } else if (code === 'invalid-argument') {
+    cause = `Payload rejeitado pelo Firestore (tamanho de documento/lote ou campo inválido): ${rawMessage}`;
+  } else if (code === 'not-found') {
+    cause = `Banco de dados Firestore não encontrado (${connectedFirebaseSummary.firestore_database_id || '(default)'}).`;
+  } else if (code === 'deadline-exceeded' || /tempo limite|timeout/i.test(rawMessage)) {
+    cause = `Tempo limite excedido na ${context} do Firestore. Verifique a conexão e tente retomar.`;
+  } else if (code === 'unavailable' || isOffline) {
+    cause = `Sem conexão com o Firestore no momento (${rawMessage}).`;
+  }
+
+  const badgeParts = [code !== 'unknown' ? code : null, httpStatus > 0 ? `HTTP ${httpStatus}` : null]
+    .filter(Boolean)
+    .join(' · ');
+
+  return {
+    code,
+    httpStatus,
+    message: badgeParts ? `[${badgeParts}] ${cause}` : cause,
+    isOffline,
+  };
+}
+
+class TimeoutError extends Error {
+  code = 'deadline-exceeded';
+  constructor(message: string) {
+    super(message);
+    this.name = 'TimeoutError';
+  }
+}
+
+export function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new TimeoutError(`Tempo limite de ${Math.round(timeoutMs / 1000)}s excedido (${label}).`));
+    }, timeoutMs);
+
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 /**
- * Divide qualquer lista de operações em múltiplos writeBatch respeitando o limite do Firestore (max 400 ops/batch).
+ * Agrupa operações em batches pequenos e sequenciais respeitando TANTO o limite
+ * de operações (maxOps) QUANTO o teto de bytes por requisição (maxBytes).
+ */
+export function planSequentialBatches(
+  ops: PlannedFirestoreOp[],
+  maxOps: number = MAX_BATCH_OPS,
+  maxBytes: number = MAX_BATCH_BYTES
+): PlannedFirestoreBatch[] {
+  if (ops.length === 0) return [];
+  const batches: PlannedFirestoreBatch[] = [];
+  let currentOps: PlannedFirestoreOp[] = [];
+  let currentBytes = 0;
+
+  for (const op of ops) {
+    const opBytes = Math.max(256, op.estimatedBytes);
+    const wouldExceedOps = currentOps.length >= maxOps;
+    const wouldExceedBytes = currentOps.length > 0 && currentBytes + opBytes > maxBytes;
+
+    if (wouldExceedOps || wouldExceedBytes) {
+      batches.push({
+        batchIndex: batches.length,
+        ops: currentOps,
+        estimatedBytes: currentBytes,
+        chunkIndexes: currentOps
+          .map((item) => item.chunkIndex)
+          .filter((idx): idx is number => typeof idx === 'number'),
+      });
+      currentOps = [];
+      currentBytes = 0;
+    }
+
+    currentOps.push(op);
+    currentBytes += opBytes;
+  }
+
+  if (currentOps.length > 0) {
+    batches.push({
+      batchIndex: batches.length,
+      ops: currentOps,
+      estimatedBytes: currentBytes,
+      chunkIndexes: currentOps
+        .map((item) => item.chunkIndex)
+        .filter((idx): idx is number => typeof idx === 'number'),
+    });
+  }
+
+  return batches;
+}
+
+async function commitSingleBatchWithRetry(
+  batchPlan: PlannedFirestoreBatch,
+  label: string,
+  timeoutMs: number = BATCH_TIMEOUT_MS,
+  maxRetries: number = MAX_BATCH_RETRIES
+): Promise<void> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    try {
+      const batch = writeBatch(firestore);
+      for (const op of batchPlan.ops) {
+        if (op.type === 'set' && op.data) {
+          batch.set(op.ref, op.data);
+        } else {
+          batch.delete(op.ref);
+        }
+      }
+      await withTimeout(batch.commit(), timeoutMs, `${label} (tentativa ${attempt + 1})`);
+      return;
+    } catch (err) {
+      lastErr = err;
+      const canRetry = attempt < maxRetries && isRetryableFirestoreError(err);
+      if (!canRetry) break;
+      const backoffMs = 600 * (attempt + 1);
+      await new Promise((resolve) => setTimeout(resolve, backoffMs));
+    }
+  }
+  throw lastErr;
+}
+
+/**
+ * Divide qualquer lista de operações em batches pequenos e sequenciais,
+ * com timeout por lote, retry apenas do lote falho e callback de confirmação por lote.
  */
 export async function commitFirestoreOpsInBatches(
   ops: Array<
-    | { type: 'set'; ref: DocumentReference; data: Record<string, unknown> }
-    | { type: 'delete'; ref: DocumentReference }
+    | { type: 'set'; ref: DocumentReference; data: Record<string, unknown>; chunkIndex?: number }
+    | { type: 'delete'; ref: DocumentReference; chunkIndex?: number }
   >,
-  onBatchProgress?: (doneBatches: number, totalBatches: number) => void
-): Promise<void> {
-  if (ops.length === 0) return;
-  const totalBatches = Math.ceil(ops.length / MAX_BATCH_OPS);
-  for (let b = 0; b < totalBatches; b += 1) {
-    const slice = ops.slice(b * MAX_BATCH_OPS, (b + 1) * MAX_BATCH_OPS);
-    const batch = writeBatch(firestore);
-    for (const op of slice) {
-      if (op.type === 'set') {
-        batch.set(op.ref, op.data);
-      } else {
-        batch.delete(op.ref);
-      }
-    }
-    await batch.commit();
-    onBatchProgress?.(b + 1, totalBatches);
+  onBatchProgress?: (doneBatches: number, totalBatches: number, confirmedBatch: PlannedFirestoreBatch) => void,
+  options?: {
+    maxOps?: number;
+    maxBytes?: number;
+    timeoutMs?: number;
+    maxRetries?: number;
   }
+): Promise<{
+  ok: true;
+  batchesCommitted: number;
+  totalBatches: number;
+  confirmedChunkIndexes: number[];
+} | {
+  ok: false;
+  error: unknown;
+  failedBatchNumber: number;
+  totalBatches: number;
+  confirmedChunkIndexes: number[];
+}> {
+  if (ops.length === 0) {
+    return { ok: true, batchesCommitted: 0, totalBatches: 0, confirmedChunkIndexes: [] };
+  }
+
+  const plannedOps: PlannedFirestoreOp[] = ops.map((op) => ({
+    type: op.type,
+    ref: op.ref,
+    data: op.type === 'set' ? op.data : undefined,
+    chunkIndex: op.chunkIndex,
+    estimatedBytes: op.type === 'set' ? estimateJsonBytes(op.data) : 256,
+  }));
+
+  const batches = planSequentialBatches(
+    plannedOps,
+    options?.maxOps ?? MAX_BATCH_OPS,
+    options?.maxBytes ?? MAX_BATCH_BYTES
+  );
+  const confirmedChunkIndexes: number[] = [];
+
+  for (let i = 0; i < batches.length; i += 1) {
+    const batchPlan = batches[i];
+    try {
+      await commitSingleBatchWithRetry(
+        batchPlan,
+        `lote ${i + 1}/${batches.length}`,
+        options?.timeoutMs ?? BATCH_TIMEOUT_MS,
+        options?.maxRetries ?? MAX_BATCH_RETRIES
+      );
+      confirmedChunkIndexes.push(...batchPlan.chunkIndexes);
+      onBatchProgress?.(i + 1, batches.length, batchPlan);
+    } catch (err) {
+      return {
+        ok: false,
+        error: err,
+        failedBatchNumber: i + 1,
+        totalBatches: batches.length,
+        confirmedChunkIndexes,
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    batchesCommitted: batches.length,
+    totalBatches: batches.length,
+    confirmedChunkIndexes,
+  };
 }
 
 /**
  * Determina quais índices de chunk precisam ser reescritos dado um conjunto de índices de linha alterados.
- * Se changedIndexes for undefined ou vazio com diferença de tamanho, retorna todos os chunks necessários.
+ * Se changedIndexes for passado como [] e previousChunkCount > 0 (zero alterações), retorna [].
+ * Se changedIndexes for undefined ou previousChunkCount === 0, retorna todos os chunks.
  */
 export function computeDirtyChunkIndexes(
   totalRows: number,
@@ -209,14 +551,15 @@ export function computeDirtyChunkIndexes(
 }
 
 /**
- * Carrega os dados de importação de uma aba a partir do Firestore (fonte única da verdade).
- * Nunca retorna cache local como verdade compartilhada quando não há login Google/Firebase Auth.
+ * Carrega os dados de importação de uma aba a partir do Firestore (fonte única da verdade),
+ * sempre com timeout explícito para nunca travar em "Sincronizando..." infinito.
  */
 export async function loadSharedTabImportState(
   tabKey: LocalImportTabKey,
   options?: {
     skipLocalCache?: boolean;
     onProgress?: (progress: SpreadsheetParseProgress) => void;
+    timeoutMs?: number;
   }
 ): Promise<TabImportState> {
   if (!isFirebaseAuthConnected()) {
@@ -228,9 +571,15 @@ export async function loadSharedTabImportState(
     };
   }
 
+  const readTimeout = options?.timeoutMs ?? READ_TIMEOUT_MS;
+
   try {
     const metaRef = doc(firestore, 'internal_imports', tabKey);
-    const metaSnap = await getDoc(metaRef);
+    const metaSnap = await withTimeout(
+      getDoc(metaRef),
+      readTimeout,
+      `leitura de metadados (${tabKey})`
+    );
 
     if (!metaSnap.exists()) {
       return {
@@ -302,17 +651,29 @@ export async function loadSharedTabImportState(
       message: `Baixando ${totalRows.toLocaleString('pt-BR')} registros da nuvem...`,
     });
 
+    const columns = getColumnsForTab(tabKey);
     const chunksQuery = query(
       collection(firestore, 'internal_imports', tabKey, 'chunks'),
       orderBy('chunkIndex', 'asc')
     );
-    const chunksSnap = await getDocs(chunksQuery);
+    const chunksSnap = await withTimeout(
+      getDocs(chunksQuery),
+      Math.max(readTimeout, 45_000),
+      `download dos lotes (${tabKey})`
+    );
 
     const remoteRows: ImportedSpreadsheetRow[] = [];
     chunksSnap.forEach((chunkDoc) => {
       const cdata = chunkDoc.data();
       if (Array.isArray(cdata.rows)) {
-        remoteRows.push(...(cdata.rows as ImportedSpreadsheetRow[]));
+        for (const rawRow of cdata.rows as Array<{
+          id?: string;
+          dedupKey?: string;
+          stableKey?: string;
+          cells?: Record<string, string | number>;
+        }>) {
+          remoteRows.push(hydrateRowFromFirestore(rawRow, tabKey, columns, remoteRows.length));
+        }
       }
     });
 
@@ -344,23 +705,28 @@ export async function loadSharedTabImportState(
 
     return remoteState;
   } catch (err) {
-    const isOffline = isNetworkOrOfflineError(err);
-    const msg = err instanceof Error ? err.message : 'Falha ao consultar nuvem.';
-    console.warn('[sharedSpreadsheetStore] Erro ao ler Firestore:', err);
+    const details = formatFirestoreErrorDetails(err, 'leitura');
+    console.error('[sharedSpreadsheetStore] Erro ao ler Firestore:', {
+      tabKey,
+      ...getActiveFirestoreTargetInfo(),
+      code: details.code,
+      httpStatus: details.httpStatus,
+      message: details.message,
+    });
     return {
       ...createEmptyTabImportState(tabKey),
-      cloudSyncStatus: isOffline ? 'pending' : 'error',
-      cloudSyncError: isOffline
-        ? 'Sem conexão com o Firebase no momento. Tente novamente quando voltar online.'
-        : `Erro ao ler nuvem (${msg}).`,
+      cloudSyncStatus: details.isOffline ? 'pending' : 'error',
+      cloudSyncError: details.message,
     };
   }
 }
 
 /**
- * Grava a importação DIRETAMENTE no Firestore compartilhado em lotes/chunks incrementais.
- * Bloqueia completamente se não houver login Google/Firebase Auth ou se o usuário não for Gestor/Admin.
- * NUNCA salva localmente silenciosamente como resultado final de importação.
+ * Grava a importação DIRETAMENTE no Firestore compartilhado em lotes pequenos e sequenciais.
+ * - Suporta gravação incremental leve (só chunks afetados)
+ * - Compacta linhas para reduzir ~60% do tamanho de cada documento
+ * - Suporta retomada segura via `alreadyConfirmedChunkIndexes` sem regravar lotes confirmados
+ * - Nunca exibe sucesso antes da confirmação de TODOS os lotes + metadados
  */
 export async function saveSharedTabImportState(
   tabKey: LocalImportTabKey,
@@ -370,8 +736,10 @@ export async function saveSharedTabImportState(
   options?: {
     changedIndexes?: number[];
     previousChunkCount?: number;
+    alreadyConfirmedChunkIndexes?: number[];
     lastReport?: ImportReportStats | null;
     onProgress?: (progress: SpreadsheetParseProgress) => void;
+    onChunkBatchConfirmed?: (confirmedChunkIndexes: number[]) => void;
   }
 ): Promise<SaveSharedImportResult> {
   if (!isFirebaseAuthConnected()) {
@@ -409,57 +777,115 @@ export async function saveSharedTabImportState(
   const statusCounts = computeStatusCounts(state.rows, tabKey);
   const newChunkCount = Math.ceil(state.rows.length / CHUNK_SIZE);
   const lastReport = options?.lastReport ?? state.lastReport ?? null;
+  const confirmedSet = new Set<number>(options?.alreadyConfirmedChunkIndexes || []);
+  const targetInfo = getActiveFirestoreTargetInfo();
 
   try {
     const metaRef = doc(firestore, 'internal_imports', tabKey);
 
     let prevChunkCount = options?.previousChunkCount;
+    let prevTotalRows = 0;
     if (prevChunkCount === undefined) {
       try {
-        const prevMetaSnap = await getDoc(metaRef);
+        const prevMetaSnap = await withTimeout(
+          getDoc(metaRef),
+          READ_TIMEOUT_MS,
+          `verificação de metadados (${tabKey})`
+        );
         if (prevMetaSnap.exists()) {
-          prevChunkCount = Number(prevMetaSnap.data().chunkCount || 0);
+          const prevData = prevMetaSnap.data();
+          prevChunkCount = Number(prevData.chunkCount || 0);
+          prevTotalRows = Number(prevData.totalRows || 0);
         } else {
           prevChunkCount = 0;
         }
-      } catch {
+      } catch (err) {
+        const details = formatFirestoreErrorDetails(err, 'leitura');
+        if (details.code === 'permission-denied' || details.code === 'unauthenticated') {
+          throw err;
+        }
         prevChunkCount = 0;
       }
     }
 
-    const dirtyChunkIndexes = computeDirtyChunkIndexes(
+    // Se a nuvem ainda está vazia (0 chunks), nunca confia em changedIndexes parcial
+    const allDirtyChunkIndexes = computeDirtyChunkIndexes(
       state.rows.length,
       CHUNK_SIZE,
-      options?.changedIndexes,
+      prevChunkCount > 0 ? options?.changedIndexes : undefined,
       prevChunkCount
     );
 
+    const pendingChunkIndexes = allDirtyChunkIndexes.filter((idx) => !confirmedSet.has(idx));
+
+    // Atalho incremental leve: se já existe base na nuvem e nada mudou (100% duplicadas)
+    if (
+      prevChunkCount > 0 &&
+      prevTotalRows === state.rows.length &&
+      allDirtyChunkIndexes.length === 0 &&
+      (prevChunkCount <= newChunkCount)
+    ) {
+      options?.onProgress?.({
+        phase: 'done',
+        percent: 100,
+        processed: state.rows.length,
+        total: state.rows.length,
+        message: 'Nenhuma alteração nova — base na nuvem já está atualizada.',
+      });
+      return {
+        ok: true,
+        cloudSync: 'synced',
+        updatedAt: state.updatedAt || new Date().toISOString(),
+        lastImportedAt: state.lastImportedAt || new Date().toISOString(),
+        chunksWritten: 0,
+        chunksTotal: 0,
+        confirmedChunkIndexes: Array.from(confirmedSet),
+        skippedNoChanges: true,
+      };
+    }
+
     const ops: Array<
-      | { type: 'set'; ref: DocumentReference; data: Record<string, unknown> }
-      | { type: 'delete'; ref: DocumentReference }
+      | { type: 'set'; ref: DocumentReference; data: Record<string, unknown>; chunkIndex: number }
+      | { type: 'delete'; ref: DocumentReference; chunkIndex: number }
     > = [];
 
-    // 1. Atualiza apenas os chunks modificados/novos
-    for (const chunkIdx of dirtyChunkIndexes) {
+    // 1. Prepara chunks compactados e valida teto individual de 850 KB por documento
+    for (const chunkIdx of pendingChunkIndexes) {
       const start = chunkIdx * CHUNK_SIZE;
-      const slice = state.rows.slice(start, start + CHUNK_SIZE);
+      const slice = state.rows.slice(start, start + CHUNK_SIZE).map(compactRowForFirestore);
+      const payload: Record<string, unknown> = {
+        tabKey,
+        chunkIndex: chunkIdx,
+        rows: slice,
+        rowCount: slice.length,
+        updatedAt: serverTimestamp(),
+      };
+      const estimatedDocBytes = estimateJsonBytes({
+        tabKey,
+        chunkIndex: chunkIdx,
+        rows: slice,
+        rowCount: slice.length,
+      });
+      if (estimatedDocBytes > MAX_DOC_SAFE_BYTES) {
+        const err = new Error(
+          `Lote ${getChunkDocId(chunkIdx)} excede o limite seguro (${Math.round(estimatedDocBytes / 1024)} KB > ${Math.round(MAX_DOC_SAFE_BYTES / 1024)} KB). Reduza textos muito longos nesse trecho.`
+        ) as Error & { code?: string };
+        err.code = 'invalid-argument';
+        throw err;
+      }
+
       const chunkRef = doc(
         firestore,
         'internal_imports',
         tabKey,
         'chunks',
-        `chunk_${String(chunkIdx).padStart(4, '0')}`
+        getChunkDocId(chunkIdx)
       );
       ops.push({
         type: 'set',
         ref: chunkRef,
-        data: {
-          tabKey,
-          chunkIndex: chunkIdx,
-          rows: slice,
-          rowCount: slice.length,
-          updatedAt: serverTimestamp(),
-        },
+        data: payload,
+        chunkIndex: chunkIdx,
       });
     }
 
@@ -471,31 +897,121 @@ export async function saveSharedTabImportState(
           'internal_imports',
           tabKey,
           'chunks',
-          `chunk_${String(i).padStart(4, '0')}`
+          getChunkDocId(i)
         );
-        ops.push({ type: 'delete', ref: orphanRef });
+        ops.push({ type: 'delete', ref: orphanRef, chunkIndex: i });
       }
     }
 
-    // 3. Por último, comita metadados após os chunks (garante leitura consistente via onSnapshot)
-    const totalBatches = Math.max(1, Math.ceil((ops.length + 1) / MAX_BATCH_OPS));
-    options?.onProgress?.({
-      phase: 'uploading',
-      percent: 10,
-      processed: 0,
-      total: ops.length + 1,
-      message: `Enviando ${dirtyChunkIndexes.length} lote(s) para o Firebase...`,
+    const totalChunksToSend = allDirtyChunkIndexes.length;
+    const alreadyDoneChunks = confirmedSet.size;
+    const plannedBatchesPreview = planSequentialBatches(
+      ops.map((op) => ({
+        type: op.type,
+        ref: op.ref,
+        data: op.type === 'set' ? op.data : undefined,
+        chunkIndex: op.chunkIndex,
+        estimatedBytes: op.type === 'set' ? estimateJsonBytes(op.data) : 256,
+      })),
+      MAX_BATCH_OPS,
+      MAX_BATCH_BYTES
+    );
+
+    const totalBatches = Math.max(1, plannedBatchesPreview.length);
+    console.info('[sharedSpreadsheetStore] Iniciando envio sequencial ao Firestore', {
+      ...targetInfo,
+      tabKey,
+      totalRows: state.rows.length,
+      chunkSize: CHUNK_SIZE,
+      maxBatchOps: MAX_BATCH_OPS,
+      maxBatchBytes: MAX_BATCH_BYTES,
+      dirtyChunks: pendingChunkIndexes.length,
+      alreadyConfirmed: alreadyDoneChunks,
+      totalBatches: plannedBatchesPreview.length,
     });
 
-    await commitFirestoreOpsInBatches(ops, (doneB, totalB) => {
-      const pct = Math.min(92, Math.round((doneB / Math.max(1, totalB + 1)) * 90) + 5);
-      options?.onProgress?.({
-        phase: 'uploading',
-        percent: pct,
-        processed: doneB,
-        total: totalBatches,
-        message: `Enviando nuvem (lote ${doneB} de ${totalB})...`,
+    const initialPct =
+      totalChunksToSend > 0
+        ? Math.min(90, Math.round((alreadyDoneChunks / totalChunksToSend) * 90))
+        : 50;
+
+    options?.onProgress?.({
+      phase: 'uploading',
+      percent: Math.max(2, initialPct),
+      processed: alreadyDoneChunks,
+      total: totalChunksToSend,
+      message:
+        alreadyDoneChunks > 0
+          ? `Retomando envio: ${pendingChunkIndexes.length} lote(s) pendente(s) em ${totalBatches} requisição(ões)...`
+          : `Enviando ${pendingChunkIndexes.length} chunk(s) em ${totalBatches} lote(s) pequenos...`,
+    });
+
+    let writtenChunksCount = alreadyDoneChunks;
+    const batchResult = await commitFirestoreOpsInBatches(
+      ops,
+      (doneB, totalB, confirmedBatch) => {
+        for (const ci of confirmedBatch.chunkIndexes) {
+          confirmedSet.add(ci);
+        }
+        writtenChunksCount = confirmedSet.size;
+        options?.onChunkBatchConfirmed?.(Array.from(confirmedSet));
+        const pct =
+          totalChunksToSend > 0
+            ? Math.min(94, Math.round((writtenChunksCount / totalChunksToSend) * 92))
+            : Math.min(94, Math.round((doneB / Math.max(1, totalB)) * 92));
+        options?.onProgress?.({
+          phase: 'uploading',
+          percent: Math.max(3, pct),
+          processed: writtenChunksCount,
+          total: totalChunksToSend,
+          message: `Lote ${doneB}/${totalB} confirmado (${writtenChunksCount}/${totalChunksToSend} chunks)...`,
+        });
+      },
+      {
+        maxOps: MAX_BATCH_OPS,
+        maxBytes: MAX_BATCH_BYTES,
+        timeoutMs: BATCH_TIMEOUT_MS,
+        maxRetries: MAX_BATCH_RETRIES,
+      }
+    );
+
+    if (!batchResult.ok) {
+      for (const ci of batchResult.confirmedChunkIndexes) {
+        confirmedSet.add(ci);
+      }
+      const details = formatFirestoreErrorDetails(batchResult.error, 'gravação');
+      console.error('[sharedSpreadsheetStore] Falha no envio sequencial:', {
+        ...targetInfo,
+        tabKey,
+        failedBatchNumber: batchResult.failedBatchNumber,
+        totalBatches: batchResult.totalBatches,
+        confirmedChunks: confirmedSet.size,
+        totalChunks: totalChunksToSend,
+        code: details.code,
+        httpStatus: details.httpStatus,
+        message: details.message,
       });
+      return {
+        ok: false,
+        cloudSync: details.isOffline ? 'pending' : 'error',
+        errorCode: details.code,
+        httpStatus: details.httpStatus,
+        error: `Falha no lote ${batchResult.failedBatchNumber}/${batchResult.totalBatches} (${confirmedSet.size}/${totalChunksToSend} chunks confirmados). ${details.message}`,
+        chunksWritten: confirmedSet.size,
+        chunksTotal: totalChunksToSend,
+        confirmedChunkIndexes: Array.from(confirmedSet),
+        failedBatchNumber: batchResult.failedBatchNumber,
+        totalBatches: batchResult.totalBatches,
+      };
+    }
+
+    // 3. Por último, comita metadados SOMENTE depois de TODOS os chunks confirmados
+    options?.onProgress?.({
+      phase: 'uploading',
+      percent: 96,
+      processed: totalChunksToSend,
+      total: totalChunksToSend,
+      message: 'Confirmando metadados e totais na nuvem...',
     });
 
     const metaPayload: Record<string, unknown> = {
@@ -518,13 +1034,17 @@ export async function saveSharedTabImportState(
 
     const metaBatch = writeBatch(firestore);
     metaBatch.set(metaRef, metaPayload);
-    await metaBatch.commit();
+    await withTimeout(metaBatch.commit(), BATCH_TIMEOUT_MS, `metadados (${tabKey})`);
 
     // Lê de volta o timestamp confirmado do servidor para manter cache local exato
     let confirmedUpdatedAt = new Date().toISOString();
     let confirmedLastImportedAt = confirmedUpdatedAt;
     try {
-      const confirmedSnap = await getDoc(metaRef);
+      const confirmedSnap = await withTimeout(
+        getDoc(metaRef),
+        READ_TIMEOUT_MS,
+        `confirmação de metadados (${tabKey})`
+      );
       if (confirmedSnap.exists()) {
         const cd = confirmedSnap.data();
         confirmedUpdatedAt = toIsoTimestamp(cd.updatedAt, confirmedUpdatedAt) || confirmedUpdatedAt;
@@ -534,6 +1054,8 @@ export async function saveSharedTabImportState(
     } catch {
       // Mantém ISO local como fallback após commit já confirmado
     }
+
+    lastSelfConfirmedUpdatedByTab.set(tabKey, confirmedUpdatedAt);
 
     const syncedRecord: TabImportState = {
       ...state,
@@ -551,6 +1073,14 @@ export async function saveSharedTabImportState(
 
     await saveTabImportState(tabKey, syncedRecord).catch(() => {});
 
+    console.info('[sharedSpreadsheetStore] Gravação confirmada no Firestore', {
+      ...targetInfo,
+      tabKey,
+      totalRows: state.rows.length,
+      chunksWritten: confirmedSet.size,
+      updatedAt: confirmedUpdatedAt,
+    });
+
     options?.onProgress?.({
       phase: 'done',
       percent: 100,
@@ -564,18 +1094,29 @@ export async function saveSharedTabImportState(
       cloudSync: 'synced',
       updatedAt: confirmedUpdatedAt,
       lastImportedAt: confirmedLastImportedAt,
-      chunksWritten: dirtyChunkIndexes.length,
+      chunksWritten: confirmedSet.size,
+      chunksTotal: totalChunksToSend,
+      confirmedChunkIndexes: Array.from(confirmedSet),
     };
   } catch (err) {
-    const isOffline = isNetworkOrOfflineError(err);
-    const msg = err instanceof Error ? err.message : 'Erro desconhecido ao gravar no Firestore.';
-    console.error('[sharedSpreadsheetStore] Erro ao gravar Firestore:', err);
+    const details = formatFirestoreErrorDetails(err, 'gravação');
+    console.error('[sharedSpreadsheetStore] Erro ao gravar Firestore:', {
+      ...targetInfo,
+      tabKey,
+      code: details.code,
+      httpStatus: details.httpStatus,
+      confirmedChunks: confirmedSet.size,
+      message: details.message,
+    });
     return {
       ok: false,
-      cloudSync: isOffline ? 'pending' : 'error',
-      error: isOffline
-        ? `Pendente de sincronização: sem conexão com o Firebase (${msg}).`
-        : `Erro ao salvar no Firebase: ${msg}`,
+      cloudSync: details.isOffline ? 'pending' : 'error',
+      errorCode: details.code,
+      httpStatus: details.httpStatus,
+      error: details.isOffline
+        ? `Pendente de sincronização: ${details.message}`
+        : `Erro ao salvar no Firebase: ${details.message}`,
+      confirmedChunkIndexes: Array.from(confirmedSet),
     };
   }
 }
@@ -613,7 +1154,6 @@ export async function migrateLocalImportsToFirestore(
 
     const merged = upsertRowsWithReport(remote.rows, local.rows, tabKey);
     if (merged.addedCount === 0 && merged.updatedCount === 0) {
-      // Já está todo no Firebase; apenas atualiza cache local como sincronizado
       await saveTabImportState(tabKey, {
         ...remote,
         cloudSyncStatus: 'synced',
@@ -684,8 +1224,8 @@ export async function migrateLocalImportsToFirestore(
 }
 
 /**
- * Limpa os dados importados de uma aba no Firestore compartilhado (multi-batch) e no cache local.
- * Restrito a Gestor/Admin autenticados via Google/Firebase Auth.
+ * Limpa os dados importados de uma aba no Firestore compartilhado (batches sequenciais com timeout)
+ * e no cache local. Restrito a Gestor/Admin autenticados via Google/Firebase Auth.
  */
 export async function clearSharedTabImportState(
   tabKey: LocalImportTabKey,
@@ -711,8 +1251,10 @@ export async function clearSharedTabImportState(
 
   try {
     const metaRef = doc(firestore, 'internal_imports', tabKey);
-    const existingChunksSnap = await getDocs(
-      collection(firestore, 'internal_imports', tabKey, 'chunks')
+    const existingChunksSnap = await withTimeout(
+      getDocs(collection(firestore, 'internal_imports', tabKey, 'chunks')),
+      Math.max(READ_TIMEOUT_MS, 30_000),
+      `listagem de chunks (${tabKey})`
     );
 
     const deleteOps: Array<{ type: 'delete'; ref: DocumentReference }> = [];
@@ -720,7 +1262,21 @@ export async function clearSharedTabImportState(
       deleteOps.push({ type: 'delete', ref: c.ref });
     });
 
-    await commitFirestoreOpsInBatches(deleteOps);
+    const delResult = await commitFirestoreOpsInBatches(deleteOps, undefined, {
+      maxOps: 50,
+      maxBytes: MAX_BATCH_BYTES,
+      timeoutMs: BATCH_TIMEOUT_MS,
+      maxRetries: MAX_BATCH_RETRIES,
+    });
+
+    if (!delResult.ok) {
+      const details = formatFirestoreErrorDetails(delResult.error, 'limpeza');
+      return {
+        ok: false,
+        cloudSync: details.isOffline ? 'pending' : 'error',
+        error: `Falha ao remover lotes (${delResult.failedBatchNumber}/${delResult.totalBatches}): ${details.message}`,
+      };
+    }
 
     const metaBatch = writeBatch(firestore);
     metaBatch.set(metaRef, {
@@ -739,25 +1295,31 @@ export async function clearSharedTabImportState(
       lastImportedAt: null,
       updatedAt: serverTimestamp(),
     });
-    await metaBatch.commit();
+    await withTimeout(metaBatch.commit(), BATCH_TIMEOUT_MS, `limpeza de metadados (${tabKey})`);
 
+    lastSelfConfirmedUpdatedByTab.delete(tabKey);
     await clearTabImportState(tabKey).catch(() => {});
     return { ok: true, cloudSync: 'synced' };
   } catch (err) {
-    const isOffline = isNetworkOrOfflineError(err);
-    const msg = err instanceof Error ? err.message : 'Erro ao limpar dados no Firebase.';
-    console.warn('[sharedSpreadsheetStore] Erro ao limpar no Firestore:', err);
+    const details = formatFirestoreErrorDetails(err, 'limpeza');
+    console.error('[sharedSpreadsheetStore] Erro ao limpar no Firestore:', {
+      tabKey,
+      ...getActiveFirestoreTargetInfo(),
+      code: details.code,
+      httpStatus: details.httpStatus,
+      message: details.message,
+    });
     return {
       ok: false,
-      cloudSync: isOffline ? 'pending' : 'error',
-      error: msg,
+      cloudSync: details.isOffline ? 'pending' : 'error',
+      error: details.message,
     };
   }
 }
 
 /**
  * Conecta um listener em tempo real no documento de metadados da aba no Firestore.
- * Quando outro funcionário Gestor/Admin importar ou limpar uma planilha, recarrega da nuvem.
+ * Ignora eco imediato do próprio cliente após gravação confirmada para poupar leituras.
  */
 export function subscribeSharedTabImport(
   tabKey: LocalImportTabKey,
@@ -782,11 +1344,23 @@ export function subscribeSharedTabImport(
         }
         lastKnownUpdated = updatedIso;
 
-        const refreshed = await loadSharedTabImportState(tabKey, { skipLocalCache: true });
+        // Evita re-baixar todos os chunks se acabou de ser gravado por esta própria aba
+        const selfUpdated = lastSelfConfirmedUpdatedByTab.get(tabKey);
+        if (updatedIso && selfUpdated && updatedIso === selfUpdated) {
+          return;
+        }
+
+        const refreshed = await loadSharedTabImportState(tabKey, { skipLocalCache: false });
         onRemoteChange(refreshed);
       },
       (err) => {
-        console.warn('[sharedSpreadsheetStore] Snapshot listener error:', err);
+        const details = formatFirestoreErrorDetails(err, 'leitura');
+        console.warn('[sharedSpreadsheetStore] Snapshot listener error:', {
+          tabKey,
+          code: details.code,
+          httpStatus: details.httpStatus,
+          message: details.message,
+        });
       }
     );
 

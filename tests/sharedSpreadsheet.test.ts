@@ -11,18 +11,30 @@ import {
   saveLocalDataSourcesConfig,
 } from '../src/utils/dataSourcesConfig.ts';
 import {
+  BATCH_TIMEOUT_MS,
   CHUNK_SIZE,
+  MAX_BATCH_BYTES,
   MAX_BATCH_OPS,
+  READ_TIMEOUT_MS,
   canUserManageImport,
+  compactRowForFirestore,
   computeDirtyChunkIndexes,
   computeStatusCounts,
+  estimateJsonBytes,
+  formatFirestoreErrorDetails,
+  getActiveFirestoreTargetInfo,
+  getChunkDocId,
+  hydrateRowFromFirestore,
   isFirebaseAuthConnected,
   loadSharedTabImportState,
+  planSequentialBatches,
   saveSharedTabImportState,
+  withTimeout,
 } from '../src/utils/sharedSpreadsheetStore.ts';
 import {
   buildStableRowKey,
   computeImportedSummary,
+  getColumnsForTab,
   mergeAndDeduplicateRows,
   parseRowsMatrixForTab,
   upsertRowsWithReport,
@@ -114,10 +126,22 @@ test('dataSourcesConfig: persiste e dispara evento local ao salvar configuraçã
   }
 });
 
-test('sharedSpreadsheetStore: chunking de 250 linhas, lotes seguros e bloqueio sem Firebase Auth', async () => {
-  assert.equal(CHUNK_SIZE, 250);
-  assert.equal(MAX_BATCH_OPS, 400);
+test('sharedSpreadsheetStore: chunks de 100 linhas, batches sequenciais pequenos, timeout e bloqueio sem Firebase Auth', async () => {
+  assert.equal(CHUNK_SIZE, 100);
+  assert.equal(MAX_BATCH_OPS, 4);
+  assert.equal(MAX_BATCH_BYTES, 400_000);
+  assert.ok(BATCH_TIMEOUT_MS >= 15_000 && BATCH_TIMEOUT_MS <= 30_000);
+  assert.ok(READ_TIMEOUT_MS >= 10_000 && READ_TIMEOUT_MS <= 30_000);
   assert.equal(isFirebaseAuthConnected(), false);
+
+  const target = getActiveFirestoreTargetInfo();
+  assert.equal(target.projectId, 'oval-nectar-h3rp2');
+  assert.equal(
+    target.databaseId,
+    'ai-studio-tabeladerevisoho-2e53c013-4854-4e5f-9058-29a0bc47bde9'
+  );
+  assert.equal(getChunkDocId(0), 'chunk_00000');
+  assert.equal(getChunkDocId(412), 'chunk_00412');
 
   const loaded = await loadSharedTabImportState('box', { skipLocalCache: true });
   assert.equal(loaded.tabKey, 'box');
@@ -138,6 +162,76 @@ test('sharedSpreadsheetStore: chunking de 250 linhas, lotes seguros e bloqueio s
   );
   assert.equal(blocked.cloudSync, 'not_authenticated');
   assert.match(blocked.error || '', /Google/i);
+});
+
+test('sharedSpreadsheetStore: compactação, batches sequenciais para 41.243 linhas, timeout e mensagens de erro', async () => {
+  // 1) Compactação remove chaves duplicadas e hidrata de volta
+  const fullRow: ImportedSpreadsheetRow = {
+    id: 'row-test-1',
+    stableKey: 'box\u001f12345\u001f2026-12-21\u001fREVISAO\u001fCAROL\u001fJOAO\u001fTROCA OLEO E REVISAO',
+    dedupKey: '2026-12-21|ABERTA|12345|REVISAO|CAROL|CLIENTE TESTE|BIZ 125|ABC1D23|JOAO|TROCA OLEO E REVISAO|250|150|400|2026-12-22|2026-12-21',
+    cells: {
+      numeroOs: '12345',
+      emissao: '2026-12-21',
+      situacaoApontamento: 'ABERTA',
+      tipoOs: 'REVISAO',
+      consultor: 'CAROL',
+      pessoa: 'CLIENTE TESTE',
+      modelo: 'BIZ 125',
+      placa: 'ABC1D23',
+      tecnico: 'JOAO',
+      solicitacaoCliente: 'TROCA OLEO E REVISAO',
+      totalServico: 250,
+      totalMercadoria: 150,
+      valorTotal: 400,
+    },
+  };
+  const compact = compactRowForFirestore(fullRow);
+  const fullBytes = estimateJsonBytes(fullRow);
+  const compactBytes = estimateJsonBytes(compact);
+  assert.ok(compactBytes < fullBytes, 'compactação deve reduzir tamanho em bytes');
+  const hydrated = hydrateRowFromFirestore(compact, 'box', getColumnsForTab('box'), 0);
+  assert.equal(hydrated.id, fullRow.id);
+  assert.ok(hydrated.stableKey && hydrated.stableKey.length > 0);
+  assert.ok(hydrated.dedupKey && hydrated.dedupKey.length > 0);
+
+  // 2) Simulação 41.243 linhas -> 413 chunks de 100 -> batches pequenos sequenciais
+  const totalChunks41k = Math.ceil(41243 / CHUNK_SIZE);
+  assert.equal(totalChunks41k, 413);
+  const fakeOps = Array.from({ length: totalChunks41k }, (_, i) => ({
+    type: 'set' as const,
+    ref: {} as never,
+    chunkIndex: i,
+    estimatedBytes: 95_000,
+  }));
+  const batches = planSequentialBatches(fakeOps, MAX_BATCH_OPS, MAX_BATCH_BYTES);
+  assert.ok(batches.length >= 104, `esperado >=104 batches pequenos, obtido ${batches.length}`);
+  for (const b of batches) {
+    assert.ok(b.ops.length <= MAX_BATCH_OPS, 'batch excedeu MAX_BATCH_OPS');
+    assert.ok(b.estimatedBytes <= MAX_BATCH_BYTES, 'batch excedeu MAX_BATCH_BYTES');
+  }
+
+  // 3) Timeout explícito nunca trava indefinidamente
+  await assert.rejects(
+    () => withTimeout(new Promise(() => {}), 40, 'teste-timeout'),
+    /Tempo limite/i
+  );
+
+  // 4) Erros objetivos com código + HTTP status
+  const perm = formatFirestoreErrorDetails(
+    Object.assign(new Error('Missing permissions'), { code: 'permission-denied' }),
+    'gravação'
+  );
+  assert.equal(perm.httpStatus, 403);
+  assert.match(perm.message, /permission-denied/);
+  assert.match(perm.message, /HTTP 403/);
+
+  const quota = formatFirestoreErrorDetails(
+    Object.assign(new Error('Quota exceeded'), { code: 'resource-exhausted' }),
+    'gravação'
+  );
+  assert.equal(quota.httpStatus, 429);
+  assert.match(quota.message, /resource-exhausted/);
 });
 
 test('RBAC: apenas Gestor/Administrador gerenciam importação; Consultor é somente leitura', () => {
@@ -430,12 +524,16 @@ test('Seguradoras parser agrupado: propaga Tipo O.S. e Consultor e ignora cabeç
   assert.equal(lastRow.cells.consultor, insurerOrders[insurerOrders.length - 1].consultant_name);
 });
 
-test('Escala 50k: dirty chunks incremental e dimensionamento de 200 chunks', () => {
-  const dirty = computeDirtyChunkIndexes(50000, 250, [0, 249, 250, 49999], 200);
-  assert.deepEqual(dirty, [0, 1, 199]);
+test('Escala 50k: dirty chunks incremental e dimensionamento de 500 chunks de 100 linhas', () => {
+  const dirty = computeDirtyChunkIndexes(50000, CHUNK_SIZE, [0, 99, 100, 49999], 500);
+  assert.deepEqual(dirty, [0, 1, 499]);
+
+  // Atualização parcial de 2 linhas em um único chunk -> apenas 1 chunk regravado
+  const partialDirty = computeDirtyChunkIndexes(41243, CHUNK_SIZE, [41220, 41242], 413);
+  assert.deepEqual(partialDirty, [412]);
 
   const totalChunksFor50k = Math.ceil(50000 / CHUNK_SIZE);
-  assert.equal(totalChunksFor50k, 200);
+  assert.equal(totalChunksFor50k, 500);
 });
 
 test('SEO & robots.txt: garante Disallow para /gestor, /box, /relatorio e /seguradoras', () => {

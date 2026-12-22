@@ -1637,9 +1637,14 @@ export function BoxPage({
 
         <div className="flex items-center gap-4 shrink-0">
           <div className="text-right leading-tight">
-            <div className="text-[11px] text-slate-400">Última atualização</div>
+            <div className="text-[11px] text-slate-400">
+              {dataSource === "import" ? "Última atualização na nuvem" : "Última atualização"}
+            </div>
             <div className="text-xs font-bold text-slate-700 tabular-nums">
               {ultimaAtualizacao}
+              {dataSource === "import" && importState.importedByName && importState.lastImportedAt
+                ? ` · ${importState.importedByName}`
+                : ""}
             </div>
           </div>
           <div className="text-right leading-tight">

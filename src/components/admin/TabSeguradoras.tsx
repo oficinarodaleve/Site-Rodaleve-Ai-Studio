@@ -2220,20 +2220,41 @@ export function TabSeguradoras({
 
               {/* Indicador claro e honesto de fonte / nuvem */}
               {dataSource === 'import' ? (
-                firebaseSignedIn && importState.cloudSyncStatus === 'synced' ? (
+                !firebaseSignedIn || importState.cloudSyncStatus === 'not_authenticated' ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/70 bg-amber-500/10 px-3 py-1 text-xs font-bold text-amber-800 dark:border-amber-700/60 dark:text-amber-300">
+                    <CloudOff className="h-3.5 w-3.5" />
+                    Login Google necessário
+                  </span>
+                ) : !importHydrated || importState.cloudSyncStatus === 'syncing' ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-300/70 bg-sky-500/10 px-3 py-1 text-xs font-bold text-sky-800 dark:border-sky-700/60 dark:text-sky-300">
+                    <Cloud className="h-3.5 w-3.5" />
+                    {importState.cloudSyncStatus === 'syncing' ? 'Enviando para o Firebase...' : 'Sincronizando...'}
+                  </span>
+                ) : importState.cloudSyncStatus === 'pending' ? (
+                  <span
+                    title={importState.cloudSyncError || undefined}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/70 bg-amber-500/10 px-3 py-1 text-xs font-bold text-amber-800 dark:border-amber-700/60 dark:text-amber-300"
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    Pendente de sincronização
+                  </span>
+                ) : importState.cloudSyncStatus === 'error' ? (
+                  <span
+                    title={importState.cloudSyncError || undefined}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-brand/40 bg-brand-soft px-3 py-1 text-xs font-bold text-brand-text"
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    Erro ao sincronizar
+                  </span>
+                ) : importState.rows.length > 0 || importState.lastImportedAt ? (
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/70 bg-emerald-500/10 px-3 py-1 text-xs font-bold text-emerald-700 dark:border-emerald-700/60 dark:text-emerald-300">
                     <Cloud className="h-3.5 w-3.5" />
                     Salvo no Firebase (Nuvem)
                   </span>
-                ) : importState.cloudSyncStatus === 'pending' ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/70 bg-amber-500/10 px-3 py-1 text-xs font-bold text-amber-800 dark:border-amber-700/60 dark:text-amber-300">
-                    <AlertTriangle className="h-3.5 w-3.5" />
-                    Pendente de sincronização
-                  </span>
                 ) : (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/70 bg-amber-500/10 px-3 py-1 text-xs font-bold text-amber-800 dark:border-amber-700/60 dark:text-amber-300">
-                    <CloudOff className="h-3.5 w-3.5" />
-                    Login Google necessário
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-neutral px-3 py-1 text-xs font-bold text-ink-muted">
+                    <Cloud className="h-3.5 w-3.5" />
+                    Aguardando importação
                   </span>
                 )
               ) : (
@@ -2266,13 +2287,21 @@ export function TabSeguradoras({
             <p className="mt-1.5 text-xs text-ink-muted">
               {dataSource === 'import' ? (
                 isConsultant ? (
-                  <>Acompanhamento de Ordens de Serviço de Seguradoras e Associações.</>
+                  <>
+                    Acompanhamento de Ordens de Serviço de Seguradoras e Associações.
+                    {importState.lastImportedAt && (
+                      <span className="ml-2 font-mono text-[11px] opacity-80">
+                        · Última atualização na nuvem: {formatDateTimePt(importState.lastImportedAt)}
+                        {importState.importedByName ? ` (${importState.importedByName})` : ''}
+                      </span>
+                    )}
+                  </>
                 ) : (
                   <>
                     Fonte: Planilha Excel/CSV compartilhada no Firebase (sem chamadas automáticas à API MicroWork).
                     {importState.lastImportedAt ? (
                       <span className="ml-2 font-mono text-[11px] opacity-80">
-                        · Última importação: {formatDateTimePt(importState.lastImportedAt)}
+                        · Última atualização na nuvem: {formatDateTimePt(importState.lastImportedAt)}
                         {importState.importedByName ? ` (${importState.importedByName})` : ''}
                       </span>
                     ) : firebaseSignedIn ? (
