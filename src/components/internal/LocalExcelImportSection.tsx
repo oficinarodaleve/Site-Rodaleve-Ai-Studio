@@ -3,12 +3,18 @@ import { signInWithPopup, signOut } from 'firebase/auth';
 import {
   AlertCircle,
   AlertTriangle,
+  CalendarDays,
+  Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Cloud,
   CloudOff,
+  Copy,
   FileSpreadsheet,
+  History,
   Loader2,
   LogIn,
   Search,
@@ -43,8 +49,19 @@ import {
   isFirebaseAuthConnected,
   loadSharedTabImportState,
   saveSharedTabImportState,
+  type ImportCoverageMetaInput,
   type SharedImportUserContext,
 } from '../../utils/sharedSpreadsheetStore';
+import {
+  computeImportCoverageSummary,
+  detectCoverageRangeFromRows,
+  formatCoverageRangeBR,
+  formatIsoDateBR,
+  getImportCoverageDateBasisLabel,
+  getTodayIsoSaoPaulo,
+  isValidIsoDate,
+  type ImportCoverageRange,
+} from '../../utils/importCoverage';
 
 interface LocalExcelImportSectionProps {
   tabKey: LocalImportTabKey;
@@ -138,7 +155,25 @@ export function LocalExcelImportSection({
     nextRetryAt?: string | null;
     lastError?: string | null;
     lastErrorCode?: string | null;
+    coverageMeta?: ImportCoverageMetaInput;
   } | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    candidateState: TabImportState;
+    changedIndexes: number[];
+    fileName: string;
+    report: ImportReportStats;
+    skippedGroupHeaders?: number;
+    fileRowCount: number;
+    fileDistinctOsCount: number;
+    detectedStart: string;
+    detectedEnd: string;
+    detectedFromRows: boolean;
+    usedFallbackColumn: boolean;
+  } | null>(null);
+  const [confirmStartDate, setConfirmStartDate] = useState('');
+  const [confirmEndDate, setConfirmEndDate] = useState('');
+  const [copiedRangeKey, setCopiedRangeKey] = useState<string | null>(null);
+  const [historyExpanded, setHistoryExpanded] = useState(false);
   const [retryingRead, setRetryingRead] = useState(false);
   const [feedback, setFeedback] = useState<{
     kind: 'success' | 'error' | 'warning';
@@ -177,6 +212,7 @@ export function LocalExcelImportSection({
           nextRetryAt: queued.nextRetryAt,
           lastError: queued.lastError,
           lastErrorCode: queued.lastErrorCode,
+          coverageMeta: queued.coverageMeta,
         };
       });
     });
@@ -217,6 +253,50 @@ export function LocalExcelImportSection({
     }
     return computeImportedSummary(filteredRows, state.rows.length, tabKey);
   }, [filteredRows, state.cloudMetaStats, state.rows.length, tabKey]);
+
+  const coverageSummary = useMemo(
+    () =>
+      computeImportCoverageSummary({
+        tabKey,
+        coveredRanges: state.coveredRanges,
+        baselineCoveredThrough: state.baselineCoveredThrough,
+      }),
+    [state.baselineCoveredThrough, state.coveredRanges, tabKey]
+  );
+
+  const importHistory = useMemo(
+    () => (Array.isArray(state.importHistory) ? state.importHistory : []),
+    [state.importHistory]
+  );
+
+  const handleCopyCoverageRange = useCallback(async (range: ImportCoverageRange) => {
+    const text = formatCoverageRangeBR(range);
+    const key = `${range.start}_${range.end}`;
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedRangeKey(key);
+      window.setTimeout(() => {
+        setCopiedRangeKey((prev) => (prev === key ? null : prev));
+      }, 2200);
+    } catch {
+      setFeedback({
+        kind: 'warning',
+        message: `Não foi possível copiar automaticamente. Período faltante: ${text}`,
+      });
+    }
+  }, []);
 
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -324,6 +404,7 @@ export function LocalExcelImportSection({
       report: ImportReportStats;
       skippedGroupHeaders?: number;
       attemptCount?: number;
+      coverageMeta?: ImportCoverageMetaInput;
     }) => {
       setImporting(true);
       setFeedback(null);
@@ -342,6 +423,7 @@ export function LocalExcelImportSection({
             lastReport: payload.report,
             attemptCount: nextAttempt,
             skippedGroupHeaders: payload.skippedGroupHeaders,
+            coverageMeta: payload.coverageMeta,
             onChunkBatchConfirmed: (confirmedList) => {
               for (const ci of confirmedList) trackedConfirmed.add(ci);
             },
@@ -367,6 +449,7 @@ export function LocalExcelImportSection({
             attemptCount: nextAttempt,
             lastError: saveRes.error || null,
             lastErrorCode: saveRes.errorCode || null,
+            coverageMeta: payload.coverageMeta,
           });
           setFeedback({
             kind: saveRes.cloudSync === 'pending' ? 'warning' : 'error',
@@ -385,6 +468,12 @@ export function LocalExcelImportSection({
           cloudSyncStatus: 'synced',
           cloudSyncError: null,
           lastReport: payload.report,
+          baselineCoveredThrough:
+            saveRes.baselineCoveredThrough !== undefined
+              ? saveRes.baselineCoveredThrough
+              : payload.candidateState.baselineCoveredThrough,
+          coveredRanges: saveRes.coveredRanges ?? payload.candidateState.coveredRanges,
+          importHistory: saveRes.importHistory ?? payload.candidateState.importHistory,
         };
 
         setLastReport(payload.report);
@@ -405,15 +494,22 @@ export function LocalExcelImportSection({
             ? ` (${payload.skippedGroupHeaders} cabeçalho(s) de agrupamento ignorado(s))`
             : '';
 
+        const coverageText = payload.coverageMeta
+          ? ` Período coberto registrado: ${formatCoverageRangeBR({
+              start: payload.coverageMeta.periodStart,
+              end: payload.coverageMeta.periodEnd,
+            })}.`
+          : '';
+
         if (saveRes.skippedNoChanges) {
           setFeedback({
             kind: 'success',
-            message: `Base na nuvem já está atualizada — ${payload.fileName}${groupInfo}. Nenhuma alteração nova foi necessária (Duplicadas ignoradas: ${payload.report.duplicateCount} · Erros: ${payload.report.errorCount}).`,
+            message: `Base na nuvem já está atualizada — ${payload.fileName}${groupInfo}.${coverageText} Nenhuma regravação de lote foi necessária (Duplicadas ignoradas: ${payload.report.duplicateCount} · Erros: ${payload.report.errorCount}).`,
           });
         } else {
           setFeedback({
             kind: 'success',
-            message: `Salvo no Firebase (Nuvem) — ${payload.fileName}${groupInfo}. Importadas: ${payload.report.addedCount} · Atualizadas: ${payload.report.updatedCount} · Duplicadas ignoradas: ${payload.report.duplicateCount} · Erros: ${payload.report.errorCount} · Chunks gravados: ${saveRes.chunksWritten ?? 0}.`,
+            message: `Salvo no Firebase (Nuvem) — ${payload.fileName}${groupInfo}.${coverageText} Importadas: ${payload.report.addedCount} · Atualizadas: ${payload.report.updatedCount} · Duplicadas ignoradas: ${payload.report.duplicateCount} · Erros: ${payload.report.errorCount} · Chunks gravados: ${saveRes.chunksWritten ?? 0}.`,
           });
         }
       } finally {
@@ -534,16 +630,35 @@ export function LocalExcelImportSection({
           cloudSyncStatus: 'syncing',
           cloudSyncError: null,
           lastReport: report,
+          baselineCoveredThrough: baseState.baselineCoveredThrough,
+          coveredRanges: baseState.coveredRanges,
+          importHistory: baseState.importHistory,
         };
 
-        await executeUploadWithResume({
+        const fileSummary = computeImportedSummary(parsed.rows, parsed.rows.length, tabKey);
+        const detectedRange = detectCoverageRangeFromRows(
+          parsed.rows,
+          tabKey,
+          getTodayIsoSaoPaulo()
+        );
+
+        setPendingConfirm({
           candidateState,
           changedIndexes: merged.changedIndexes,
-          confirmedChunkIndexes: [],
           fileName: parsed.fileName,
           report,
           skippedGroupHeaders: parsed.skippedGroupHeaders,
+          fileRowCount: parsed.rows.length,
+          fileDistinctOsCount: fileSummary.distinctOsCount,
+          detectedStart: detectedRange.start,
+          detectedEnd: detectedRange.end,
+          detectedFromRows: detectedRange.detectedFromRows,
+          usedFallbackColumn: detectedRange.usedFallbackColumn,
         });
+        setConfirmStartDate(detectedRange.start);
+        setConfirmEndDate(detectedRange.end);
+        setImporting(false);
+        setProgress(null);
       } catch (err) {
         setFeedback({
           kind: 'error',
@@ -553,8 +668,43 @@ export function LocalExcelImportSection({
         setProgress(null);
       }
     },
-    [currentUser, executeUploadWithResume, hydrated, resolvedCanManage, state, tabKey]
+    [currentUser, hydrated, resolvedCanManage, state, tabKey]
   );
+
+  const handleConfirmPendingImport = useCallback(() => {
+    if (!pendingConfirm || importing) return;
+    if (!isValidIsoDate(confirmStartDate) || !isValidIsoDate(confirmEndDate)) {
+      setFeedback({
+        kind: 'error',
+        message: 'Informe datas válidas para o período coberto (início e fim).',
+      });
+      return;
+    }
+    if (confirmStartDate > confirmEndDate) {
+      setFeedback({
+        kind: 'error',
+        message: 'A data inicial do período coberto não pode ser posterior à data final.',
+      });
+      return;
+    }
+
+    const payload = pendingConfirm;
+    setPendingConfirm(null);
+    void executeUploadWithResume({
+      candidateState: payload.candidateState,
+      changedIndexes: payload.changedIndexes,
+      confirmedChunkIndexes: [],
+      fileName: payload.fileName,
+      report: payload.report,
+      skippedGroupHeaders: payload.skippedGroupHeaders,
+      coverageMeta: {
+        periodStart: confirmStartDate,
+        periodEnd: confirmEndDate,
+        fileRowCount: payload.fileRowCount,
+        fileDistinctOsCount: payload.fileDistinctOsCount,
+      },
+    });
+  }, [confirmEndDate, confirmStartDate, executeUploadWithResume, importing, pendingConfirm]);
 
   const handleResumeUpload = useCallback(() => {
     if (!pendingResume || importing || !isFbConnected) return;
@@ -566,6 +716,7 @@ export function LocalExcelImportSection({
       report: pendingResume.report,
       skippedGroupHeaders: pendingResume.skippedGroupHeaders,
       attemptCount: pendingResume.attemptCount,
+      coverageMeta: pendingResume.coverageMeta,
     });
   }, [executeUploadWithResume, importing, isFbConnected, pendingResume]);
 
@@ -610,6 +761,9 @@ export function LocalExcelImportSection({
         ...createEmptyTabImportState(tabKey),
         cloudSyncStatus: 'synced',
         cloudSyncError: null,
+        baselineCoveredThrough: '',
+        coveredRanges: [],
+        importHistory: [],
       };
       if (!isControlled) {
         setInternalState(emptyState);
@@ -832,6 +986,267 @@ export function LocalExcelImportSection({
             <LogIn className="h-3.5 w-3.5" />
             {signingInGoogle ? 'Conectando...' : 'Entrar com Google'}
           </button>
+        </div>
+      )}
+
+      {/* Controle de cobertura de importação (dias úteis 5x2, sem feriados inventados) */}
+      <div
+        className={`rounded-xl border px-4 py-3 space-y-2.5 ${
+          coverageSummary.missingRanges.length > 0
+            ? 'border-amber-300 bg-amber-50/75 text-amber-950'
+            : coverageSummary.isUpToDate
+              ? 'border-emerald-200 bg-emerald-50/70 text-emerald-950'
+              : variant === 'glass'
+                ? 'border-border bg-surface/65 text-ink'
+                : 'border-slate-200 bg-slate-50/75 text-slate-800'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <CalendarDays
+              className={`h-4 w-4 shrink-0 ${
+                coverageSummary.missingRanges.length > 0
+                  ? 'text-amber-600'
+                  : coverageSummary.isUpToDate
+                    ? 'text-emerald-600'
+                    : 'text-slate-500'
+              }`}
+            />
+            <span className="font-bold">Cobertura de Importação ({tabName})</span>
+            <span className="rounded border border-black/10 bg-white/80 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-700">
+              {getImportCoverageDateBasisLabel(tabKey)}
+            </span>
+            <span className="text-[11px] font-medium">
+              Última data coberta:{' '}
+              <strong className="tabular-nums">
+                {formatIsoDateBR(coverageSummary.lastCoveredDate)}
+              </strong>
+            </span>
+            {coverageSummary.isUpToDate && (
+              <span className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-100/90 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                <CheckCircle2 className="h-3 w-3" />
+                Cobertura em dia (escala 5x2)
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setHistoryExpanded((prev) => !prev)}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-black/10 bg-white/85 px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-white"
+          >
+            <History className="h-3 w-3" />
+            Histórico ({importHistory.length})
+            {historyExpanded ? (
+              <ChevronUp className="h-3 w-3" />
+            ) : (
+              <ChevronDown className="h-3 w-3" />
+            )}
+          </button>
+        </div>
+
+        {coverageSummary.missingRanges.length > 0 ? (
+          <div className="space-y-1.5">
+            {coverageSummary.missingRanges.map((range) => {
+              const label = formatCoverageRangeBR(range);
+              const key = `${range.start}_${range.end}`;
+              const isCopied = copiedRangeKey === key;
+              return (
+                <div
+                  key={key}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200/90 bg-white/90 px-3 py-2 text-xs"
+                >
+                  <div className="flex flex-wrap items-center gap-2 text-amber-950">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                    <span>
+                      <strong>Faltam importar:</strong>{' '}
+                      <span className="font-mono font-bold tabular-nums">{label}</span>
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyCoverageRange(range)}
+                    title={`Copiar "${label}" para usar no filtro do Microwork`}
+                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-amber-300 bg-amber-100/80 px-2.5 text-[11px] font-bold text-amber-900 transition-colors hover:bg-amber-200/80"
+                  >
+                    {isCopied ? (
+                      <>
+                        <Check className="h-3 w-3 text-emerald-700" />
+                        Copiado!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" />
+                        Copiar período
+                      </>
+                    )}
+                  </button>
+                </div>
+              );
+            })}
+            <p className="text-[11px] text-amber-900/90">
+              {coverageSummary.missingBusinessDays.length} dia(s) útil(eis) pendente(s) até hoje ({formatIsoDateBR(coverageSummary.todayIso)}). Fins de semana ficam fora pela escala 5x2.
+            </p>
+          </div>
+        ) : !coverageSummary.hasAnyCoverage ? (
+          <p className="text-[11px] text-slate-600">
+            Base limpa. Ao importar uma planilha, confirme o período coberto para retomar o controle de dias úteis (5x2).
+          </p>
+        ) : (
+          <p className="text-[11px] text-emerald-900/90">
+            Nenhum dia útil (seg–sex) sem importação até hoje ({formatIsoDateBR(coverageSummary.todayIso)}).
+          </p>
+        )}
+
+        {historyExpanded && (
+          <div className="mt-2 overflow-x-auto rounded-lg border border-black/10 bg-white">
+            {importHistory.length === 0 ? (
+              <div className="px-3.5 py-3 text-[11px] text-slate-500">
+                {coverageSummary.baselineCoveredThrough
+                  ? `Base histórica considerada coberta até ${formatIsoDateBR(coverageSummary.baselineCoveredThrough)}. As próximas importações aparecerão aqui com arquivo, período, linhas e O.S. distintas.`
+                  : 'Nenhum registro de importação salvo ainda.'}
+              </div>
+            ) : (
+              <table className="w-full min-w-[680px] text-left text-[11px] text-slate-700">
+                <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                  <tr>
+                    <th className="px-3 py-2">Período coberto</th>
+                    <th className="px-3 py-2">Importado em</th>
+                    <th className="px-3 py-2">Arquivo</th>
+                    <th className="px-3 py-2 text-right">Linhas</th>
+                    <th className="px-3 py-2 text-right">O.S. distintas</th>
+                    <th className="px-3 py-2">Por</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {importHistory.map((entry) => (
+                    <tr key={entry.id} className="hover:bg-slate-50/80">
+                      <td className="px-3 py-2 font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                        {formatCoverageRangeBR({
+                          start: entry.periodStart,
+                          end: entry.periodEnd,
+                        })}
+                      </td>
+                      <td className="px-3 py-2 tabular-nums whitespace-nowrap">
+                        {formatLastImportDateTime(entry.importedAt)}
+                      </td>
+                      <td className="px-3 py-2 max-w-[220px] truncate" title={entry.fileName}>
+                        {entry.fileName}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums">
+                        {entry.rowCount.toLocaleString('pt-BR')}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums">
+                        {entry.distinctOsCount.toLocaleString('pt-BR')}
+                      </td>
+                      <td className="px-3 py-2 max-w-[140px] truncate">
+                        {entry.importedByName}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Etapa de confirmação/ajuste do período coberto antes de enviar para o Firebase */}
+      {pendingConfirm && !importing && (
+        <div
+          role="dialog"
+          aria-labelledby={`confirm-period-${tabKey}`}
+          className="rounded-xl border border-sky-300 bg-sky-50/90 px-4 py-3.5 space-y-3 text-xs text-slate-900"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 id={`confirm-period-${tabKey}`} className="font-bold text-slate-900">
+                Confirmar período coberto antes de enviar ({pendingConfirm.fileName})
+              </h3>
+              <p className="mt-0.5 text-[11px] text-slate-700">
+                Detectado automaticamente <strong>{getImportCoverageDateBasisLabel(tabKey)}</strong>. Ajuste se algum dia útil do filtro do Microwork não teve movimento, para que ele não apareça como pendente.
+              </p>
+              {pendingConfirm.usedFallbackColumn && (
+                <p className="mt-0.5 text-[11px] font-medium text-amber-800">
+                  Coluna principal sem datas válidas neste arquivo — período preenchido pela coluna alternativa; revise antes de confirmar.
+                </p>
+              )}
+              {!pendingConfirm.detectedFromRows && (
+                <p className="mt-0.5 text-[11px] font-medium text-amber-800">
+                  Nenhuma data válida encontrada no arquivo — informe manualmente o período tirado no Microwork.
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-700 tabular-nums">
+              <span className="rounded border border-sky-200 bg-white px-2 py-0.5">
+                {pendingConfirm.fileRowCount.toLocaleString('pt-BR')} linha(s)
+              </span>
+              <span className="rounded border border-sky-200 bg-white px-2 py-0.5">
+                {pendingConfirm.fileDistinctOsCount.toLocaleString('pt-BR')} O.S. distinta(s)
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor={`coverage-start-${tabKey}`}
+                className="text-[10px] font-bold uppercase tracking-wide text-slate-600"
+              >
+                Período início
+              </label>
+              <input
+                id={`coverage-start-${tabKey}`}
+                type="date"
+                value={confirmStartDate}
+                onChange={(e) => setConfirmStartDate(e.target.value)}
+                className="h-9 rounded-lg border border-sky-300 bg-white px-2.5 text-xs font-semibold text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-sky-500/30"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor={`coverage-end-${tabKey}`}
+                className="text-[10px] font-bold uppercase tracking-wide text-slate-600"
+              >
+                Período fim
+              </label>
+              <input
+                id={`coverage-end-${tabKey}`}
+                type="date"
+                value={confirmEndDate}
+                onChange={(e) => setConfirmEndDate(e.target.value)}
+                className="h-9 rounded-lg border border-sky-300 bg-white px-2.5 text-xs font-semibold text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-sky-500/30"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-600 pb-2 tabular-nums">
+              <span className="text-emerald-700">+{pendingConfirm.report.addedCount} nova(s)</span>
+              <span className="text-sky-700">~{pendingConfirm.report.updatedCount} atualizada(s)</span>
+              <span>={pendingConfirm.report.duplicateCount} dup.</span>
+              {pendingConfirm.report.errorCount > 0 && (
+                <span className="text-red-700">{pendingConfirm.report.errorCount} erro(s)</span>
+              )}
+            </div>
+
+            <div className="ml-auto flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingConfirm(null)}
+                className="h-9 cursor-pointer rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmPendingImport}
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-[#C8102E] px-4 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#A50D25]"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                Confirmar e enviar
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

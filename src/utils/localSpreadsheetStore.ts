@@ -28,6 +28,12 @@ export interface PendingUploadQueueEntry {
   lastErrorCode: string | null;
   lastHttpStatus: number;
   updatedAt: string;
+  coverageMeta?: {
+    periodStart: string;
+    periodEnd: string;
+    fileRowCount: number;
+    fileDistinctOsCount: number;
+  };
 }
 
 // Fallback em memória caso o navegador bloqueie IndexedDB e localStorage (ex.: navegação privada restrita ou testes Node)

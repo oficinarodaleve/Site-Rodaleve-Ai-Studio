@@ -42,6 +42,18 @@ import {
   saveTabImportState,
   type PendingUploadQueueEntry,
 } from './localSpreadsheetStore.ts';
+import {
+  DEFAULT_BASELINE_COVERED_THROUGH,
+  MAX_IMPORT_HISTORY_ENTRIES,
+  getImportCoverageDateBasis,
+  mergeCoverageRanges,
+  resolveEffectiveBaselineDate,
+  sanitizeCoverageRange,
+  sanitizeCoveredRangesList,
+  sanitizeImportHistoryList,
+  type ImportCoverageRange,
+  type ImportHistoryEntry,
+} from './importCoverage.ts';
 
 /**
  * Formato compacto v2 ajustado para evitar estourar cota/tempo do Firestore (HTTP 504 / 429):
@@ -84,7 +96,17 @@ export interface SharedImportMeta {
   chunkHashes?: string[];
   statusCounts?: Record<string, number>;
   lastReport?: ImportReportStats | null;
+  baselineCoveredThrough?: string | null;
+  coveredRanges?: ImportCoverageRange[];
+  importHistory?: ImportHistoryEntry[];
   updatedAt: string;
+}
+
+export interface ImportCoverageMetaInput {
+  periodStart: string;
+  periodEnd: string;
+  fileRowCount: number;
+  fileDistinctOsCount: number;
 }
 
 export interface SaveSharedImportResult {
@@ -102,6 +124,9 @@ export interface SaveSharedImportResult {
   failedBatchNumber?: number;
   totalBatches?: number;
   skippedNoChanges?: boolean;
+  baselineCoveredThrough?: string | null;
+  coveredRanges?: ImportCoverageRange[];
+  importHistory?: ImportHistoryEntry[];
 }
 
 export interface MigrationReport {
@@ -1028,6 +1053,14 @@ export async function loadSharedTabImportState(
       metaData.lastReport && typeof metaData.lastReport === 'object'
         ? (metaData.lastReport as ImportReportStats)
         : null;
+    const rawBaseline =
+      'baselineCoveredThrough' in metaData
+        ? (metaData.baselineCoveredThrough as string | null | undefined)
+        : undefined;
+    const effectiveBaseline = resolveEffectiveBaselineDate(rawBaseline);
+    const persistedBaseline = effectiveBaseline ?? '';
+    const remoteCoveredRanges = sanitizeCoveredRangesList(metaData.coveredRanges);
+    const remoteImportHistory = sanitizeImportHistoryList(metaData.importHistory);
 
     lastKnownMetaStats = {
       totalRows,
@@ -1051,6 +1084,9 @@ export async function loadSharedTabImportState(
         cloudSyncStatus: 'synced',
         cloudSyncError: null,
         lastReport,
+        baselineCoveredThrough: persistedBaseline,
+        coveredRanges: remoteCoveredRanges,
+        importHistory: remoteImportHistory,
       };
     }
 
@@ -1089,6 +1125,9 @@ export async function loadSharedTabImportState(
             typeof metaData.fileName === 'string' ? metaData.fileName : local.lastFileName,
           lastReport: lastReport ?? local.lastReport,
           chunkHashes: remoteChunkHashes ?? local.chunkHashes,
+          baselineCoveredThrough: persistedBaseline,
+          coveredRanges: remoteCoveredRanges,
+          importHistory: remoteImportHistory,
           cloudSyncStatus: 'synced',
           cloudSyncError: null,
         };
@@ -1137,6 +1176,9 @@ export async function loadSharedTabImportState(
       cloudSyncError: null,
       lastReport,
       chunkHashes: remoteChunkHashes,
+      baselineCoveredThrough: persistedBaseline,
+      coveredRanges: remoteCoveredRanges,
+      importHistory: remoteImportHistory,
       cloudMetaStats: lastKnownMetaStats,
     };
 
@@ -1194,6 +1236,7 @@ export async function saveSharedTabImportState(
     forceRewriteAllChunks?: boolean;
     attemptCount?: number;
     skippedGroupHeaders?: number;
+    coverageMeta?: ImportCoverageMetaInput;
     onProgress?: (progress: SpreadsheetParseProgress) => void;
     onChunkBatchConfirmed?: (confirmedChunkIndexes: number[]) => void;
   }
@@ -1253,6 +1296,7 @@ export async function saveSharedTabImportState(
     lastErrorCode: null,
     lastHttpStatus: 0,
     updatedAt: new Date().toISOString(),
+    coverageMeta: options?.coverageMeta,
   };
 
   try {
@@ -1262,6 +1306,9 @@ export async function saveSharedTabImportState(
     let prevTotalRows = 0;
     let prevChunkRowCounts: number[] | null = null;
     let prevChunkHashes: string[] | null = null;
+    let prevBaseline: string | null | undefined = state.baselineCoveredThrough;
+    let prevCoveredRanges: ImportCoverageRange[] = sanitizeCoveredRangesList(state.coveredRanges);
+    let prevImportHistory: ImportHistoryEntry[] = sanitizeImportHistoryList(state.importHistory);
     if (prevChunkCount === undefined) {
       try {
         const prevMetaSnap = await withTimeout(
@@ -1279,6 +1326,12 @@ export async function saveSharedTabImportState(
           if (Array.isArray(prevData.chunkHashes)) {
             prevChunkHashes = prevData.chunkHashes.map((h: unknown) => String(h));
           }
+          prevBaseline =
+            'baselineCoveredThrough' in prevData
+              ? (prevData.baselineCoveredThrough as string | null | undefined)
+              : undefined;
+          prevCoveredRanges = sanitizeCoveredRangesList(prevData.coveredRanges);
+          prevImportHistory = sanitizeImportHistoryList(prevData.importHistory);
         } else {
           prevChunkCount = 0;
         }
@@ -1290,6 +1343,44 @@ export async function saveSharedTabImportState(
         prevChunkCount = 0;
       }
     }
+
+    const effectiveBaseline = resolveEffectiveBaselineDate(prevBaseline) ?? DEFAULT_BASELINE_COVERED_THROUGH;
+    const nextBaseline =
+      prevBaseline === '' || prevBaseline === null ? '' : effectiveBaseline;
+
+    const cleanCoverageRange = options?.coverageMeta
+      ? sanitizeCoverageRange({
+          start: options.coverageMeta.periodStart,
+          end: options.coverageMeta.periodEnd,
+        })
+      : null;
+
+    const nextCoveredRanges = cleanCoverageRange
+      ? mergeCoverageRanges([...prevCoveredRanges, cleanCoverageRange])
+      : prevCoveredRanges;
+
+    const importIsoNow = new Date().toISOString();
+    const newHistoryEntry: ImportHistoryEntry | null =
+      cleanCoverageRange && options?.coverageMeta
+        ? {
+            id: `${tabKey}-${Date.now().toString(36)}`,
+            tabKey,
+            periodStart: cleanCoverageRange.start,
+            periodEnd: cleanCoverageRange.end,
+            importedAt: importIsoNow,
+            fileName: resolvedFileName,
+            rowCount: Math.max(0, Math.round(options.coverageMeta.fileRowCount)),
+            distinctOsCount: Math.max(0, Math.round(options.coverageMeta.fileDistinctOsCount)),
+            totalRowsAfterMerge: state.rows.length,
+            importedByName: actor.name,
+            ...(actor.email ? { importedByEmail: actor.email } : {}),
+            dateBasis: getImportCoverageDateBasis(tabKey),
+          }
+        : null;
+
+    const nextImportHistory = newHistoryEntry
+      ? [newHistoryEntry, ...prevImportHistory].slice(0, MAX_IMPORT_HISTORY_ENTRIES)
+      : prevImportHistory;
 
     const packed = packRowsIntoCompactChunks(state.rows, columns, {
       existingChunkRowCounts: prevChunkCount > 0 ? prevChunkRowCounts : null,
@@ -1310,12 +1401,13 @@ export async function saveSharedTabImportState(
     const pendingChunkIndexes = hashFilteredDirtyIndexes.filter((idx) => !confirmedSet.has(idx));
     const hasTrailingOrphansToDelete = Boolean(prevChunkCount && prevChunkCount > newChunkCount);
 
-    // Atalho por hash/incremento: nada novo para gravar ou remover
+    // Atalho por hash/incremento: se nenhum chunk mudou E não há novo período de cobertura para registrar
     if (
       prevChunkCount > 0 &&
       prevTotalRows === state.rows.length &&
       !hasTrailingOrphansToDelete &&
-      hashFilteredDirtyIndexes.length === 0
+      hashFilteredDirtyIndexes.length === 0 &&
+      !cleanCoverageRange
     ) {
       await clearPendingUploadQueue(tabKey).catch(() => {});
       options?.onProgress?.({
@@ -1334,6 +1426,9 @@ export async function saveSharedTabImportState(
         chunksTotal: 0,
         confirmedChunkIndexes: Array.from(confirmedSet),
         skippedNoChanges: true,
+        baselineCoveredThrough: nextBaseline,
+        coveredRanges: nextCoveredRanges,
+        importHistory: nextImportHistory,
       };
     }
 
@@ -1550,6 +1645,9 @@ export async function saveSharedTabImportState(
       chunkRowCounts: packed.chunkRowCounts,
       chunkHashes: packed.chunkHashes,
       statusCounts,
+      baselineCoveredThrough: nextBaseline,
+      coveredRanges: nextCoveredRanges,
+      importHistory: nextImportHistory,
       ...(lastReport ? { lastReport } : {}),
       lastImportedAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -1641,6 +1739,9 @@ export async function saveSharedTabImportState(
       cloudSyncError: null,
       lastReport,
       chunkHashes: packed.chunkHashes,
+      baselineCoveredThrough: nextBaseline,
+      coveredRanges: nextCoveredRanges,
+      importHistory: nextImportHistory,
       cloudMetaStats: confirmedMetaStats,
     };
 
@@ -1671,6 +1772,10 @@ export async function saveSharedTabImportState(
       chunksWritten: confirmedSet.size,
       chunksTotal: totalChunksToSend,
       confirmedChunkIndexes: Array.from(confirmedSet),
+      skippedNoChanges: totalChunksToSend === 0 && !hasTrailingOrphansToDelete,
+      baselineCoveredThrough: nextBaseline,
+      coveredRanges: nextCoveredRanges,
+      importHistory: nextImportHistory,
     };
   } catch (err) {
     const details = formatFirestoreErrorDetails(err, 'gravação');
@@ -1726,6 +1831,7 @@ export async function resumePendingUploadForTab(
     lastReport: entry.lastReport,
     attemptCount: (entry.attemptCount || 0) + 1,
     skippedGroupHeaders: entry.skippedGroupHeaders,
+    coverageMeta: entry.coverageMeta,
     onProgress: options?.onProgress,
     onChunkBatchConfirmed: options?.onChunkBatchConfirmed,
   });
@@ -1901,6 +2007,9 @@ export async function clearSharedTabImportState(
       chunkCount: 0,
       chunkRowCounts: [],
       statusCounts: {},
+      baselineCoveredThrough: '',
+      coveredRanges: [],
+      importHistory: [],
       lastImportedAt: null,
       updatedAt: serverTimestamp(),
     });

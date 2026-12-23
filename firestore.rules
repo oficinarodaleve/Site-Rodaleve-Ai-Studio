@@ -195,7 +195,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'tabKey', 'lastImportedAt', 'importedByUid', 'importedByName', 'importedByEmail',
           'fileName', 'totalRows', 'distinctOsCount', 'totalServico', 'totalMercadoria',
-          'valorTotal', 'chunkCount', 'chunkRowCounts', 'chunkHashes', 'statusCounts', 'lastReport', 'updatedAt'
+          'valorTotal', 'chunkCount', 'chunkRowCounts', 'chunkHashes', 'statusCounts', 'lastReport',
+          'baselineCoveredThrough', 'coveredRanges', 'importHistory', 'updatedAt'
         ])
         && data.tabKey in ['box', 'relatorio', 'seguradoras']
         && data.tabKey == tabKey
@@ -214,6 +215,9 @@ service cloud.firestore {
         && (!('chunkHashes' in data) || (data.chunkHashes is list && data.chunkHashes.size() <= 5000))
         && (!('statusCounts' in data) || data.statusCounts is map)
         && (!('lastReport' in data) || data.lastReport is map)
+        && (!('baselineCoveredThrough' in data) || data.baselineCoveredThrough == null || (data.baselineCoveredThrough is string && data.baselineCoveredThrough.size() <= 20))
+        && (!('coveredRanges' in data) || (data.coveredRanges is list && data.coveredRanges.size() <= 120))
+        && (!('importHistory' in data) || (data.importHistory is list && data.importHistory.size() <= 100))
         && data.updatedAt is timestamp;
     }
 

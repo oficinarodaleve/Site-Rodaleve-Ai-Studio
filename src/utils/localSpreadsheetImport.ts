@@ -58,6 +58,25 @@ export interface TabImportState {
     lastImportedAt?: string | null;
     importedByName?: string | null;
   } | null;
+  /** Data YYYY-MM-DD até a qual a base histórica é considerada coberta ('' quando limpa). */
+  baselineCoveredThrough?: string | null;
+  /** Intervalos YYYY-MM-DD confirmados nas importações desta aba. */
+  coveredRanges?: Array<{ start: string; end: string }>;
+  /** Histórico recente de metadados de importação registrados na nuvem. */
+  importHistory?: Array<{
+    id: string;
+    tabKey: LocalImportTabKey;
+    periodStart: string;
+    periodEnd: string;
+    importedAt: string;
+    fileName: string;
+    rowCount: number;
+    distinctOsCount: number;
+    totalRowsAfterMerge?: number;
+    importedByName: string;
+    importedByEmail?: string;
+    dateBasis: 'emissao' | 'conclusao';
+  }>;
 }
 
 export interface ImportSummaryStats {

@@ -305,6 +305,43 @@
           "type": "object",
           "description": "Summary counts from the most recent import (added, updated, duplicates, errors)."
         },
+        "baselineCoveredThrough": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "ISO date through which historical data is considered covered (empty string when explicitly cleared)."
+        },
+        "coveredRanges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "start": { "type": "string", "maxLength": 20 },
+              "end": { "type": "string", "maxLength": 20 }
+            }
+          },
+          "description": "Merged date ranges (YYYY-MM-DD) confirmed by Gestor/Admin imports."
+        },
+        "importHistory": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "maxLength": 80 },
+              "tabKey": { "type": "string", "enum": ["box", "relatorio", "seguradoras"] },
+              "periodStart": { "type": "string", "maxLength": 20 },
+              "periodEnd": { "type": "string", "maxLength": 20 },
+              "importedAt": { "type": "string", "maxLength": 40 },
+              "fileName": { "type": "string", "maxLength": 255 },
+              "rowCount": { "type": "number" },
+              "distinctOsCount": { "type": "number" },
+              "totalRowsAfterMerge": { "type": "number" },
+              "importedByName": { "type": "string", "maxLength": 120 },
+              "importedByEmail": { "type": "string", "maxLength": 180 },
+              "dateBasis": { "type": "string", "enum": ["emissao", "conclusao"] }
+            }
+          },
+          "description": "Recent import metadata records for coverage tracking and audit."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
