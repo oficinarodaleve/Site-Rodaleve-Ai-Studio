@@ -1,6 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, LogOut, ShieldCheck, UserCheck, XCircle } from 'lucide-react';
-import { AdminUser, CloudSyncConfig, MotoModel, PublicBootstrapData } from '../../types';
+import {
+  AdminUser,
+  CloudSyncConfig,
+  MotoModel,
+  PanelPageSeoConfig,
+  PublicBootstrapData,
+} from '../../types';
 import { adminFetch } from '../../utils/adminAuth';
 import { fetchWithRetry } from '../../utils/bootstrapNormalize';
 import {
@@ -20,6 +26,7 @@ import { StaffProfileModal } from './StaffProfileModal';
 export interface SeguradorasPageProps {
   user: AdminUser;
   logoUrl?: string;
+  seoConfig?: PanelPageSeoConfig | null;
   onNavigate: (path: string) => void;
   onLogout: () => Promise<void> | void;
   onUserUpdated?: (user: AdminUser) => void;
@@ -47,6 +54,7 @@ function resolveSafeLogoSrc(rawUrl?: string): string {
 export function SeguradorasPage({
   user,
   logoUrl,
+  seoConfig,
   onNavigate,
   onLogout,
   onUserUpdated,
@@ -69,19 +77,20 @@ export function SeguradorasPage({
   }, [resolvedLogoSrc]);
 
   useEffect(() => {
-    document.title = 'Seguradoras & Associações | Rodaleve';
+    document.title = seoConfig?.meta_title?.trim() || 'Painel Seguradoras | Rodaleve';
     const metaDesc = document.querySelector('meta[name="description"]');
     if (metaDesc) {
       metaDesc.setAttribute(
         'content',
-        'Acesso restrito — Controle de OS de Seguradoras e Associações Rodaleve.'
+        seoConfig?.meta_description?.trim() ||
+          'Seguradoras e Associações — Controle de O.S., vistorias complementares, peças e liberação da oficina Rodaleve.'
       );
     }
     const metaRobots = document.querySelector('meta[name="robots"]');
     if (metaRobots) {
-      metaRobots.setAttribute('content', 'noindex, nofollow');
+      metaRobots.setAttribute('content', seoConfig?.robots_policy || 'noindex, nofollow');
     }
-  }, []);
+  }, [seoConfig]);
 
   useEffect(() => {
     let active = true;

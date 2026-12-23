@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
   Clock,
   Lock,
+  MessageCircle,
   Send,
+  Settings,
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
@@ -12,6 +14,15 @@ import {
   createHistoryAccessRequest,
   reviewHistoryAccessRequest,
 } from '../../lib/historyAccessRequests';
+import {
+  DEFAULT_MANAGER_WHATSAPP,
+  buildHistoryRequestWhatsAppUrl,
+  fetchInternalHistorySettings,
+  formatWhatsappDisplay,
+  getCachedInternalHistorySettings,
+  getReportLabelForTab,
+  saveInternalHistorySettings,
+} from '../../lib/internalHistorySettings';
 import {
   HISTORY_ACCESS_DEFAULT_HOURS,
   findCoveringApprovedHistoryRequest,
@@ -78,9 +89,28 @@ export function HistoryWindowBanner({
   const [submitting, setSubmitting] = useState(false);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [queueOpen, setQueueOpen] = useState(false);
+  const [managerWhatsapp, setManagerWhatsapp] = useState<string>(
+    () => getCachedInternalHistorySettings().managerWhatsapp || DEFAULT_MANAGER_WHATSAPP
+  );
+  const [editingWhatsapp, setEditingWhatsapp] = useState(false);
+  const [whatsappDraft, setWhatsappDraft] = useState(managerWhatsapp);
+  const [savingWhatsapp, setSavingWhatsapp] = useState(false);
+  const [lastWhatsappUrl, setLastWhatsappUrl] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; message: string } | null>(
     null
   );
+
+  useEffect(() => {
+    let active = true;
+    void fetchInternalHistorySettings().then((cfg) => {
+      if (!active) return;
+      setManagerWhatsapp(cfg.managerWhatsapp);
+      setWhatsappDraft(cfg.managerWhatsapp);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const safeStart =
     requestedStart && requestedStart <= (requestedEnd || requestedStart)
@@ -113,25 +143,69 @@ export function HistoryWindowBanner({
   const handleRequestAccess = async () => {
     setSubmitting(true);
     setFeedback(null);
+    const trimmedReason = reason.trim();
+    const waUrl = buildHistoryRequestWhatsAppUrl({
+      tabKey,
+      periodStart: safeStart,
+      periodEnd: safeEnd,
+      consultantName: currentUser?.name || currentUser?.email || 'Consultor',
+      reason: trimmedReason,
+      managerWhatsapp,
+    });
     const res = await createHistoryAccessRequest({
       tabKey,
       periodStart: safeStart,
       periodEnd: safeEnd,
-      reason,
+      reason: trimmedReason,
       requesterName: currentUser?.name || undefined,
       requesterEmail: currentUser?.email || undefined,
       requesterRole: currentUser?.role || undefined,
     });
     setSubmitting(false);
+    setLastWhatsappUrl(waUrl);
     if (!res.ok) {
-      setFeedback({ kind: 'error', message: res.error });
+      setFeedback({
+        kind: 'error',
+        message: `${res.error} Você ainda pode avisar o Gestor diretamente pelo WhatsApp abaixo.`,
+      });
       return;
     }
     setReason('');
     setFeedback({
       kind: 'success',
-      message: `Solicitação registrada na nuvem para ${formatIsoDateBR(safeStart)} a ${formatIsoDateBR(safeEnd)}. Aguarde liberação do Gestor/Administrador.`,
+      message: `Solicitação registrada para o ${getReportLabelForTab(tabKey)} (${formatIsoDateBR(safeStart)} a ${formatIsoDateBR(safeEnd)}). Use o botão do WhatsApp para avisar o Gestor.`,
     });
+  };
+
+  const handleSaveManagerWhatsapp = async () => {
+    setSavingWhatsapp(true);
+    setFeedback(null);
+    try {
+      const result = await saveInternalHistorySettings({
+        managerWhatsapp: whatsappDraft,
+        actor: {
+          uid: currentUser?.uid || 'gestor',
+          name: currentUser?.name || 'Gestor',
+          email: currentUser?.email || '',
+        },
+      });
+      setManagerWhatsapp(result.settings.managerWhatsapp);
+      setWhatsappDraft(result.settings.managerWhatsapp);
+      setEditingWhatsapp(false);
+      setFeedback({
+        kind: 'success',
+        message: result.synced
+          ? `WhatsApp do Gestor atualizado para ${formatWhatsappDisplay(result.settings.managerWhatsapp)}.`
+          : `WhatsApp salvo localmente (${formatWhatsappDisplay(result.settings.managerWhatsapp)}) — pendente de sincronização.`,
+      });
+    } catch (err) {
+      setFeedback({
+        kind: 'error',
+        message: err instanceof Error ? err.message : 'Não foi possível salvar o WhatsApp do Gestor.',
+      });
+    } finally {
+      setSavingWhatsapp(false);
+    }
   };
 
   const handleReview = async (
@@ -276,6 +350,71 @@ export function HistoryWindowBanner({
                 <Send className="h-3.5 w-3.5" />
                 {submitting ? 'Registrando...' : 'Solicitar ao gestor'}
               </button>
+              <a
+                href={buildHistoryRequestWhatsAppUrl({
+                  tabKey,
+                  periodStart: safeStart,
+                  periodEnd: safeEnd,
+                  consultantName: currentUser?.name || currentUser?.email || 'Consultor',
+                  reason: reason.trim(),
+                  managerWhatsapp,
+                })}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 text-xs font-bold text-white transition-colors hover:bg-emerald-800"
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                Enviar no WhatsApp
+              </a>
+            </div>
+          )}
+
+          {isGestorOrAdmin && (
+            <div className="border-t border-amber-200/80 pt-2">
+              {!editingWhatsapp ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-900">
+                  <span>
+                    WhatsApp interno do Gestor para solicitações:{' '}
+                    <strong className="font-mono">{formatWhatsappDisplay(managerWhatsapp)}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWhatsappDraft(managerWhatsapp);
+                      setEditingWhatsapp(true);
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                  >
+                    <Settings className="h-3 w-3" />
+                    Editar WhatsApp
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                  <input
+                    type="text"
+                    value={whatsappDraft}
+                    onChange={(e) => setWhatsappDraft(e.target.value)}
+                    placeholder="5577998769932"
+                    className="h-8 w-48 rounded border border-amber-300 bg-white px-2 font-mono text-xs text-slate-900"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingWhatsapp}
+                    onClick={() => void handleSaveManagerWhatsapp()}
+                    className="h-8 cursor-pointer rounded bg-slate-900 px-3 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    {savingWhatsapp ? 'Salvando...' : 'Salvar'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingWhatsapp(false)}
+                    className="h-8 cursor-pointer rounded border border-amber-300 bg-white px-2.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -418,20 +557,33 @@ export function HistoryWindowBanner({
       {feedback && (
         <div
           role={feedback.kind === 'error' ? 'alert' : 'status'}
-          className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs font-medium ${
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs font-medium ${
             feedback.kind === 'error'
               ? 'border-red-300 bg-red-50 text-red-900'
               : 'border-emerald-200 bg-emerald-50 text-emerald-900'
           }`}
         >
           <span>{feedback.message}</span>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            className="cursor-pointer text-[11px] font-semibold opacity-70 hover:opacity-100"
-          >
-            Fechar
-          </button>
+          <div className="flex items-center gap-2">
+            {lastWhatsappUrl && (
+              <a
+                href={lastWhatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded bg-emerald-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-800"
+              >
+                <MessageCircle className="h-3 w-3" />
+                Abrir WhatsApp do Gestor
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => setFeedback(null)}
+              className="cursor-pointer text-[11px] font-semibold opacity-70 hover:opacity-100"
+            >
+              Fechar
+            </button>
+          </div>
         </div>
       )}
     </div>

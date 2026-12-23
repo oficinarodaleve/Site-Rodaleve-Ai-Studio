@@ -52,6 +52,7 @@ import {
   DEFAULT_RELATORIO_SEO_CONFIG,
   DEFAULT_SEGURADORAS_BODY_TEMPLATE,
   DEFAULT_SEGURADORAS_MODULE_CONFIG,
+  DEFAULT_SEGURADORAS_SEO_CONFIG,
 } from '../../utils/panelModuleConfig';
 
 type SubTab = 'box' | 'relatorio' | 'seguradoras' | 'acesso' | 'seo';
@@ -96,6 +97,7 @@ const FALLBACK_ADMIN_CONFIG: PanelModulesAdminConfig = {
   seguradoras: { ...DEFAULT_SEGURADORAS_MODULE_CONFIG },
   box_seo: { ...DEFAULT_BOX_SEO_CONFIG },
   relatorio_seo: { ...DEFAULT_RELATORIO_SEO_CONFIG },
+  seguradoras_seo: { ...DEFAULT_SEGURADORAS_SEO_CONFIG },
   credentials: {
     has_token: false,
     token_masked: '',
@@ -263,6 +265,9 @@ export function TabBoxRelatorio({
   // SEO configs
   const [boxSeo, setBoxSeo] = useState<PanelPageSeoConfig>(seed.box_seo);
   const [relSeo, setRelSeo] = useState<PanelPageSeoConfig>(seed.relatorio_seo);
+  const [segSeo, setSegSeo] = useState<PanelPageSeoConfig>(
+    seed.seguradoras_seo || { ...DEFAULT_SEGURADORAS_SEO_CONFIG }
+  );
 
   // Masked credentials meta + transient input fields
   const [credMeta, setCredMeta] = useState(seed.credentials);
@@ -300,6 +305,7 @@ export function TabBoxRelatorio({
     setSegCfg(cfg.seguradoras || { ...DEFAULT_SEGURADORAS_MODULE_CONFIG });
     setBoxSeo(cfg.box_seo);
     setRelSeo(cfg.relatorio_seo);
+    setSegSeo(cfg.seguradoras_seo || { ...DEFAULT_SEGURADORAS_SEO_CONFIG });
     setCredMeta(cfg.credentials);
     setLoginUrl(cfg.credentials.login_url || '');
   }, []);
@@ -339,9 +345,10 @@ export function TabBoxRelatorio({
         segCfg,
         boxSeo,
         relSeo,
+        segSeo,
         loginUrl,
       }),
-    [lockEnabled, boxTitle, relatorioTitle, boxCfg, relCfg, segCfg, boxSeo, relSeo, loginUrl]
+    [lockEnabled, boxTitle, relatorioTitle, boxCfg, relCfg, segCfg, boxSeo, relSeo, segSeo, loginUrl]
   );
 
   const savedSnapshotRef = useRef<string>(configSnapshot);
@@ -380,6 +387,7 @@ export function TabBoxRelatorio({
           seguradoras: segCfg,
           box_seo: boxSeo,
           relatorio_seo: relSeo,
+          seguradoras_seo: segSeo,
           credentials: {
             login_url: loginUrl.trim(),
             ...(newToken.trim() ? { new_token: newToken.trim() } : {}),
@@ -429,6 +437,7 @@ export function TabBoxRelatorio({
           segCfg: json.config.seguradoras || { ...DEFAULT_SEGURADORAS_MODULE_CONFIG },
           boxSeo: json.config.box_seo,
           relSeo: json.config.relatorio_seo,
+          segSeo: json.config.seguradoras_seo || { ...DEFAULT_SEGURADORAS_SEO_CONFIG },
           loginUrl: json.config.credentials.login_url || '',
         });
         onDirtyChange?.(false);
@@ -919,7 +928,7 @@ export function TabBoxRelatorio({
             { id: 'relatorio', label: 'Relatório (URL, GET/POST & JSON)', icon: Sparkles },
             { id: 'seguradoras', label: 'Seguradoras (URL, GET/POST & JSON)', icon: ShieldCheck },
             { id: 'acesso', label: 'Acesso, Senha & Credenciais', icon: KeyRound },
-            { id: 'seo', label: 'SEO (/box e /relatorio)', icon: Globe },
+            { id: 'seo', label: 'SEO (/box, /relatorio, /seguradoras)', icon: Globe },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;
@@ -2292,7 +2301,7 @@ export function TabBoxRelatorio({
         </div>
       )}
 
-      {/* SUB-ABA 4: SEO (/box e /relatorio) */}
+      {/* SUB-ABA 4: SEO (/box, /relatorio e /seguradoras) */}
       {subTab === 'seo' && (
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
           {(
@@ -2313,6 +2322,15 @@ export function TabBoxRelatorio({
                 value: relSeo,
                 onChange: setRelSeo,
                 defaults: DEFAULT_RELATORIO_SEO_CONFIG,
+              },
+              {
+                key: 'seguradoras',
+                heading: 'SEO da Rota /seguradoras',
+                subtitle:
+                  'Metadados exclusivos exibidos quando o usuário acessa o Painel Seguradoras.',
+                value: segSeo,
+                onChange: setSegSeo,
+                defaults: DEFAULT_SEGURADORAS_SEO_CONFIG,
               },
             ] as const
           ).map((card) => (

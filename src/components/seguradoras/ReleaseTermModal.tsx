@@ -3,8 +3,10 @@ import {
   Check,
   Copy,
   FileText,
+  Link2,
   Loader2,
   Printer,
+  Search,
   Share2,
   X,
 } from 'lucide-react';
@@ -28,6 +30,14 @@ import {
   hintLogoNeedsDarkBackdrop,
 } from '../../lib/seguradorasLogosSync';
 import {
+  findLogoUsingBindings,
+  linkMicroworkNameToInsurer,
+  normalizeBindingText,
+  normalizeCnpj,
+  resolveInsurerByBinding,
+  type InsurerBindingDoc,
+} from '../../lib/insurerBindings';
+import {
   RELEASE_TERM_CITY,
   saveSeguradoraReleaseTerm,
 } from '../../lib/seguradorasReleaseTermsSync';
@@ -36,6 +46,7 @@ interface ReleaseTermModalProps {
   order: InsurerOrder | null;
   existingTerm?: SeguradoraReleaseTermRecord | null;
   insurers?: InsurerCompany[];
+  bindings?: InsurerBindingDoc[];
   logosById: Record<string, SeguradoraLogoRecord>;
   actor: {
     uid?: string | null;
@@ -48,6 +59,7 @@ interface ReleaseTermModalProps {
   } | null;
   onClose: () => void;
   onSaved: (record: SeguradoraReleaseTermRecord) => void;
+  onBindingSaved?: (binding: InsurerBindingDoc) => void;
   onToast?: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -166,11 +178,13 @@ export function ReleaseTermModal({
   order,
   existingTerm,
   insurers,
+  bindings = [],
   logosById,
   actor,
   consultantProfile,
   onClose,
   onSaved,
+  onBindingSaved,
   onToast,
 }: ReleaseTermModalProps) {
   const [claimNumber, setClaimNumber] = useState('');
@@ -179,6 +193,10 @@ export function ReleaseTermModal({
   const [deductibleInput, setDeductibleInput] = useState('');
   const [termDate, setTermDate] = useState(() => getTodayIsoDateLocal());
   const [manualLogoId, setManualLogoId] = useState<string>('');
+  const [logoSearchQuery, setLogoSearchQuery] = useState('');
+  const [logoPickerOpen, setLogoPickerOpen] = useState(false);
+  const [rememberBinding, setRememberBinding] = useState(true);
+  const [savingBinding, setSavingBinding] = useState(false);
   const [insurerNeedsDarkBg, setInsurerNeedsDarkBg] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -197,23 +215,41 @@ export function ReleaseTermModal({
     );
     setTermDate(existingTerm?.term_date || getTodayIsoDateLocal());
     setManualLogoId('');
+    setLogoSearchQuery('');
+    setLogoPickerOpen(false);
+    setRememberBinding(true);
     setSaveError(null);
     setCopied(false);
   }, [existingTerm, order]);
 
   const insurerName = order?.insurer_name || 'Não informada';
+  const orderCnpj = (order as unknown as { cnpj?: string } | null)?.cnpj || '';
   const insurerType = order
     ? sanitizeInsurerEntityType(order.insurer_type, order.insurer_name)
     : 'Seguradora';
 
-  const autoMatchedLogo = useMemo(
-    () => (order ? findLogoForInsurerName(logosById, insurerName) : null),
-    [insurerName, logosById, order]
+  const autoMatchedBinding = useMemo(
+    () => (order ? resolveInsurerByBinding(insurerName, orderCnpj, bindings) : null),
+    [bindings, insurerName, order, orderCnpj]
   );
+
+  const autoMatchedLogo = useMemo(() => {
+    if (!order) return null;
+    const byBinding = findLogoUsingBindings(insurerName, orderCnpj, bindings, logosById);
+    if (byBinding) return byBinding;
+    return findLogoForInsurerName(logosById, insurerName);
+  }, [bindings, insurerName, logosById, order, orderCnpj]);
 
   const manualLogoOptions = useMemo(() => {
     const seen = new Set<string>();
-    const options: Array<{ id: string; name: string; entityType: string; hasLogo: boolean }> = [];
+    const options: Array<{
+      id: string;
+      insurerId: string;
+      name: string;
+      entityType: string;
+      hasLogo: boolean;
+      searchBlob: string;
+    }> = [];
     const catalog =
       insurers && insurers.length > 0
         ? insurers
@@ -231,35 +267,110 @@ export function ReleaseTermModal({
       if (logo) {
         seen.add(logo.logoId);
       }
+      const binding = bindings.find(
+        (b) =>
+          b.insurerId === item.id ||
+          normalizeBindingText(b.insurerName) === normalizeBindingText(item.name)
+      );
+      const searchBlob = normalizeBindingText(
+        [
+          item.name,
+          item.entity_type,
+          ...(binding?.aliases || []),
+          ...(binding?.legalNames || []),
+          ...(binding?.tradeNames || []),
+          ...(binding?.cnpjs || []),
+        ].join(' ')
+      );
       options.push({
         id: logo ? logo.logoId : item.id,
+        insurerId: item.id,
         name: item.name,
         entityType: sanitizeInsurerEntityType(item.entity_type, item.name),
         hasLogo: Boolean(logo),
+        searchBlob,
       });
     }
     for (const rec of Object.values(logosById)) {
       if (seen.has(rec.logoId)) continue;
       options.push({
         id: rec.logoId,
+        insurerId: rec.logoId,
         name: rec.insurer_name,
         entityType: rec.entity_type,
         hasLogo: true,
+        searchBlob: normalizeBindingText(`${rec.insurer_name} ${rec.entity_type}`),
       });
     }
-    return options;
-  }, [insurers, logosById]);
+    return options.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  }, [bindings, insurers, logosById]);
+
+  const filteredLogoOptions = useMemo(() => {
+    const q = normalizeBindingText(logoSearchQuery);
+    const digits = normalizeCnpj(logoSearchQuery) || logoSearchQuery.replace(/\D/g, '');
+    if (!q && !digits) return manualLogoOptions;
+    return manualLogoOptions.filter((opt) => {
+      if (q && opt.searchBlob.includes(q)) return true;
+      if (digits && digits.length >= 3 && opt.searchBlob.replace(/\D/g, '').includes(digits)) {
+        return true;
+      }
+      return false;
+    });
+  }, [logoSearchQuery, manualLogoOptions]);
+
+  const selectedOption = useMemo(
+    () => manualLogoOptions.find((o) => o.id === manualLogoId) || null,
+    [manualLogoId, manualLogoOptions]
+  );
 
   const activeInsurerLogo = useMemo(() => {
     if (manualLogoId === '__NONE__') return null;
     if (manualLogoId) {
       if (logosById[manualLogoId]) return logosById[manualLogoId];
-      const matchItem = insurers?.find((s) => s.id === manualLogoId)
-        || DEFAULT_INSURERS_SEED.find((s) => s.id === manualLogoId);
+      const matchItem =
+        insurers?.find((s) => s.id === manualLogoId) ||
+        DEFAULT_INSURERS_SEED.find((s) => s.id === manualLogoId);
       if (matchItem) return findLogoForInsurerName(logosById, matchItem.name);
     }
     return autoMatchedLogo;
   }, [autoMatchedLogo, insurers, logosById, manualLogoId]);
+
+  const handleSelectManualEntity = async (opt: (typeof manualLogoOptions)[number]) => {
+    setManualLogoId(opt.id);
+    setLogoPickerOpen(false);
+    setLogoSearchQuery('');
+    if (rememberBinding && order && insurerName && insurerName !== 'Não informada') {
+      setSavingBinding(true);
+      try {
+        const res = await linkMicroworkNameToInsurer({
+          insurerId: opt.insurerId,
+          insurerName: opt.name,
+          rawName: insurerName,
+          cnpj: orderCnpj || undefined,
+          source: 'term',
+          actor: {
+            uid: actor.uid || 'staff',
+            name: actor.name || 'Equipe Rodaleve',
+            email: actor.email || '',
+          },
+        });
+        onBindingSaved?.(res.binding);
+        onToast?.(
+          res.synced
+            ? `Vínculo salvo: "${insurerName}" → ${opt.name}. Próximas O.S. usarão esta logo automaticamente.`
+            : `Vínculo salvo localmente: "${insurerName}" → ${opt.name} (pendente de sincronização).`,
+          res.synced ? 'success' : 'info'
+        );
+      } catch (err) {
+        onToast?.(
+          err instanceof Error ? err.message : 'Não foi possível salvar o vínculo automático.',
+          'error'
+        );
+      } finally {
+        setSavingBinding(false);
+      }
+    }
+  };
 
   const safeInsurerLogoDataUrl = useMemo(
     () => (activeInsurerLogo?.data_url ? ensureSvgLogoDimensions(activeInsurerLogo.data_url) : ''),
@@ -826,27 +937,109 @@ export function ReleaseTermModal({
             />
           </div>
 
-          <div className="space-y-1 sm:col-span-2">
-            <label className="block text-[11px] font-bold uppercase tracking-wide text-ink-muted">
-              Logo no termo (opcional — não altera a O.S.)
-            </label>
-            <select
-              value={manualLogoId}
-              onChange={(e) => setManualLogoId(e.target.value)}
-              className="w-full rounded-xl border border-border bg-card px-3 py-2 text-xs font-medium text-ink focus:border-brand focus:outline-none"
+          <div className="space-y-1.5 sm:col-span-2 relative">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="block text-[11px] font-bold uppercase tracking-wide text-ink-muted">
+                Logo / Seguradora vinculada no termo
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[10px] font-semibold text-ink-muted">
+                <input
+                  type="checkbox"
+                  checked={rememberBinding}
+                  onChange={(e) => setRememberBinding(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded accent-brand"
+                />
+                Salvar vínculo para futuras O.S.
+              </label>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setLogoPickerOpen((prev) => !prev)}
+              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 text-left text-xs font-medium text-ink hover:border-brand/60 focus:border-brand focus:outline-none"
             >
-              <option value="">
-                {autoMatchedLogo
-                  ? `Automática: ${autoMatchedLogo.insurer_name}`
-                  : 'Automática (nenhuma logo encontrada para o nome da O.S.)'}
-              </option>
-              <option value="__NONE__">Exibir apenas o nome em texto (sem logo)</option>
-              {manualLogoOptions.map((opt) => (
-                <option key={opt.id} value={opt.id} disabled={!opt.hasLogo}>
-                  {opt.name} ({opt.entityType}){opt.hasLogo ? '' : ' — sem logo'}
-                </option>
-              ))}
-            </select>
+              <span className="truncate">
+                {savingBinding ? (
+                  'Salvando vínculo...'
+                ) : manualLogoId === '__NONE__' ? (
+                  'Apenas nome em texto (sem logo)'
+                ) : selectedOption ? (
+                  `${selectedOption.name} (${selectedOption.entityType})${selectedOption.hasLogo ? '' : ' — sem logo'}`
+                ) : autoMatchedLogo ? (
+                  `Automática: ${autoMatchedLogo.insurer_name}${autoMatchedBinding ? ' (vínculo salvo)' : ''}`
+                ) : (
+                  'Selecionar seguradora/logo com busca...'
+                )}
+              </span>
+              <Search className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
+            </button>
+
+            {logoPickerOpen && (
+              <div className="absolute left-0 right-0 z-30 mt-1 rounded-xl border border-border bg-card p-2 shadow-xl space-y-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted" />
+                  <input
+                    type="text"
+                    autoFocus
+                    value={logoSearchQuery}
+                    onChange={(e) => setLogoSearchQuery(e.target.value)}
+                    placeholder="Buscar por nome, razão social ou CNPJ..."
+                    className="w-full rounded-lg border border-border bg-surface pl-8 pr-3 py-1.5 text-xs text-ink focus:border-brand focus:outline-none"
+                  />
+                </div>
+                <div className="max-h-56 overflow-y-auto divide-y divide-border/50 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManualLogoId('');
+                      setLogoPickerOpen(false);
+                      setLogoSearchQuery('');
+                    }}
+                    className="w-full cursor-pointer px-2.5 py-2 text-left hover:bg-surface font-medium text-ink"
+                  >
+                    Automática{' '}
+                    {autoMatchedLogo ? `(${autoMatchedLogo.insurer_name})` : '(nenhuma encontrada)'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManualLogoId('__NONE__');
+                      setLogoPickerOpen(false);
+                      setLogoSearchQuery('');
+                    }}
+                    className="w-full cursor-pointer px-2.5 py-2 text-left hover:bg-surface text-ink-muted"
+                  >
+                    Exibir apenas o nome em texto (sem logo)
+                  </button>
+                  {filteredLogoOptions.length === 0 ? (
+                    <p className="px-2.5 py-3 text-center text-[11px] text-ink-muted">
+                      Nenhuma seguradora encontrada para &ldquo;{logoSearchQuery}&rdquo;.
+                    </p>
+                  ) : (
+                    filteredLogoOptions.map((opt) => (
+                      <button
+                        key={`${opt.id}-${opt.insurerId}`}
+                        type="button"
+                        onClick={() => void handleSelectManualEntity(opt)}
+                        className="flex w-full cursor-pointer items-center justify-between gap-2 px-2.5 py-2 text-left hover:bg-surface"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-ink">{opt.name}</p>
+                          <p className="text-[10px] text-ink-muted">
+                            {opt.entityType}
+                            {!opt.hasLogo ? ' · sem logo enviada' : ' · com logo'}
+                          </p>
+                        </div>
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-ink-muted">
+                          <Link2 className="h-2.5 w-2.5" />
+                          Vincular
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
 

@@ -23,6 +23,10 @@ import type {
 } from '../types.ts';
 import { buildSeguradoraChecklistDocId } from '../utils/localSpreadsheetAdapters.ts';
 import { VISTORIA_STATUS_OPTIONS } from '../utils/seguradoras.ts';
+import {
+  enqueueOfflineMutation,
+  isOfflineOrQuotaError,
+} from './offlineMutationQueue.ts';
 
 const CHECKLIST_COLLECTION = 'seguradoras_checklists';
 const WRITE_TIMEOUT_MS = 18_000;
@@ -310,6 +314,46 @@ export async function saveSeguradoraChecklistUpdate(params: {
     const code = (err as { code?: string })?.code || 'unknown';
     const httpStatus = mapFirestoreErrorCodeToHttpStatus(code);
     const rawMsg = err instanceof Error ? err.message : String(err);
+    if (isOfflineOrQuotaError(err)) {
+      enqueueOfflineMutation({
+        entityType: 'seguradoras_checklist',
+        entityId: checklistId,
+        label: `Checklist O.S. ${safeOs}`,
+        action: 'upsert',
+        payload: {
+          checklistId,
+          os_number: safeOs,
+          plate: safePlate,
+          checklist: safeChecklist,
+          vistoria_status: safeVistoria,
+          updatedByUid: uid,
+          updatedByName: name,
+          updatedByEmail: email,
+        },
+        baseUpdatedAt: null,
+        actor: { uid, name, email },
+        lastError: rawMsg,
+      });
+      return {
+        ok: true,
+        checklistId,
+        error: 'Salvo localmente (pendente de sincronização com a nuvem).',
+        errorCode: code,
+        httpStatus,
+        record: {
+          checklistId,
+          os_number: safeOs,
+          plate: safePlate,
+          checklist: safeChecklist as InsurerChecklistMap,
+          vistoria_status: safeVistoria,
+          updatedByUid: uid,
+          updatedByName: name,
+          updatedByEmail: email,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+      };
+    }
     const statusLabel = httpStatus ? `HTTP ${httpStatus} · ` : '';
     const detail =
       code === 'permission-denied'

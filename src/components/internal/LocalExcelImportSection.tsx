@@ -24,7 +24,11 @@ import {
   X,
 } from 'lucide-react';
 import { auth, googleAuthProvider } from '../../lib/firebase';
-import { isGestorOrAdminRole, resolveCurrentFirebaseStaffProfile } from '../../lib/staffProfiles';
+import {
+  isAuthorizedStaffRole,
+  isGestorOrAdminRole,
+  resolveCurrentFirebaseStaffProfile,
+} from '../../lib/staffProfiles';
 import {
   computeImportedSummary,
   createEmptyTabImportState,
@@ -70,7 +74,9 @@ interface LocalExcelImportSectionProps {
   externalHydrated?: boolean;
   defaultTableExpanded?: boolean;
   currentUser?: SharedImportUserContext | null;
+  canImport?: boolean;
   canManageImport?: boolean;
+  canClearBase?: boolean;
   firebaseAuthenticated?: boolean;
   onRequireGoogleLogin?: () => void;
   onGoogleLoginSuccess?: () => void;
@@ -111,19 +117,32 @@ export function LocalExcelImportSection({
   externalHydrated,
   defaultTableExpanded = true,
   currentUser,
+  canImport,
   canManageImport,
+  canClearBase,
   firebaseAuthenticated,
   onRequireGoogleLogin,
   onGoogleLoginSuccess,
   onStateChange,
 }: LocalExcelImportSectionProps) {
-  // RBAC: Consultor NÃO pode ver o painel de importação nem nenhum metadado dele
+  // RBAC: Consultor PODE importar e ver cobertura, mas NÃO pode limpar base nem gerenciar usuários/logos
+  const resolvedCanClear =
+    canClearBase !== undefined
+      ? canClearBase
+      : canManageImport !== undefined
+        ? canManageImport
+        : currentUser?.role
+          ? isGestorOrAdminRole(currentUser.role)
+          : false;
+
   const resolvedCanManage =
-    canManageImport !== undefined
-      ? canManageImport
-      : currentUser?.role
-        ? isGestorOrAdminRole(currentUser.role)
-        : false;
+    canImport !== undefined
+      ? canImport
+      : canManageImport !== undefined
+        ? canManageImport
+        : currentUser?.role
+          ? isAuthorizedStaffRole(currentUser.role)
+          : false;
 
   const columns = useMemo(() => getColumnsForTab(tabKey), [tabKey]);
   const tabName = useMemo(() => getTabDisplayName(tabKey), [tabKey]);
@@ -329,10 +348,10 @@ export function LocalExcelImportSection({
         });
         return;
       }
-      if (!isGestorOrAdminRole(profile.role)) {
+      if (!isAuthorizedStaffRole(profile.role)) {
         setFeedback({
           kind: 'warning',
-          message: `Conectado como ${profile.name} (Consultor). Apenas Gestores e Administradores podem importar planilhas.`,
+          message: `Conectado como ${profile.name}. Perfil sem autorização para importação.`,
         });
         onGoogleLoginSuccess?.();
         return;
@@ -529,7 +548,7 @@ export function LocalExcelImportSection({
       if (!resolvedCanManage) {
         setFeedback({
           kind: 'error',
-          message: 'Apenas Gestores e Administradores podem importar planilhas.',
+          message: 'Você não possui permissão para importar planilhas nesta sessão.',
         });
         return;
       }
@@ -705,6 +724,45 @@ export function LocalExcelImportSection({
 
     const payload = pendingConfirm;
     setPendingConfirm(null);
+
+    // Proteção de cota: se não houve linhas novas nem atualizadas e o período já está coberto na nuvem, não regrava chunks
+    const isCoveredAlready = (() => {
+      const baseline = payload.candidateState.baselineCoveredThrough;
+      if (baseline && confirmEndDate <= baseline) return true;
+      const ranges = payload.candidateState.coveredRanges || [];
+      return ranges.some((r) => r.start <= confirmStartDate && r.end >= confirmEndDate);
+    })();
+
+    if (
+      payload.report.addedCount === 0 &&
+      payload.report.updatedCount === 0 &&
+      isCoveredAlready &&
+      payload.candidateState.rows.length > 0
+    ) {
+      const syncedCopy: TabImportState = {
+        ...payload.candidateState,
+        cloudSyncStatus: 'synced',
+        cloudSyncError: null,
+        lastReport: payload.report,
+      };
+      if (!isControlled) {
+        setInternalState(syncedCopy);
+      }
+      onStateChange?.(syncedCopy, {
+        action: 'import',
+        addedCount: 0,
+        updatedCount: 0,
+        duplicateCount: payload.report.duplicateCount,
+        errorCount: payload.report.errorCount,
+        fileName: payload.fileName,
+      });
+      setFeedback({
+        kind: 'success',
+        message: `Este período (${formatCoverageRangeBR({ start: confirmStartDate, end: confirmEndDate })}) já está importado e igual na nuvem. Nenhum envio extra foi feito para economizar cota.`,
+      });
+      return;
+    }
+
     void executeUploadWithResume({
       candidateState: payload.candidateState,
       changedIndexes: payload.changedIndexes,
@@ -719,7 +777,7 @@ export function LocalExcelImportSection({
         fileDistinctOsCount: payload.fileDistinctOsCount,
       },
     });
-  }, [confirmEndDate, confirmStartDate, executeUploadWithResume, importing, pendingConfirm]);
+  }, [confirmEndDate, confirmStartDate, executeUploadWithResume, importing, isControlled, onStateChange, pendingConfirm]);
 
   const handleResumeUpload = useCallback(() => {
     if (!pendingResume || importing || !isFbConnected) return;
@@ -751,7 +809,7 @@ export function LocalExcelImportSection({
   }, [handleResumeUpload, importing, isFbConnected, pendingResume, resolvedCanManage]);
 
   const handleConfirmClear = useCallback(async () => {
-    if (!resolvedCanManage) return;
+    if (!resolvedCanClear) return;
     if (!isFirebaseAuthConnected()) {
       setConfirmClearOpen(false);
       setFeedback({
@@ -971,19 +1029,21 @@ export function LocalExcelImportSection({
             {importing ? 'Importando...' : 'Importar Excel/CSV'}
           </button>
 
-          <button
-            type="button"
-            disabled={importing || clearing || !isFbConnected || (state.rows.length === 0 && !state.lastImportedAt)}
-            onClick={() => setConfirmClearOpen(true)}
-            className={`inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-3.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
-              variant === 'glass'
-                ? 'border-border bg-card text-ink hover:border-red-300 hover:bg-red-50 hover:text-red-700'
-                : 'border-slate-200 bg-white text-slate-700 hover:border-red-300 hover:bg-red-50 hover:text-red-700'
-            }`}
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            Limpar
-          </button>
+          {resolvedCanClear && (
+            <button
+              type="button"
+              disabled={importing || clearing || !isFbConnected || (state.rows.length === 0 && !state.lastImportedAt)}
+              onClick={() => setConfirmClearOpen(true)}
+              className={`inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-3.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                variant === 'glass'
+                  ? 'border-border bg-card text-ink hover:border-red-300 hover:bg-red-50 hover:text-red-700'
+                  : 'border-slate-200 bg-white text-slate-700 hover:border-red-300 hover:bg-red-50 hover:text-red-700'
+              }`}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Limpar
+            </button>
+          )}
         </div>
       </div>
 

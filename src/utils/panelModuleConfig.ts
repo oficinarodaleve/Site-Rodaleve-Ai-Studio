@@ -113,6 +113,20 @@ export const DEFAULT_RELATORIO_SEO_CONFIG: PanelPageSeoConfig = {
   canonical_url: '',
 };
 
+export const DEFAULT_SEGURADORAS_SEO_CONFIG: PanelPageSeoConfig = {
+  meta_title: 'Painel Seguradoras | Rodaleve',
+  meta_description:
+    'Seguradoras e Associações — Controle de O.S., vistorias complementares, peças e liberação da oficina Rodaleve.',
+  meta_keywords:
+    'seguradoras oficina, associações veiculares, rodaleve honda, controle sinistro, vistoria complementar',
+  robots_policy: 'noindex, nofollow',
+  og_title: 'Painel Seguradoras | Rodaleve',
+  og_description:
+    'Seguradoras e Associações — Controle de O.S., vistorias complementares, peças e liberação da oficina Rodaleve.',
+  og_image: '',
+  canonical_url: '',
+};
+
 export const DEFAULT_BOX_MODULE_CONFIG: BoxModuleConfig = {
   enabled: true,
   base_url: 'https://microworkcloud.com.br',
@@ -162,6 +176,7 @@ export const DEFAULT_PUBLIC_PANEL_SEO: PublicPanelSeoConfig = {
   relatorio_title: 'Painel de Relatório',
   box_seo: DEFAULT_BOX_SEO_CONFIG,
   relatorio_seo: DEFAULT_RELATORIO_SEO_CONFIG,
+  seguradoras_seo: DEFAULT_SEGURADORAS_SEO_CONFIG,
 };
 
 const FORBIDDEN_CUSTOM_HEADER_NAMES = new Set([
@@ -436,6 +451,7 @@ export function normalizePublicPanelSeoConfig(raw: unknown): PublicPanelSeoConfi
       String(r.relatorio_title ?? '').trim() || DEFAULT_PUBLIC_PANEL_SEO.relatorio_title,
     box_seo: normalizePanelPageSeo(r.box_seo, DEFAULT_BOX_SEO_CONFIG),
     relatorio_seo: normalizePanelPageSeo(r.relatorio_seo, DEFAULT_RELATORIO_SEO_CONFIG),
+    seguradoras_seo: normalizePanelPageSeo(r.seguradoras_seo, DEFAULT_SEGURADORAS_SEO_CONFIG),
   };
 }
 

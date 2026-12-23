@@ -22,6 +22,11 @@ import {
 } from 'firebase/firestore';
 import type { UserRole } from '../types.ts';
 import { auth, firestore } from './firebase.ts';
+import { parseMicroworkAliasesInput } from '../utils/consultantScope.ts';
+import {
+  enqueueOfflineMutation,
+  isOfflineOrQuotaError,
+} from './offlineMutationQueue.ts';
 
 export const BOOTSTRAPPED_ADMIN_EMAILS: readonly string[] = [
   'lazarovictor.rodaleve@gmail.com',
@@ -43,6 +48,7 @@ export interface StaffProfileDoc {
   active: boolean;
   linkedUids?: string[];
   authProviders?: string[];
+  microworkAliases?: string[];
   createdAt?: string;
   updatedAt?: string;
 }
@@ -59,6 +65,7 @@ export interface StaffInviteDoc {
   active: boolean;
   linkedUids?: string[];
   authProviders?: string[];
+  microworkAliases?: string[];
   createdByUid: string;
   createdAt?: string;
   updatedAt?: string;
@@ -266,6 +273,7 @@ function decodeStaffProfileDoc(uidFallback: string, d: Record<string, unknown>):
     active: d.active === true,
     linkedUids: toStringArray(d.linkedUids),
     authProviders: toStringArray(d.authProviders),
+    microworkAliases: parseMicroworkAliasesInput(Array.isArray(d.microworkAliases) ? d.microworkAliases.map(String) : []),
     createdAt: toIso(d.createdAt),
     updatedAt: toIso(d.updatedAt),
   };
@@ -289,6 +297,7 @@ function decodeStaffInviteDoc(emailFallback: string, d: Record<string, unknown>)
     active: d.active === true,
     linkedUids: toStringArray(d.linkedUids),
     authProviders: toStringArray(d.authProviders),
+    microworkAliases: parseMicroworkAliasesInput(Array.isArray(d.microworkAliases) ? d.microworkAliases.map(String) : []),
     createdByUid: String(d.createdByUid || ''),
     createdAt: toIso(d.createdAt),
     updatedAt: toIso(d.updatedAt),
@@ -514,6 +523,10 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
     const mergedWhatsapp = String(profileData?.whatsapp || inviteData.whatsapp || '').trim().slice(0, 40);
     const mergedUsername = sanitizeStaffUsername(String(profileData?.username || inviteData.username || ''));
     const mergedPhoto = sanitizeSafePhotoDataUrl(profileData?.photoDataUrl || inviteData.photoDataUrl || '');
+    const mergedAliases = parseMicroworkAliasesInput([
+      ...(Array.isArray(inviteData.microworkAliases) ? inviteData.microworkAliases.map(String) : []),
+      ...(Array.isArray(profileData?.microworkAliases) ? profileData.microworkAliases.map(String) : []),
+    ]);
 
     if (!profileExists) {
       await setDoc(profileRef, {
@@ -529,6 +542,7 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
         active: true,
         linkedUids: mergedLinkedUids,
         authProviders: mergedProviders,
+        microworkAliases: mergedAliases,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -573,6 +587,7 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
       active: true,
       linkedUids: mergedLinkedUids,
       authProviders: mergedProviders,
+      microworkAliases: mergedAliases,
       createdAt: toIso(profileData?.createdAt),
       updatedAt: toIso(profileData?.updatedAt),
     };
@@ -722,6 +737,7 @@ export interface StaffDetailsPatch {
   whatsapp?: string;
   username?: string;
   photoDataUrl?: string;
+  microworkAliases?: string[];
   role?: StaffRole;
   active?: boolean;
 }
@@ -749,6 +765,9 @@ async function syncMatchingProfilesForEmail(
       if (typeof patch.whatsapp === 'string') payload.whatsapp = patch.whatsapp.trim().slice(0, 40);
       if (typeof patch.username === 'string') payload.username = sanitizeStaffUsername(patch.username);
       if (typeof patch.photoDataUrl === 'string') payload.photoDataUrl = sanitizeSafePhotoDataUrl(patch.photoDataUrl);
+      if (patch.microworkAliases !== undefined) {
+        payload.microworkAliases = parseMicroworkAliasesInput(patch.microworkAliases);
+      }
       if (Object.keys(payload).length > 1) {
         updates.push(updateDoc(docSnap.ref, payload).catch(() => {}));
       }
@@ -767,6 +786,7 @@ export async function upsertStaffInvite(input: {
   whatsapp?: string;
   username?: string;
   photoDataUrl?: string;
+  microworkAliases?: string[];
   role: StaffRole;
   active?: boolean;
   callerRole?: StaffRole | UserRole | null;
@@ -787,6 +807,10 @@ export async function upsertStaffInvite(input: {
   const whatsapp = String(input.whatsapp || '').trim().slice(0, 40);
   const username = sanitizeStaffUsername(input.username);
   const photoDataUrl = sanitizeSafePhotoDataUrl(input.photoDataUrl);
+  const microworkAliases =
+    input.microworkAliases !== undefined
+      ? parseMicroworkAliasesInput(input.microworkAliases)
+      : undefined;
   const role = sanitizeRole(input.role);
   const active = input.active !== false;
 
@@ -794,50 +818,90 @@ export async function upsertStaffInvite(input: {
     throw new Error('Apenas Administradores podem conceder perfil de Administrador.');
   }
 
-  const ref = doc(firestore, 'staff_invites', email);
-  const existing = await getDoc(ref);
-  if (existing.exists()) {
-    const patchPayload: Record<string, unknown> = {
-      name,
-      firstName,
-      lastName,
-      whatsapp,
-      username,
-      role,
-      active,
-      updatedAt: serverTimestamp(),
-    };
-    if (input.photoDataUrl !== undefined) {
-      patchPayload.photoDataUrl = photoDataUrl;
+  try {
+    const ref = doc(firestore, 'staff_invites', email);
+    const existing = await getDoc(ref);
+    if (existing.exists()) {
+      const patchPayload: Record<string, unknown> = {
+        name,
+        firstName,
+        lastName,
+        whatsapp,
+        username,
+        role,
+        active,
+        updatedAt: serverTimestamp(),
+      };
+      if (input.photoDataUrl !== undefined) {
+        patchPayload.photoDataUrl = photoDataUrl;
+      }
+      if (microworkAliases !== undefined) {
+        patchPayload.microworkAliases = microworkAliases;
+      }
+      await updateDoc(ref, patchPayload);
+    } else {
+      await setDoc(ref, {
+        email,
+        name,
+        firstName,
+        lastName,
+        whatsapp,
+        username,
+        photoDataUrl,
+        microworkAliases: microworkAliases || [],
+        role,
+        active,
+        createdByUid: fbUser.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
     }
-    await updateDoc(ref, patchPayload);
-  } else {
-    await setDoc(ref, {
-      email,
+
+    await syncMatchingProfilesForEmail(email, {
       name,
       firstName,
       lastName,
       whatsapp,
       username,
-      photoDataUrl,
+      ...(input.photoDataUrl !== undefined ? { photoDataUrl } : {}),
+      ...(microworkAliases !== undefined ? { microworkAliases } : {}),
       role,
       active,
-      createdByUid: fbUser.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
     });
+  } catch (err) {
+    if (isOfflineOrQuotaError(err)) {
+      enqueueOfflineMutation({
+        entityType: 'staff_invite',
+        entityId: email,
+        label: `Convite/Perfil: ${name} (${email})`,
+        action: 'upsert',
+        payload: {
+          email,
+          name,
+          firstName,
+          lastName,
+          whatsapp,
+          username,
+          ...(input.photoDataUrl !== undefined ? { photoDataUrl } : {}),
+          ...(microworkAliases !== undefined ? { microworkAliases } : {}),
+          role,
+          active,
+          createdByUid: fbUser.uid,
+        },
+        baseUpdatedAt: null,
+        actor: {
+          uid: fbUser.uid,
+          name: fbUser.displayName || fbUser.email || 'Equipe',
+          email: fbUser.email || '',
+        },
+        lastError: err instanceof Error ? err.message : String(err),
+      });
+      throw new Error(
+        'Firebase/cota indisponível no momento. A alteração foi colocada na fila "Pendente de sincronização" para envio automático.'
+      );
+    }
+    throw err;
   }
-
-  await syncMatchingProfilesForEmail(email, {
-    name,
-    firstName,
-    lastName,
-    whatsapp,
-    username,
-    ...(input.photoDataUrl !== undefined ? { photoDataUrl } : {}),
-    role,
-    active,
-  });
 
   return {
     email,
@@ -847,6 +911,7 @@ export async function upsertStaffInvite(input: {
     whatsapp,
     username,
     photoDataUrl,
+    microworkAliases: microworkAliases || [],
     role,
     active,
     createdByUid: fbUser.uid,
@@ -962,6 +1027,9 @@ export async function updateStaffProfileRoleOrStatus(
   if (typeof patch.whatsapp === 'string') payload.whatsapp = patch.whatsapp.trim().slice(0, 40);
   if (typeof patch.username === 'string') payload.username = sanitizeStaffUsername(patch.username);
   if (typeof patch.photoDataUrl === 'string') payload.photoDataUrl = sanitizeSafePhotoDataUrl(patch.photoDataUrl);
+  if (patch.microworkAliases !== undefined) {
+    payload.microworkAliases = parseMicroworkAliasesInput(patch.microworkAliases);
+  }
   if (typeof patch.name === 'string' && patch.name.trim()) {
     payload.name = patch.name.trim().slice(0, 120);
   } else if (patch.firstName !== undefined || patch.lastName !== undefined) {
@@ -971,7 +1039,37 @@ export async function updateStaffProfileRoleOrStatus(
       options?.targetProfile?.name
     );
   }
-  await updateDoc(ref, payload);
+  try {
+    await updateDoc(ref, payload);
+  } catch (err) {
+    if (isOfflineOrQuotaError(err)) {
+      const fbUser = auth.currentUser;
+      const serializablePayload: Record<string, unknown> = { ...payload };
+      delete serializablePayload.updatedAt;
+      enqueueOfflineMutation({
+        entityType: 'staff_profile',
+        entityId: uid,
+        label: `Perfil: ${String(payload.name || options?.targetProfile?.name || options?.email || uid)}`,
+        action: 'upsert',
+        payload: {
+          uid,
+          email: options?.email || options?.targetProfile?.email || '',
+          ...serializablePayload,
+        },
+        baseUpdatedAt: options?.targetProfile?.updatedAt || null,
+        actor: {
+          uid: fbUser?.uid || options?.callerUid || 'local',
+          name: fbUser?.displayName || fbUser?.email || 'Equipe',
+          email: fbUser?.email || '',
+        },
+        lastError: err instanceof Error ? err.message : String(err),
+      });
+      throw new Error(
+        'Firebase/cota indisponível. A edição do perfil ficou em "Pendente de sincronização" para envio automático.'
+      );
+    }
+    throw err;
+  }
 
   const normEmail = normalizeStaffEmail(options?.email);
   if (normEmail && isValidStaffEmail(normEmail)) {
@@ -987,6 +1085,9 @@ export async function updateStaffProfileRoleOrStatus(
       if (typeof patch.whatsapp === 'string') invPatch.whatsapp = patch.whatsapp.trim().slice(0, 40);
       if (typeof patch.username === 'string') invPatch.username = sanitizeStaffUsername(patch.username);
       if (typeof patch.photoDataUrl === 'string') invPatch.photoDataUrl = sanitizeSafePhotoDataUrl(patch.photoDataUrl);
+      if (patch.microworkAliases !== undefined) {
+        invPatch.microworkAliases = parseMicroworkAliasesInput(patch.microworkAliases);
+      }
       await updateDoc(inviteRef, invPatch).catch(() => {});
     }
   }

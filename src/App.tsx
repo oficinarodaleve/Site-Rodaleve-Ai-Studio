@@ -780,10 +780,14 @@ export default function App() {
         />
       )}
 
-      {(isBox || isRelatorio) && (
+      {(isBox || isRelatorio || isSeguradoras) && (
         <PanelSeoHeadSync
           pageSeo={
-            isBox ? panelModules?.box_seo ?? null : panelModules?.relatorio_seo ?? null
+            isBox
+              ? panelModules?.box_seo ?? null
+              : isRelatorio
+                ? panelModules?.relatorio_seo ?? null
+                : panelModules?.seguradoras_seo ?? null
           }
           seo={publicData?.seo ?? null}
           routePath={normalizedRoute}
@@ -809,7 +813,7 @@ export default function App() {
 
       {isSeguradoras ? (
         <ErrorBoundary
-          screenName="Seguradoras & Associações | Rodaleve"
+          screenName={panelModules?.seguradoras_seo?.meta_title || 'Painel Seguradoras | Rodaleve'}
           onReset={() => {
             setError(null);
           }}
@@ -840,6 +844,7 @@ export default function App() {
               <SeguradorasPage
                 user={authUser}
                 logoUrl={panelLogoUrl}
+                seoConfig={panelModules?.seguradoras_seo}
                 onNavigate={navigate}
                 onLogout={handleStaffLogout}
                 onUserUpdated={setAuthUser}

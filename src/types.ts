@@ -541,6 +541,7 @@ export interface PanelModulesAdminConfig {
   seguradoras: SeguradorasModuleConfig;
   box_seo: PanelPageSeoConfig;
   relatorio_seo: PanelPageSeoConfig;
+  seguradoras_seo?: PanelPageSeoConfig;
   credentials: PanelCredentialsMeta;
 }
 
@@ -550,6 +551,7 @@ export interface PublicPanelSeoConfig {
   relatorio_title: string;
   box_seo: PanelPageSeoConfig;
   relatorio_seo: PanelPageSeoConfig;
+  seguradoras_seo?: PanelPageSeoConfig;
 }
 
 export interface PublicBootstrapData {
@@ -586,6 +588,7 @@ export interface AdminUser {
   last_name?: string;
   whatsapp?: string;
   avatar_url?: string;
+  microworkAliases?: string[];
 }
 
 export interface ConsultantProfile {
@@ -596,6 +599,7 @@ export interface ConsultantProfile {
   last_name?: string;
   whatsapp?: string;
   avatar_url?: string;
+  microworkAliases?: string[];
   role?: 'consultant' | 'gestor';
   active: boolean;
   must_change_password?: boolean;

@@ -421,6 +421,10 @@
           "type": "string",
           "enum": ["import", "api"]
         },
+        "managerWhatsapp": {
+          "type": "string",
+          "maxLength": 30
+        },
         "updatedByUid": {
           "type": "string",
           "maxLength": 128
@@ -434,7 +438,7 @@
           "format": "date-time"
         }
       },
-      "required": ["configId", "box", "relatorio", "seguradoras", "updatedAt"]
+      "required": ["configId", "updatedAt"]
     },
     "StaffProfileDoc": {
       "title": "StaffProfileDoc",
@@ -453,6 +457,7 @@
         "active": { "type": "boolean" },
         "linkedUids": { "type": "array", "items": { "type": "string" } },
         "authProviders": { "type": "array", "items": { "type": "string" } },
+        "microworkAliases": { "type": "array", "items": { "type": "string" } },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -474,6 +479,7 @@
         "active": { "type": "boolean" },
         "linkedUids": { "type": "array", "items": { "type": "string" } },
         "authProviders": { "type": "array", "items": { "type": "string" } },
+        "microworkAliases": { "type": "array", "items": { "type": "string" } },
         "createdByUid": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -644,6 +650,38 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "InsurerBindingDoc": {
+      "title": "InsurerBindingDoc",
+      "description": "Razão Social, Microwork aliases, nome fantasia, and CNPJ bindings linking imported O.S. records to insurer/association catalog entities and logos.",
+      "type": "object",
+      "properties": {
+        "bindingId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "insurerId": { "type": "string", "maxLength": 128 },
+        "insurerName": { "type": "string", "maxLength": 120 },
+        "aliases": { "type": "array", "items": { "type": "string" } },
+        "legalNames": { "type": "array", "items": { "type": "string" } },
+        "tradeNames": { "type": "array", "items": { "type": "string" } },
+        "cnpjs": { "type": "array", "items": { "type": "string" } },
+        "source": { "type": "string", "enum": ["seed", "manual", "term"] },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "bindingId",
+        "insurerId",
+        "insurerName",
+        "aliases",
+        "legalNames",
+        "tradeNames",
+        "cnpjs",
+        "updatedByUid",
+        "updatedByName",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -698,6 +736,10 @@
     "/history_access_requests/{requestId}": {
       "schema": { "$ref": "#/entities/HistoryAccessRequestDoc" },
       "description": "Requests to temporarily unlock records older than 6 rolling months, approved or denied by Gestor/Admin."
+    },
+    "/insurer_bindings/{bindingId}": {
+      "schema": { "$ref": "#/entities/InsurerBindingDoc" },
+      "description": "Persistent bindings from Microwork Razão Social and CNPJ strings to insurer/association entities and logos."
     },
     "/test/connection": {
       "schema": { "$ref": "#/entities/ConnectionCheckDoc" },

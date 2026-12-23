@@ -45,7 +45,11 @@ import {
 import { loadTabImportState } from "../../utils/localSpreadsheetStore";
 import { onAuthStateChanged } from "firebase/auth";
 import { auth } from "../../lib/firebase";
-import { hasFirebaseStaffSession } from "../../lib/staffProfiles";
+import {
+  findMatchingStaffProfile,
+  hasFirebaseStaffSession,
+  subscribeStaffProfiles,
+} from "../../lib/staffProfiles";
 import {
   loadSharedTabImportState,
   migrateLocalImportsToFirestore,
@@ -56,6 +60,7 @@ import {
   subscribeDataSourcesConfig,
 } from "../../utils/dataSourcesConfig";
 import { HistoryWindowBanner } from "../internal/HistoryWindowBanner";
+import { OfflineSyncQueueBanner } from "../internal/OfflineSyncQueueBanner";
 import { subscribeHistoryAccessRequests } from "../../lib/historyAccessRequests";
 import {
   filterRowsByHistoryWindow,
@@ -64,6 +69,11 @@ import {
   isDateBeforeHistoryWindow,
   type HistoryAccessRequestDoc,
 } from "../../utils/historyWindow";
+import {
+  buildConsultantScope,
+  doesValueMatchConsultantAliases,
+  filterRowsByConsultantScope,
+} from "../../utils/consultantScope";
 
 export type { OrdemServico, StatusOS };
 
@@ -491,6 +501,10 @@ export function BoxPage({
     effectiveAuthUser?.role === "admin" ||
     effectiveAuthUser?.role === "superadmin" ||
     effectiveAuthUser?.role === "gestor";
+  const consultantScope = useMemo(
+    () => buildConsultantScope(effectiveAuthUser),
+    [effectiveAuthUser]
+  );
   const [firebaseSignedIn, setFirebaseSignedIn] = useState<boolean>(() =>
     hasFirebaseStaffSession(auth.currentUser)
   );
@@ -934,6 +948,40 @@ export function BoxPage({
     return () => unsubAuth();
   }, []);
 
+  // Mantém aliases do Microwork sincronizados ao vivo para consultores
+  useEffect(() => {
+    if (!firebaseSignedIn || !effectiveAuthUser) return;
+    return subscribeStaffProfiles((profiles) => {
+      const myMatch = findMatchingStaffProfile(profiles, {
+        uid: auth.currentUser?.uid || undefined,
+        email: auth.currentUser?.email || effectiveAuthUser.email,
+        username: effectiveAuthUser.username,
+        name: effectiveAuthUser.name,
+      });
+      if (!myMatch) return;
+      const nextAliases = Array.isArray(myMatch.microworkAliases)
+        ? myMatch.microworkAliases
+        : [];
+      const prevAliases = Array.isArray(effectiveAuthUser.microworkAliases)
+        ? effectiveAuthUser.microworkAliases
+        : [];
+      if (
+        nextAliases.join("|") !== prevAliases.join("|") ||
+        (myMatch.name && myMatch.name !== effectiveAuthUser.name)
+      ) {
+        setEffectiveAuthUser((prev) =>
+          prev
+            ? {
+                ...prev,
+                name: myMatch.name || prev.name,
+                microworkAliases: nextAliases,
+              }
+            : prev
+        );
+      }
+    });
+  }, [firebaseSignedIn, effectiveAuthUser?.email, effectiveAuthUser?.username]);
+
   // 3. Migração automática + carregamento inicial + listener em tempo real no Firestore
   const authUserId = effectiveAuthUser ? String(effectiveAuthUser.id) : null;
   const authUserName = effectiveAuthUser?.name;
@@ -1127,6 +1175,9 @@ export function BoxPage({
 
   const ordensComStatusDinamico = useMemo(() => {
     const refNowMs = dynamicClockBucket * 30_000 + 15_000;
+    if (consultantScope.isRestricted && !consultantScope.hasLink) {
+      return [];
+    }
     if (dataSource === "import") {
       if (isBlockedOlderDate && !coveringApprovedBox) {
         return [];
@@ -1136,15 +1187,23 @@ export function BoxPage({
         approvedStart: coveringApprovedBox?.periodStart,
         approvedEnd: coveringApprovedBox?.periodEnd,
       });
-      return adaptImportedRowsToBoxOrders(visibleRows, {
+      const scopedRows = consultantScope.isRestricted
+        ? filterRowsByConsultantScope(visibleRows, consultantScope)
+        : visibleRows;
+      return adaptImportedRowsToBoxOrders(scopedRows, {
         todayIso,
         nowMs: refNowMs,
       });
     }
-    return ordens.map((item) =>
+    const baseList = ordens.map((item) =>
       computeDynamicBoxStatus(item, todayIso, selectedDate, refNowMs)
     );
+    if (!consultantScope.isRestricted) return baseList;
+    return baseList.filter((item) =>
+      doesValueMatchConsultantAliases(item.consultor, consultantScope.normalizedAliases)
+    );
   }, [
+    consultantScope,
     coveringApprovedBox,
     dataSource,
     dynamicClockBucket,
@@ -1797,13 +1856,29 @@ export function BoxPage({
           }}
         />
 
+        <OfflineSyncQueueBanner
+          entityTypes={["internal_import", "internal_config", "staff_profile"]}
+          isGestorOrAdmin={canManageImport}
+        />
+
+        {consultantScope.isRestricted && !consultantScope.hasLink && (
+          <div
+            role="alert"
+            className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-950"
+          >
+            {consultantScope.warningMessage}
+          </div>
+        )}
+
         <LocalExcelImportSection
           tabKey="box"
           variant="slate"
           externalState={importState}
           externalHydrated={importHydrated}
           defaultTableExpanded={false}
+          canImport={true}
           canManageImport={canManageImport}
+          canClearBase={canManageImport}
           firebaseAuthenticated={firebaseSignedIn}
           onGoogleLoginSuccess={() => {
             void loadSharedTabImportState("box", {

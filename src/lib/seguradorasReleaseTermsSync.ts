@@ -27,6 +27,10 @@ import {
   getTodayIsoDateLocal,
   sanitizeInsurerEntityType,
 } from '../utils/seguradoras.ts';
+import {
+  enqueueOfflineMutation,
+  isOfflineOrQuotaError,
+} from './offlineMutationQueue.ts';
 
 const RELEASE_TERMS_COLLECTION = 'seguradoras_release_terms';
 const WRITE_TIMEOUT_MS = 18_000;
@@ -357,6 +361,66 @@ export async function saveSeguradoraReleaseTerm(
     const code = (err as { code?: string })?.code || 'unknown';
     const httpStatus = mapFirestoreErrorCodeToHttpStatus(code);
     const rawMsg = err instanceof Error ? err.message : String(err);
+    if (isOfflineOrQuotaError(err)) {
+      enqueueOfflineMutation({
+        entityType: 'seguradoras_release_term',
+        entityId: termId,
+        label: `Termo O.S. ${safeOs}`,
+        action: 'upsert',
+        payload: {
+          termId,
+          os_number: safeOs,
+          plate: safePlate,
+          chassi: safeChassi,
+          bike_model: safeModel,
+          customer_name: safeCustomer,
+          consultant_name: safeConsultant,
+          insurer_name: safeInsurer,
+          insurer_type: safeInsurerType,
+          claim_number: safeClaim,
+          party_type: safeParty,
+          has_deductible: hasDeductible,
+          deductible_value: deductibleValue,
+          city: RELEASE_TERM_CITY,
+          term_date: termDate,
+          updatedByUid: uid,
+          updatedByName: name,
+          updatedByEmail: email,
+        },
+        baseUpdatedAt: null,
+        actor: { uid, name, email },
+        lastError: rawMsg,
+      });
+      return {
+        ok: true,
+        termId,
+        error: 'Salvo localmente (pendente de sincronização com a nuvem).',
+        errorCode: code,
+        httpStatus,
+        record: {
+          termId,
+          os_number: safeOs,
+          plate: safePlate,
+          chassi: safeChassi,
+          bike_model: safeModel,
+          customer_name: safeCustomer,
+          consultant_name: safeConsultant,
+          insurer_name: safeInsurer,
+          insurer_type: safeInsurerType,
+          claim_number: safeClaim,
+          party_type: safeParty,
+          has_deductible: hasDeductible,
+          deductible_value: deductibleValue,
+          city: RELEASE_TERM_CITY,
+          term_date: termDate,
+          updatedByUid: uid,
+          updatedByName: name,
+          updatedByEmail: email,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+      };
+    }
     const statusLabel = httpStatus ? `HTTP ${httpStatus} · ` : '';
     const detail =
       code === 'permission-denied'

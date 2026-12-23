@@ -23,6 +23,7 @@ import {
   DEFAULT_RELATORIO_MODULE_CONFIG,
   DEFAULT_RELATORIO_SEO_CONFIG,
   DEFAULT_SEGURADORAS_MODULE_CONFIG,
+  DEFAULT_SEGURADORAS_SEO_CONFIG,
   normalizeHttpMethod,
   normalizePanelPageSeo,
   parseAndValidateHeadersJson,
@@ -59,6 +60,7 @@ export interface StoredPanelModulesDocument {
   seguradoras: SeguradorasModuleConfig;
   box_seo: PanelPageSeoConfig;
   relatorio_seo: PanelPageSeoConfig;
+  seguradoras_seo: PanelPageSeoConfig;
 }
 
 function maskSecretValue(raw: string): string {
@@ -156,6 +158,7 @@ export async function getStoredPanelModulesDocument(): Promise<StoredPanelModule
       seguradoras: segDefaults,
       box_seo: { ...DEFAULT_BOX_SEO_CONFIG },
       relatorio_seo: { ...DEFAULT_RELATORIO_SEO_CONFIG },
+      seguradoras_seo: { ...DEFAULT_SEGURADORAS_SEO_CONFIG },
     };
   }
 
@@ -227,6 +230,10 @@ export async function getStoredPanelModulesDocument(): Promise<StoredPanelModule
     },
     box_seo: normalizePanelPageSeo(parsed.box_seo, DEFAULT_BOX_SEO_CONFIG),
     relatorio_seo: normalizePanelPageSeo(parsed.relatorio_seo, DEFAULT_RELATORIO_SEO_CONFIG),
+    seguradoras_seo: normalizePanelPageSeo(
+      parsed.seguradoras_seo,
+      DEFAULT_SEGURADORAS_SEO_CONFIG
+    ),
   };
 }
 
@@ -238,6 +245,7 @@ export async function getPublicPanelSeoConfig(): Promise<PublicPanelSeoConfig> {
     relatorio_title: doc.relatorio_title,
     box_seo: doc.box_seo,
     relatorio_seo: doc.relatorio_seo,
+    seguradoras_seo: doc.seguradoras_seo,
   };
 }
 
@@ -368,6 +376,7 @@ export async function getAdminPanelModulesConfig(): Promise<PanelModulesAdminCon
     seguradoras: doc.seguradoras,
     box_seo: doc.box_seo,
     relatorio_seo: doc.relatorio_seo,
+    seguradoras_seo: doc.seguradoras_seo,
     credentials: {
       has_token: Boolean(effectiveToken),
       token_masked: maskSecretValue(effectiveToken),
@@ -399,6 +408,7 @@ export interface SavePanelModulesInput {
   seguradoras?: Partial<SeguradorasModuleConfig>;
   box_seo?: Partial<PanelPageSeoConfig>;
   relatorio_seo?: Partial<PanelPageSeoConfig>;
+  seguradoras_seo?: Partial<PanelPageSeoConfig>;
   credentials?: {
     new_token?: string;
     clear_token?: boolean;
@@ -657,6 +667,9 @@ export async function saveAdminPanelModulesConfig(
     relatorio_seo: input.relatorio_seo
       ? normalizePanelPageSeo(input.relatorio_seo, current.relatorio_seo)
       : current.relatorio_seo,
+    seguradoras_seo: input.seguradoras_seo
+      ? normalizePanelPageSeo(input.seguradoras_seo, current.seguradoras_seo)
+      : current.seguradoras_seo,
   };
 
   await upsertSettingValue(PANEL_BOX_RELATORIO_CONFIG_KEY, JSON.stringify(nextDoc));

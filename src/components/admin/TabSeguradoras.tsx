@@ -67,6 +67,7 @@ import {
   subscribeDataSourcesConfig,
 } from '../../utils/dataSourcesConfig';
 import { HistoryWindowBanner } from '../internal/HistoryWindowBanner';
+import { OfflineSyncQueueBanner } from '../internal/OfflineSyncQueueBanner';
 import { subscribeHistoryAccessRequests } from '../../lib/historyAccessRequests';
 import {
   filterRowsByHistoryWindow,
@@ -75,6 +76,10 @@ import {
   isRangeBeforeHistoryWindow,
   type HistoryAccessRequestDoc,
 } from '../../utils/historyWindow';
+import {
+  buildConsultantScope,
+  filterOrdersByConsultantScope,
+} from '../../utils/consultantScope';
 import {
   canUseFirestoreClientSync,
   deleteInsurerFromFirestore,
@@ -99,6 +104,11 @@ import {
   resolveCanonicalInsurerId,
   subscribeSeguradoraLogos,
 } from '../../lib/seguradorasLogosSync';
+import {
+  getCachedInsurerBindings,
+  subscribeInsurerBindings,
+  type InsurerBindingDoc,
+} from '../../lib/insurerBindings';
 import { ReleaseTermModal } from '../seguradoras/ReleaseTermModal';
 import { InsurerLogosManagerModal } from '../seguradoras/InsurerLogosManagerModal';
 import {
@@ -330,6 +340,7 @@ export function TabSeguradoras({
   const [checklistsByDocId, setChecklistsByDocId] = useState<Record<string, SeguradoraChecklistRecord>>({});
   const [releaseTermsByDocId, setReleaseTermsByDocId] = useState<Record<string, SeguradoraReleaseTermRecord>>({});
   const [logosById, setLogosById] = useState<Record<string, SeguradoraLogoRecord>>({});
+  const [bindings, setBindings] = useState<InsurerBindingDoc[]>(() => getCachedInsurerBindings());
   const [cloudStaffProfiles, setCloudStaffProfiles] = useState<StaffProfileDoc[]>([]);
   const [savingChecklistId, setSavingChecklistId] = useState<string | null>(null);
   const [releaseTermOrder, setReleaseTermOrder] = useState<InsurerOrder | null>(null);
@@ -812,11 +823,22 @@ export function TabSeguradoras({
               if (myMatch && onUserUpdated) {
                 const nextName = myMatch.name?.trim() || user.name;
                 const nextAvatar = myMatch.photoDataUrl || user.avatar_url;
-                if (nextName !== user.name || nextAvatar !== user.avatar_url) {
+                const nextAliases = Array.isArray(myMatch.microworkAliases)
+                  ? myMatch.microworkAliases
+                  : [];
+                const prevAliases = Array.isArray(user.microworkAliases)
+                  ? user.microworkAliases
+                  : [];
+                if (
+                  nextName !== user.name ||
+                  nextAvatar !== user.avatar_url ||
+                  nextAliases.join('|') !== prevAliases.join('|')
+                ) {
                   onUserUpdated({
                     ...user,
                     name: nextName,
                     avatar_url: nextAvatar,
+                    microworkAliases: nextAliases,
                   });
                 }
               }
@@ -849,6 +871,14 @@ export function TabSeguradoras({
         )
       : () => {};
 
+    const unsubBindings = firebaseSignedIn
+      ? subscribeInsurerBindings((nextBindings) => {
+          if (!cancelled) {
+            setBindings(nextBindings);
+          }
+        })
+      : () => {};
+
     return () => {
       cancelled = true;
       unsubDataSources();
@@ -858,6 +888,7 @@ export function TabSeguradoras({
       unsubLogos();
       unsubProfiles();
       unsubInsurers();
+      unsubBindings();
     };
   }, [firebaseSignedIn, isAdmin, isGestor, onToast, onUserUpdated, user.avatar_url, user.email, user.id, user.name, user.role, user.username]);
 
@@ -1118,13 +1149,32 @@ export function TabSeguradoras({
     ? normalizeConsultantUsername(user.username || '')
     : '';
 
+  const consultantScope = useMemo(() => {
+    const matchedProfile = findMatchingStaffProfile(cloudStaffProfiles, {
+      uid: auth.currentUser?.uid || undefined,
+      email: auth.currentUser?.email || user.email,
+      username: user.username,
+      name: user.name,
+    });
+    return buildConsultantScope({
+      role: user.role,
+      microworkAliases: matchedProfile?.microworkAliases ?? user.microworkAliases ?? [],
+      name: matchedProfile?.name || user.name,
+      username: user.username,
+      email: user.email,
+    });
+  }, [cloudStaffProfiles, user.email, user.microworkAliases, user.name, user.role, user.username]);
+
   const baseScopeOrders = useMemo(() => {
-    if (dataSource === 'import') return activeOrders;
-    if (!isConsultant || !loggedConsultantKey) return activeOrders;
+    if (!consultantScope.isRestricted) return activeOrders;
+    if (!consultantScope.hasLink) return [];
+    const byAliases = filterOrdersByConsultantScope(activeOrders, consultantScope);
+    if (dataSource === 'import') return byAliases;
+    if (byAliases.length > 0 || !loggedConsultantKey) return byAliases;
     return activeOrders.filter(
       (order) => normalizeConsultantUsername(order.consultant_username) === loggedConsultantKey
     );
-  }, [activeOrders, dataSource, isConsultant, loggedConsultantKey]);
+  }, [activeOrders, consultantScope, dataSource, loggedConsultantKey]);
 
   // Escopo do período selecionado: garante consistência total entre KPIs, totais, filtros e lista
   const periodScopeOrders = useMemo(
@@ -2958,13 +3008,37 @@ export function TabSeguradoras({
         }}
       />
 
+      <OfflineSyncQueueBanner
+        entityTypes={[
+          'internal_import',
+          'seguradoras_checklist',
+          'seguradoras_release_term',
+          'insurer_binding',
+          'internal_config',
+          'staff_profile',
+          'staff_invite',
+        ]}
+        isGestorOrAdmin={isAdmin || isGestor}
+      />
+
+      {consultantScope.isRestricted && !consultantScope.hasLink && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-950"
+        >
+          {consultantScope.warningMessage}
+        </div>
+      )}
+
       <LocalExcelImportSection
         tabKey="seguradoras"
         variant="glass"
         externalState={importState}
         externalHydrated={importHydrated}
         defaultTableExpanded={false}
+        canImport={true}
         canManageImport={isAdmin || isGestor}
+        canClearBase={isAdmin || isGestor}
         firebaseAuthenticated={firebaseSignedIn}
         onGoogleLoginSuccess={reloadSharedImport}
         currentUser={
@@ -5012,9 +5086,57 @@ export function TabSeguradoras({
           onClose={() => setLogosModalOpen(false)}
           insurers={insurers}
           logosById={logosById}
+          bindings={bindings}
+          orders={activeOrders}
           linkedInsurerKeys={linkedInsurerKeys}
+          actorUid={auth.currentUser?.uid || String(user.id)}
           actorName={user.name}
+          actorEmail={user.email}
           onLogosChanged={setLogosById}
+          onBindingChanged={(updatedBinding) =>
+            setBindings((prev) => {
+              const rest = prev.filter((b) => b.bindingId !== updatedBinding.bindingId);
+              return [...rest, updatedBinding].sort((a, b) =>
+                a.insurerName.localeCompare(b.insurerName, 'pt-BR')
+              );
+            })
+          }
+          onCreateInsurer={async (name, entityType) => {
+            const cleanName = name.trim();
+            if (!cleanName) return;
+            const nowIso = new Date().toISOString();
+            const slugId =
+              cleanName
+                .toLowerCase()
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-+|-+$/g, '') || `seg-${Date.now().toString(36)}`;
+            const candidate: InsurerCompany = {
+              id: slugId,
+              name: cleanName,
+              entity_type: entityType,
+              phone: '',
+              notes: '',
+              active: true,
+              sort_order: entityType === 'Associação' ? 40 : 60,
+              created_at: nowIso,
+              updated_at: nowIso,
+            };
+            if (canUseFirestoreClientSync()) {
+              await syncInsurerToFirestore(candidate, { deleted: false });
+            }
+            const nextList = [...insurers.filter((i) => i.id !== candidate.id), candidate].sort(
+              (a, b) => {
+                if (a.entity_type !== b.entity_type) {
+                  return a.entity_type === 'Associação' ? -1 : 1;
+                }
+                return a.sort_order - b.sort_order || a.name.localeCompare(b.name, 'pt-BR');
+              }
+            );
+            setInsurers(nextList);
+            persistLocalSnapshot(orders, nextList, consultants);
+          }}
           onToast={(msg, type) =>
             onToast(type === 'error' ? 'error' : 'success', msg)
           }
@@ -5030,6 +5152,7 @@ export function TabSeguradoras({
             : null
         }
         insurers={insurers}
+        bindings={bindings}
         logosById={logosById}
         actor={{
           uid: auth.currentUser?.uid || String(user.id),
@@ -5056,6 +5179,14 @@ export function TabSeguradoras({
           };
         })()}
         onClose={() => setReleaseTermOrder(null)}
+        onBindingSaved={(updatedBinding) =>
+          setBindings((prev) => {
+            const rest = prev.filter((b) => b.bindingId !== updatedBinding.bindingId);
+            return [...rest, updatedBinding].sort((a, b) =>
+              a.insurerName.localeCompare(b.insurerName, 'pt-BR')
+            );
+          })
+        }
         onSaved={(record) =>
           setReleaseTermsByDocId((prev) => ({
             ...prev,

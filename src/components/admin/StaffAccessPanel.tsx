@@ -39,6 +39,7 @@ import {
   updateStaffProfileRoleOrStatus,
   upsertStaffInvite,
 } from '../../lib/staffProfiles';
+import { parseMicroworkAliasesInput } from '../../utils/consultantScope';
 
 interface StaffAccessPanelProps {
   onToast: (type: 'success' | 'error', msg: string) => void;
@@ -53,6 +54,7 @@ type EditableEntry =
       lastName: string;
       whatsapp: string;
       username: string;
+      microworkAliasesText: string;
       photoDataUrl: string;
       role: StaffRole;
       active: boolean;
@@ -66,6 +68,7 @@ type EditableEntry =
       lastName: string;
       whatsapp: string;
       username: string;
+      microworkAliasesText: string;
       photoDataUrl: string;
       role: StaffRole;
       active: boolean;
@@ -115,6 +118,7 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
   const [newLastName, setNewLastName] = useState('');
   const [newWhatsapp, setNewWhatsapp] = useState('');
   const [newUsername, setNewUsername] = useState('');
+  const [newMicroworkAliasesText, setNewMicroworkAliasesText] = useState('');
   const [newPhotoDataUrl, setNewPhotoDataUrl] = useState('');
   const [newRole, setNewRole] = useState<StaffRole>('consultant');
   const [newActive, setNewActive] = useState(true);
@@ -226,6 +230,7 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
         lastName: newLastName,
         whatsapp: newWhatsapp,
         username: newUsername,
+        microworkAliases: parseMicroworkAliasesInput(newMicroworkAliasesText),
         photoDataUrl: newPhotoDataUrl,
         role: newRole,
         active: newActive,
@@ -236,6 +241,7 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
       setNewLastName('');
       setNewWhatsapp('');
       setNewUsername('');
+      setNewMicroworkAliasesText('');
       setNewPhotoDataUrl('');
       setNewRole('consultant');
       setNewActive(true);
@@ -273,6 +279,7 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
           lastName: editing.lastName.trim(),
           whatsapp: editing.whatsapp.trim(),
           username: sanitizeStaffUsername(editing.username),
+          microworkAliases: parseMicroworkAliasesInput(editing.microworkAliasesText),
           photoDataUrl: editing.photoDataUrl,
           role: editing.role,
           active: editing.active,
@@ -287,6 +294,7 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
             lastName: editing.lastName.trim(),
             whatsapp: editing.whatsapp.trim(),
             username: sanitizeStaffUsername(editing.username),
+            microworkAliases: parseMicroworkAliasesInput(editing.microworkAliasesText),
             photoDataUrl: editing.photoDataUrl,
             role: editing.role,
             active: editing.active,
@@ -621,6 +629,18 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
                     <option value="inactive">Inativo</option>
                   </select>
                 </div>
+                <div className="md:col-span-9">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                    Nome(s) no Microwork (separados por vírgula — obrigatório p/ Consultor ver seus dados)
+                  </label>
+                  <input
+                    type="text"
+                    value={newMicroworkAliasesText}
+                    onChange={(e) => setNewMicroworkAliasesText(e.target.value)}
+                    placeholder="Ex.: CAROL, ANA CAROLINA SILVA"
+                    className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
+                  />
+                </div>
                 <div className="flex items-end md:col-span-3">
                   <button
                     type="submit"
@@ -707,6 +727,13 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
                                 <Phone className="h-2.5 w-2.5" /> {inv.whatsapp}
                               </p>
                             )}
+                            {inv.role === 'consultant' && (
+                              <p className={`text-[10px] font-medium ${(inv.microworkAliases || []).length > 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
+                                {(inv.microworkAliases || []).length > 0
+                                  ? `Microwork: ${(inv.microworkAliases || []).join(', ')}`
+                                  : 'Sem vínculo Microwork — Consultor verá 0 registros até vincular'}
+                              </p>
+                            )}
                           </div>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -736,6 +763,7 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
                                   lastName: inv.lastName || split.lastName,
                                   whatsapp: inv.whatsapp || '',
                                   username: inv.username || '',
+                                  microworkAliasesText: (inv.microworkAliases || []).join(', '),
                                   photoDataUrl: inv.photoDataUrl || '',
                                   role: inv.role,
                                   active: inv.active,
@@ -859,6 +887,13 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
                                 <Phone className="h-2.5 w-2.5" /> {prof.whatsapp}
                               </p>
                             )}
+                            {prof.role === 'consultant' && (
+                              <p className={`text-[10px] font-medium ${(prof.microworkAliases || []).length > 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
+                                {(prof.microworkAliases || []).length > 0
+                                  ? `Microwork: ${(prof.microworkAliases || []).join(', ')}`
+                                  : 'Sem vínculo Microwork — Consultor verá 0 registros até vincular'}
+                              </p>
+                            )}
                           </div>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -889,6 +924,7 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
                                   lastName: prof.lastName || split.lastName,
                                   whatsapp: prof.whatsapp || '',
                                   username: prof.username || '',
+                                  microworkAliasesText: (prof.microworkAliases || []).join(', '),
                                   photoDataUrl: prof.photoDataUrl || '',
                                   role: prof.role,
                                   active: prof.active,
@@ -1077,6 +1113,23 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
                     )
                   }
                   className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                  Nome(s) no Microwork (separados por vírgula)
+                </label>
+                <input
+                  type="text"
+                  disabled={!callerCanManageTeam}
+                  value={editing.microworkAliasesText}
+                  onChange={(e) =>
+                    setEditing((prev) =>
+                      prev ? { ...prev, microworkAliasesText: e.target.value } : prev
+                    )
+                  }
+                  placeholder="Ex.: CAROL, ANA CAROLINA SILVA"
+                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none disabled:opacity-60"
                 />
               </div>
               {!isBootstrappedAdminEmail(editing.email) &&

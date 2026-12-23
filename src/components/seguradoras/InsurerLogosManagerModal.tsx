@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Building2, ImagePlus, Loader2, Trash2, X } from 'lucide-react';
+import { Building2, ImagePlus, Link2, Loader2, Plus, Search, Trash2, X } from 'lucide-react';
 import type { InsurerCompany, InsurerEntityType, SeguradoraLogoRecord } from '../../types';
 import {
   DEFAULT_INSURERS_SEED,
@@ -14,15 +14,30 @@ import {
   resolveCanonicalInsurerId,
   saveSeguradoraLogo,
 } from '../../lib/seguradorasLogosSync';
+import {
+  findUnlinkedMicroworkNames,
+  formatCnpj,
+  linkMicroworkNameToInsurer,
+  normalizeCnpj,
+  sanitizeBindingId,
+  upsertInsurerBinding,
+  type InsurerBindingDoc,
+} from '../../lib/insurerBindings';
 
 interface InsurerLogosManagerModalProps {
   open: boolean;
   onClose: () => void;
   insurers: InsurerCompany[];
   logosById: Record<string, SeguradoraLogoRecord>;
+  bindings?: InsurerBindingDoc[];
+  orders?: Array<{ insurer_name?: string; cnpj?: string; os_number?: string }>;
   linkedInsurerKeys?: Set<string>;
+  actorUid?: string | null;
   actorName?: string | null;
+  actorEmail?: string | null;
   onLogosChanged: (nextMap: Record<string, SeguradoraLogoRecord>) => void;
+  onBindingChanged?: (binding: InsurerBindingDoc) => void;
+  onCreateInsurer?: (name: string, entityType: InsurerEntityType) => Promise<void> | void;
   onToast?: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -82,12 +97,28 @@ export function InsurerLogosManagerModal({
   onClose,
   insurers,
   logosById,
+  bindings = [],
+  orders = [],
   linkedInsurerKeys,
+  actorUid,
   actorName,
+  actorEmail,
   onLogosChanged,
+  onBindingChanged,
+  onCreateInsurer,
   onToast,
 }: InsurerLogosManagerModalProps) {
+  const [activeTab, setActiveTab] = useState<'logos' | 'vinculos'>('logos');
   const [filterType, setFilterType] = useState<'ALL' | InsurerEntityType>('ALL');
+  const [bindingSearch, setBindingSearch] = useState('');
+  const [editingBindingId, setEditingBindingId] = useState<string | null>(null);
+  const [draftLegalNames, setDraftLegalNames] = useState('');
+  const [draftAliases, setDraftAliases] = useState('');
+  const [draftTradeNames, setDraftTradeNames] = useState('');
+  const [draftCnpjs, setDraftCnpjs] = useState('');
+  const [linkingRawName, setLinkingRawName] = useState<string | null>(null);
+  const [linkingTargetId, setLinkingTargetId] = useState<string>('');
+  const [savingBinding, setSavingBinding] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [pendingUpload, setPendingUpload] = useState<{
     name: string;
@@ -179,7 +210,124 @@ export function InsurerLogosManagerModal({
     return catalogItems.filter((item) => item.entity_type === filterType);
   }, [catalogItems, filterType]);
 
+  const unlinkedNames = useMemo(
+    () => findUnlinkedMicroworkNames(orders, bindings, insurers),
+    [bindings, insurers, orders]
+  );
+
+  const visibleBindingItems = useMemo(() => {
+    const q = bindingSearch.trim().toLowerCase();
+    if (!q) return catalogItems;
+    return catalogItems.filter((item) => {
+      const b = bindings.find(
+        (x) =>
+          x.insurerId === item.id ||
+          x.bindingId === sanitizeBindingId(item.id) ||
+          x.insurerName.toLowerCase() === item.name.toLowerCase()
+      );
+      const haystack = [
+        item.name,
+        ...(b?.legalNames || []),
+        ...(b?.aliases || []),
+        ...(b?.tradeNames || []),
+        ...(b?.cnpjs || []),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [bindingSearch, bindings, catalogItems]);
+
   if (!open) return null;
+
+  const actorObj = {
+    uid: actorUid || 'gestor',
+    name: actorName || 'Gestor',
+    email: actorEmail || '',
+  };
+
+  const openBindingEditor = (item: { id: string; name: string }) => {
+    const existing = bindings.find(
+      (b) =>
+        b.insurerId === item.id ||
+        b.bindingId === sanitizeBindingId(item.id) ||
+        b.insurerName.toLowerCase() === item.name.toLowerCase()
+    );
+    setEditingBindingId(item.id);
+    setDraftLegalNames((existing?.legalNames || []).join('\n'));
+    setDraftAliases((existing?.aliases || []).join('\n'));
+    setDraftTradeNames((existing?.tradeNames || [item.name]).join('\n'));
+    setDraftCnpjs((existing?.cnpjs || []).map((c) => formatCnpj(c)).join('\n'));
+  };
+
+  const handleSaveBindingEditor = async (item: { id: string; name: string }) => {
+    setSavingBinding(true);
+    try {
+      const splitLines = (raw: string) =>
+        raw
+          .split(/[\n;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+      const cnpjs = draftCnpjs
+        .split(/[\n;,]+/)
+        .map((s) => normalizeCnpj(s))
+        .filter(Boolean);
+      const res = await upsertInsurerBinding({
+        insurerId: item.id,
+        insurerName: item.name,
+        legalNames: splitLines(draftLegalNames),
+        aliases: splitLines(draftAliases),
+        tradeNames: splitLines(draftTradeNames),
+        cnpjs,
+        source: 'manual',
+        actor: actorObj,
+      });
+      onBindingChanged?.(res.binding);
+      setEditingBindingId(null);
+      onToast?.(
+        res.synced
+          ? `Vínculos de ${item.name} salvos na nuvem!`
+          : `Vínculos de ${item.name} salvos localmente (pendente de sincronização).`,
+        res.synced ? 'success' : 'info'
+      );
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : 'Erro ao salvar vínculos.', 'error');
+    } finally {
+      setSavingBinding(false);
+    }
+  };
+
+  const handleQuickLinkUnlinked = async (rawName: string, sampleCnpj?: string) => {
+    const target = catalogItems.find((i) => i.id === linkingTargetId);
+    if (!target) {
+      onToast?.('Escolha uma seguradora ou associação existente.', 'error');
+      return;
+    }
+    setSavingBinding(true);
+    try {
+      const res = await linkMicroworkNameToInsurer({
+        insurerId: target.id,
+        insurerName: target.name,
+        rawName,
+        cnpj: sampleCnpj,
+        source: 'manual',
+        actor: actorObj,
+      });
+      onBindingChanged?.(res.binding);
+      setLinkingRawName(null);
+      setLinkingTargetId('');
+      onToast?.(
+        res.synced
+          ? `"${rawName}" vinculado a ${target.name} na nuvem.`
+          : `"${rawName}" vinculado localmente a ${target.name} (pendente de sincronização).`,
+        res.synced ? 'success' : 'info'
+      );
+    } catch (err) {
+      onToast?.(err instanceof Error ? err.message : 'Erro ao vincular nome.', 'error');
+    } finally {
+      setSavingBinding(false);
+    }
+  };
 
   const triggerUpload = (name: string, entityType: InsurerEntityType) => {
     setPendingUpload({ name, entityType });
@@ -274,8 +422,44 @@ export function InsurerLogosManagerModal({
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3">
+          <div className="flex items-center gap-1.5 text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => setActiveTab('logos')}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 transition-colors ${
+                activeTab === 'logos'
+                  ? 'border-brand/40 bg-brand-soft text-brand-text'
+                  : 'border-border bg-surface text-ink-muted hover:text-ink'
+              }`}
+            >
+              <ImagePlus className="h-3.5 w-3.5" />
+              Logos ({counts.withLogo}/{counts.total})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('vinculos')}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 transition-colors ${
+                activeTab === 'vinculos'
+                  ? 'border-brand/40 bg-brand-soft text-brand-text'
+                  : 'border-border bg-surface text-ink-muted hover:text-ink'
+              }`}
+            >
+              <Link2 className="h-3.5 w-3.5" />
+              Vínculos Razão Social &amp; CNPJ
+              {unlinkedNames.length > 0 && (
+                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-200">
+                  {unlinkedNames.length}
+                </span>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {activeTab === 'logos' && (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold">
             <button
               type="button"
               onClick={() => setFilterType('ALL')}
@@ -388,6 +572,230 @@ export function InsurerLogosManagerModal({
             );
           })}
         </div>
+          </>
+        )}
+
+        {activeTab === 'vinculos' && (
+          <div className="space-y-4">
+            {unlinkedNames.length > 0 && (
+              <div className="rounded-xl border border-amber-300 bg-amber-50/75 p-4 space-y-2.5 text-amber-950">
+                <div>
+                  <h4 className="text-xs font-bold">
+                    Nomes do Microwork sem vínculo ({unlinkedNames.length})
+                  </h4>
+                  <p className="text-[11px] text-amber-900">
+                    Vincule estes nomes a uma seguradora/associação existente ou crie um novo cadastro para que o Termo de Liberação encontre a logo automaticamente.
+                  </p>
+                </div>
+                <div className="space-y-2 max-h-64 overflow-y-auto">
+                  {unlinkedNames.map((entry) => (
+                    <div
+                      key={entry.normalizedName}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-bold text-slate-900 break-words">{entry.rawName}</p>
+                        <p className="text-[11px] text-slate-600 tabular-nums">
+                          {entry.orderCount} O.S. ({entry.rowCount} linha{entry.rowCount > 1 ? 's' : ''})
+                          {entry.sampleCnpj ? ` • CNPJ: ${formatCnpj(entry.sampleCnpj)}` : ''}
+                        </p>
+                      </div>
+                      {linkingRawName === entry.rawName ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <select
+                            value={linkingTargetId}
+                            onChange={(e) => setLinkingTargetId(e.target.value)}
+                            className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-900"
+                          >
+                            <option value="">Selecionar entidade...</option>
+                            {catalogItems.map((ci) => (
+                              <option key={ci.id} value={ci.id}>
+                                {ci.name} ({ci.entity_type})
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={savingBinding || !linkingTargetId}
+                            onClick={() => void handleQuickLinkUnlinked(entry.rawName, entry.sampleCnpj)}
+                            className="h-8 cursor-pointer rounded-lg bg-slate-900 px-3 text-[11px] font-bold text-white hover:bg-slate-800 disabled:opacity-50"
+                          >
+                            Salvar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLinkingRawName(null);
+                              setLinkingTargetId('');
+                            }}
+                            className="h-8 cursor-pointer rounded-lg border border-slate-300 px-2.5 text-[11px] font-semibold text-slate-700"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLinkingRawName(entry.rawName);
+                              setLinkingTargetId('');
+                            }}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-amber-300 bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-200"
+                          >
+                            <Link2 className="h-3 w-3" />
+                            Vincular existente
+                          </button>
+                          {onCreateInsurer && (
+                            <button
+                              type="button"
+                              onClick={() => void onCreateInsurer(entry.rawName, 'Associação')}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-slate-100"
+                            >
+                              <Plus className="h-3 w-3" />
+                              Criar cadastro
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted" />
+              <input
+                type="text"
+                value={bindingSearch}
+                onChange={(e) => setBindingSearch(e.target.value)}
+                placeholder="Filtrar vínculos por nome fantasia, razão social ou CNPJ..."
+                className="w-full rounded-xl border border-border bg-card pl-8 pr-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
+              />
+            </div>
+
+            <div className="space-y-2.5">
+              {visibleBindingItems.map((item) => {
+                const binding = bindings.find(
+                  (b) =>
+                    b.insurerId === item.id ||
+                    b.bindingId === sanitizeBindingId(item.id) ||
+                    b.insurerName.toLowerCase() === item.name.toLowerCase()
+                );
+                const isEditing = editingBindingId === item.id;
+                return (
+                  <div
+                    key={`binding-${item.id}`}
+                    className="rounded-xl border border-border bg-card p-3.5 space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-ink">
+                          {item.name}{' '}
+                          <span className="font-normal text-ink-muted">({item.entity_type})</span>
+                        </p>
+                        {!isEditing && (
+                          <div className="mt-1 space-y-0.5 text-[11px] text-ink-muted">
+                            <p>
+                              <strong>Razão social:</strong>{' '}
+                              {(binding?.legalNames || []).join(' • ') || '—'}
+                            </p>
+                            <p>
+                              <strong>Nomes Microwork:</strong>{' '}
+                              {(binding?.aliases || []).join(' • ') || '—'}
+                            </p>
+                            <p>
+                              <strong>CNPJ(s):</strong>{' '}
+                              {(binding?.cnpjs || []).map((c) => formatCnpj(c)).join(' • ') || '—'}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                      {!isEditing && (
+                        <button
+                          type="button"
+                          onClick={() => openBindingEditor(item)}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border bg-surface px-2.5 py-1 text-[11px] font-bold text-ink hover:border-brand/50"
+                        >
+                          <Link2 className="h-3 w-3" />
+                          Editar vínculos
+                        </button>
+                      )}
+                    </div>
+
+                    {isEditing && (
+                      <div className="grid grid-cols-1 gap-2.5 pt-2 border-t border-border/60 sm:grid-cols-2">
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase text-ink-muted">
+                            Razão Social (1 por linha)
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={draftLegalNames}
+                            onChange={(e) => setDraftLegalNames(e.target.value)}
+                            className="mt-1 w-full rounded-lg border border-border bg-surface p-2 text-xs text-ink"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase text-ink-muted">
+                            Nomes no Microwork / Aliases (1 por linha)
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={draftAliases}
+                            onChange={(e) => setDraftAliases(e.target.value)}
+                            className="mt-1 w-full rounded-lg border border-border bg-surface p-2 text-xs text-ink"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase text-ink-muted">
+                            Nome Fantasia (1 por linha)
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={draftTradeNames}
+                            onChange={(e) => setDraftTradeNames(e.target.value)}
+                            className="mt-1 w-full rounded-lg border border-border bg-surface p-2 text-xs text-ink"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase text-ink-muted">
+                            CNPJ(s) (1 por linha, opcional)
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={draftCnpjs}
+                            onChange={(e) => setDraftCnpjs(e.target.value)}
+                            placeholder="00.000.000/0000-00"
+                            className="mt-1 w-full rounded-lg border border-border bg-surface p-2 font-mono text-xs text-ink"
+                          />
+                        </div>
+                        <div className="sm:col-span-2 flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingBindingId(null)}
+                            className="cursor-pointer rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-ink-muted"
+                          >
+                            Cancelar
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingBinding}
+                            onClick={() => void handleSaveBindingEditor(item)}
+                            className="cursor-pointer rounded-lg bg-brand px-3.5 py-1.5 text-xs font-bold text-on-brand hover:bg-brand-hover disabled:opacity-50"
+                          >
+                            {savingBinding ? 'Salvando...' : 'Salvar vínculos'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
