@@ -96,15 +96,28 @@ import {
   type SeguradoraChecklistRecord,
 } from '../../lib/seguradorasChecklistSync';
 import {
+  countPendingSeguradoraLogos,
+  createSeguradoraLogoSyncHandler,
   findLogoForInsurerName,
   resolveCanonicalInsurerId,
   subscribeSeguradoraLogos,
+  type LogosCloudStatus,
 } from '../../lib/seguradorasLogosSync';
 import {
+  loadCachedInsurerLogos,
+  loadCachedInsurerLogosSync,
+  refreshCachedLogosBindingMetadata,
+} from '../../lib/seguradorasLogosCache';
+import {
+  createInsurerBindingSyncHandler,
   getCachedInsurerBindings,
   subscribeInsurerBindings,
   type InsurerBindingDoc,
 } from '../../lib/insurerBindings';
+import {
+  flushOfflineMutations,
+  listOfflineMutations,
+} from '../../lib/offlineMutationQueue';
 import { ReleaseTermModal } from '../seguradoras/ReleaseTermModal';
 import { InsurerLogosManagerModal } from '../seguradoras/InsurerLogosManagerModal';
 import {
@@ -335,7 +348,12 @@ export function TabSeguradoras({
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
   const [expandedOrderIds, setExpandedOrderIds] = useState<Record<string, boolean>>({});
   const [checklistsByDocId, setChecklistsByDocId] = useState<Record<string, SeguradoraChecklistRecord>>({});
-  const [logosById, setLogosById] = useState<Record<string, SeguradoraLogoRecord>>({});
+  const [logosById, setLogosById] = useState<Record<string, SeguradoraLogoRecord>>(() =>
+    loadCachedInsurerLogosSync()
+  );
+  const [logosCloudStatus, setLogosCloudStatus] = useState<LogosCloudStatus>('loading');
+  const [logosLastSyncedAt, setLogosLastSyncedAt] = useState<string | null>(null);
+  const [logosSyncError, setLogosSyncError] = useState<string | null>(null);
   const [bindings, setBindings] = useState<InsurerBindingDoc[]>(() => getCachedInsurerBindings());
   const [cloudStaffProfiles, setCloudStaffProfiles] = useState<StaffProfileDoc[]>([]);
   const [savingChecklistId, setSavingChecklistId] = useState<string | null>(null);
@@ -771,22 +789,30 @@ export function TabSeguradoras({
         )
       : () => {};
 
-    const unsubLogos = firebaseSignedIn
-      ? subscribeSeguradoraLogos(
-          (records) => {
-            if (!cancelled) {
-              setLogosById(records);
-            }
-          },
-          (err, meta) => {
-            console.error('[Seguradoras Logos Sync ERROR]', {
-              code: meta?.code,
-              httpStatus: meta?.httpStatus,
-              message: err.message,
-            });
+    const unsubLogos = subscribeSeguradoraLogos(
+      (records) => {
+        if (!cancelled) {
+          setLogosById(records);
+        }
+      },
+      (err, meta) => {
+        console.error('[Seguradoras Logos Sync ERROR]', {
+          code: meta?.code,
+          httpStatus: meta?.httpStatus,
+          status: meta?.status,
+          message: err.message,
+        });
+      },
+      (statusMeta) => {
+        if (!cancelled) {
+          setLogosCloudStatus(statusMeta.status);
+          if (statusMeta.lastSyncedAt) {
+            setLogosLastSyncedAt(statusMeta.lastSyncedAt);
           }
-        )
-      : () => {};
+          setLogosSyncError(statusMeta.errorMessage || null);
+        }
+      }
+    );
 
     const unsubProfiles = firebaseSignedIn
       ? subscribeStaffProfiles(
@@ -854,6 +880,11 @@ export function TabSeguradoras({
       ? subscribeInsurerBindings((nextBindings) => {
           if (!cancelled) {
             setBindings(nextBindings);
+            void refreshCachedLogosBindingMetadata(nextBindings).then((refreshed) => {
+              if (!cancelled && Object.keys(refreshed).length > 0) {
+                setLogosById(refreshed);
+              }
+            });
           }
         })
       : () => {};
@@ -885,16 +916,53 @@ export function TabSeguradoras({
     []
   );
 
+  const syncPendingSeguradorasQueue = useCallback(
+    async (options?: { force?: boolean; onlyId?: string }) => {
+      if (!firebaseSignedIn) return;
+      const pendingRelevant = listOfflineMutations({
+        entityTypes: ['seguradora_logo', 'insurer_binding'],
+      });
+      if (pendingRelevant.length === 0) return;
+
+      const res = await flushOfflineMutations(
+        {
+          seguradora_logo: createSeguradoraLogoSyncHandler(),
+          insurer_binding: createInsurerBindingSyncHandler(),
+        },
+        options
+      );
+      const nextCachedLogos = await loadCachedInsurerLogos();
+      setLogosById(nextCachedLogos);
+      if (res.synced > 0) {
+        setLogosCloudStatus('cloud');
+        setLogosLastSyncedAt(new Date().toISOString());
+        setLogosSyncError(null);
+        if (options?.force) {
+          onToast('success', `${res.synced} pendência(s) de logos/vínculos sincronizada(s) com a nuvem.`);
+        }
+      } else if (options?.force && res.failed > 0) {
+        onToast('error', 'A nuvem ainda está indisponível ou sem cota. As logos seguem salvas no cache local.');
+      }
+    },
+    [firebaseSignedIn, onToast]
+  );
+
   // Listeners online/offline; carga do servidor somente quando usuário ativar fonte nuvem/API
   useEffect(() => {
     if (dataSource === 'cloud') {
       void fetchServerState();
+    }
+    if (firebaseSignedIn && online && countPendingSeguradoraLogos() > 0) {
+      void syncPendingSeguradorasQueue({ force: false });
     }
 
     const handleOnline = () => {
       setOnline(true);
       if (dataSource === 'cloud') {
         void flushOutbox();
+      }
+      if (firebaseSignedIn) {
+        void syncPendingSeguradorasQueue({ force: false });
       }
     };
     const handleOffline = () => {
@@ -907,7 +975,7 @@ export function TabSeguradoras({
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [dataSource, fetchServerState, flushOutbox]);
+  }, [dataSource, fetchServerState, firebaseSignedIn, flushOutbox, online, syncPendingSeguradorasQueue]);
 
   // Sincronização em tempo real via SSE do servidor (somente em modo nuvem/API)
   useEffect(() => {
@@ -2991,12 +3059,15 @@ export function TabSeguradoras({
           'internal_import',
           'seguradoras_checklist',
           'seguradoras_release_term',
+          'seguradora_logo',
           'insurer_binding',
           'internal_config',
           'staff_profile',
           'staff_invite',
         ]}
         isGestorOrAdmin={isAdmin || isGestor}
+        onRetryAll={() => syncPendingSeguradorasQueue({ force: true })}
+        onRetryItem={(item) => syncPendingSeguradorasQueue({ force: true, onlyId: item.id })}
       />
 
       {consultantScope.isRestricted && !consultantScope.hasLink && (
@@ -5060,6 +5131,9 @@ export function TabSeguradoras({
           onClose={() => setLogosModalOpen(false)}
           insurers={insurers}
           logosById={logosById}
+          logosCloudStatus={logosCloudStatus}
+          logosLastSyncedAt={logosLastSyncedAt}
+          logosSyncError={logosSyncError}
           bindings={bindings}
           orders={activeOrders}
           linkedInsurerKeys={linkedInsurerKeys}
@@ -5067,12 +5141,19 @@ export function TabSeguradoras({
           actorName={user.name}
           actorEmail={user.email}
           onLogosChanged={setLogosById}
+          onSyncPendingLogos={() => syncPendingSeguradorasQueue({ force: true })}
           onBindingChanged={(updatedBinding) =>
             setBindings((prev) => {
               const rest = prev.filter((b) => b.bindingId !== updatedBinding.bindingId);
-              return [...rest, updatedBinding].sort((a, b) =>
+              const next = [...rest, updatedBinding].sort((a, b) =>
                 a.insurerName.localeCompare(b.insurerName, 'pt-BR')
               );
+              void refreshCachedLogosBindingMetadata(next).then((refreshed) => {
+                if (Object.keys(refreshed).length > 0) {
+                  setLogosById(refreshed);
+                }
+              });
+              return next;
             })
           }
           onCreateInsurer={async (name, entityType) => {
@@ -5124,6 +5205,7 @@ export function TabSeguradoras({
         insurers={insurers}
         bindings={bindings}
         logosById={logosById}
+        logosCloudStatus={logosCloudStatus}
         actor={{
           uid: auth.currentUser?.uid || String(user.id),
           name: user.name,
@@ -5152,9 +5234,15 @@ export function TabSeguradoras({
         onBindingSaved={(updatedBinding) =>
           setBindings((prev) => {
             const rest = prev.filter((b) => b.bindingId !== updatedBinding.bindingId);
-            return [...rest, updatedBinding].sort((a, b) =>
+            const next = [...rest, updatedBinding].sort((a, b) =>
               a.insurerName.localeCompare(b.insurerName, 'pt-BR')
             );
+            void refreshCachedLogosBindingMetadata(next).then((refreshed) => {
+              if (Object.keys(refreshed).length > 0) {
+                setLogosById(refreshed);
+              }
+            });
+            return next;
           })
         }
         onToast={(msg, type) =>

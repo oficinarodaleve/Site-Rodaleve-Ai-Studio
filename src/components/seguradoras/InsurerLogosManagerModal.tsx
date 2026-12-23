@@ -1,5 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Building2, ImagePlus, Link2, Loader2, Plus, Search, Trash2, X } from 'lucide-react';
+import {
+  Building2,
+  Cloud,
+  CloudOff,
+  HardDrive,
+  ImagePlus,
+  Link2,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type { InsurerCompany, InsurerEntityType, SeguradoraLogoRecord } from '../../types';
 import {
   DEFAULT_INSURERS_SEED,
@@ -13,7 +26,9 @@ import {
   removeSeguradoraLogo,
   resolveCanonicalInsurerId,
   saveSeguradoraLogo,
+  type LogosCloudStatus,
 } from '../../lib/seguradorasLogosSync';
+import { listOfflineMutations } from '../../lib/offlineMutationQueue';
 import {
   findUnlinkedMicroworkNames,
   formatCnpj,
@@ -29,6 +44,9 @@ interface InsurerLogosManagerModalProps {
   onClose: () => void;
   insurers: InsurerCompany[];
   logosById: Record<string, SeguradoraLogoRecord>;
+  logosCloudStatus?: LogosCloudStatus;
+  logosLastSyncedAt?: string | null;
+  logosSyncError?: string | null;
   bindings?: InsurerBindingDoc[];
   orders?: Array<{ insurer_name?: string; cnpj?: string; os_number?: string }>;
   linkedInsurerKeys?: Set<string>;
@@ -36,6 +54,7 @@ interface InsurerLogosManagerModalProps {
   actorName?: string | null;
   actorEmail?: string | null;
   onLogosChanged: (nextMap: Record<string, SeguradoraLogoRecord>) => void;
+  onSyncPendingLogos?: () => Promise<void> | void;
   onBindingChanged?: (binding: InsurerBindingDoc) => void;
   onCreateInsurer?: (name: string, entityType: InsurerEntityType) => Promise<void> | void;
   onToast?: (msg: string, type?: 'success' | 'error' | 'info') => void;
@@ -45,10 +64,12 @@ function LogoPreviewThumb({
   logo,
   name,
   isGeneric,
+  cloudUnavailable,
 }: {
   logo: SeguradoraLogoRecord | null;
   name: string;
   isGeneric: boolean;
+  cloudUnavailable: boolean;
 }) {
   const [darkBg, setDarkBg] = useState(() =>
     logo ? hintLogoNeedsDarkBackdrop(name) : false
@@ -85,7 +106,11 @@ function LogoPreviewThumb({
         />
       ) : (
         <span className="px-2 text-center text-[11px] font-medium text-slate-400">
-          {isGeneric ? 'Opção genérica (logo opcional)' : 'Sem logo cadastrada'}
+          {isGeneric
+            ? 'Opção genérica (logo opcional)'
+            : cloudUnavailable
+              ? 'Sem logo no cache local (nuvem indisponível)'
+              : 'Sem logo'}
         </span>
       )}
     </div>
@@ -97,6 +122,9 @@ export function InsurerLogosManagerModal({
   onClose,
   insurers,
   logosById,
+  logosCloudStatus = 'cloud',
+  logosLastSyncedAt,
+  logosSyncError,
   bindings = [],
   orders = [],
   linkedInsurerKeys,
@@ -104,11 +132,13 @@ export function InsurerLogosManagerModal({
   actorName,
   actorEmail,
   onLogosChanged,
+  onSyncPendingLogos,
   onBindingChanged,
   onCreateInsurer,
   onToast,
 }: InsurerLogosManagerModalProps) {
   const [activeTab, setActiveTab] = useState<'logos' | 'vinculos'>('logos');
+  const [syncingPending, setSyncingPending] = useState(false);
   const [filterType, setFilterType] = useState<'ALL' | InsurerEntityType>('ALL');
   const [bindingSearch, setBindingSearch] = useState('');
   const [editingBindingId, setEditingBindingId] = useState<string | null>(null);
@@ -349,7 +379,9 @@ export function InsurerLogosManagerModal({
         insurerName: target.name,
         entityType: target.entityType,
         file,
+        actorUid,
         actorName,
+        actorEmail,
       });
       if (!res.ok || !res.record) {
         onToast?.(res.error || 'Falha ao enviar logo.', 'error');
@@ -359,7 +391,15 @@ export function InsurerLogosManagerModal({
         ...logosById,
         [res.record.logoId]: res.record,
       });
-      onToast?.(`Logo de ${target.name} salva na nuvem!`, 'success');
+      if (res.pendingSync) {
+        onToast?.(
+          res.pendingReason ||
+            `Logo de ${target.name} salva no cache local (pendente de sincronização).`,
+          'info'
+        );
+      } else {
+        onToast?.(`Logo de ${target.name} salva na nuvem e no cache local!`, 'success');
+      }
     } finally {
       setBusyKey(null);
     }
@@ -370,7 +410,12 @@ export function InsurerLogosManagerModal({
     if (!existing) return;
     setBusyKey(name);
     try {
-      const res = await removeSeguradoraLogo(name);
+      const res = await removeSeguradoraLogo(name, {
+        actorUid,
+        actorName,
+        actorEmail,
+        existingRecord: existing,
+      });
       if (!res.ok) {
         onToast?.(res.error || 'Falha ao remover logo.', 'error');
         return;
@@ -378,9 +423,38 @@ export function InsurerLogosManagerModal({
       const next = { ...logosById };
       delete next[existing.logoId];
       onLogosChanged(next);
-      onToast?.(`Logo de ${name} removida.`, 'info');
+      if (res.pendingSync) {
+        onToast?.(
+          res.pendingReason ||
+            `Remoção de ${name} salva no cache local (pendente de sincronização).`,
+          'info'
+        );
+      } else {
+        onToast?.(`Logo de ${name} removida.`, 'info');
+      }
     } finally {
       setBusyKey(null);
+    }
+  };
+
+  const cloudUnavailable =
+    logosCloudStatus === 'quota' ||
+    logosCloudStatus === 'offline' ||
+    logosCloudStatus === 'error';
+
+  const queuedLogoMutations = listOfflineMutations({ entityTypes: ['seguradora_logo'] });
+  const pendingLocalLogosCount = Math.max(
+    queuedLogoMutations.length,
+    Object.values(logosById).filter((rec) => rec.pendingSync).length
+  );
+
+  const handleSyncNow = async () => {
+    if (!onSyncPendingLogos) return;
+    setSyncingPending(true);
+    try {
+      await onSyncPendingLogos();
+    } finally {
+      setSyncingPending(false);
     }
   };
 
@@ -458,6 +532,57 @@ export function InsurerLogosManagerModal({
 
         {activeTab === 'logos' && (
           <>
+            {(cloudUnavailable || pendingLocalLogosCount > 0 || logosLastSyncedAt) && (
+              <div
+                className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                  cloudUnavailable || pendingLocalLogosCount > 0
+                    ? 'border-amber-300 bg-amber-50/85 text-amber-950'
+                    : 'border-emerald-300/70 bg-emerald-50/75 text-emerald-950'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  {cloudUnavailable ? (
+                    <CloudOff className="h-4 w-4 shrink-0 text-amber-700" />
+                  ) : pendingLocalLogosCount > 0 ? (
+                    <HardDrive className="h-4 w-4 shrink-0 text-amber-700" />
+                  ) : (
+                    <Cloud className="h-4 w-4 shrink-0 text-emerald-700" />
+                  )}
+                  <div>
+                    <p className="font-bold">
+                      {logosCloudStatus === 'quota'
+                        ? 'Cota do Firestore indisponível — exibindo logos do cache local deste navegador'
+                        : logosCloudStatus === 'offline'
+                          ? 'Firebase desconectado/offline — exibindo logos do cache local deste navegador'
+                          : logosCloudStatus === 'error'
+                            ? 'Falha temporária na nuvem — exibindo logos do cache local'
+                            : pendingLocalLogosCount > 0
+                              ? `${pendingLocalLogosCount} alteração(ões) de logo pendente(s) de sincronização`
+                              : 'Logos sincronizadas com a nuvem e armazenadas em cache local'}
+                    </p>
+                    {(pendingLocalLogosCount > 0 || logosSyncError) && (
+                      <p className="text-[11px] opacity-85">
+                        {pendingLocalLogosCount > 0
+                          ? 'As alterações já estão salvas no cache local deste computador e serão enviadas assim que o Firebase estiver disponível.'
+                          : logosSyncError}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                {pendingLocalLogosCount > 0 && onSyncPendingLogos && (
+                  <button
+                    type="button"
+                    disabled={syncingPending}
+                    onClick={() => void handleSyncNow()}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${syncingPending ? 'animate-spin' : ''}`} />
+                    {syncingPending ? 'Sincronizando...' : 'Sincronizar agora'}
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold">
             <button
@@ -495,7 +620,7 @@ export function InsurerLogosManagerModal({
             </button>
           </div>
           <span className="text-[11px] font-semibold text-ink-muted tabular-nums">
-            {counts.withLogo} de {counts.total} com logo cadastrada
+            {counts.withLogo} de {counts.total} com logo disponível
           </span>
         </div>
 
@@ -505,6 +630,31 @@ export function InsurerLogosManagerModal({
             const isBusy = busyKey === item.name;
             const isGeneric =
               normalizeInsurerNameKey(item.name) === 'outras seguradoras';
+
+            const statusBadge = logo?.pendingSync
+              ? {
+                  label: 'Pendente de sincronização',
+                  cls: 'border-amber-300 bg-amber-500/15 text-amber-800 dark:text-amber-200',
+                }
+              : logo && !cloudUnavailable && logo.cacheSource !== 'local'
+                ? {
+                    label: 'Logo na nuvem',
+                    cls: 'border-emerald-300 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+                  }
+                : logo
+                  ? {
+                      label: 'Logo em cache local',
+                      cls: 'border-sky-300 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+                    }
+                  : cloudUnavailable
+                    ? {
+                        label: 'Nuvem indisponível',
+                        cls: 'border-amber-300/70 bg-amber-500/10 text-amber-800 dark:text-amber-200',
+                      }
+                    : {
+                        label: 'Sem logo',
+                        cls: 'border-border bg-surface-neutral text-ink-muted',
+                      };
 
             return (
               <div
@@ -525,6 +675,11 @@ export function InsurerLogosManagerModal({
                         >
                           {item.entity_type}
                         </span>
+                        <span
+                          className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-bold ${statusBadge.cls}`}
+                        >
+                          {statusBadge.label}
+                        </span>
                         {!item.active && (
                           <span className="inline-block rounded-full border border-border bg-surface-neutral px-2 py-0.5 text-[10px] font-bold text-ink-muted">
                             Inativa
@@ -538,6 +693,7 @@ export function InsurerLogosManagerModal({
                     logo={logo}
                     name={item.name}
                     isGeneric={isGeneric}
+                    cloudUnavailable={cloudUnavailable}
                   />
                 </div>
 

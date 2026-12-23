@@ -721,6 +721,14 @@ export interface SeguradoraLogoRecord {
   updatedByName: string;
   createdAt: string;
   updatedAt: string;
+  // Client-only cache & sync metadata (never sent to Firestore)
+  cacheSource?: 'cloud' | 'local';
+  pendingSync?: boolean;
+  pendingAction?: 'upsert' | 'delete';
+  cachedAt?: string;
+  linkedLegalNames?: string[];
+  linkedAliases?: string[];
+  linkedCnpjs?: string[];
 }
 
 export interface SeguradorasBackupData {

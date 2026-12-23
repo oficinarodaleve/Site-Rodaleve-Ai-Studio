@@ -21,6 +21,7 @@ const ENTITY_LABELS: Record<OfflineEntityType, string> = {
   staff_invite: 'Convite de Equipe',
   seguradoras_checklist: 'Checklist Seguradoras',
   seguradoras_release_term: 'Termo de Liberação',
+  seguradora_logo: 'Logo de Seguradora',
   insurer_binding: 'Vínculo de Seguradora',
   internal_config: 'Configuração Interna',
   internal_import: 'Importação de Planilha',

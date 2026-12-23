@@ -17,12 +17,35 @@ import {
   mapFirestoreErrorCodeToHttpStatus,
 } from './firebase.ts';
 import { hasFirebaseStaffSession } from './staffProfiles.ts';
+import {
+  enqueueOfflineMutation,
+  flushOfflineMutations,
+  isOfflineOrQuotaError,
+  isQuotaExceededError,
+  listOfflineMutations,
+  removeOfflineMutation,
+  type OfflineMutationItem,
+  type OfflineSyncHandler,
+} from './offlineMutationQueue.ts';
+import {
+  deleteLogoFromCache,
+  loadCachedInsurerLogoById,
+  loadCachedInsurerLogos,
+  markLocalPendingLogoDeleteInCache,
+  markLogoSyncedToCache,
+  mergeRemoteLogosWithCache,
+  saveLocalPendingLogoToCache,
+  type LogosCloudStatus,
+  type LogosSyncStateMeta,
+} from './seguradorasLogosCache.ts';
 import type {
   InsurerEntityType,
   SeguradoraLogoMimeType,
   SeguradoraLogoRecord,
 } from '../types.ts';
 import { normalizeInsurerNameKey } from '../utils/seguradoras.ts';
+
+export type { LogosCloudStatus, LogosSyncStateMeta };
 
 const LOGOS_COLLECTION = 'seguradoras_logos';
 const MAX_LOGO_SIDE_PX = 400;
@@ -245,37 +268,60 @@ function decodeLogoDoc(docId: string, data: Record<string, unknown>): Seguradora
 }
 
 export async function loadAllSeguradoraLogos(): Promise<Record<string, SeguradoraLogoRecord>> {
+  const cached = await loadCachedInsurerLogos();
   const fbUser = auth.currentUser;
   if (!hasFirebaseStaffSession(fbUser)) {
-    return {};
+    return cached;
   }
-  const snap = await withTimeout(
-    getDocs(query(collection(firestore, LOGOS_COLLECTION), limit(200))),
-    'leitura das logos de seguradoras'
-  );
-  const map: Record<string, SeguradoraLogoRecord> = {};
-  snap.forEach((docSnap) => {
-    const decoded = decodeLogoDoc(docSnap.id, docSnap.data() as Record<string, unknown>);
-    if (decoded) {
-      map[docSnap.id] = decoded;
-    }
-  });
-  return map;
+  try {
+    const snap = await withTimeout(
+      getDocs(query(collection(firestore, LOGOS_COLLECTION), limit(200))),
+      'leitura das logos de seguradoras'
+    );
+    const map: Record<string, SeguradoraLogoRecord> = {};
+    snap.forEach((docSnap) => {
+      const decoded = decodeLogoDoc(docSnap.id, docSnap.data() as Record<string, unknown>);
+      if (decoded) {
+        map[docSnap.id] = decoded;
+      }
+    });
+    return await mergeRemoteLogosWithCache(map, {
+      isAuthoritativeCloudSnapshot: !snap.metadata?.fromCache,
+    });
+  } catch {
+    return cached;
+  }
 }
 
 export function subscribeSeguradoraLogos(
   onData: (logosById: Record<string, SeguradoraLogoRecord>) => void,
-  onError?: (err: Error, meta?: { code?: string; httpStatus?: number }) => void
+  onError?: (err: Error, meta?: { code?: string; httpStatus?: number; status?: LogosCloudStatus }) => void,
+  onStatus?: (meta: LogosSyncStateMeta) => void
 ): () => void {
+  let cancelled = false;
   const fbUser = auth.currentUser;
-  if (!hasFirebaseStaffSession(fbUser)) {
-    return () => {};
+  const signedIn = hasFirebaseStaffSession(fbUser);
+
+  onStatus?.({ status: signedIn ? 'loading' : 'offline' });
+
+  void loadCachedInsurerLogos().then((cached) => {
+    if (!cancelled && Object.keys(cached).length > 0) {
+      onData(cached);
+    }
+  });
+
+  if (!signedIn) {
+    return () => {
+      cancelled = true;
+    };
   }
 
   const colRef = query(collection(firestore, LOGOS_COLLECTION), limit(200));
-  return onSnapshot(
+  const unsub = onSnapshot(
     colRef,
     (snapshot) => {
+      if (cancelled) return;
+      const fromCache = Boolean(snapshot.metadata?.fromCache);
       const map: Record<string, SeguradoraLogoRecord> = {};
       snapshot.forEach((docSnap) => {
         const decoded = decodeLogoDoc(docSnap.id, docSnap.data() as Record<string, unknown>);
@@ -283,16 +329,55 @@ export function subscribeSeguradoraLogos(
           map[docSnap.id] = decoded;
         }
       });
-      onData(map);
+
+      void mergeRemoteLogosWithCache(map, {
+        isAuthoritativeCloudSnapshot: !fromCache,
+      }).then((merged) => {
+        if (cancelled) return;
+        onData(merged);
+        if (fromCache && snapshot.empty) {
+          onStatus?.({ status: 'offline' });
+        } else {
+          onStatus?.({
+            status: 'cloud',
+            lastSyncedAt: new Date().toISOString(),
+          });
+        }
+      });
     },
     (error) => {
+      if (cancelled) return;
       const code = (error as { code?: string })?.code || '';
       const httpStatus = mapFirestoreErrorCodeToHttpStatus(code);
+      const errObj = error instanceof Error ? error : new Error(String(error));
+      const status: LogosCloudStatus = isQuotaExceededError(error)
+        ? 'quota'
+        : isOfflineOrQuotaError(error)
+          ? 'offline'
+          : 'error';
+
+      onStatus?.({
+        status,
+        errorMessage: errObj.message,
+      });
+
+      // Nunca apaga o cache local quando a nuvem falha por cota/offline
+      void loadCachedInsurerLogos().then((cached) => {
+        if (!cancelled) {
+          onData(cached);
+        }
+      });
+
       if (onError) {
-        onError(error instanceof Error ? error : new Error(String(error)), { code, httpStatus });
+        onError(errObj, { code, httpStatus, status });
       }
     }
   );
+
+  return () => {
+    cancelled = true;
+    unsub();
+  };
 }
 
 const CORPORATE_NOISE_WORDS = new Set([
@@ -625,31 +710,88 @@ export async function saveSeguradoraLogo(params: {
   insurerName: string;
   entityType: InsurerEntityType;
   file: File;
+  actorUid?: string | null;
   actorName?: string | null;
+  actorEmail?: string | null;
 }): Promise<{
   ok: boolean;
+  synced?: boolean;
+  pendingSync?: boolean;
+  pendingReason?: string;
   record?: SeguradoraLogoRecord;
   error?: string;
 }> {
-  const fbUser = auth.currentUser;
-  if (!hasFirebaseStaffSession(fbUser) || !fbUser) {
-    return {
-      ok: false,
-      error: 'Faça login com Firebase Auth (Google ou E-mail/Senha) como Gestor ou Administrador para alterar logos.',
-    };
-  }
-
   const prepared = await prepareLogoFileForCloud(params.file);
   if (!prepared.ok) {
     return { ok: false, error: prepared.error };
   }
 
+  const fbUser = auth.currentUser;
+  const signedIn = hasFirebaseStaffSession(fbUser) && Boolean(fbUser);
   const logoId = buildInsurerLogoDocId(params.insurerName);
   const safeName = params.insurerName.trim().slice(0, 120);
-  const actorName = String(params.actorName || fbUser.displayName || fbUser.email || 'Gestor Rodaleve')
+  const actorUid = String(fbUser?.uid || params.actorUid || 'local').trim();
+  const actorName = String(
+    params.actorName || fbUser?.displayName || fbUser?.email || 'Gestor Rodaleve'
+  )
     .trim()
     .slice(0, 120);
+  const actorEmail = String(params.actorEmail || fbUser?.email || '').trim();
   const nowIso = new Date().toISOString();
+
+  const candidateRecord: SeguradoraLogoRecord = {
+    logoId,
+    insurer_name: safeName,
+    entity_type: params.entityType,
+    mime_type: prepared.mimeType,
+    data_url: prepared.dataUrl,
+    updatedByUid: actorUid,
+    updatedByName: actorName,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  // Preserva cópia anterior para rollback caso ocorra erro definitivo de permissão
+  const previousCached = await loadCachedInsurerLogoById(logoId);
+
+  // Salva imediatamente no cache local (IndexedDB + metadados) antes de tentar a nuvem
+  const pendingRecord = await saveLocalPendingLogoToCache(candidateRecord);
+
+  const enqueueLogoUpsert = (reason: string) => {
+    enqueueOfflineMutation({
+      entityType: 'seguradora_logo',
+      entityId: logoId,
+      label: `Logo: ${safeName}`,
+      action: 'upsert',
+      // Nunca grava data_url base64 na fila do localStorage; imagem completa fica no IndexedDB
+      payload: {
+        logoId,
+        insurer_name: safeName,
+        entity_type: params.entityType,
+        mime_type: prepared.mimeType,
+        updatedAt: nowIso,
+      },
+      baseUpdatedAt: null,
+      actor: {
+        uid: actorUid,
+        name: actorName,
+        email: actorEmail,
+      },
+      lastError: reason,
+    });
+  };
+
+  if (!signedIn || !fbUser) {
+    const reason = 'Sessão Firebase indisponível ou desconectada — salva no cache local.';
+    enqueueLogoUpsert(reason);
+    return {
+      ok: true,
+      synced: false,
+      pendingSync: true,
+      pendingReason: reason,
+      record: pendingRecord,
+    };
+  }
 
   try {
     const docRef = doc(firestore, LOGOS_COLLECTION, logoId);
@@ -668,24 +810,44 @@ export async function saveSeguradoraLogo(params: {
       `salvamento da logo ${safeName}`
     );
 
+    const syncedRecord = await markLogoSyncedToCache(candidateRecord);
+    removeOfflineMutation(`seguradora_logo:${logoId}`);
     return {
       ok: true,
-      record: {
-        logoId,
-        insurer_name: safeName,
-        entity_type: params.entityType,
-        mime_type: prepared.mimeType,
-        data_url: prepared.dataUrl,
-        updatedByUid: fbUser.uid,
-        updatedByName: actorName,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      },
+      synced: true,
+      pendingSync: false,
+      record: syncedRecord,
     };
   } catch (err) {
     const code = (err as { code?: string })?.code || 'unknown';
     const httpStatus = mapFirestoreErrorCodeToHttpStatus(code);
     const rawMsg = err instanceof Error ? err.message : String(err);
+
+    if (isOfflineOrQuotaError(err)) {
+      const reason = isQuotaExceededError(err)
+        ? 'Cota do Firestore indisponível — salva no cache local e marcada como pendente de sincronização.'
+        : 'Conexão indisponível — salva no cache local e marcada como pendente de sincronização.';
+      enqueueLogoUpsert(rawMsg || code);
+      return {
+        ok: true,
+        synced: false,
+        pendingSync: true,
+        pendingReason: reason,
+        record: pendingRecord,
+      };
+    }
+
+    // Erro definitivo (ex.: permission-denied): restaura cache anterior sem deixar pendência
+    if (previousCached) {
+      if (previousCached.pendingSync) {
+        await saveLocalPendingLogoToCache(previousCached);
+      } else {
+        await markLogoSyncedToCache(previousCached);
+      }
+    } else {
+      await deleteLogoFromCache(logoId);
+    }
+    removeOfflineMutation(`seguradora_logo:${logoId}`);
     const detail =
       code === 'permission-denied'
         ? `Sem permissão (HTTP ${httpStatus || 403}) para salvar logos. Apenas Gestor ou Administrador pode gerenciar logos.`
@@ -694,29 +856,86 @@ export async function saveSeguradoraLogo(params: {
   }
 }
 
-export async function removeSeguradoraLogo(insurerName: string): Promise<{
+export async function removeSeguradoraLogo(
+  insurerName: string,
+  options?: {
+    actorUid?: string | null;
+    actorName?: string | null;
+    actorEmail?: string | null;
+    existingRecord?: SeguradoraLogoRecord | null;
+  }
+): Promise<{
   ok: boolean;
+  synced?: boolean;
+  pendingSync?: boolean;
+  pendingReason?: string;
   error?: string;
 }> {
   const fbUser = auth.currentUser;
-  if (!hasFirebaseStaffSession(fbUser) || !fbUser) {
+  const signedIn = hasFirebaseStaffSession(fbUser) && Boolean(fbUser);
+  const logoId = buildInsurerLogoDocId(insurerName);
+  const cachedExisting =
+    options?.existingRecord || (await loadCachedInsurerLogoById(logoId));
+
+  const enqueueDelete = (reason: string) => {
+    enqueueOfflineMutation({
+      entityType: 'seguradora_logo',
+      entityId: logoId,
+      label: `Remoção de logo: ${insurerName}`,
+      action: 'delete',
+      payload: {
+        logoId,
+        insurer_name: insurerName,
+      },
+      baseUpdatedAt: null,
+      actor: {
+        uid: String(fbUser?.uid || options?.actorUid || 'local'),
+        name: String(options?.actorName || fbUser?.displayName || 'Gestor Rodaleve').slice(0, 120),
+        email: String(options?.actorEmail || fbUser?.email || ''),
+      },
+      lastError: reason,
+    });
+  };
+
+  if (!signedIn || !fbUser) {
+    const reason = 'Sessão Firebase indisponível — remoção marcada como pendente de sincronização.';
+    await markLocalPendingLogoDeleteInCache(logoId, cachedExisting);
+    enqueueDelete(reason);
     return {
-      ok: false,
-      error: 'Login Firebase necessário para remover logos.',
+      ok: true,
+      synced: false,
+      pendingSync: true,
+      pendingReason: reason,
     };
   }
 
-  const logoId = buildInsurerLogoDocId(insurerName);
   try {
     await withTimeout(
       deleteDoc(doc(firestore, LOGOS_COLLECTION, logoId)),
       `remoção da logo ${insurerName}`
     );
-    return { ok: true };
+    await deleteLogoFromCache(logoId);
+    removeOfflineMutation(`seguradora_logo:${logoId}`);
+    return { ok: true, synced: true, pendingSync: false };
   } catch (err) {
     const code = (err as { code?: string })?.code || 'unknown';
     const httpStatus = mapFirestoreErrorCodeToHttpStatus(code);
     const rawMsg = err instanceof Error ? err.message : String(err);
+
+    if (isOfflineOrQuotaError(err)) {
+      const reason = isQuotaExceededError(err)
+        ? 'Cota do Firestore indisponível — remoção salva no cache local como pendente.'
+        : 'Conexão indisponível — remoção salva no cache local como pendente.';
+      await markLocalPendingLogoDeleteInCache(logoId, cachedExisting);
+      enqueueDelete(rawMsg || code);
+      return {
+        ok: true,
+        synced: false,
+        pendingSync: true,
+        pendingReason: reason,
+      };
+    }
+
     return {
       ok: false,
       error:
@@ -725,4 +944,79 @@ export async function removeSeguradoraLogo(insurerName: string): Promise<{
           : `Falha ao remover logo (${code}): ${rawMsg}`,
     };
   }
+}
+
+export function createSeguradoraLogoSyncHandler(): OfflineSyncHandler {
+  return {
+    applyMutation: async (item: OfflineMutationItem) => {
+      const fbUser = auth.currentUser;
+      if (!hasFirebaseStaffSession(fbUser) || !fbUser) {
+        const err = new Error('Sessão Firebase indisponível para sincronizar logo.') as Error & {
+          code?: string;
+        };
+        err.code = 'unavailable';
+        throw err;
+      }
+
+      const logoId = item.entityId;
+      if (item.action === 'delete') {
+        await withTimeout(
+          deleteDoc(doc(firestore, LOGOS_COLLECTION, logoId)),
+          `remoção pendente da logo ${logoId}`
+        );
+        await deleteLogoFromCache(logoId);
+        return;
+      }
+
+      const allRaw = await loadCachedInsurerLogos({ includePendingDeletes: true });
+      const cachedRec = allRaw[logoId];
+      if (!cachedRec || !cachedRec.data_url || !cachedRec.data_url.startsWith('data:image/')) {
+        // Sem binário local disponível para reenviar; remove pendência órfã para não travar fila
+        return;
+      }
+
+      const docRef = doc(firestore, LOGOS_COLLECTION, logoId);
+      await withTimeout(
+        setDoc(docRef, {
+          logoId,
+          insurer_name: cachedRec.insurer_name,
+          entity_type: cachedRec.entity_type,
+          mime_type: cachedRec.mime_type,
+          data_url: cachedRec.data_url,
+          updatedByUid: fbUser.uid,
+          updatedByName: String(cachedRec.updatedByName || fbUser.displayName || 'Gestor Rodaleve').slice(0, 120),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+        `sincronização da logo ${cachedRec.insurer_name}`
+      );
+      await markLogoSyncedToCache(cachedRec);
+    },
+  };
+}
+
+export function countPendingSeguradoraLogos(): number {
+  return listOfflineMutations({ entityTypes: ['seguradora_logo'] }).length;
+}
+
+export async function flushPendingSeguradoraLogos(options?: {
+  force?: boolean;
+  onlyId?: string;
+}): Promise<{
+  synced: number;
+  conflicts: number;
+  failed: number;
+  logosById: Record<string, SeguradoraLogoRecord>;
+}> {
+  const res = await flushOfflineMutations(
+    {
+      seguradora_logo: createSeguradoraLogoSyncHandler(),
+    },
+    options
+  );
+  const logosById = await loadCachedInsurerLogos();
+  return {
+    ...res,
+    logosById,
+  };
 }

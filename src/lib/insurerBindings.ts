@@ -769,3 +769,54 @@ export async function deleteInsurerBinding(
     throw err;
   }
 }
+
+export function createInsurerBindingSyncHandler() {
+  return {
+    applyMutation: async (item: {
+      entityId: string;
+      action: 'upsert' | 'delete';
+      payload: Record<string, unknown>;
+    }) => {
+      const fbUser = auth.currentUser;
+      if (!firestore || !hasFirebaseStaffSession(fbUser) || !fbUser) {
+        const err = new Error('Sessão Firebase indisponível para sincronizar vínculo.') as Error & {
+          code?: string;
+        };
+        err.code = 'unavailable';
+        throw err;
+      }
+
+      if (item.action === 'delete') {
+        await deleteDoc(doc(firestore, INSURER_BINDINGS_COLLECTION, item.entityId));
+        return;
+      }
+
+      const payload = item.payload as Partial<InsurerBindingDoc>;
+      const docRef = doc(firestore, INSURER_BINDINGS_COLLECTION, item.entityId);
+      const snap = await getDoc(docRef);
+      const baseFields = {
+        insurerId: String(payload.insurerId || item.entityId),
+        insurerName: String(payload.insurerName || item.entityId).slice(0, 120),
+        aliases: Array.isArray(payload.aliases) ? payload.aliases : [],
+        legalNames: Array.isArray(payload.legalNames) ? payload.legalNames : [],
+        tradeNames: Array.isArray(payload.tradeNames) ? payload.tradeNames : [],
+        cnpjs: Array.isArray(payload.cnpjs) ? payload.cnpjs : [],
+        source: payload.source === 'term' ? 'term' : 'manual',
+        updatedByUid: fbUser.uid,
+        updatedByName: String(payload.updatedByName || fbUser.displayName || 'Equipe').slice(0, 120),
+        updatedAt: serverTimestamp(),
+      };
+
+      if (snap.exists()) {
+        await updateDoc(docRef, baseFields);
+      } else {
+        await setDoc(docRef, {
+          bindingId: item.entityId,
+          ...baseFields,
+          createdAt: serverTimestamp(),
+        });
+      }
+    },
+  };
+}
+

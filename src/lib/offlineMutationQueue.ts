@@ -3,6 +3,7 @@ export type OfflineEntityType =
   | 'staff_invite'
   | 'seguradoras_checklist'
   | 'seguradoras_release_term'
+  | 'seguradora_logo'
   | 'insurer_binding'
   | 'internal_config'
   | 'internal_import';

@@ -26,7 +26,13 @@ import {
   detectLogoNeedsDarkBackdropAsync,
   findLogoForInsurerName,
   hintLogoNeedsDarkBackdrop,
+  type LogosCloudStatus,
 } from '../../lib/seguradorasLogosSync';
+import {
+  loadCachedRodaleveLogo,
+  loadCachedRodaleveLogoSync,
+  saveCachedRodaleveLogo,
+} from '../../lib/seguradorasLogosCache';
 import {
   findLogoUsingBindings,
   linkMicroworkNameToInsurer,
@@ -47,6 +53,7 @@ interface ReleaseTermModalProps {
   insurers?: InsurerCompany[];
   bindings?: InsurerBindingDoc[];
   logosById: Record<string, SeguradoraLogoRecord>;
+  logosCloudStatus?: LogosCloudStatus;
   actor: {
     uid?: string | null;
     name?: string | null;
@@ -165,6 +172,7 @@ export function ReleaseTermModal({
   insurers,
   bindings = [],
   logosById,
+  logosCloudStatus = 'cloud',
   actor,
   consultantProfile,
   onClose,
@@ -182,7 +190,9 @@ export function ReleaseTermModal({
   const [rememberBinding, setRememberBinding] = useState(true);
   const [savingBinding, setSavingBinding] = useState(false);
   const [insurerNeedsDarkBg, setInsurerNeedsDarkBg] = useState(false);
-  const [rodalevePreloadedDataUrl, setRodalevePreloadedDataUrl] = useState<string | null>(null);
+  const [rodalevePreloadedDataUrl, setRodalevePreloadedDataUrl] = useState<string | null>(() =>
+    loadCachedRodaleveLogoSync(rodaleveLogoUrl)
+  );
   const [rodaleveImgFailed, setRodaleveImgFailed] = useState(false);
   const [rodaleveNeedsDarkBg, setRodaleveNeedsDarkBg] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -211,20 +221,35 @@ export function ReleaseTermModal({
 
   useEffect(() => {
     setRodaleveImgFailed(false);
-    setRodalevePreloadedDataUrl(null);
-    setRodaleveNeedsDarkBg(false);
-    if (!resolvedRodaleveCandidateUrl) return;
-
     let cancelled = false;
-    void preloadImageUrlAsDataUrl(resolvedRodaleveCandidateUrl).then((dataUrl) => {
-      if (cancelled) return;
-      if (dataUrl) {
+
+    const cachedSync = loadCachedRodaleveLogoSync(resolvedRodaleveCandidateUrl);
+    if (cachedSync) {
+      setRodalevePreloadedDataUrl(cachedSync);
+      void detectLogoNeedsDarkBackdropAsync(cachedSync, 'Rodaleve').then((needsDark) => {
+        if (!cancelled) setRodaleveNeedsDarkBg(needsDark);
+      });
+    }
+
+    void loadCachedRodaleveLogo(resolvedRodaleveCandidateUrl).then((entry) => {
+      if (cancelled || !entry?.dataUrl) return;
+      setRodalevePreloadedDataUrl((prev) => prev || entry.dataUrl);
+      void detectLogoNeedsDarkBackdropAsync(entry.dataUrl, 'Rodaleve').then((needsDark) => {
+        if (!cancelled) setRodaleveNeedsDarkBg(needsDark);
+      });
+    });
+
+    if (resolvedRodaleveCandidateUrl) {
+      void preloadImageUrlAsDataUrl(resolvedRodaleveCandidateUrl).then((dataUrl) => {
+        if (cancelled || !dataUrl) return;
         setRodalevePreloadedDataUrl(dataUrl);
+        void saveCachedRodaleveLogo(resolvedRodaleveCandidateUrl, dataUrl);
         void detectLogoNeedsDarkBackdropAsync(dataUrl, 'Rodaleve').then((needsDark) => {
           if (!cancelled) setRodaleveNeedsDarkBg(needsDark);
         });
-      }
-    });
+      });
+    }
+
     return () => {
       cancelled = true;
     };
@@ -232,7 +257,10 @@ export function ReleaseTermModal({
 
   const activeRodaleveLogoSrc = rodaleveImgFailed
     ? RODALEVE_LOGO_DATA_URL
-    : rodalevePreloadedDataUrl || resolvedRodaleveCandidateUrl || RODALEVE_LOGO_DATA_URL;
+    : rodalevePreloadedDataUrl ||
+      loadCachedRodaleveLogoSync(resolvedRodaleveCandidateUrl) ||
+      resolvedRodaleveCandidateUrl ||
+      RODALEVE_LOGO_DATA_URL;
 
   const insurerName = order?.insurer_name || 'Não informada';
   const orderCnpj = (order as unknown as { cnpj?: string } | null)?.cnpj || '';
@@ -256,6 +284,11 @@ export function ReleaseTermModal({
     return findLogoForInsurerName(logosById, insurerName);
   }, [autoMatchedBinding, bindings, insurerName, logosById, order, orderCnpj]);
 
+  const cloudUnavailable =
+    logosCloudStatus === 'quota' ||
+    logosCloudStatus === 'offline' ||
+    logosCloudStatus === 'error';
+
   const manualLogoOptions = useMemo(() => {
     const seen = new Set<string>();
     const options: Array<{
@@ -264,6 +297,10 @@ export function ReleaseTermModal({
       name: string;
       entityType: string;
       hasLogo: boolean;
+      thumbDataUrl: string | null;
+      needsDarkBg: boolean;
+      logoStatus: 'pending' | 'cloud' | 'local_cache' | 'cloud_unavailable' | 'none';
+      logoStatusLabel: string;
       searchBlob: string;
     }> = [];
     const catalog =
@@ -276,6 +313,37 @@ export function ReleaseTermModal({
             active: true,
             sort_order: s.sort_order,
           }));
+
+    const buildStatusInfo = (logo: SeguradoraLogoRecord | null) => {
+      if (logo?.pendingSync) {
+        return {
+          logoStatus: 'pending' as const,
+          logoStatusLabel: 'Pendente de sincronização',
+        };
+      }
+      if (logo && !cloudUnavailable && logo.cacheSource !== 'local') {
+        return {
+          logoStatus: 'cloud' as const,
+          logoStatusLabel: 'Logo na nuvem',
+        };
+      }
+      if (logo) {
+        return {
+          logoStatus: 'local_cache' as const,
+          logoStatusLabel: 'Logo em cache local',
+        };
+      }
+      if (cloudUnavailable) {
+        return {
+          logoStatus: 'cloud_unavailable' as const,
+          logoStatusLabel: 'Nuvem indisponível (sem cache)',
+        };
+      }
+      return {
+        logoStatus: 'none' as const,
+        logoStatusLabel: 'Sem logo',
+      };
+    };
 
     for (const item of catalog) {
       if (item.active === false) continue;
@@ -296,30 +364,51 @@ export function ReleaseTermModal({
           ...(binding?.legalNames || []),
           ...(binding?.tradeNames || []),
           ...(binding?.cnpjs || []),
+          ...(logo?.linkedAliases || []),
+          ...(logo?.linkedLegalNames || []),
+          ...(logo?.linkedCnpjs || []),
         ].join(' ')
       );
+      const statusInfo = buildStatusInfo(logo);
       options.push({
         id: logo ? logo.logoId : item.id,
         insurerId: item.id,
         name: item.name,
         entityType: sanitizeInsurerEntityType(item.entity_type, item.name),
-        hasLogo: Boolean(logo),
+        hasLogo: Boolean(logo?.data_url),
+        thumbDataUrl: logo?.data_url ? ensureSvgLogoDimensions(logo.data_url) : null,
+        needsDarkBg: hintLogoNeedsDarkBackdrop(item.name),
+        logoStatus: statusInfo.logoStatus,
+        logoStatusLabel: statusInfo.logoStatusLabel,
         searchBlob,
       });
     }
     for (const rec of Object.values(logosById)) {
       if (seen.has(rec.logoId)) continue;
+      const statusInfo = buildStatusInfo(rec);
       options.push({
         id: rec.logoId,
         insurerId: rec.logoId,
         name: rec.insurer_name,
         entityType: rec.entity_type,
-        hasLogo: true,
-        searchBlob: normalizeBindingText(`${rec.insurer_name} ${rec.entity_type}`),
+        hasLogo: Boolean(rec.data_url),
+        thumbDataUrl: rec.data_url ? ensureSvgLogoDimensions(rec.data_url) : null,
+        needsDarkBg: hintLogoNeedsDarkBackdrop(rec.insurer_name),
+        logoStatus: statusInfo.logoStatus,
+        logoStatusLabel: statusInfo.logoStatusLabel,
+        searchBlob: normalizeBindingText(
+          [
+            rec.insurer_name,
+            rec.entity_type,
+            ...(rec.linkedAliases || []),
+            ...(rec.linkedLegalNames || []),
+            ...(rec.linkedCnpjs || []),
+          ].join(' ')
+        ),
       });
     }
     return options.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
-  }, [bindings, insurers, logosById]);
+  }, [bindings, cloudUnavailable, insurers, logosById]);
 
   const filteredLogoOptions = useMemo(() => {
     const q = normalizeBindingText(logoSearchQuery);
@@ -945,18 +1034,41 @@ export function ReleaseTermModal({
               onClick={() => setLogoPickerOpen((prev) => !prev)}
               className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2 text-left text-xs font-medium text-ink hover:border-brand/60 focus:border-brand focus:outline-none"
             >
-              <span className="truncate">
-                {savingBinding ? (
-                  'Salvando vínculo...'
-                ) : manualLogoId === '__NONE__' ? (
-                  'Apenas nome em texto (sem logo)'
-                ) : selectedOption ? (
-                  `${selectedOption.name} (${selectedOption.entityType})${selectedOption.hasLogo ? '' : ' — sem logo'}`
-                ) : autoMatchedLogo ? (
-                  `Automática: ${autoMatchedLogo.insurer_name}${autoMatchedBinding ? ' (vínculo salvo)' : ''}`
-                ) : (
-                  'Selecionar seguradora/logo com busca...'
+              <span className="flex min-w-0 items-center gap-2">
+                {manualLogoId !== '__NONE__' && safeInsurerLogoDataUrl && (
+                  <span
+                    className={`inline-flex h-6 w-10 shrink-0 items-center justify-center rounded border px-1 ${
+                      insurerNeedsDarkBg
+                        ? 'border-slate-900 bg-slate-900'
+                        : 'border-slate-200 bg-white'
+                    }`}
+                  >
+                    <img
+                      src={safeInsurerLogoDataUrl}
+                      alt=""
+                      className="max-h-4 max-w-full object-contain"
+                    />
+                  </span>
                 )}
+                <span className="truncate">
+                  {savingBinding ? (
+                    'Salvando vínculo...'
+                  ) : manualLogoId === '__NONE__' ? (
+                    'Apenas nome em texto (sem logo)'
+                  ) : selectedOption ? (
+                    `${selectedOption.name} (${selectedOption.entityType}) — ${selectedOption.logoStatusLabel}`
+                  ) : autoMatchedLogo ? (
+                    `Automática: ${autoMatchedLogo.insurer_name} — ${
+                      autoMatchedLogo.pendingSync
+                        ? 'Pendente de sincronização'
+                        : !cloudUnavailable && autoMatchedLogo.cacheSource !== 'local'
+                          ? 'Logo na nuvem'
+                          : 'Logo em cache local'
+                    }${autoMatchedBinding ? ' (vínculo salvo)' : ''}`
+                  ) : (
+                    'Selecionar seguradora/logo com busca...'
+                  )}
+                </span>
               </span>
               <Search className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
             </button>
@@ -974,7 +1086,7 @@ export function ReleaseTermModal({
                     className="w-full rounded-lg border border-border bg-surface pl-8 pr-3 py-1.5 text-xs text-ink focus:border-brand focus:outline-none"
                   />
                 </div>
-                <div className="max-h-56 overflow-y-auto divide-y divide-border/50 text-xs">
+                <div className="max-h-64 overflow-y-auto divide-y divide-border/50 text-xs">
                   <button
                     type="button"
                     onClick={() => {
@@ -985,7 +1097,17 @@ export function ReleaseTermModal({
                     className="w-full cursor-pointer px-2.5 py-2 text-left hover:bg-surface font-medium text-ink"
                   >
                     Automática{' '}
-                    {autoMatchedLogo ? `(${autoMatchedLogo.insurer_name})` : '(nenhuma encontrada)'}
+                    {autoMatchedLogo
+                      ? `(${autoMatchedLogo.insurer_name} · ${
+                          autoMatchedLogo.pendingSync
+                            ? 'Pendente de sincronização'
+                            : !cloudUnavailable && autoMatchedLogo.cacheSource !== 'local'
+                              ? 'Logo na nuvem'
+                              : 'Logo em cache local'
+                        })`
+                      : cloudUnavailable
+                        ? '(nenhuma encontrada no cache local)'
+                        : '(nenhuma encontrada)'}
                   </button>
                   <button
                     type="button"
@@ -1008,14 +1130,49 @@ export function ReleaseTermModal({
                         key={`${opt.id}-${opt.insurerId}`}
                         type="button"
                         onClick={() => void handleSelectManualEntity(opt)}
-                        className="flex w-full cursor-pointer items-center justify-between gap-2 px-2.5 py-2 text-left hover:bg-surface"
+                        className="flex w-full cursor-pointer items-center justify-between gap-2.5 px-2.5 py-2 text-left hover:bg-surface"
                       >
-                        <div className="min-w-0">
-                          <p className="truncate font-semibold text-ink">{opt.name}</p>
-                          <p className="text-[10px] text-ink-muted">
-                            {opt.entityType}
-                            {!opt.hasLogo ? ' · sem logo enviada' : ' · com logo'}
-                          </p>
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <div
+                            className={`flex h-8 w-12 shrink-0 items-center justify-center rounded border px-1 ${
+                              opt.thumbDataUrl && opt.needsDarkBg
+                                ? 'border-slate-900 bg-slate-900'
+                                : 'border-border bg-white'
+                            }`}
+                          >
+                            {opt.thumbDataUrl ? (
+                              <img
+                                src={opt.thumbDataUrl}
+                                alt={`Logo ${opt.name}`}
+                                className="max-h-6 max-w-full object-contain"
+                              />
+                            ) : (
+                              <span className="text-[9px] font-bold text-slate-400">
+                                {getInitials(opt.name)}
+                              </span>
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="truncate font-semibold text-ink">{opt.name}</p>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                              <span className="text-ink-muted">{opt.entityType}</span>
+                              <span
+                                className={`inline-block rounded-full border px-1.5 py-0.2 font-semibold ${
+                                  opt.logoStatus === 'pending'
+                                    ? 'border-amber-300 bg-amber-500/15 text-amber-800 dark:text-amber-200'
+                                    : opt.logoStatus === 'cloud'
+                                      ? 'border-emerald-300 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                      : opt.logoStatus === 'local_cache'
+                                        ? 'border-sky-300 bg-sky-500/10 text-sky-700 dark:text-sky-300'
+                                        : opt.logoStatus === 'cloud_unavailable'
+                                          ? 'border-amber-300/70 bg-amber-500/10 text-amber-800 dark:text-amber-200'
+                                          : 'border-border bg-surface-neutral text-ink-muted'
+                                }`}
+                              >
+                                {opt.logoStatusLabel}
+                              </span>
+                            </div>
+                          </div>
                         </div>
                         <span className="inline-flex shrink-0 items-center gap-1 rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-ink-muted">
                           <Link2 className="h-2.5 w-2.5" />
