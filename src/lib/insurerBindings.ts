@@ -18,6 +18,7 @@ import {
   isOfflineOrQuotaError,
   type OfflineMutationActor,
 } from './offlineMutationQueue';
+import { findLogoForInsurerName } from './seguradorasLogosSync';
 
 export const INSURER_BINDINGS_COLLECTION = 'insurer_bindings';
 const LOCAL_CACHE_KEY = 'rodaleve_insurer_bindings_v1';
@@ -418,6 +419,12 @@ export function findLogoUsingBindings(
     if (normalizeBindingText(logo.insurer_name) === targetNorm) {
       return logo;
     }
+  }
+  const byCanonical = findLogoForInsurerName(logosById, matched.insurerName);
+  if (byCanonical) return byCanonical;
+  for (const candidateName of [...(matched.tradeNames || []), ...(matched.aliases || [])]) {
+    const found = findLogoForInsurerName(logosById, candidateName);
+    if (found) return found;
   }
   return null;
 }

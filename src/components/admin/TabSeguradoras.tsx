@@ -96,10 +96,6 @@ import {
   type SeguradoraChecklistRecord,
 } from '../../lib/seguradorasChecklistSync';
 import {
-  buildSeguradoraReleaseTermDocId,
-  subscribeSeguradoraReleaseTerms,
-} from '../../lib/seguradorasReleaseTermsSync';
-import {
   findLogoForInsurerName,
   resolveCanonicalInsurerId,
   subscribeSeguradoraLogos,
@@ -128,7 +124,6 @@ import {
   InsurerOsGeneralStatus,
   MotoModel,
   SeguradoraLogoRecord,
-  SeguradoraReleaseTermRecord,
   VistoriaComplementarStatus,
 } from '../../types';
 import { adminFetch } from '../../utils/adminAuth';
@@ -192,6 +187,7 @@ import { StaffProfileModal } from '../seguradoras/StaffProfileModal';
 
 interface TabSeguradorasProps {
   user: AdminUser;
+  logoUrl?: string;
   models?: MotoModel[];
   cloudSyncConfig?: CloudSyncConfig;
   onToast: (type: 'success' | 'error', msg: string) => void;
@@ -274,6 +270,7 @@ function getVistoriaBadgeClass(status: VistoriaComplementarStatus): string {
 
 export function TabSeguradoras({
   user,
+  logoUrl,
   models = [],
   cloudSyncConfig,
   onToast,
@@ -338,7 +335,6 @@ export function TabSeguradoras({
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
   const [expandedOrderIds, setExpandedOrderIds] = useState<Record<string, boolean>>({});
   const [checklistsByDocId, setChecklistsByDocId] = useState<Record<string, SeguradoraChecklistRecord>>({});
-  const [releaseTermsByDocId, setReleaseTermsByDocId] = useState<Record<string, SeguradoraReleaseTermRecord>>({});
   const [logosById, setLogosById] = useState<Record<string, SeguradoraLogoRecord>>({});
   const [bindings, setBindings] = useState<InsurerBindingDoc[]>(() => getCachedInsurerBindings());
   const [cloudStaffProfiles, setCloudStaffProfiles] = useState<StaffProfileDoc[]>([]);
@@ -775,23 +771,6 @@ export function TabSeguradoras({
         )
       : () => {};
 
-    const unsubReleaseTerms = firebaseSignedIn
-      ? subscribeSeguradoraReleaseTerms(
-          (records) => {
-            if (!cancelled) {
-              setReleaseTermsByDocId(records);
-            }
-          },
-          (err, meta) => {
-            console.error('[Seguradoras Release Terms Sync ERROR]', {
-              code: meta?.code,
-              httpStatus: meta?.httpStatus,
-              message: err.message,
-            });
-          }
-        )
-      : () => {};
-
     const unsubLogos = firebaseSignedIn
       ? subscribeSeguradoraLogos(
           (records) => {
@@ -884,7 +863,6 @@ export function TabSeguradoras({
       unsubDataSources();
       unsubRemote();
       unsubChecklists();
-      unsubReleaseTerms();
       unsubLogos();
       unsubProfiles();
       unsubInsurers();
@@ -3599,12 +3577,8 @@ export function TabSeguradoras({
                       <button
                         type="button"
                         onClick={() => setReleaseTermOrder(order)}
-                        title="Gerar ou editar Termo de Liberação desta O.S."
-                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors ${
-                          releaseTermsByDocId[buildSeguradoraReleaseTermDocId(order)]
-                            ? 'border-emerald-300/70 bg-emerald-500/10 text-emerald-800 hover:bg-emerald-500/20 dark:text-emerald-300'
-                            : 'border-border bg-card text-ink hover:border-brand/50 hover:text-brand-text'
-                        }`}
+                        title="Gerar Termo de Liberação desta O.S."
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-bold text-ink transition-colors hover:border-brand/50 hover:text-brand-text"
                       >
                         <FileSearch className="h-3.5 w-3.5" />
                         Termo de Liberação
@@ -5146,11 +5120,7 @@ export function TabSeguradoras({
       {/* Modal Termo de Liberação (Administrador, Gestor e Consultor) */}
       <ReleaseTermModal
         order={releaseTermOrder}
-        existingTerm={
-          releaseTermOrder
-            ? releaseTermsByDocId[buildSeguradoraReleaseTermDocId(releaseTermOrder)] || null
-            : null
-        }
+        rodaleveLogoUrl={logoUrl}
         insurers={insurers}
         bindings={bindings}
         logosById={logosById}
@@ -5186,12 +5156,6 @@ export function TabSeguradoras({
               a.insurerName.localeCompare(b.insurerName, 'pt-BR')
             );
           })
-        }
-        onSaved={(record) =>
-          setReleaseTermsByDocId((prev) => ({
-            ...prev,
-            [record.termId]: record,
-          }))
         }
         onToast={(msg, type) =>
           onToast(type === 'error' ? 'error' : 'success', msg)

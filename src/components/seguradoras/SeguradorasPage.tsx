@@ -320,6 +320,7 @@ export function SeguradorasPage({
       <main className="relative z-10 mx-auto w-full max-w-[1680px] px-4 py-6 sm:px-6">
         <TabSeguradoras
           user={user}
+          logoUrl={logoUrl}
           models={models}
           cloudSyncConfig={cloudSyncConfig}
           onToast={showToast}

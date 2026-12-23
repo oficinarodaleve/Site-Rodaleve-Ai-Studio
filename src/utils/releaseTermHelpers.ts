@@ -1,0 +1,129 @@
+import type { InsurerCompany, InsurerOrder } from '../types.ts';
+import type { InsurerBindingDoc } from '../lib/insurerBindings.ts';
+import { normalizeBindingText } from '../lib/insurerBindings.ts';
+import { resolveCanonicalInsurerId } from '../lib/seguradorasLogosSync.ts';
+import { DEFAULT_INSURERS_SEED } from './seguradoras.ts';
+
+const INSURER_CORPORATE_HINT_REGEX =
+  /\b(associacao|seguradora|seguros|protecao\s+veicular|benef(?:\.|icios)?|mutuos|m[uú]tuos|clube|cooperativa)\b/;
+
+/**
+ * Resolve o nome do cliente para o Termo de Liberação garantindo que o nome da
+ * seguradora/associação NUNCA seja exibido no campo Cliente, na declaração ou na assinatura.
+ */
+export function resolveReleaseTermCustomerName(
+  order: Pick<InsurerOrder, 'customer_name' | 'insurer_name'> | null | undefined,
+  insurers: InsurerCompany[] = [],
+  bindings: InsurerBindingDoc[] = []
+): string {
+  if (!order) return '';
+  const raw = String(order.customer_name || '').replace(/\s+/g, ' ').trim();
+  if (!raw) return '';
+
+  const norm = normalizeBindingText(raw);
+  if (
+    !norm ||
+    norm === 'cliente nao informado' ||
+    norm === 'nao informado' ||
+    norm === 'nao informada' ||
+    raw === '—' ||
+    raw === '-'
+  ) {
+    return '';
+  }
+
+  const insurerNorm = normalizeBindingText(order.insurer_name || '');
+  if (insurerNorm && norm === insurerNorm) {
+    return '';
+  }
+
+  const catalogNames = new Set<string>();
+  for (const item of insurers.length > 0 ? insurers : DEFAULT_INSURERS_SEED) {
+    const n = normalizeBindingText(item.name);
+    if (n) catalogNames.add(n);
+  }
+  for (const b of bindings) {
+    const names = [
+      b.insurerName,
+      ...(b.legalNames || []),
+      ...(b.tradeNames || []),
+      ...(b.aliases || []),
+    ];
+    for (const candidate of names) {
+      const n = normalizeBindingText(candidate);
+      if (n) catalogNames.add(n);
+    }
+  }
+
+  if (catalogNames.has(norm)) {
+    return '';
+  }
+
+  if (INSURER_CORPORATE_HINT_REGEX.test(norm) && resolveCanonicalInsurerId(raw)) {
+    return '';
+  }
+
+  return raw;
+}
+
+/**
+ * Garante dimensões explícitas em pixels em data URLs SVG (incluindo remoção de width="100%" / height="100%")
+ * para evitar colapso de logos em containers flex e iframe de impressão/PDF.
+ */
+export function ensureSvgLogoDimensions(dataUrl: string): string {
+  if (!dataUrl || !dataUrl.startsWith('data:image/svg+xml')) return dataUrl;
+  try {
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx === -1) return dataUrl;
+    const prefix = dataUrl.slice(0, commaIdx + 1);
+    const payload = dataUrl.slice(commaIdx + 1);
+    const isBase64 = prefix.includes(';base64');
+    const rawSvg = isBase64 ? atob(payload) : decodeURIComponent(payload);
+    if (!/<svg\b/i.test(rawSvg)) return dataUrl;
+    const openMatch = rawSvg.match(/<svg\b[^>]*>/i);
+    if (!openMatch) return dataUrl;
+    const tag = openMatch[0];
+
+    const hasPixelWidth = /\bwidth\s*=\s*["']\s*[\d.]+(?:px)?\s*["']/i.test(tag);
+    const hasPixelHeight = /\bheight\s*=\s*["']\s*[\d.]+(?:px)?\s*["']/i.test(tag);
+    if (hasPixelWidth && hasPixelHeight) return dataUrl;
+
+    let width = 220;
+    let height = 80;
+    const vbMatch = tag.match(
+      /viewBox\s*=\s*["']\s*[-\d.]+\s+[-\d.]+\s+([\d.]+)\s+([\d.]+)\s*["']/i
+    );
+    if (vbMatch) {
+      const vw = Number(vbMatch[1]);
+      const vh = Number(vbMatch[2]);
+      if (vw > 0 && vh > 0) {
+        height = 80;
+        width = Math.max(40, Math.round((vw / vh) * height));
+      }
+    }
+
+    let nextTag = tag;
+    if (/\bwidth\s*=/i.test(nextTag)) {
+      if (!hasPixelWidth) {
+        nextTag = nextTag.replace(/\bwidth\s*=\s*["'][^"']*["']/i, `width="${width}"`);
+      }
+    } else {
+      nextTag = nextTag.replace(/^<svg\b/i, `<svg width="${width}"`);
+    }
+
+    if (/\bheight\s*=/i.test(nextTag)) {
+      if (!hasPixelHeight) {
+        nextTag = nextTag.replace(/\bheight\s*=\s*["'][^"']*["']/i, `height="${height}"`);
+      }
+    } else {
+      nextTag = nextTag.replace(/^<svg\b/i, `<svg height="${height}"`);
+    }
+
+    const patched = rawSvg.replace(tag, nextTag);
+    return isBase64
+      ? `${prefix}${btoa(patched)}`
+      : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(patched)}`;
+  } catch {
+    return dataUrl;
+  }
+}

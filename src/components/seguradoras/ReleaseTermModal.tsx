@@ -4,7 +4,6 @@ import {
   Copy,
   FileText,
   Link2,
-  Loader2,
   Printer,
   Search,
   Share2,
@@ -15,7 +14,6 @@ import type {
   InsurerOrder,
   ReleaseTermPartyType,
   SeguradoraLogoRecord,
-  SeguradoraReleaseTermRecord,
 } from '../../types';
 import {
   DEFAULT_INSURERS_SEED,
@@ -37,14 +35,15 @@ import {
   resolveInsurerByBinding,
   type InsurerBindingDoc,
 } from '../../lib/insurerBindings';
+import { RELEASE_TERM_CITY } from '../../lib/seguradorasReleaseTermsSync';
 import {
-  RELEASE_TERM_CITY,
-  saveSeguradoraReleaseTerm,
-} from '../../lib/seguradorasReleaseTermsSync';
+  ensureSvgLogoDimensions,
+  resolveReleaseTermCustomerName,
+} from '../../utils/releaseTermHelpers';
 
 interface ReleaseTermModalProps {
   order: InsurerOrder | null;
-  existingTerm?: SeguradoraReleaseTermRecord | null;
+  rodaleveLogoUrl?: string | null;
   insurers?: InsurerCompany[];
   bindings?: InsurerBindingDoc[];
   logosById: Record<string, SeguradoraLogoRecord>;
@@ -58,7 +57,6 @@ interface ReleaseTermModalProps {
     photoDataUrl?: string | null;
   } | null;
   onClose: () => void;
-  onSaved: (record: SeguradoraReleaseTermRecord) => void;
   onBindingSaved?: (binding: InsurerBindingDoc) => void;
   onToast?: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -69,61 +67,48 @@ const RODALEVE_LOGO_DATA_URL = `data:image/svg+xml;charset=utf-8,${encodeURIComp
   RODALEVE_LOGO_SVG_INLINE
 )}`;
 
-function ensureSvgLogoDimensions(dataUrl: string): string {
-  if (!dataUrl || !dataUrl.startsWith('data:image/svg+xml')) return dataUrl;
-  try {
-    const commaIdx = dataUrl.indexOf(',');
-    if (commaIdx === -1) return dataUrl;
-    const prefix = dataUrl.slice(0, commaIdx + 1);
-    const payload = dataUrl.slice(commaIdx + 1);
-    const isBase64 = prefix.includes(';base64');
-    const rawSvg = isBase64 ? atob(payload) : decodeURIComponent(payload);
-    if (!/<svg\b/i.test(rawSvg)) return dataUrl;
-    const openMatch = rawSvg.match(/<svg\b[^>]*>/i);
-    if (!openMatch) return dataUrl;
-    const tag = openMatch[0];
-    if (/\bwidth\s*=/i.test(tag) && /\bheight\s*=/i.test(tag)) return dataUrl;
-    let width = 220;
-    let height = 80;
-    const vbMatch = tag.match(/viewBox\s*=\s*["']\s*[-\d.]+\s+[-\d.]+\s+([\d.]+)\s+([\d.]+)\s*["']/i);
-    if (vbMatch) {
-      const vw = Number(vbMatch[1]);
-      const vh = Number(vbMatch[2]);
-      if (vw > 0 && vh > 0) {
-        height = 80;
-        width = Math.max(40, Math.round((vw / vh) * height));
-      }
-    }
-    let nextTag = tag;
-    if (!/\bwidth\s*=/i.test(nextTag)) {
-      nextTag = nextTag.replace(/^<svg\b/i, `<svg width="${width}"`);
-    }
-    if (!/\bheight\s*=/i.test(nextTag)) {
-      nextTag = nextTag.replace(/^<svg\b/i, `<svg height="${height}"`);
-    }
-    const patched = rawSvg.replace(tag, nextTag);
-    return isBase64
-      ? `${prefix}${btoa(patched)}`
-      : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(patched)}`;
-  } catch {
-    return dataUrl;
+function resolveAbsoluteRodaleveLogoUrl(rawUrl?: string | null): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('data:image/')) {
+    return ensureSvgLogoDimensions(trimmed);
   }
+  if (trimmed.startsWith('/')) {
+    if (typeof window !== 'undefined' && window.location?.origin) {
+      return new URL(trimmed, window.location.origin).toString();
+    }
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // Fallback para padrão
+  }
+  return '';
 }
 
-function formatDateTimePt(iso: string): string {
-  const dt = new Date(iso);
-  if (Number.isNaN(dt.getTime())) return iso;
+async function preloadImageUrlAsDataUrl(url: string): Promise<string | null> {
+  if (!url) return null;
+  if (url.startsWith('data:image/')) return ensureSvgLogoDimensions(url);
+  if (typeof fetch !== 'function' || typeof FileReader === 'undefined') return null;
   try {
-    return dt.toLocaleString('pt-BR', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-      timeZone: 'America/Sao_Paulo',
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    if (!blob.type.startsWith('image/')) return null;
+    const dataUrl = await new Promise<string | null>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () =>
+        resolve(typeof reader.result === 'string' ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
     });
+    return dataUrl ? ensureSvgLogoDimensions(dataUrl) : null;
   } catch {
-    return iso;
+    return null;
   }
 }
 
@@ -176,14 +161,13 @@ function getInitials(name: string): string {
 
 export function ReleaseTermModal({
   order,
-  existingTerm,
+  rodaleveLogoUrl,
   insurers,
   bindings = [],
   logosById,
   actor,
   consultantProfile,
   onClose,
-  onSaved,
   onBindingSaved,
   onToast,
 }: ReleaseTermModalProps) {
@@ -198,29 +182,57 @@ export function ReleaseTermModal({
   const [rememberBinding, setRememberBinding] = useState(true);
   const [savingBinding, setSavingBinding] = useState(false);
   const [insurerNeedsDarkBg, setInsurerNeedsDarkBg] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [rodalevePreloadedDataUrl, setRodalevePreloadedDataUrl] = useState<string | null>(null);
+  const [rodaleveImgFailed, setRodaleveImgFailed] = useState(false);
+  const [rodaleveNeedsDarkBg, setRodaleveNeedsDarkBg] = useState(false);
+  const [validationError, setValidationError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const previewRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!order) return;
-    setClaimNumber(existingTerm?.claim_number || '');
-    setPartyType(existingTerm?.party_type === 'Terceiro' ? 'Terceiro' : 'Associado');
-    setHasDeductible(Boolean(existingTerm?.has_deductible));
-    setDeductibleInput(
-      existingTerm?.has_deductible && existingTerm.deductible_value > 0
-        ? existingTerm.deductible_value.toFixed(2).replace('.', ',')
-        : ''
-    );
-    setTermDate(existingTerm?.term_date || getTodayIsoDateLocal());
+    setClaimNumber('');
+    setPartyType('Associado');
+    setHasDeductible(false);
+    setDeductibleInput('');
+    setTermDate(getTodayIsoDateLocal());
     setManualLogoId('');
     setLogoSearchQuery('');
     setLogoPickerOpen(false);
     setRememberBinding(true);
-    setSaveError(null);
+    setValidationError(null);
     setCopied(false);
-  }, [existingTerm, order]);
+  }, [order]);
+
+  const resolvedRodaleveCandidateUrl = useMemo(
+    () => resolveAbsoluteRodaleveLogoUrl(rodaleveLogoUrl),
+    [rodaleveLogoUrl]
+  );
+
+  useEffect(() => {
+    setRodaleveImgFailed(false);
+    setRodalevePreloadedDataUrl(null);
+    setRodaleveNeedsDarkBg(false);
+    if (!resolvedRodaleveCandidateUrl) return;
+
+    let cancelled = false;
+    void preloadImageUrlAsDataUrl(resolvedRodaleveCandidateUrl).then((dataUrl) => {
+      if (cancelled) return;
+      if (dataUrl) {
+        setRodalevePreloadedDataUrl(dataUrl);
+        void detectLogoNeedsDarkBackdropAsync(dataUrl, 'Rodaleve').then((needsDark) => {
+          if (!cancelled) setRodaleveNeedsDarkBg(needsDark);
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [resolvedRodaleveCandidateUrl]);
+
+  const activeRodaleveLogoSrc = rodaleveImgFailed
+    ? RODALEVE_LOGO_DATA_URL
+    : rodalevePreloadedDataUrl || resolvedRodaleveCandidateUrl || RODALEVE_LOGO_DATA_URL;
 
   const insurerName = order?.insurer_name || 'Não informada';
   const orderCnpj = (order as unknown as { cnpj?: string } | null)?.cnpj || '';
@@ -237,8 +249,12 @@ export function ReleaseTermModal({
     if (!order) return null;
     const byBinding = findLogoUsingBindings(insurerName, orderCnpj, bindings, logosById);
     if (byBinding) return byBinding;
+    if (autoMatchedBinding) {
+      const byBindingName = findLogoForInsurerName(logosById, autoMatchedBinding.insurerName);
+      if (byBindingName) return byBindingName;
+    }
     return findLogoForInsurerName(logosById, insurerName);
-  }, [bindings, insurerName, logosById, order, orderCnpj]);
+  }, [autoMatchedBinding, bindings, insurerName, logosById, order, orderCnpj]);
 
   const manualLogoOptions = useMemo(() => {
     const seen = new Set<string>();
@@ -398,6 +414,11 @@ export function ReleaseTermModal({
 
   const deductibleNumeric = hasDeductible ? parseCurrencyInput(deductibleInput) : 0;
 
+  const resolvedCustomerName = useMemo(
+    () => resolveReleaseTermCustomerName(order, insurers, bindings),
+    [bindings, insurers, order]
+  );
+
   if (!order) return null;
 
   const resolvedConsultantName =
@@ -415,7 +436,7 @@ export function ReleaseTermModal({
   const sharePlainText = [
     'TERMO DE LIBERAÇÃO DE VEÍCULO E REGULARIZAÇÃO DE SINISTRO',
     '',
-    `Cliente: ${order.customer_name || '—'}`,
+    `Cliente: ${resolvedCustomerName || '—'}`,
     `Motocicleta/Modelo: ${order.bike_model || '—'}`,
     `Placa: ${order.plate || '—'}`,
     `Chassi: ${order.chassi || '—'}`,
@@ -426,47 +447,17 @@ export function ReleaseTermModal({
     `Condição: ${partyType}`,
     `Franquia: ${deductibleSummaryText}`,
     '',
-    `Declaro que recebi da Rodaleve a motocicleta acima identificada, tendo conferido o veículo e os serviços realizados, concordando com a liberação do veículo e com a regularização do sinistro junto à ${insurerType.toLowerCase()} ${insurerName}, autorizando a liberação e o repasse dos valores referentes aos serviços executados.`,
+    `Eu, ${resolvedCustomerName || '________________________________'}, na condição de ${partyType}, declaro que recebi da Rodaleve a motocicleta acima identificada, tendo conferido o veículo e os serviços realizados, concordando com a liberação do veículo e com a regularização do sinistro junto à ${insurerType.toLowerCase()} ${insurerName}, autorizando a liberação e o repasse dos valores referentes aos serviços executados.`,
     '',
     `${RELEASE_TERM_CITY}, ${formatIsoDateLongPtBr(termDate)}.`,
   ].join('\n');
 
-  const handleSave = async (): Promise<SeguradoraReleaseTermRecord | null> => {
-    setSaveError(null);
-    if (hasDeductible && deductibleNumeric <= 0) {
-      setSaveError('Informe um valor válido em R$ para a franquia ou selecione "Não se aplica".');
-      return null;
-    }
-
-    setSaving(true);
-    try {
-      const res = await saveSeguradoraReleaseTerm({
-        order,
-        claim_number: claimNumber.trim(),
-        party_type: partyType,
-        has_deductible: hasDeductible,
-        deductible_value: deductibleNumeric,
-        term_date: termDate,
-        actor,
-      });
-      if (!res.ok || !res.record) {
-        setSaveError(res.error || 'Não foi possível salvar o Termo de Liberação.');
-        return null;
-      }
-      onSaved(res.record);
-      onToast?.('Termo de Liberação salvo na nuvem!', 'success');
-      return res.record;
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const handlePrintPdf = async () => {
+    setValidationError(null);
     if (hasDeductible && deductibleNumeric <= 0) {
-      setSaveError('Informe um valor válido em R$ para a franquia ou selecione "Não se aplica".');
+      setValidationError('Informe um valor válido em R$ para a franquia ou selecione "Não se aplica".');
       return;
     }
-    await handleSave();
 
     const needsDark = safeInsurerLogoDataUrl
       ? await detectLogoNeedsDarkBackdropAsync(safeInsurerLogoDataUrl, activeLogoLabel)
@@ -534,16 +525,18 @@ export function ReleaseTermModal({
     }
     .insurer-img {
       display: block;
-      height: 46px;
+      height: 48px;
       width: auto;
-      min-width: 64px;
-      max-width: 210px;
+      min-width: 72px;
+      max-width: 220px;
       object-fit: contain;
     }
     .rodaleve-img {
       display: block;
-      height: 46px;
-      width: 216px;
+      height: 48px;
+      width: auto;
+      min-width: 72px;
+      max-width: 220px;
       object-fit: contain;
     }
     .logo-text-fallback { display: inline-block; text-align: left; }
@@ -642,8 +635,8 @@ export function ReleaseTermModal({
       <tr>
         <td class="header-left">${insurerHeaderHtml}</td>
         <td class="header-right">
-          <div class="logo-box logo-box-light">
-            <img src="${escapeHtml(RODALEVE_LOGO_DATA_URL)}" width="216" height="46" alt="Rodaleve" class="rodaleve-img" />
+          <div class="logo-box ${rodaleveNeedsDarkBg ? 'logo-box-dark' : 'logo-box-light'}">
+            <img src="${escapeHtml(activeRodaleveLogoSrc)}" alt="Rodaleve" class="rodaleve-img" />
           </div>
         </td>
       </tr>
@@ -653,7 +646,7 @@ export function ReleaseTermModal({
 
     <table class="grid">
       <tr>
-        <td><span class="label">Cliente</span><span class="value">${escapeHtml(order.customer_name || '—')}</span></td>
+        <td><span class="label">Cliente</span><span class="value">${escapeHtml(resolvedCustomerName || '—')}</span></td>
         <td><span class="label">Nº da O.S.</span><span class="value">${escapeHtml(order.os_number || 'S/N')}</span></td>
       </tr>
       <tr>
@@ -675,7 +668,7 @@ export function ReleaseTermModal({
     </table>
 
     <p class="declaration">
-      Eu, <strong>${escapeHtml(order.customer_name || '________________________________')}</strong>, na condição de <strong>${escapeHtml(partyType)}</strong>,
+      Eu, <strong>${escapeHtml(resolvedCustomerName || '________________________________')}</strong>, na condição de <strong>${escapeHtml(partyType)}</strong>,
       declaro para os devidos fins que recebi da oficina <strong>Rodaleve</strong> a motocicleta acima identificada
       (<strong>${escapeHtml(order.bike_model || '—')}</strong>, placa <strong>${escapeHtml(order.plate || '—')}</strong>, chassi <strong>${escapeHtml(order.chassi || '—')}</strong>),
       tendo realizado a conferência do veículo e dos serviços executados na Ordem de Serviço nº <strong>${escapeHtml(order.os_number || 'S/N')}</strong>.
@@ -697,7 +690,7 @@ export function ReleaseTermModal({
         <td>
           <div class="sig-box">
             Assinatura do cliente
-            <div class="sig-sub">${escapeHtml(order.customer_name || '')}</div>
+            <div class="sig-sub">${escapeHtml(resolvedCustomerName || '')}</div>
           </div>
         </td>
         <td class="sig-spacer"></td>
@@ -821,12 +814,6 @@ export function ReleaseTermModal({
             <p className="mt-0.5 text-xs text-ink-muted">
               Os dados da O.S. são preenchidos automaticamente. Informe apenas sinistro, condição e franquia.
             </p>
-            {existingTerm?.updatedAt && (
-              <p className="mt-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                Salvo na nuvem em {formatDateTimePt(existingTerm.updatedAt)}
-                {existingTerm.updatedByName ? ` por ${existingTerm.updatedByName}` : ''}
-              </p>
-            )}
           </div>
           <button
             type="button"
@@ -1043,9 +1030,9 @@ export function ReleaseTermModal({
           </div>
         </div>
 
-        {saveError && (
+        {validationError && (
           <div className="rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800">
-            {saveError}
+            {validationError}
           </div>
         )}
 
@@ -1056,10 +1043,10 @@ export function ReleaseTermModal({
         >
           {/* Logos lado a lado em grade fixa (sempre ambas visíveis, sem colapsar) */}
           <div className="grid grid-cols-2 items-center gap-4 border-b-2 border-[#C8102E] pb-4">
-            <div className="flex min-h-[64px] items-center justify-start">
+            <div className="flex min-h-[68px] items-center justify-start">
               {safeInsurerLogoDataUrl ? (
                 <div
-                  className={`inline-flex h-[60px] max-w-full items-center justify-center rounded-xl border px-3.5 py-2 ${
+                  className={`inline-flex h-[64px] max-w-full items-center justify-center rounded-xl border px-3.5 py-2 ${
                     insurerNeedsDarkBg
                       ? 'border-slate-900 bg-slate-900'
                       : 'border-slate-200 bg-white'
@@ -1068,7 +1055,7 @@ export function ReleaseTermModal({
                   <img
                     src={safeInsurerLogoDataUrl}
                     alt={`Logo ${insurerName}`}
-                    className="block h-[42px] w-auto min-w-[56px] max-w-[195px] object-contain"
+                    className="block h-[46px] w-auto min-w-[68px] max-w-[215px] object-contain"
                   />
                 </div>
               ) : (
@@ -1082,14 +1069,19 @@ export function ReleaseTermModal({
                 </div>
               )}
             </div>
-            <div className="flex min-h-[64px] items-center justify-end">
-              <div className="inline-flex h-[60px] max-w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-3.5 py-2">
+            <div className="flex min-h-[68px] items-center justify-end">
+              <div
+                className={`inline-flex h-[64px] max-w-full items-center justify-center rounded-xl border px-3.5 py-2 ${
+                  rodaleveNeedsDarkBg
+                    ? 'border-slate-900 bg-slate-900'
+                    : 'border-slate-200 bg-white'
+                }`}
+              >
                 <img
-                  src={RODALEVE_LOGO_DATA_URL}
-                  width={216}
-                  height={46}
+                  src={activeRodaleveLogoSrc}
                   alt="Rodaleve"
-                  className="block h-[42px] w-[198px] max-w-full object-contain"
+                  onError={() => setRodaleveImgFailed(true)}
+                  className="block h-[46px] w-auto min-w-[72px] max-w-[215px] object-contain"
                 />
               </div>
             </div>
@@ -1101,7 +1093,7 @@ export function ReleaseTermModal({
 
           <div className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border border-slate-300 bg-slate-300 sm:grid-cols-2">
             {[
-              ['Cliente', order.customer_name || '—'],
+              ['Cliente', resolvedCustomerName || '—'],
               ['Nº da O.S.', order.os_number || 'S/N'],
               ['Motocicleta / Modelo', order.bike_model || '—'],
               ['Placa', order.plate || '—'],
@@ -1123,7 +1115,7 @@ export function ReleaseTermModal({
 
           <div className="space-y-3 text-justify text-xs leading-relaxed text-slate-800">
             <p>
-              Eu, <strong>{order.customer_name || '________________________________'}</strong>, na
+              Eu, <strong>{resolvedCustomerName || '________________________________'}</strong>, na
               condição de <strong>{partyType}</strong>, declaro para os devidos fins que recebi da
               oficina <strong>Rodaleve</strong> a motocicleta acima identificada (
               <strong>{order.bike_model || '—'}</strong>, placa{' '}
@@ -1148,7 +1140,7 @@ export function ReleaseTermModal({
           <div className="grid grid-cols-1 gap-8 pt-10 sm:grid-cols-2">
             <div className="border-t border-slate-600 pt-2 text-center">
               <p className="text-xs font-bold text-slate-900">Assinatura do cliente</p>
-              <p className="text-[11px] text-slate-500">{order.customer_name || ' '}</p>
+              <p className="text-[11px] text-slate-500">{resolvedCustomerName || ' '}</p>
             </div>
             <div className="border-t border-slate-600 pt-2 text-center">
               <div className="flex items-center justify-center gap-2">
@@ -1199,18 +1191,8 @@ export function ReleaseTermModal({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={saving}
-              onClick={() => void handleSave()}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-brand/40 bg-brand-soft px-3.5 py-2 text-xs font-bold text-brand-text hover:bg-brand-soft/80 disabled:opacity-60"
-            >
-              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-              Salvar dados
-            </button>
-            <button
-              type="button"
-              disabled={saving}
               onClick={() => void handlePrintPdf()}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-xs font-bold text-on-brand shadow-sm hover:bg-brand-hover disabled:opacity-60"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-xs font-bold text-on-brand shadow-sm hover:bg-brand-hover"
             >
               <Printer className="h-3.5 w-3.5" />
               Imprimir / Baixar PDF

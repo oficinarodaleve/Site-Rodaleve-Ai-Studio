@@ -183,3 +183,28 @@ test('Mesclagem por chave estável ignora duplicadas exatas e atualiza OS com va
   assert.equal(filteredStats.totalMercadoria, 60);
   assert.equal(filteredStats.valorTotal, 200);
 });
+
+test('Seguradoras nunca troca Pessoa por Seguradora mesmo quando Seguradora vem antes no cabeçalho', () => {
+  const matrix = [
+    ['Emissão', 'Nº O.S.', 'Seguradora', 'Nome do Cliente', 'Modelo', 'Placa', 'Chassi', 'Total Serviço', 'Total Mercadoria', 'Valor Total'],
+    ['10/03/2026', '77889', 'ASSOCIACÂO CONQUISTENSE DE BENEF MUTUOS-ATIVE', 'JOÃO CARLOS PEREIRA', 'CG 160 TITAN', 'RDL1A23', '9C2KC2200TR000001', '350,00', '450,00', '800,00'],
+  ];
+
+  const parsed = parseRowsMatrixForTab(matrix, 'seguradoras', 'ordem-invertida.csv');
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  assert.equal(parsed.rows.length, 1);
+  assert.equal(parsed.rows[0].cells.pessoa, 'JOÃO CARLOS PEREIRA');
+  assert.equal(parsed.rows[0].cells.seguradora, 'ASSOCIACÂO CONQUISTENSE DE BENEF MUTUOS-ATIVE');
+
+  const matrixAlt = [
+    ['Emissão', 'Nº O.S.', 'Seguradora / Associação', 'Proprietário / Cliente', 'Modelo', 'Placa', 'Chassi', 'Total Serviço', 'Total Mercadoria', 'Valor Total'],
+    ['11/03/2026', '77890', 'PRO MOTOS PROTEÇÃO VEICULAR', 'MARIA SOUZA LIMA', 'NXR 160 BROS', 'RDL2B34', '9C2KD0810TR000002', '120,00', '80,00', '200,00'],
+  ];
+  const parsedAlt = parseRowsMatrixForTab(matrixAlt, 'seguradoras', 'seguradora-primeiro.csv');
+  assert.equal(parsedAlt.ok, true);
+  if (!parsedAlt.ok) return;
+  assert.equal(parsedAlt.rows[0].cells.pessoa, 'MARIA SOUZA LIMA');
+  assert.equal(parsedAlt.rows[0].cells.seguradora, 'PRO MOTOS PROTEÇÃO VEICULAR');
+});
+

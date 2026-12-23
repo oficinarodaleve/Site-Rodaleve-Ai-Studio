@@ -194,3 +194,93 @@ test('insurer bindings seed mappings, CNPJ matching, and WhatsApp helper', async
   assert.ok(decoded.includes('Carol'));
   assert.ok(decoded.includes('Auditoria'));
 });
+
+test('ReleaseTerm customer resolution rejects insurer names and SVG percentage logos get pixel dimensions', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { resolveReleaseTermCustomerName, ensureSvgLogoDimensions } = await import(
+    '../src/utils/releaseTermHelpers.ts'
+  );
+  const { buildSeededBindingsList, findLogoUsingBindings } = await import(
+    '../src/lib/insurerBindings.ts'
+  );
+
+  const bindings = buildSeededBindingsList();
+
+  // Caso normal: cliente real permanece intacto
+  assert.equal(
+    resolveReleaseTermCustomerName(
+      {
+        customer_name: 'MARIA SILVA SANTOS',
+        insurer_name: 'ASSOCIACÂO CONQUISTENSE DE BENEF MUTUOS-ATIVE',
+      },
+      [],
+      bindings,
+    ),
+    'MARIA SILVA SANTOS',
+  );
+
+  // Caso corrompido: se o nome da seguradora/associação vier no campo customer_name, não pode sair como cliente
+  assert.equal(
+    resolveReleaseTermCustomerName(
+      {
+        customer_name: 'ASSOCIACÂO CONQUISTENSE DE BENEF MUTUOS-ATIVE',
+        insurer_name: 'ASSOCIACÂO CONQUISTENSE DE BENEF MUTUOS-ATIVE',
+      },
+      [],
+      bindings,
+    ),
+    '',
+  );
+
+  assert.equal(
+    resolveReleaseTermCustomerName(
+      {
+        customer_name: 'Ative Motos',
+        insurer_name: 'ASSOCIACÂO CONQUISTENSE DE BENEF MUTUOS-ATIVE',
+      },
+      [],
+      bindings,
+    ),
+    '',
+  );
+
+  // Logo vinculada da Ative Motos encontra automaticamente mesmo com chave alias no mapa
+  const ativeLogo = findLogoUsingBindings(
+    'ASSOCIACÂO CONQUISTENSE DE BENEF MUTUOS-ATIVE',
+    undefined,
+    bindings,
+    {
+      'ative-custom': {
+        logoId: 'ative-custom',
+        insurer_name: 'Ative Motos',
+        entity_type: 'Associação',
+        mime_type: 'image/png',
+        data_url: 'data:image/png;base64,AAA=',
+        updatedByUid: 'admin',
+        updatedByName: 'Admin',
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+    },
+  );
+  assert.equal(ativeLogo?.insurer_name, 'Ative Motos');
+
+  // SVG com width="100%" / height="100%" ganha dimensões em px para não colapsar
+  const pctSvg = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 200 100"><rect width="200" height="100"/></svg>',
+  )}`;
+  const fixedSvg = ensureSvgLogoDimensions(pctSvg);
+  const decodedSvg = decodeURIComponent(fixedSvg.split(',')[1]);
+  assert.match(decodedSvg, /\bwidth="160"/);
+  assert.match(decodedSvg, /\bheight="80"/);
+
+  // Termo de Liberação não salva na nuvem e não possui botão Salvar dados
+  const modalSrc = readFileSync('src/components/seguradoras/ReleaseTermModal.tsx', 'utf8');
+  assert.equal(modalSrc.includes('saveSeguradoraReleaseTerm'), false);
+  assert.equal(modalSrc.includes('Salvar dados'), false);
+
+  const tabSrc = readFileSync('src/components/admin/TabSeguradoras.tsx', 'utf8');
+  assert.equal(tabSrc.includes('subscribeSeguradoraReleaseTerms'), false);
+  assert.ok(tabSrc.includes('saveSeguradoraChecklistUpdate'));
+});
+

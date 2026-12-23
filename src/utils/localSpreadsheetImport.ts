@@ -304,14 +304,35 @@ export const SEGURADORAS_COLUMNS: SpreadsheetColumnDef[] = [
     label: 'Pessoa',
     type: 'text',
     minWidthClass: 'min-w-[190px]',
-    aliases: ['pessoa', 'cliente', 'nome cliente', 'segurado'],
+    aliases: [
+      'pessoa',
+      'nome pessoa',
+      'nome da pessoa',
+      'cliente',
+      'nome cliente',
+      'nome do cliente',
+      'cliente proprietario',
+      'proprietario',
+      'tomador',
+      'segurado',
+      'nome segurado',
+    ],
   },
   {
     key: 'seguradora',
     label: 'Seguradora',
     type: 'text',
     minWidthClass: 'min-w-[180px]',
-    aliases: ['seguradora', 'associacao', 'seguradora associacao', 'convenio'],
+    aliases: [
+      'seguradora',
+      'associacao',
+      'seguradora associacao',
+      'associacao seguradora',
+      'nome seguradora',
+      'empresa seguradora',
+      'razao social',
+      'convenio',
+    ],
   },
   {
     key: 'modelo',
@@ -833,31 +854,51 @@ function matchHeaderToColumnIndex(
   const usedIndexes = new Set<number>();
   const mapping = new Map<string, number>();
 
+  // Passo 1: correspondência exata em todas as colunas antes de qualquer fallback por substring
+  // Evita que "pessoa" (alias "segurado") capture a coluna "seguradora" antes da coluna "seguradora".
   for (const col of columns) {
     const candidates = [normalizeHeaderKey(col.label), ...col.aliases.map((a) => normalizeHeaderKey(a))];
-    // 1) Busca correspondência exata
-    let matchedIdx = normalizedHeaders.findIndex(
+    const exactIdx = normalizedHeaders.findIndex(
       (h, idx) => !usedIndexes.has(idx) && h.length > 0 && candidates.includes(h)
     );
-    // 2) Fallback: prefixo/contém para abreviações (ex.: "Sit.", "Situac.") ou nomes estendidos
-    if (matchedIdx < 0) {
-      matchedIdx = normalizedHeaders.findIndex((h, idx) => {
-        if (usedIndexes.has(idx) || h.length < 3) return false;
-        if (
-          col.key === 'situacao' &&
-          (h === 'sit' ||
-            h.startsWith('sit ') ||
-            h.startsWith('situac') ||
-            h === 'status' ||
-            h.startsWith('status '))
-        ) {
-          return true;
-        }
-        return candidates.some(
-          (cand) => cand.length >= 5 && (h === cand || h.includes(cand))
-        );
-      });
+    if (exactIdx >= 0) {
+      usedIndexes.add(exactIdx);
+      mapping.set(col.key, exactIdx);
     }
+  }
+
+  // Passo 2: fallback por prefixo/contém apenas para colunas ainda não mapeadas
+  for (const col of columns) {
+    if (mapping.has(col.key)) continue;
+    const candidates = [normalizeHeaderKey(col.label), ...col.aliases.map((a) => normalizeHeaderKey(a))];
+    const matchedIdx = normalizedHeaders.findIndex((h, idx) => {
+      if (usedIndexes.has(idx) || h.length < 3) return false;
+      if (
+        col.key === 'pessoa' &&
+        (h.includes('seguradora') || h.includes('associacao') || h.includes('convenio'))
+      ) {
+        return false;
+      }
+      if (
+        col.key === 'seguradora' &&
+        (h.includes('pessoa') || h.includes('cliente') || h.includes('proprietario') || h.includes('tomador'))
+      ) {
+        return false;
+      }
+      if (
+        col.key === 'situacao' &&
+        (h === 'sit' ||
+          h.startsWith('sit ') ||
+          h.startsWith('situac') ||
+          h === 'status' ||
+          h.startsWith('status '))
+      ) {
+        return true;
+      }
+      return candidates.some(
+        (cand) => cand.length >= 5 && (h === cand || h.includes(cand))
+      );
+    });
     if (matchedIdx >= 0) {
       usedIndexes.add(matchedIdx);
       mapping.set(col.key, matchedIdx);
