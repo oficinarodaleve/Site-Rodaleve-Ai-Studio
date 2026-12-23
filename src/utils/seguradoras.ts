@@ -138,18 +138,21 @@ export const DEFAULT_INSURERS_SEED: ReadonlyArray<{
   { id: 'lider-protecao-veicular', name: 'Líder Proteção Veicular', entity_type: 'Associação', sort_order: 17 },
   { id: 'prime-protecao-veicular', name: 'Prime Proteção Veicular', entity_type: 'Associação', sort_order: 18 },
   { id: 'segurauto', name: 'Segurauto', entity_type: 'Associação', sort_order: 19 },
-  // Seguradoras
-  { id: 'porto-seguro', name: 'Porto Seguro', entity_type: 'Seguradora', sort_order: 20 },
-  { id: 'azul-seguros', name: 'Azul Seguros', entity_type: 'Seguradora', sort_order: 21 },
-  { id: 'itau-seguros', name: 'Itaú Seguros', entity_type: 'Seguradora', sort_order: 22 },
-  { id: 'tokio-marine', name: 'Tokio Marine', entity_type: 'Seguradora', sort_order: 23 },
-  { id: 'suhai', name: 'Suhai Seguradora', entity_type: 'Seguradora', sort_order: 24 },
-  { id: 'allianz', name: 'Allianz', entity_type: 'Seguradora', sort_order: 25 },
-  { id: 'mapfre', name: 'Mapfre', entity_type: 'Seguradora', sort_order: 26 },
-  { id: 'bradesco-seguros', name: 'Bradesco Seguros', entity_type: 'Seguradora', sort_order: 27 },
-  { id: 'hdi-seguros', name: 'HDI Seguros', entity_type: 'Seguradora', sort_order: 28 },
-  { id: 'liberty-yelum', name: 'Liberty / Yelum', entity_type: 'Seguradora', sort_order: 29 },
-  { id: 'zurich', name: 'Zurich', entity_type: 'Seguradora', sort_order: 30 },
+  // Seguradoras (14)
+  { id: 'ituran', name: 'Ituran', entity_type: 'Seguradora', sort_order: 20 },
+  { id: 'youse', name: 'Youse', entity_type: 'Seguradora', sort_order: 21 },
+  { id: 'outras-seguradoras', name: 'Outras Seguradoras', entity_type: 'Seguradora', sort_order: 22 },
+  { id: 'porto-seguro', name: 'Porto Seguro', entity_type: 'Seguradora', sort_order: 23 },
+  { id: 'azul-seguros', name: 'Azul Seguros', entity_type: 'Seguradora', sort_order: 24 },
+  { id: 'itau-seguros', name: 'Itaú Seguros', entity_type: 'Seguradora', sort_order: 25 },
+  { id: 'tokio-marine', name: 'Tokio Marine', entity_type: 'Seguradora', sort_order: 26 },
+  { id: 'suhai', name: 'Suhai Seguradora', entity_type: 'Seguradora', sort_order: 27 },
+  { id: 'allianz', name: 'Allianz', entity_type: 'Seguradora', sort_order: 28 },
+  { id: 'mapfre', name: 'Mapfre', entity_type: 'Seguradora', sort_order: 29 },
+  { id: 'bradesco-seguros', name: 'Bradesco Seguros', entity_type: 'Seguradora', sort_order: 30 },
+  { id: 'hdi-seguros', name: 'HDI Seguros', entity_type: 'Seguradora', sort_order: 31 },
+  { id: 'liberty-yelum', name: 'Liberty / Yelum', entity_type: 'Seguradora', sort_order: 32 },
+  { id: 'zurich', name: 'Zurich', entity_type: 'Seguradora', sort_order: 33 },
 ];
 
 export function normalizeInsurerNameKey(raw: string): string {
@@ -247,10 +250,12 @@ export function normalizeWhatsAppDigits(phone: string): string {
   return digits;
 }
 
+export const SEGURADORAS_TIMEZONE = 'America/Sao_Paulo';
+
 export function getTodayIsoDateLocal(referenceDate = new Date()): string {
   try {
     const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'America/Bahia',
+      timeZone: SEGURADORAS_TIMEZONE,
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
@@ -266,6 +271,17 @@ export function getTodayIsoDateLocal(referenceDate = new Date()): string {
   const m = String(referenceDate.getMonth() + 1).padStart(2, '0');
   const d = String(referenceDate.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+export function getCurrentMonthRangeSaoPaulo(referenceDate = new Date()): {
+  dateFrom: string;
+  dateTo: string;
+} {
+  const today = getTodayIsoDateLocal(referenceDate);
+  return {
+    dateFrom: `${today.slice(0, 7)}-01`,
+    dateTo: today,
+  };
 }
 
 export function sanitizeOpenedAtDate(raw: unknown, fallbackIso?: string): string {
@@ -448,6 +464,100 @@ export interface InsurerOrderFilters {
   vistoriaStatus?: string;
   consultant?: string;
   openedDate?: string;
+  openedDateFrom?: string;
+  openedDateTo?: string;
+}
+
+function normalizeOsDedupKey(raw: string): string {
+  const cleaned = String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '');
+  if (!cleaned) return '';
+  return /^0+(\d+)$/.test(cleaned) ? cleaned.replace(/^0+(\d+)$/, '$1') : cleaned;
+}
+
+function scoreInsurerOrderCompleteness(order: InsurerOrder): number {
+  let score = 0;
+  if (order.plate) score += 2;
+  if (order.chassi) score += 2;
+  if (order.bike_model) score += 2;
+  if (order.customer_name && order.customer_name !== 'Cliente não informado') score += 2;
+  if (order.insurer_name && order.insurer_name !== 'Não informada') score += 2;
+  if (order.consultant_name) score += 2;
+  if (order.notes) score += 1;
+  if (order.opened_at) score += 2;
+  if (order.whatsapp) score += 1;
+  if (typeof order.valor_total === 'number' && order.valor_total > 0) score += 1;
+  if (order.status === 'Concluída') score += 1;
+  score += countCompletedSteps(order.checklist) * 3;
+  return score;
+}
+
+/**
+ * Remove duplicidades de O.S. (ex.: registros triplicados em reimportações anteriores)
+ * mantendo o registro mais completo e preservando etapas de checklist marcadas.
+ */
+export function deduplicateInsurerOrdersByOs(orders: InsurerOrder[]): InsurerOrder[] {
+  const indexByOs = new Map<string, number>();
+  const result: InsurerOrder[] = [];
+
+  for (const order of orders) {
+    const key = normalizeOsDedupKey(order.os_number);
+    if (!key || key === 'S/N' || key === 'SN' || key === '-') {
+      result.push(order);
+      continue;
+    }
+
+    const existingIdx = indexByOs.get(key);
+    if (existingIdx === undefined) {
+      indexByOs.set(key, result.length);
+      result.push(order);
+      continue;
+    }
+
+    const current = result[existingIdx];
+    const currentScore = scoreInsurerOrderCompleteness(current);
+    const nextScore = scoreInsurerOrderCompleteness(order);
+    const primary = nextScore > currentScore ? order : current;
+    const secondary = nextScore > currentScore ? current : order;
+
+    const mergedChecklist: InsurerChecklistMap = {
+      ...(secondary.checklist || {}),
+      ...(primary.checklist || {}),
+    };
+    for (const stepKey of Object.keys(mergedChecklist) as InsurerChecklistStepKey[]) {
+      const a = secondary.checklist?.[stepKey];
+      const b = primary.checklist?.[stepKey];
+      if (a?.completed && !b?.completed) {
+        mergedChecklist[stepKey] = a;
+      }
+    }
+
+    result[existingIdx] = {
+      ...secondary,
+      ...primary,
+      plate: primary.plate || secondary.plate,
+      chassi: primary.chassi || secondary.chassi,
+      bike_model: primary.bike_model || secondary.bike_model,
+      customer_name:
+        primary.customer_name && primary.customer_name !== 'Cliente não informado'
+          ? primary.customer_name
+          : secondary.customer_name,
+      insurer_name:
+        primary.insurer_name && primary.insurer_name !== 'Não informada'
+          ? primary.insurer_name
+          : secondary.insurer_name,
+      consultant_name: primary.consultant_name || secondary.consultant_name,
+      consultant_username: primary.consultant_username || secondary.consultant_username,
+      notes: primary.notes || secondary.notes,
+      opened_at: primary.opened_at || secondary.opened_at,
+      whatsapp: primary.whatsapp || secondary.whatsapp,
+      checklist: mergedChecklist,
+    };
+  }
+
+  return result;
 }
 
 export function filterInsurerOrders(
@@ -459,6 +569,11 @@ export function filterInsurerOrders(
     .toLowerCase();
   const qNorm = q.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const qNormalizedPlate = q.replace(/[^a-z0-9]/g, '');
+
+  const hasRange = Boolean(
+    (filters.openedDateFrom && filters.openedDateFrom !== 'ALL') ||
+      (filters.openedDateTo && filters.openedDateTo !== 'ALL')
+  );
 
   return orders.filter((order) => {
     if (filters.status && filters.status !== 'ALL' && order.status !== filters.status) {
@@ -492,6 +607,23 @@ export function filterInsurerOrders(
     if (filters.openedDate && filters.openedDate !== 'ALL') {
       const orderDate = sanitizeOpenedAtDate(order.opened_at, order.created_at);
       if (orderDate !== filters.openedDate) {
+        return false;
+      }
+    } else if (hasRange) {
+      const orderDate = sanitizeOpenedAtDate(order.opened_at, order.created_at);
+      if (!orderDate) return false;
+      if (
+        filters.openedDateFrom &&
+        filters.openedDateFrom !== 'ALL' &&
+        orderDate < filters.openedDateFrom
+      ) {
+        return false;
+      }
+      if (
+        filters.openedDateTo &&
+        filters.openedDateTo !== 'ALL' &&
+        orderDate > filters.openedDateTo
+      ) {
         return false;
       }
     }

@@ -73,6 +73,13 @@ import {
   type SeguradoraChecklistRecord,
 } from '../../lib/seguradorasChecklistSync';
 import {
+  buildSeguradoraReleaseTermDocId,
+  subscribeSeguradoraReleaseTerms,
+} from '../../lib/seguradorasReleaseTermsSync';
+import { subscribeSeguradoraLogos } from '../../lib/seguradorasLogosSync';
+import { ReleaseTermModal } from '../seguradoras/ReleaseTermModal';
+import { InsurerLogosManagerModal } from '../seguradoras/InsurerLogosManagerModal';
+import {
   deleteRodaleveSeguradorasOsViaSdk,
   fetchRodaleveSeguradorasOsViaSdk,
   fetchRodaleveUsuariosViaSdk,
@@ -88,6 +95,8 @@ import {
   InsurerOrder,
   InsurerOsGeneralStatus,
   MotoModel,
+  SeguradoraLogoRecord,
+  SeguradoraReleaseTermRecord,
   VistoriaComplementarStatus,
 } from '../../types';
 import { adminFetch } from '../../utils/adminAuth';
@@ -118,9 +127,11 @@ import {
   computeInsurerKpis,
   countCompletedSteps,
   createClientOrderId,
+  deduplicateInsurerOrdersByOs,
   enqueueSeguradorasOutboxItem,
   filterInsurerOrders,
   formatDatePtBr,
+  getCurrentMonthRangeSaoPaulo,
   getDefaultPasswordLabelForUser,
   getTodayIsoDateLocal,
   loadSeguradorasOfflineCache,
@@ -294,9 +305,13 @@ export function TabSeguradoras({
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
   const [expandedOrderIds, setExpandedOrderIds] = useState<Record<string, boolean>>({});
   const [checklistsByDocId, setChecklistsByDocId] = useState<Record<string, SeguradoraChecklistRecord>>({});
+  const [releaseTermsByDocId, setReleaseTermsByDocId] = useState<Record<string, SeguradoraReleaseTermRecord>>({});
+  const [logosById, setLogosById] = useState<Record<string, SeguradoraLogoRecord>>({});
   const [savingChecklistId, setSavingChecklistId] = useState<string | null>(null);
+  const [releaseTermOrder, setReleaseTermOrder] = useState<InsurerOrder | null>(null);
+  const [logosModalOpen, setLogosModalOpen] = useState(false);
 
-  // Filtros e busca
+  // Filtros e busca (padrão: dia 01 do mês atual até o dia atual em America/Sao_Paulo)
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState('ALL');
   const [showCompleted, setShowCompleted] = useState(false);
@@ -305,6 +320,12 @@ export function TabSeguradoras({
   const [filterVistoria, setFilterVistoria] = useState('ALL');
   const [filterConsultant, setFilterConsultant] = useState('ALL');
   const [filterOpenedDate, setFilterOpenedDate] = useState('');
+  const [filterDateFrom, setFilterDateFrom] = useState<string>(
+    () => getCurrentMonthRangeSaoPaulo().dateFrom
+  );
+  const [filterDateTo, setFilterDateTo] = useState<string>(
+    () => getCurrentMonthRangeSaoPaulo().dateTo
+  );
   const [ordersPage, setOrdersPage] = useState(1);
 
   // Modal Criar / Editar OS
@@ -694,11 +715,47 @@ export function TabSeguradoras({
         )
       : () => {};
 
+    const unsubReleaseTerms = firebaseSignedIn
+      ? subscribeSeguradoraReleaseTerms(
+          (records) => {
+            if (!cancelled) {
+              setReleaseTermsByDocId(records);
+            }
+          },
+          (err, meta) => {
+            console.error('[Seguradoras Release Terms Sync ERROR]', {
+              code: meta?.code,
+              httpStatus: meta?.httpStatus,
+              message: err.message,
+            });
+          }
+        )
+      : () => {};
+
+    const unsubLogos = firebaseSignedIn
+      ? subscribeSeguradoraLogos(
+          (records) => {
+            if (!cancelled) {
+              setLogosById(records);
+            }
+          },
+          (err, meta) => {
+            console.error('[Seguradoras Logos Sync ERROR]', {
+              code: meta?.code,
+              httpStatus: meta?.httpStatus,
+              message: err.message,
+            });
+          }
+        )
+      : () => {};
+
     return () => {
       cancelled = true;
       unsubDataSources();
       unsubRemote();
       unsubChecklists();
+      unsubReleaseTerms();
+      unsubLogos();
     };
   }, [firebaseSignedIn, isAdmin, isGestor, onToast, user.email, user.id, user.name, user.role]);
 
@@ -865,10 +922,11 @@ export function TabSeguradoras({
   const baseOrdersForSource = dataSource === 'import' ? importedOrders : orders;
 
   const activeOrders = useMemo(() => {
+    const dedupedBase = deduplicateInsurerOrdersByOs(baseOrdersForSource);
     if (Object.keys(checklistsByDocId).length === 0) {
-      return baseOrdersForSource;
+      return dedupedBase;
     }
-    return baseOrdersForSource.map((order) => {
+    return dedupedBase.map((order) => {
       const checklistId = buildSeguradoraChecklistDocId(order);
       const remote = checklistsByDocId[checklistId];
       if (!remote) return order;
@@ -932,9 +990,13 @@ export function TabSeguradoras({
         vistoriaStatus: filterVistoria,
         consultant: effectiveConsultantFilter,
         openedDate: filterOpenedDate || 'ALL',
+        openedDateFrom: filterDateFrom || 'ALL',
+        openedDateTo: filterDateTo || 'ALL',
       }),
     [
       effectiveConsultantFilter,
+      filterDateFrom,
+      filterDateTo,
       filterInsurer,
       filterInsurerType,
       filterOpenedDate,
@@ -964,6 +1026,8 @@ export function TabSeguradoras({
     filterVistoria,
     filterConsultant,
     filterOpenedDate,
+    filterDateFrom,
+    filterDateTo,
     dataSource,
   ]);
 
@@ -2305,6 +2369,8 @@ export function TabSeguradoras({
     filterInsurer !== 'ALL' ||
     filterVistoria !== 'ALL' ||
     Boolean(filterOpenedDate) ||
+    Boolean(filterDateFrom) ||
+    Boolean(filterDateTo) ||
     ((!isConsultant || dataSource === 'import') && filterConsultant !== 'ALL');
 
   const modelSuggestions = useMemo(
@@ -2589,6 +2655,17 @@ export function TabSeguradoras({
             {!isConsultant && (
               <button
                 type="button"
+                onClick={() => setLogosModalOpen(true)}
+                className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text"
+              >
+                <Building2 className="h-3.5 w-3.5 text-brand-text" />
+                Logos
+              </button>
+            )}
+
+            {!isConsultant && (
+              <button
+                type="button"
                 onClick={() => setEquipeOpen(true)}
                 className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text"
               >
@@ -2754,14 +2831,31 @@ export function TabSeguradoras({
             />
           </div>
 
-          <input
-            type="date"
-            value={filterOpenedDate}
-            onChange={(e) => setFilterOpenedDate(e.target.value)}
-            aria-label="Filtrar por data de emissão"
-            title="Filtrar por data de emissão (vazio = todas as datas)"
-            className="rounded-xl border border-border bg-card px-3 py-2 text-xs font-medium text-ink focus:border-brand focus:outline-none"
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="date"
+              value={filterDateFrom}
+              onChange={(e) => {
+                setFilterOpenedDate('');
+                setFilterDateFrom(e.target.value);
+              }}
+              aria-label="Data inicial"
+              title="Data inicial do período"
+              className="min-w-0 flex-1 rounded-xl border border-border bg-card px-2.5 py-2 text-xs font-medium text-ink focus:border-brand focus:outline-none"
+            />
+            <span className="text-[11px] font-semibold text-ink-muted">até</span>
+            <input
+              type="date"
+              value={filterDateTo}
+              onChange={(e) => {
+                setFilterOpenedDate('');
+                setFilterDateTo(e.target.value);
+              }}
+              aria-label="Data final"
+              title="Data final do período"
+              className="min-w-0 flex-1 rounded-xl border border-border bg-card px-2.5 py-2 text-xs font-medium text-ink focus:border-brand focus:outline-none"
+            />
+          </div>
 
           <select
             value={filterStatus}
@@ -2871,7 +2965,11 @@ export function TabSeguradoras({
             <span className="tabular-nums">
               Exibindo <strong>{filteredOrders.length}</strong> de{' '}
               <strong>{visibleScopeOrders.length}</strong> OS
-              {filterOpenedDate ? ` · Emissão: ${formatDatePtBr(filterOpenedDate)}` : ''}
+              {filterDateFrom || filterDateTo
+                ? ` · Período: ${filterDateFrom ? formatDatePtBr(filterDateFrom) : 'início'} a ${filterDateTo ? formatDatePtBr(filterDateTo) : 'hoje'}`
+                : filterOpenedDate
+                  ? ` · Emissão: ${formatDatePtBr(filterOpenedDate)}`
+                  : ' · Todo o período'}
               {hiddenCompletedCount > 0
                 ? ` (${hiddenCompletedCount} concluída(s) oculta(s))`
                 : ''}
@@ -2888,23 +2986,41 @@ export function TabSeguradoras({
             </label>
           </div>
           {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={() => {
-                setSearch('');
-                setFilterOpenedDate('');
-                setFilterStatus('ALL');
-                setFilterInsurerType('ALL');
-                setFilterInsurer('ALL');
-                setFilterVistoria('ALL');
-                if (!isConsultant || dataSource === 'import') {
-                  setFilterConsultant('ALL');
-                }
-              }}
-              className="cursor-pointer font-semibold text-brand-text hover:underline"
-            >
-              Limpar filtros
-            </button>
+            <div className="flex items-center gap-3">
+              {(filterDateFrom || filterDateTo) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterDateFrom('');
+                    setFilterDateTo('');
+                    setFilterOpenedDate('');
+                  }}
+                  className="cursor-pointer font-semibold text-ink-muted hover:text-ink hover:underline"
+                >
+                  Ver todo o período
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const defaultRange = getCurrentMonthRangeSaoPaulo();
+                  setSearch('');
+                  setFilterOpenedDate('');
+                  setFilterDateFrom(defaultRange.dateFrom);
+                  setFilterDateTo(defaultRange.dateTo);
+                  setFilterStatus('ALL');
+                  setFilterInsurerType('ALL');
+                  setFilterInsurer('ALL');
+                  setFilterVistoria('ALL');
+                  if (!isConsultant || dataSource === 'import') {
+                    setFilterConsultant('ALL');
+                  }
+                }}
+                className="cursor-pointer font-semibold text-brand-text hover:underline"
+              >
+                Limpar filtros (Mês atual)
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -3108,6 +3224,20 @@ export function TabSeguradoras({
                           );
                         })}
                       </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setReleaseTermOrder(order)}
+                        title="Gerar ou editar Termo de Liberação desta O.S."
+                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors ${
+                          releaseTermsByDocId[buildSeguradoraReleaseTermDocId(order)]
+                            ? 'border-emerald-300/70 bg-emerald-500/10 text-emerald-800 hover:bg-emerald-500/20 dark:text-emerald-300'
+                            : 'border-border bg-card text-ink hover:border-brand/50 hover:text-brand-text'
+                        }`}
+                      >
+                        <FileSearch className="h-3.5 w-3.5" />
+                        Termo de Liberação
+                      </button>
 
                       <button
                         type="button"
@@ -4535,6 +4665,47 @@ export function TabSeguradoras({
           </div>
         </div>
       )}
+
+      {/* Modal Logos de Associações e Seguradoras (Somente Gestor e Administrador) */}
+      {!isConsultant && (
+        <InsurerLogosManagerModal
+          open={logosModalOpen}
+          onClose={() => setLogosModalOpen(false)}
+          insurers={insurers}
+          logosById={logosById}
+          actorName={user.name}
+          onLogosChanged={setLogosById}
+          onToast={(msg, type) =>
+            onToast(type === 'error' ? 'error' : 'success', msg)
+          }
+        />
+      )}
+
+      {/* Modal Termo de Liberação (Administrador, Gestor e Consultor) */}
+      <ReleaseTermModal
+        order={releaseTermOrder}
+        existingTerm={
+          releaseTermOrder
+            ? releaseTermsByDocId[buildSeguradoraReleaseTermDocId(releaseTermOrder)] || null
+            : null
+        }
+        logosById={logosById}
+        actor={{
+          uid: auth.currentUser?.uid || String(user.id),
+          name: user.name,
+          email: user.email,
+        }}
+        onClose={() => setReleaseTermOrder(null)}
+        onSaved={(record) =>
+          setReleaseTermsByDocId((prev) => ({
+            ...prev,
+            [record.termId]: record,
+          }))
+        }
+        onToast={(msg, type) =>
+          onToast(type === 'error' ? 'error' : 'success', msg)
+        }
+      />
     </div>
   );
 }

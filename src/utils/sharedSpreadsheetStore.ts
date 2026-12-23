@@ -999,6 +999,7 @@ export async function loadSharedTabImportState(
 
   const readTimeout = options?.timeoutMs ?? READ_TIMEOUT_MS;
 
+  let lastKnownMetaStats: TabImportState['cloudMetaStats'] = null;
   try {
     const metaRef = doc(firestore, 'internal_imports', tabKey);
     const metaSnap = await withTimeout(
@@ -1012,6 +1013,7 @@ export async function loadSharedTabImportState(
         ...createEmptyTabImportState(tabKey),
         cloudSyncStatus: 'synced',
         cloudSyncError: null,
+        cloudMetaStats: null,
       };
     }
 
@@ -1026,6 +1028,19 @@ export async function loadSharedTabImportState(
       metaData.lastReport && typeof metaData.lastReport === 'object'
         ? (metaData.lastReport as ImportReportStats)
         : null;
+
+    lastKnownMetaStats = {
+      totalRows,
+      distinctOsCount: Number(metaData.distinctOsCount || 0),
+      totalServico: Number(metaData.totalServico || 0),
+      totalMercadoria: Number(metaData.totalMercadoria || 0),
+      valorTotal: Number(metaData.valorTotal || 0),
+      fileName: typeof metaData.fileName === 'string' ? metaData.fileName : null,
+      updatedAt: remoteUpdatedIso || null,
+      lastImportedAt: lastImportedIso,
+      importedByName:
+        typeof metaData.importedByName === 'string' ? metaData.importedByName : null,
+    };
 
     if (totalRows === 0) {
       await clearTabImportState(tabKey).catch(() => {});
@@ -1122,6 +1137,7 @@ export async function loadSharedTabImportState(
       cloudSyncError: null,
       lastReport,
       chunkHashes: remoteChunkHashes,
+      cloudMetaStats: lastKnownMetaStats,
     };
 
     // Atualiza cache local apenas como espelho validado da nuvem
@@ -1147,6 +1163,11 @@ export async function loadSharedTabImportState(
     });
     return {
       ...createEmptyTabImportState(tabKey),
+      lastFileName: lastKnownMetaStats?.fileName || null,
+      lastImportedAt: lastKnownMetaStats?.lastImportedAt || null,
+      updatedAt: lastKnownMetaStats?.updatedAt || null,
+      importedByName: lastKnownMetaStats?.importedByName || null,
+      cloudMetaStats: lastKnownMetaStats,
       cloudSyncStatus: details.isOffline ? 'pending' : 'error',
       cloudSyncError: details.message,
     };
@@ -1538,26 +1559,74 @@ export async function saveSharedTabImportState(
     metaBatch.set(metaRef, metaPayload);
     await withTimeout(metaBatch.commit(), BATCH_TIMEOUT_MS, `metadados (${tabKey})`);
 
-    // Lê de volta o timestamp confirmado do servidor para manter cache local exato
+    // Lê de volta o documento de metadados do servidor para confirmar gravação real antes de exibir selo verde
     let confirmedUpdatedAt = new Date().toISOString();
     let confirmedLastImportedAt = confirmedUpdatedAt;
+    let confirmedSnap;
     try {
-      const confirmedSnap = await withTimeout(
+      confirmedSnap = await withTimeout(
         getDoc(metaRef),
         READ_TIMEOUT_MS,
         `confirmação de metadados (${tabKey})`
       );
-      if (confirmedSnap.exists()) {
-        const cd = confirmedSnap.data();
-        confirmedUpdatedAt = toIsoTimestamp(cd.updatedAt, confirmedUpdatedAt) || confirmedUpdatedAt;
-        confirmedLastImportedAt =
-          toIsoTimestamp(cd.lastImportedAt, confirmedLastImportedAt) || confirmedLastImportedAt;
-      }
-    } catch {
-      // Mantém ISO local como fallback após commit já confirmado
+    } catch (confirmErr) {
+      const confirmDetails = formatFirestoreErrorDetails(confirmErr, 'gravação');
+      return {
+        ok: false,
+        cloudSync: 'pending',
+        error: `Lotes enviados, mas a confirmação final no Firebase falhou: ${confirmDetails.message}`,
+        errorCode: confirmDetails.code,
+        httpStatus: confirmDetails.httpStatus,
+        chunksWritten: confirmedSet.size,
+        chunksTotal: totalChunksToSend,
+        confirmedChunkIndexes: Array.from(confirmedSet).sort((a, b) => a - b),
+      };
     }
 
+    if (!confirmedSnap.exists()) {
+      return {
+        ok: false,
+        cloudSync: 'pending',
+        error:
+          'Os lotes foram enviados, mas o registro de confirmação não foi encontrado na releitura do Firebase.',
+        errorCode: 'not-found',
+        chunksWritten: confirmedSet.size,
+        chunksTotal: totalChunksToSend,
+        confirmedChunkIndexes: Array.from(confirmedSet).sort((a, b) => a - b),
+      };
+    }
+
+    const cd = confirmedSnap.data();
+    const confirmedTotalRows = Number(cd.totalRows ?? -1);
+    if (confirmedTotalRows !== state.rows.length) {
+      return {
+        ok: false,
+        cloudSync: 'pending',
+        error: `Releitura divergiu: enviado ${state.rows.length} linha(s), confirmado ${confirmedTotalRows} no Firebase.`,
+        errorCode: 'data-loss',
+        chunksWritten: confirmedSet.size,
+        chunksTotal: totalChunksToSend,
+        confirmedChunkIndexes: Array.from(confirmedSet).sort((a, b) => a - b),
+      };
+    }
+
+    confirmedUpdatedAt = toIsoTimestamp(cd.updatedAt, confirmedUpdatedAt) || confirmedUpdatedAt;
+    confirmedLastImportedAt =
+      toIsoTimestamp(cd.lastImportedAt, confirmedLastImportedAt) || confirmedLastImportedAt;
+
     lastSelfConfirmedUpdatedByTab.set(tabKey, confirmedUpdatedAt);
+
+    const confirmedMetaStats: TabImportState['cloudMetaStats'] = {
+      totalRows: state.rows.length,
+      distinctOsCount: summary.distinctOsCount,
+      totalServico: summary.totalServico,
+      totalMercadoria: summary.totalMercadoria,
+      valorTotal: summary.valorTotal,
+      fileName: resolvedFileName,
+      updatedAt: confirmedUpdatedAt,
+      lastImportedAt: confirmedLastImportedAt,
+      importedByName: actor.name,
+    };
 
     const syncedRecord: TabImportState = {
       ...state,
@@ -1572,6 +1641,7 @@ export async function saveSharedTabImportState(
       cloudSyncError: null,
       lastReport,
       chunkHashes: packed.chunkHashes,
+      cloudMetaStats: confirmedMetaStats,
     };
 
     await clearPendingUploadQueue(tabKey).catch(() => {});

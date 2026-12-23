@@ -1,0 +1,750 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  Copy,
+  FileText,
+  Loader2,
+  Printer,
+  Share2,
+  X,
+} from 'lucide-react';
+import type {
+  InsurerOrder,
+  ReleaseTermPartyType,
+  SeguradoraLogoRecord,
+  SeguradoraReleaseTermRecord,
+} from '../../types';
+import {
+  formatDatePtBr,
+  getTodayIsoDateLocal,
+  sanitizeInsurerEntityType,
+} from '../../utils/seguradoras';
+import { formatCurrencyBRL } from '../../utils/localSpreadsheetImport';
+import { findLogoForInsurerName } from '../../lib/seguradorasLogosSync';
+import {
+  RELEASE_TERM_CITY,
+  saveSeguradoraReleaseTerm,
+} from '../../lib/seguradorasReleaseTermsSync';
+
+interface ReleaseTermModalProps {
+  order: InsurerOrder | null;
+  existingTerm?: SeguradoraReleaseTermRecord | null;
+  logosById: Record<string, SeguradoraLogoRecord>;
+  actor: {
+    uid?: string | null;
+    name?: string | null;
+    email?: string | null;
+  };
+  onClose: () => void;
+  onSaved: (record: SeguradoraReleaseTermRecord) => void;
+  onToast?: (msg: string, type?: 'success' | 'error' | 'info') => void;
+}
+
+const RODALEVE_LOGO_URL = '/rodaleve-gestor-logo.svg';
+
+function formatDateTimePt(iso: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  try {
+    return dt.toLocaleString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      timeZone: 'America/Sao_Paulo',
+    });
+  } catch {
+    return iso;
+  }
+}
+
+function parseCurrencyInput(raw: string): number {
+  const cleaned = String(raw || '')
+    .replace(/[^\d.,-]/g, '')
+    .replace(/\./g, '')
+    .replace(',', '.');
+  const num = Number(cleaned);
+  return Number.isFinite(num) && num >= 0 ? Math.round(num * 100) / 100 : 0;
+}
+
+function formatIsoDateLongPtBr(isoDate: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate || '');
+  if (!match) return formatDatePtBr(isoDate);
+  const months = [
+    'janeiro',
+    'fevereiro',
+    'março',
+    'abril',
+    'maio',
+    'junho',
+    'julho',
+    'agosto',
+    'setembro',
+    'outubro',
+    'novembro',
+    'dezembro',
+  ];
+  const monthIdx = Number(match[2]) - 1;
+  const monthName = months[monthIdx] || match[2];
+  return `${Number(match[3])} de ${monthName} de ${match[1]}`;
+}
+
+function escapeHtml(value: string): string {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function ReleaseTermModal({
+  order,
+  existingTerm,
+  logosById,
+  actor,
+  onClose,
+  onSaved,
+  onToast,
+}: ReleaseTermModalProps) {
+  const [claimNumber, setClaimNumber] = useState('');
+  const [partyType, setPartyType] = useState<ReleaseTermPartyType>('Associado');
+  const [hasDeductible, setHasDeductible] = useState(false);
+  const [deductibleInput, setDeductibleInput] = useState('');
+  const [termDate, setTermDate] = useState(() => getTodayIsoDateLocal());
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const previewRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!order) return;
+    setClaimNumber(existingTerm?.claim_number || '');
+    setPartyType(existingTerm?.party_type === 'Terceiro' ? 'Terceiro' : 'Associado');
+    setHasDeductible(Boolean(existingTerm?.has_deductible));
+    setDeductibleInput(
+      existingTerm?.has_deductible && existingTerm.deductible_value > 0
+        ? existingTerm.deductible_value.toFixed(2).replace('.', ',')
+        : ''
+    );
+    setTermDate(existingTerm?.term_date || getTodayIsoDateLocal());
+    setSaveError(null);
+    setCopied(false);
+  }, [existingTerm, order]);
+
+  const insurerName = order?.insurer_name || 'Não informada';
+  const insurerType = order
+    ? sanitizeInsurerEntityType(order.insurer_type, order.insurer_name)
+    : 'Seguradora';
+  const insurerLogo = useMemo(
+    () => (order ? findLogoForInsurerName(logosById, insurerName) : null),
+    [insurerName, logosById, order]
+  );
+
+  const deductibleNumeric = hasDeductible ? parseCurrencyInput(deductibleInput) : 0;
+
+  if (!order) return null;
+
+  const deductibleSummaryText = hasDeductible
+    ? `Sim — ${formatCurrencyBRL(deductibleNumeric)}`
+    : 'Não se aplica';
+
+  const sharePlainText = [
+    'TERMO DE LIBERAÇÃO DE VEÍCULO E REGULARIZAÇÃO DE SINISTRO',
+    '',
+    `Cliente: ${order.customer_name || '—'}`,
+    `Motocicleta/Modelo: ${order.bike_model || '—'}`,
+    `Placa: ${order.plate || '—'}`,
+    `Chassi: ${order.chassi || '—'}`,
+    `Nº da O.S.: ${order.os_number || 'S/N'}`,
+    `Consultor: ${order.consultant_name || order.consultant_username || '—'}`,
+    `${insurerType}: ${insurerName}`,
+    `Número do sinistro: ${claimNumber.trim() || '—'}`,
+    `Condição: ${partyType}`,
+    `Franquia: ${deductibleSummaryText}`,
+    '',
+    `Declaro que recebi da Rodaleve a motocicleta acima identificada, tendo conferido o veículo e os serviços realizados, concordando com a liberação do veículo e com a regularização do sinistro junto à ${insurerType.toLowerCase()} ${insurerName}, autorizando a liberação e o repasse dos valores referentes aos serviços executados.`,
+    '',
+    `${RELEASE_TERM_CITY}, ${formatIsoDateLongPtBr(termDate)}.`,
+  ].join('\n');
+
+  const handleSave = async (): Promise<SeguradoraReleaseTermRecord | null> => {
+    setSaveError(null);
+    if (hasDeductible && deductibleNumeric <= 0) {
+      setSaveError('Informe um valor válido em R$ para a franquia ou selecione "Não se aplica".');
+      return null;
+    }
+
+    setSaving(true);
+    try {
+      const res = await saveSeguradoraReleaseTerm({
+        order,
+        claim_number: claimNumber.trim(),
+        party_type: partyType,
+        has_deductible: hasDeductible,
+        deductible_value: deductibleNumeric,
+        term_date: termDate,
+        actor,
+      });
+      if (!res.ok || !res.record) {
+        setSaveError(res.error || 'Não foi possível salvar o Termo de Liberação.');
+        return null;
+      }
+      onSaved(res.record);
+      onToast?.('Termo de Liberação salvo na nuvem!', 'success');
+      return res.record;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handlePrintPdf = async () => {
+    if (hasDeductible && deductibleNumeric <= 0) {
+      setSaveError('Informe um valor válido em R$ para a franquia ou selecione "Não se aplica".');
+      return;
+    }
+    await handleSave();
+
+    const absoluteRodaleveLogo =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}${RODALEVE_LOGO_URL}`
+        : RODALEVE_LOGO_URL;
+
+    const insurerHeaderHtml = insurerLogo?.data_url
+      ? `<img src="${escapeHtml(insurerLogo.data_url)}" alt="${escapeHtml(insurerName)}" style="max-height:54px;max-width:190px;object-fit:contain;" />`
+      : `<div style="font-size:15px;font-weight:800;color:#111827;text-transform:uppercase;letter-spacing:0.03em;">${escapeHtml(insurerName)}</div><div style="font-size:10px;font-weight:600;color:#64748b;text-transform:uppercase;margin-top:2px;">${escapeHtml(insurerType)}</div>`;
+
+    const html = `<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <title>Termo de Liberação — OS ${escapeHtml(order.os_number || 'SN')}</title>
+  <style>
+    @page { size: A4; margin: 16mm; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      color: #111827;
+      margin: 0;
+      padding: 0;
+      line-height: 1.5;
+      font-size: 12px;
+      background: #ffffff;
+    }
+    .sheet { max-width: 720px; margin: 0 auto; }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      border-bottom: 2px solid #C8102E;
+      padding-bottom: 14px;
+      margin-bottom: 18px;
+    }
+    .brand-slot { min-height: 54px; display: flex; flex-direction: column; justify-content: center; }
+    .title {
+      text-align: center;
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: 0.03em;
+      margin: 10px 0 18px;
+      text-transform: uppercase;
+      color: #0f172a;
+    }
+    .grid {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 18px;
+    }
+    .grid td {
+      border: 1px solid #cbd5e1;
+      padding: 8px 10px;
+      vertical-align: top;
+      width: 50%;
+    }
+    .label {
+      display: block;
+      font-size: 9px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #64748b;
+      margin-bottom: 2px;
+    }
+    .value {
+      font-size: 12px;
+      font-weight: 700;
+      color: #0f172a;
+    }
+    .declaration {
+      font-size: 12.5px;
+      text-align: justify;
+      margin: 14px 0 16px;
+      color: #1e293b;
+    }
+    .meta-line {
+      font-size: 12px;
+      margin: 6px 0;
+      color: #1e293b;
+    }
+    .date-line {
+      margin-top: 28px;
+      text-align: right;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .signatures {
+      display: flex;
+      justify-content: space-between;
+      gap: 36px;
+      margin-top: 64px;
+    }
+    .sig-box {
+      flex: 1;
+      text-align: center;
+      border-top: 1px solid #334155;
+      padding-top: 8px;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #0f172a;
+    }
+    .sig-sub {
+      font-size: 10.5px;
+      font-weight: 400;
+      color: #475569;
+      margin-top: 2px;
+    }
+    .footer-note {
+      margin-top: 32px;
+      padding-top: 10px;
+      border-top: 1px dashed #cbd5e1;
+      font-size: 9.5px;
+      color: #64748b;
+      display: flex;
+      justify-content: space-between;
+    }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="header">
+      <div class="brand-slot">${insurerHeaderHtml}</div>
+      <div class="brand-slot" style="align-items:flex-end;">
+        <img src="${escapeHtml(absoluteRodaleveLogo)}" alt="Rodaleve" style="max-height:50px;max-width:190px;object-fit:contain;" />
+      </div>
+    </div>
+
+    <div class="title">TERMO DE LIBERAÇÃO DE VEÍCULO E REGULARIZAÇÃO DE SINISTRO</div>
+
+    <table class="grid">
+      <tr>
+        <td><span class="label">Cliente</span><span class="value">${escapeHtml(order.customer_name || '—')}</span></td>
+        <td><span class="label">Nº da O.S.</span><span class="value">${escapeHtml(order.os_number || 'S/N')}</span></td>
+      </tr>
+      <tr>
+        <td><span class="label">Motocicleta / Modelo</span><span class="value">${escapeHtml(order.bike_model || '—')}</span></td>
+        <td><span class="label">Placa</span><span class="value">${escapeHtml(order.plate || '—')}</span></td>
+      </tr>
+      <tr>
+        <td><span class="label">Chassi</span><span class="value">${escapeHtml(order.chassi || '—')}</span></td>
+        <td><span class="label">Consultor</span><span class="value">${escapeHtml(order.consultant_name || order.consultant_username || '—')}</span></td>
+      </tr>
+      <tr>
+        <td><span class="label">${escapeHtml(insurerType)}</span><span class="value">${escapeHtml(insurerName)}</span></td>
+        <td><span class="label">Número do sinistro</span><span class="value">${escapeHtml(claimNumber.trim() || '—')}</span></td>
+      </tr>
+      <tr>
+        <td><span class="label">Condição</span><span class="value">${escapeHtml(partyType)}</span></td>
+        <td><span class="label">Franquia</span><span class="value">${escapeHtml(deductibleSummaryText)}</span></td>
+      </tr>
+    </table>
+
+    <p class="declaration">
+      Eu, <strong>${escapeHtml(order.customer_name || '________________________________')}</strong>, na condição de <strong>${escapeHtml(partyType)}</strong>,
+      declaro para os devidos fins que recebi da oficina <strong>Rodaleve</strong> a motocicleta acima identificada
+      (<strong>${escapeHtml(order.bike_model || '—')}</strong>, placa <strong>${escapeHtml(order.plate || '—')}</strong>, chassi <strong>${escapeHtml(order.chassi || '—')}</strong>),
+      tendo realizado a conferência do veículo e dos serviços executados na Ordem de Serviço nº <strong>${escapeHtml(order.os_number || 'S/N')}</strong>.
+    </p>
+
+    <p class="declaration">
+      Declaro ainda estar de pleno acordo com a liberação do veículo e com a regularização do sinistro
+      nº <strong>${escapeHtml(claimNumber.trim() || '____________')}</strong> junto à ${escapeHtml(insurerType.toLowerCase())} <strong>${escapeHtml(insurerName)}</strong>,
+      autorizando expressamente a liberação e o repasse dos valores correspondentes aos serviços executados pela Rodaleve.
+    </p>
+
+    <p class="meta-line"><strong>Condição:</strong> ${escapeHtml(partyType)}</p>
+    <p class="meta-line"><strong>Franquia:</strong> ${escapeHtml(deductibleSummaryText)}</p>
+
+    <p class="date-line">${escapeHtml(RELEASE_TERM_CITY)}, ${escapeHtml(formatIsoDateLongPtBr(termDate))}.</p>
+
+    <div class="signatures">
+      <div class="sig-box">
+        Assinatura do cliente
+        <div class="sig-sub">${escapeHtml(order.customer_name || '')}</div>
+      </div>
+      <div class="sig-box">
+        Assinatura do consultor
+        <div class="sig-sub">${escapeHtml(order.consultant_name || order.consultant_username || 'Rodaleve')}</div>
+      </div>
+    </div>
+
+    <div class="footer-note">
+      <span>Rodaleve · ${escapeHtml(RELEASE_TERM_CITY)} — BA</span>
+      <span>Emitido em ${escapeHtml(formatDatePtBr(termDate))}</span>
+    </div>
+  </div>
+  <script>window.addEventListener('load', () => { setTimeout(() => { window.print(); }, 250); });</script>
+</body>
+</html>`;
+
+    const printFrame = document.createElement('iframe');
+    printFrame.style.position = 'fixed';
+    printFrame.style.right = '0';
+    printFrame.style.bottom = '0';
+    printFrame.style.width = '0';
+    printFrame.style.height = '0';
+    printFrame.style.border = '0';
+    printFrame.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(printFrame);
+
+    const frameDoc = printFrame.contentWindow?.document;
+    if (!frameDoc || !printFrame.contentWindow) {
+      document.body.removeChild(printFrame);
+      onToast?.('Não foi possível preparar a visualização de impressão neste navegador.', 'error');
+      return;
+    }
+
+    frameDoc.open();
+    frameDoc.write(html);
+    frameDoc.close();
+
+    window.setTimeout(() => {
+      try {
+        printFrame.contentWindow?.focus();
+        printFrame.contentWindow?.print();
+      } finally {
+        window.setTimeout(() => {
+          if (printFrame.parentNode) {
+            printFrame.parentNode.removeChild(printFrame);
+          }
+        }, 1500);
+      }
+    }, 350);
+  };
+
+  const handleShare = async () => {
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: `Termo de Liberação — OS ${order.os_number || 'S/N'}`,
+          text: sharePlainText,
+        });
+        return;
+      } catch {
+        // Usuário cancelou ou API indisponível; cai para cópia de texto
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(sharePlainText);
+      setCopied(true);
+      onToast?.('Resumo do Termo copiado para a área de transferência.', 'success');
+      window.setTimeout(() => setCopied(false), 2500);
+    } catch {
+      onToast?.('Não foi possível copiar automaticamente.', 'error');
+    }
+  };
+
+  const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(sharePlainText)}`;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink/60 p-3 sm:p-5 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <div
+        className="glass-card my-2 w-full max-w-4xl rounded-2xl border p-4 sm:p-6 shadow-2xl space-y-5"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Cabeçalho do modal */}
+        <div className="flex items-start justify-between gap-3 border-b border-border/70 pb-3">
+          <div>
+            <h3 className="flex items-center gap-2 font-display text-lg font-bold text-ink">
+              <FileText className="h-5 w-5 text-brand-text" />
+              Termo de Liberação — OS {order.os_number || 'S/N'}
+            </h3>
+            <p className="mt-0.5 text-xs text-ink-muted">
+              Os dados da O.S. são preenchidos automaticamente. Informe apenas sinistro, condição e franquia.
+            </p>
+            {existingTerm?.updatedAt && (
+              <p className="mt-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                Salvo na nuvem em {formatDateTimePt(existingTerm.updatedAt)}
+                {existingTerm.updatedByName ? ` por ${existingTerm.updatedByName}` : ''}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar Termo de Liberação"
+            className="cursor-pointer rounded-lg p-1.5 text-ink-muted hover:bg-surface-neutral hover:text-ink"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Campos manuais (sem apólice) */}
+        <div className="grid grid-cols-1 gap-3.5 rounded-xl border border-border bg-surface/80 p-4 sm:grid-cols-3">
+          <div className="space-y-1">
+            <label className="block text-[11px] font-bold uppercase tracking-wide text-ink-muted">
+              Número do sinistro
+            </label>
+            <input
+              type="text"
+              value={claimNumber}
+              onChange={(e) => setClaimNumber(e.target.value)}
+              placeholder="Ex.: 2026-001234"
+              maxLength={80}
+              className="w-full rounded-xl border border-border bg-card px-3 py-2 text-xs font-medium text-ink focus:border-brand focus:outline-none"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-[11px] font-bold uppercase tracking-wide text-ink-muted">
+              Condição
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {(['Associado', 'Terceiro'] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  onClick={() => setPartyType(option)}
+                  className={`cursor-pointer rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+                    partyType === option
+                      ? 'border-brand bg-brand-soft text-brand-text'
+                      : 'border-border bg-card text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  {option}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="block text-[11px] font-bold uppercase tracking-wide text-ink-muted">
+              Franquia
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setHasDeductible(false);
+                  setDeductibleInput('');
+                }}
+                className={`cursor-pointer rounded-xl border px-2 py-2 text-xs font-bold transition-colors ${
+                  !hasDeductible
+                    ? 'border-brand bg-brand-soft text-brand-text'
+                    : 'border-border bg-card text-ink-muted hover:text-ink'
+                }`}
+              >
+                Não se aplica
+              </button>
+              <button
+                type="button"
+                onClick={() => setHasDeductible(true)}
+                className={`cursor-pointer rounded-xl border px-2 py-2 text-xs font-bold transition-colors ${
+                  hasDeductible
+                    ? 'border-brand bg-brand-soft text-brand-text'
+                    : 'border-border bg-card text-ink-muted hover:text-ink'
+                }`}
+              >
+                Sim (R$)
+              </button>
+            </div>
+          </div>
+
+          {hasDeductible && (
+            <div className="space-y-1 sm:col-span-2">
+              <label className="block text-[11px] font-bold uppercase tracking-wide text-ink-muted">
+                Valor da franquia (R$)
+              </label>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={deductibleInput}
+                onChange={(e) => setDeductibleInput(e.target.value)}
+                placeholder="Ex.: 850,00"
+                className="w-full max-w-xs rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink tabular-nums focus:border-brand focus:outline-none"
+              />
+            </div>
+          )}
+
+          <div className="space-y-1">
+            <label className="block text-[11px] font-bold uppercase tracking-wide text-ink-muted">
+              Data do termo
+            </label>
+            <input
+              type="date"
+              value={termDate}
+              onChange={(e) => setTermDate(e.target.value)}
+              className="w-full rounded-xl border border-border bg-card px-3 py-2 text-xs font-medium text-ink focus:border-brand focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {saveError && (
+          <div className="rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800">
+            {saveError}
+          </div>
+        )}
+
+        {/* Pré-visualização imprimível */}
+        <div
+          ref={previewRef}
+          className="rounded-xl border border-slate-300 bg-white p-5 sm:p-7 text-slate-900 shadow-inner space-y-5"
+        >
+          {/* Logos lado a lado */}
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b-2 border-[#C8102E] pb-4">
+            <div className="flex min-h-12 flex-col justify-center">
+              {insurerLogo ? (
+                <img
+                  src={insurerLogo.data_url}
+                  alt={`Logo ${insurerName}`}
+                  className="max-h-14 max-w-[190px] object-contain"
+                />
+              ) : (
+                <div>
+                  <p className="text-sm font-extrabold uppercase tracking-wide text-slate-900">
+                    {insurerName}
+                  </p>
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                    {insurerType}
+                  </p>
+                </div>
+              )}
+            </div>
+            <div className="flex min-h-12 items-center">
+              <img
+                src={RODALEVE_LOGO_URL}
+                alt="Rodaleve"
+                className="max-h-12 max-w-[190px] object-contain"
+              />
+            </div>
+          </div>
+
+          <h4 className="text-center font-display text-sm sm:text-base font-extrabold uppercase tracking-wide text-slate-900">
+            TERMO DE LIBERAÇÃO DE VEÍCULO E REGULARIZAÇÃO DE SINISTRO
+          </h4>
+
+          <div className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border border-slate-300 bg-slate-300 sm:grid-cols-2">
+            {[
+              ['Cliente', order.customer_name || '—'],
+              ['Nº da O.S.', order.os_number || 'S/N'],
+              ['Motocicleta / Modelo', order.bike_model || '—'],
+              ['Placa', order.plate || '—'],
+              ['Chassi', order.chassi || '—'],
+              ['Consultor', order.consultant_name || order.consultant_username || '—'],
+              [insurerType, insurerName],
+              ['Número do sinistro', claimNumber.trim() || '—'],
+              ['Condição', partyType],
+              ['Franquia', deductibleSummaryText],
+            ].map(([label, val]) => (
+              <div key={label} className="bg-white px-3 py-2">
+                <span className="block text-[9px] font-bold uppercase tracking-wider text-slate-500">
+                  {label}
+                </span>
+                <span className="text-xs font-bold text-slate-900">{val}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="space-y-3 text-justify text-xs leading-relaxed text-slate-800">
+            <p>
+              Eu, <strong>{order.customer_name || '________________________________'}</strong>, na
+              condição de <strong>{partyType}</strong>, declaro para os devidos fins que recebi da
+              oficina <strong>Rodaleve</strong> a motocicleta acima identificada (
+              <strong>{order.bike_model || '—'}</strong>, placa{' '}
+              <strong>{order.plate || '—'}</strong>, chassi{' '}
+              <strong>{order.chassi || '—'}</strong>), tendo realizado a conferência do veículo e
+              dos serviços executados na Ordem de Serviço nº{' '}
+              <strong>{order.os_number || 'S/N'}</strong>.
+            </p>
+            <p>
+              Declaro ainda estar de pleno acordo com a liberação do veículo e com a regularização
+              do sinistro nº <strong>{claimNumber.trim() || '____________'}</strong> junto à{' '}
+              {insurerType.toLowerCase()} <strong>{insurerName}</strong>, autorizando expressamente
+              a liberação e o repasse dos valores correspondentes aos serviços executados pela
+              Rodaleve.
+            </p>
+          </div>
+
+          <p className="text-right text-xs font-semibold text-slate-800">
+            {RELEASE_TERM_CITY}, {formatIsoDateLongPtBr(termDate)}.
+          </p>
+
+          <div className="grid grid-cols-1 gap-8 pt-10 sm:grid-cols-2">
+            <div className="border-t border-slate-600 pt-2 text-center">
+              <p className="text-xs font-bold text-slate-900">Assinatura do cliente</p>
+              <p className="text-[11px] text-slate-500">{order.customer_name || ' '}</p>
+            </div>
+            <div className="border-t border-slate-600 pt-2 text-center">
+              <p className="text-xs font-bold text-slate-900">Assinatura do consultor</p>
+              <p className="text-[11px] text-slate-500">
+                {order.consultant_name || order.consultant_username || 'Rodaleve'}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Barra de ações */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleShare()}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink hover:bg-surface-neutral"
+            >
+              {copied ? (
+                <Check className="h-3.5 w-3.5 text-emerald-600" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+              {copied ? 'Copiado!' : 'Compartilhar / Copiar'}
+            </button>
+            <a
+              href={whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300/70 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-500/20 dark:text-emerald-300"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              WhatsApp
+            </a>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleSave()}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-brand/40 bg-brand-soft px-3.5 py-2 text-xs font-bold text-brand-text hover:bg-brand-soft/80 disabled:opacity-60"
+            >
+              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              Salvar dados
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handlePrintPdf()}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-xs font-bold text-on-brand shadow-sm hover:bg-brand-hover disabled:opacity-60"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              Imprimir / Baixar PDF
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

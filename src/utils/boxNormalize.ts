@@ -137,7 +137,7 @@ export const ALLOWED_TECNICO_NAMES: readonly string[] = TECNICO_CATALOG.map((t) 
 export const EXCLUDED_TECNICO_NAMES: readonly string[] = [];
 const EXCLUDED_TECNICO_IDS = new Set<string>();
 
-export const BOX_TIMEZONE = 'America/Bahia';
+export const BOX_TIMEZONE = 'America/Sao_Paulo';
 const BRAZIL_OFFSET_MS = 3 * 60 * 60 * 1000;
 
 export function normalizeForSearch(value: string): string {

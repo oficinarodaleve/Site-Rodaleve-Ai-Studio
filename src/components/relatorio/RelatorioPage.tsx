@@ -513,13 +513,6 @@ export function RelatorioPage({
         setImportState(loaded);
         setImportHydrated(true);
         setSyncNotice(null);
-        if (loaded.rows.length > 0) {
-          const nextFilters = buildFiltersForImportedRows(loaded.rows);
-          setFilters(nextFilters);
-          setDraftFilters(nextFilters);
-          filtersRef.current = nextFilters;
-          draftFiltersRef.current = nextFilters;
-        }
       } catch {
         if (cancelled) return;
         setImportHydrated(true);
@@ -535,13 +528,6 @@ export function RelatorioPage({
       if (dataSourceRef.current === "import") {
         setSyncNotice(null);
       }
-      if (remote.rows.length > 0) {
-        const nextFilters = buildFiltersForImportedRows(remote.rows);
-        setFilters(nextFilters);
-        setDraftFilters(nextFilters);
-        filtersRef.current = nextFilters;
-        draftFiltersRef.current = nextFilters;
-      }
     });
 
     return () => {
@@ -553,7 +539,6 @@ export function RelatorioPage({
     authUserId,
     authUserName,
     authUserRole,
-    buildFiltersForImportedRows,
     canManageImport,
     firebaseSignedIn,
   ]);
@@ -565,16 +550,13 @@ export function RelatorioPage({
       setImportState(next);
       setImportHydrated(true);
       setSyncNotice(null);
-      const nextFilters =
-        meta.action === "clear" || next.rows.length === 0
-          ? createDefaultRelatorioFilters()
-          : buildFiltersForImportedRows(next.rows);
+      const nextFilters = createDefaultRelatorioFilters();
       setFilters(nextFilters);
       setDraftFilters(nextFilters);
       filtersRef.current = nextFilters;
       draftFiltersRef.current = nextFilters;
     },
-    [buildFiltersForImportedRows]
+    []
   );
 
   const reportData = useMemo(() => {

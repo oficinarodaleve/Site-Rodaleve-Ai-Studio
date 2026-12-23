@@ -461,6 +461,86 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SeguradoraReleaseTermDoc": {
+      "title": "SeguradoraReleaseTermDoc",
+      "description": "Persistent vehicle release and claim regularization term per Seguradoras O.S., preserved across spreadsheet re-imports.",
+      "type": "object",
+      "properties": {
+        "termId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "os_number": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "plate": { "type": "string", "maxLength": 20 },
+        "chassi": { "type": "string", "maxLength": 40 },
+        "bike_model": { "type": "string", "maxLength": 120 },
+        "customer_name": { "type": "string", "maxLength": 140 },
+        "consultant_name": { "type": "string", "maxLength": 120 },
+        "insurer_name": { "type": "string", "maxLength": 120 },
+        "insurer_type": { "type": "string", "enum": ["Associação", "Seguradora"] },
+        "claim_number": { "type": "string", "maxLength": 80 },
+        "party_type": { "type": "string", "enum": ["Associado", "Terceiro"] },
+        "has_deductible": { "type": "boolean" },
+        "deductible_value": { "type": "number" },
+        "city": { "type": "string", "maxLength": 80 },
+        "term_date": { "type": "string", "maxLength": 20 },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "updatedByEmail": { "type": "string", "format": "email", "maxLength": 180 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "termId",
+        "os_number",
+        "claim_number",
+        "party_type",
+        "has_deductible",
+        "deductible_value",
+        "city",
+        "term_date",
+        "updatedByUid",
+        "updatedByName",
+        "updatedByEmail",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SeguradoraLogoDoc": {
+      "title": "SeguradoraLogoDoc",
+      "description": "Shared compressed insurer or association logo stored in Firestore for release terms and catalog.",
+      "type": "object",
+      "properties": {
+        "logoId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "insurer_name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "entity_type": { "type": "string", "enum": ["Associação", "Seguradora"] },
+        "mime_type": {
+          "type": "string",
+          "enum": ["image/png", "image/jpeg", "image/svg+xml", "image/webp"]
+        },
+        "data_url": { "type": "string", "minLength": 1, "maxLength": 250000 },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "logoId",
+        "insurer_name",
+        "entity_type",
+        "mime_type",
+        "data_url",
+        "updatedByUid",
+        "updatedByName",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -483,6 +563,14 @@
     "/seguradoras_checklists/{checklistId}": {
       "schema": { "$ref": "#/entities/SeguradoraChecklistDoc" },
       "description": "Persistent 8-stage workflow checklists per Seguradora O.S., shared between Consultants, Gestors, and Admins."
+    },
+    "/seguradoras_release_terms/{termId}": {
+      "schema": { "$ref": "#/entities/SeguradoraReleaseTermDoc" },
+      "description": "Persistent vehicle release terms per Seguradora O.S., shared between Consultants, Gestors, and Admins."
+    },
+    "/seguradoras_logos/{logoId}": {
+      "schema": { "$ref": "#/entities/SeguradoraLogoDoc" },
+      "description": "Shared compressed logos for insurers and associations managed by Gestor and Admin."
     },
     "/seguradoras_insurers/{insurerId}": {
       "schema": { "$ref": "#/entities/SeguradoraInsurerDoc" },

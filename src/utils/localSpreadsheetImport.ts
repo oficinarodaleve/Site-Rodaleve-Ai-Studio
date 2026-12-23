@@ -47,6 +47,17 @@ export interface TabImportState {
   cloudSyncError?: string | null;
   lastReport?: ImportReportStats | null;
   chunkHashes?: string[];
+  cloudMetaStats?: {
+    totalRows: number;
+    distinctOsCount: number;
+    totalServico: number;
+    totalMercadoria: number;
+    valorTotal: number;
+    fileName?: string | null;
+    updatedAt?: string | null;
+    lastImportedAt?: string | null;
+    importedByName?: string | null;
+  } | null;
 }
 
 export interface ImportSummaryStats {
@@ -1006,15 +1017,17 @@ export function buildStableRowKey(
   };
 
   if (tabKey === 'seguradoras') {
-    const os = norm(cells.numeroOs);
+    const rawOs = norm(cells.numeroOs).replace(/\s+/g, '');
+    if (isValidSeguradoraOsNumber(rawOs)) {
+      const canonicalOs = /^0+(\d+)$/.test(rawOs) ? rawOs.replace(/^0+(\d+)$/, '$1') : rawOs;
+      return [tabKey, canonicalOs].join('\u001f');
+    }
     const emissao = dateOnly(cells.emissao);
     const seguradora = norm(cells.seguradora);
     const placa = norm(cells.placa);
     const chassi = norm(cells.chassi);
     const pessoa = norm(cells.pessoa);
-    const tipoOs = norm(cells.tipoOs);
-    const consultor = norm(cells.consultor);
-    return [tabKey, os, emissao, seguradora, placa || chassi || pessoa, tipoOs, consultor].join('\u001f');
+    return [tabKey, rawOs, emissao, seguradora, placa || chassi || pessoa].join('\u001f');
   }
 
   const os = norm(cells.numeroOs);
@@ -1353,6 +1366,76 @@ export function parseRowsMatrixForTab(
  * - Linhas fora do período do arquivo são preservadas intactas.
  * - Remove automaticamente eventuais linhas de total/S/N herdadas na aba Seguradoras.
  */
+function mergeSeguradoraCells(
+  currentCells: Record<string, string | number>,
+  incomingCells: Record<string, string | number>
+): Record<string, string | number> {
+  const merged: Record<string, string | number> = { ...currentCells, ...incomingCells };
+  const preserveKeys = [
+    'tipoOs',
+    'consultor',
+    'seguradora',
+    'placa',
+    'chassi',
+    'modelo',
+    'pessoa',
+    'emissao',
+    'situacao',
+  ];
+  for (const key of preserveKeys) {
+    const nextVal = String(incomingCells[key] ?? '').trim();
+    const prevVal = String(currentCells[key] ?? '').trim();
+    if (!nextVal && prevVal) {
+      merged[key] = currentCells[key];
+    }
+  }
+  return merged;
+}
+
+/**
+ * Remove registros duplicados de Seguradoras (ex.: linhas triplicadas por variação de agrupamento)
+ * preservando sempre os campos mais completos.
+ */
+export function deduplicateSeguradoraRows(rows: ImportedSpreadsheetRow[]): {
+  dedupedRows: ImportedSpreadsheetRow[];
+  removedCount: number;
+} {
+  const columns = getColumnsForTab('seguradoras');
+  const indexByStable = new Map<string, number>();
+  const dedupedRows: ImportedSpreadsheetRow[] = [];
+  let removedCount = 0;
+
+  for (const row of rows) {
+    if (!isValidSeguradoraOsNumber(row.cells?.numeroOs)) {
+      removedCount += 1;
+      continue;
+    }
+    const stableKey = buildStableRowKey(row.cells, 'seguradoras');
+    const existingIdx = indexByStable.get(stableKey);
+    if (existingIdx === undefined) {
+      indexByStable.set(stableKey, dedupedRows.length);
+      dedupedRows.push({
+        id: row.id || generateRowId(stableKey, 0),
+        stableKey,
+        dedupKey: buildRowDeduplicationKey(row.cells, columns),
+        cells: row.cells,
+      });
+    } else {
+      removedCount += 1;
+      const current = dedupedRows[existingIdx];
+      const mergedCells = mergeSeguradoraCells(current.cells, row.cells);
+      dedupedRows[existingIdx] = {
+        id: current.id,
+        stableKey,
+        dedupKey: buildRowDeduplicationKey(mergedCells, columns),
+        cells: mergedCells,
+      };
+    }
+  }
+
+  return { dedupedRows, removedCount };
+}
+
 export function upsertRowsWithReport(
   existingRows: ImportedSpreadsheetRow[],
   incomingRows: ImportedSpreadsheetRow[],
@@ -1367,33 +1450,50 @@ export function upsertRowsWithReport(
   const columns = getColumnsForTab(tabKey);
   const indexByStable = new Map<string, number>();
   const mergedRows: ImportedSpreadsheetRow[] = [];
+  let duplicateCount = 0;
 
   for (const row of existingRows) {
     if (tabKey === 'seguradoras' && !isValidSeguradoraOsNumber(row.cells?.numeroOs)) {
       continue;
     }
-    const stableKey = row.stableKey || buildStableRowKey(row.cells, tabKey);
+    const stableKey =
+      tabKey === 'seguradoras'
+        ? buildStableRowKey(row.cells, tabKey)
+        : row.stableKey || buildStableRowKey(row.cells, tabKey);
     const dedupKey = row.dedupKey || buildRowDeduplicationKey(row.cells, columns);
-    if (!indexByStable.has(stableKey)) {
+    const existingIdx = indexByStable.get(stableKey);
+    if (existingIdx === undefined) {
       indexByStable.set(stableKey, mergedRows.length);
       mergedRows.push(
-        row.stableKey && row.dedupKey
+        row.stableKey === stableKey && row.dedupKey
           ? row
           : { ...row, stableKey, dedupKey }
       );
+    } else if (tabKey === 'seguradoras') {
+      duplicateCount += 1;
+      const current = mergedRows[existingIdx];
+      const mergedCells = mergeSeguradoraCells(current.cells, row.cells);
+      mergedRows[existingIdx] = {
+        id: current.id,
+        stableKey,
+        dedupKey: buildRowDeduplicationKey(mergedCells, columns),
+        cells: mergedCells,
+      };
     }
   }
 
   let addedCount = 0;
   let updatedCount = 0;
-  let duplicateCount = 0;
   const changedIndexSet = new Set<number>();
 
   for (const row of incomingRows) {
     if (tabKey === 'seguradoras' && !isValidSeguradoraOsNumber(row.cells?.numeroOs)) {
       continue;
     }
-    const stableKey = row.stableKey || buildStableRowKey(row.cells, tabKey);
+    const stableKey =
+      tabKey === 'seguradoras'
+        ? buildStableRowKey(row.cells, tabKey)
+        : row.stableKey || buildStableRowKey(row.cells, tabKey);
     const dedupKey = row.dedupKey || buildRowDeduplicationKey(row.cells, columns);
     const existingIdx = indexByStable.get(stableKey);
 
@@ -1404,13 +1504,19 @@ export function upsertRowsWithReport(
         continue;
       }
       // Preserva campos de agrupamento antigos se o novo registro veio sem eles
-      const mergedCells: Record<string, string | number> = { ...current.cells, ...row.cells };
-      if (!String(row.cells.tipoOs || '').trim() && String(current.cells.tipoOs || '').trim()) {
-        mergedCells.tipoOs = current.cells.tipoOs;
-      }
-      if (!String(row.cells.consultor || '').trim() && String(current.cells.consultor || '').trim()) {
-        mergedCells.consultor = current.cells.consultor;
-      }
+      const mergedCells =
+        tabKey === 'seguradoras'
+          ? mergeSeguradoraCells(current.cells, row.cells)
+          : (() => {
+              const m: Record<string, string | number> = { ...current.cells, ...row.cells };
+              if (!String(row.cells.tipoOs || '').trim() && String(current.cells.tipoOs || '').trim()) {
+                m.tipoOs = current.cells.tipoOs;
+              }
+              if (!String(row.cells.consultor || '').trim() && String(current.cells.consultor || '').trim()) {
+                m.consultor = current.cells.consultor;
+              }
+              return m;
+            })();
       mergedRows[existingIdx] = {
         id: current.id,
         stableKey,

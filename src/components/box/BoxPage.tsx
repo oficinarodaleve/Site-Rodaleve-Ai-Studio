@@ -490,7 +490,7 @@ export function BoxPage({
     createEmptyTabImportState("box")
   );
   const [importHydrated, setImportHydrated] = useState(false);
-  const [dateFilterMode, setDateFilterMode] = useState<"all" | "single">("all");
+  const [dateFilterMode, setDateFilterMode] = useState<"all" | "single">("single");
   const [ordens, setOrdens] = useState<OrdemServico[]>([]);
   const [consultoresCatalog, setConsultoresCatalog] = useState<BoxConsultorItem[]>(() =>
     getFallbackConsultoresList()
@@ -1022,7 +1022,7 @@ export function BoxPage({
       setFiltroTecnico("TODOS");
       setColumnFilters({});
       setFilterPopover(null);
-      setDateFilterMode("all");
+      setDateFilterMode("single");
 
       if (meta.action === "clear" || next.rows.length === 0) {
         setUltimaAtualizacao("—");
@@ -1120,11 +1120,6 @@ export function BoxPage({
   const tipoOptions = useMemo(
     () => getBoxTipoFilterOptions(ordensComStatusDinamico),
     [ordensComStatusDinamico]
-  );
-
-  const garantiaCount = useMemo(
-    () => tipoOptions.find((opt) => opt.value === "GARANTIA")?.count || 0,
-    [tipoOptions]
   );
 
   const ordensFiltradas = useMemo(() => {
@@ -1446,7 +1441,7 @@ export function BoxPage({
     setDataSource("import");
     dataSourceRef.current = "import";
     setSyncNotice(null);
-    setDateFilterMode("all");
+    setDateFilterMode("single");
   };
 
   const handleTelaCheia = () => {
@@ -2142,17 +2137,6 @@ export function BoxPage({
                   Fonte: Importação local Excel/CSV
                 </span>
               )}
-              <button
-                type="button"
-                onClick={() => setFiltroTipo((prev) => (prev === "GARANTIA" ? "TODOS" : "GARANTIA"))}
-                className={`text-[11px] font-semibold border rounded px-2 py-0.5 tabular-nums cursor-pointer transition ${
-                  filtroTipo === "GARANTIA"
-                    ? "border-violet-400 bg-violet-100 text-violet-900"
-                    : "border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100"
-                }`}
-              >
-                Garantia ({String(garantiaCount).padStart(2, "0")})
-              </button>
             </div>
             <span className="text-xs text-slate-400 tabular-nums">
               {ordensFiltradas.length} de {ordensComStatusDinamico.length} O.S.

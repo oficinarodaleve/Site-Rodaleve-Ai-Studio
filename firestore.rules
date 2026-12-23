@@ -257,6 +257,61 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSeguradoraReleaseTerm(data, termId) {
+      return data.keys().hasAll([
+          'termId', 'os_number', 'claim_number', 'party_type', 'has_deductible',
+          'deductible_value', 'city', 'term_date',
+          'updatedByUid', 'updatedByName', 'updatedByEmail', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'termId', 'os_number', 'plate', 'chassi', 'bike_model', 'customer_name',
+          'consultant_name', 'insurer_name', 'insurer_type',
+          'claim_number', 'party_type', 'has_deductible', 'deductible_value',
+          'city', 'term_date',
+          'updatedByUid', 'updatedByName', 'updatedByEmail', 'createdAt', 'updatedAt'
+        ])
+        && data.termId is string && data.termId == termId && isValidId(data.termId)
+        && data.os_number is string && data.os_number.size() >= 1 && data.os_number.size() <= 60
+        && (!('plate' in data) || (data.plate is string && data.plate.size() <= 20))
+        && (!('chassi' in data) || (data.chassi is string && data.chassi.size() <= 40))
+        && (!('bike_model' in data) || (data.bike_model is string && data.bike_model.size() <= 120))
+        && (!('customer_name' in data) || (data.customer_name is string && data.customer_name.size() <= 140))
+        && (!('consultant_name' in data) || (data.consultant_name is string && data.consultant_name.size() <= 120))
+        && (!('insurer_name' in data) || (data.insurer_name is string && data.insurer_name.size() <= 120))
+        && (!('insurer_type' in data) || data.insurer_type in ['Associação', 'Seguradora'])
+        && data.claim_number is string && data.claim_number.size() <= 80
+        && data.party_type in ['Associado', 'Terceiro']
+        && data.has_deductible is bool
+        && data.deductible_value is number && data.deductible_value >= 0 && data.deductible_value <= 1000000
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 80
+        && data.term_date is string && data.term_date.size() >= 8 && data.term_date.size() <= 20
+        && data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128
+        && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120
+        && data.updatedByEmail is string && data.updatedByEmail.size() >= 3 && data.updatedByEmail.size() <= 180
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSeguradoraLogo(data, logoId) {
+      return data.keys().hasAll([
+          'logoId', 'insurer_name', 'entity_type', 'mime_type', 'data_url',
+          'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'logoId', 'insurer_name', 'entity_type', 'mime_type', 'data_url',
+          'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt'
+        ])
+        && data.logoId is string && data.logoId == logoId && isValidId(data.logoId)
+        && data.insurer_name is string && data.insurer_name.size() >= 1 && data.insurer_name.size() <= 120
+        && data.entity_type in ['Associação', 'Seguradora']
+        && data.mime_type in ['image/png', 'image/jpeg', 'image/svg+xml', 'image/webp']
+        && data.data_url is string && data.data_url.size() >= 1 && data.data_url.size() <= 250000
+        && data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128
+        && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidInternalConfig(data, configId) {
       return data.keys().hasAll(['configId', 'box', 'relatorio', 'seguradoras', 'updatedAt'])
         && data.keys().hasOnly(['configId', 'box', 'relatorio', 'seguradoras', 'updatedByUid', 'updatedByName', 'updatedAt'])
@@ -547,6 +602,57 @@ service cloud.firestore {
           'checklist', 'vistoria_status', 'updatedByUid', 'updatedByName', 'updatedByEmail', 'updatedAt'
         ]);
       allow delete: if isValidId(checklistId) && isGestorOrAdmin();
+    }
+
+    match /seguradoras_release_terms/{termId} {
+      allow get: if isAuthorizedStaff() && isValidId(termId);
+      allow list: if isAuthorizedStaff();
+      allow create: if isAuthorizedStaff()
+        && isValidId(termId)
+        && isValidSeguradoraReleaseTerm(incoming(), termId)
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedByEmail.lower() == normalizedAuthEmail()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAuthorizedStaff()
+        && isValidId(termId)
+        && isValidSeguradoraReleaseTerm(incoming(), termId)
+        && incoming().termId == existing().termId
+        && incoming().os_number == existing().os_number
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedByEmail.lower() == normalizedAuthEmail()
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'plate', 'chassi', 'bike_model', 'customer_name', 'consultant_name',
+          'insurer_name', 'insurer_type', 'claim_number', 'party_type',
+          'has_deductible', 'deductible_value', 'city', 'term_date',
+          'updatedByUid', 'updatedByName', 'updatedByEmail', 'updatedAt'
+        ]);
+      allow delete: if isValidId(termId) && isGestorOrAdmin();
+    }
+
+    match /seguradoras_logos/{logoId} {
+      allow get: if isAuthorizedStaff() && isValidId(logoId);
+      allow list: if isAuthorizedStaff();
+      allow create: if isGestorOrAdmin()
+        && isValidId(logoId)
+        && isValidSeguradoraLogo(incoming(), logoId)
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isGestorOrAdmin()
+        && isValidId(logoId)
+        && isValidSeguradoraLogo(incoming(), logoId)
+        && incoming().logoId == existing().logoId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'insurer_name', 'entity_type', 'mime_type', 'data_url',
+          'updatedByUid', 'updatedByName', 'updatedAt'
+        ]);
+      allow delete: if isValidId(logoId) && isGestorOrAdmin();
     }
 
     match /internal_config/{configId} {

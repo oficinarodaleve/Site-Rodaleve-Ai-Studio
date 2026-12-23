@@ -65,9 +65,9 @@ export const EMPTY_MIX_MERCADORIAS: MixMercadoriaItem[] = [
 ];
 
 export function getMonthRangeBahia(mes: string): { dataInicial: string; dataFinal: string } {
+  const today = getTodayBahiaIsoDate();
   const match = /^(\d{4})-(\d{2})$/.exec(mes);
   if (!match) {
-    const today = getTodayBahiaIsoDate();
     return {
       dataInicial: `${today.slice(0, 7)}-01`,
       dataFinal: today,
@@ -76,9 +76,11 @@ export function getMonthRangeBahia(mes: string): { dataInicial: string; dataFina
   const year = Number(match[1]);
   const month = Number(match[2]);
   const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const fullMonthEnd = `${match[1]}-${match[2]}-${String(lastDay).padStart(2, '0')}`;
+  const isCurrentMonth = mes === today.slice(0, 7);
   return {
     dataInicial: `${match[1]}-${match[2]}-01`,
-    dataFinal: `${match[1]}-${match[2]}-${String(lastDay).padStart(2, '0')}`,
+    dataFinal: isCurrentMonth && today < fullMonthEnd ? today : fullMonthEnd,
   };
 }
 

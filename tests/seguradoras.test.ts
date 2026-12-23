@@ -25,9 +25,11 @@ import {
   buildGroupWhatsAppText,
   buildWhatsAppUrl,
   computeInsurerKpis,
+  deduplicateInsurerOrdersByOs,
   enqueueSeguradorasOutboxItem,
   filterInsurerOrders,
   formatDatePtBr,
+  getCurrentMonthRangeSaoPaulo,
   getDefaultPasswordLabelForUser,
   getTodayIsoDateLocal,
   inferEntityTypeFromName,
@@ -448,12 +450,12 @@ test('6) Fila offline (outbox), validação SSRF e badge de status na nuvem', ()
   assert.equal(pendingOutbox.label, 'Sincronização Pendente (2)');
 });
 
-test('7) Catálogo pré-cadastrado contém as 19 Associações (incl. Força Car, Atlas, Bem Car, Auto 7) e 11 Seguradoras', () => {
+test('7) Catálogo pré-cadastrado contém as 19 Associações e 14 Seguradoras (incl. Ituran, Youse, Outras Seguradoras)', () => {
   const associacoes = DEFAULT_INSURERS_SEED.filter((i) => i.entity_type === 'Associação');
   const seguradoras = DEFAULT_INSURERS_SEED.filter((i) => i.entity_type === 'Seguradora');
 
   assert.equal(associacoes.length, 19);
-  assert.equal(seguradoras.length, 11);
+  assert.equal(seguradoras.length, 14);
 
   const expectedAssociacoes = [
     'Zeus Proteção Veicular',
@@ -485,6 +487,9 @@ test('7) Catálogo pré-cadastrado contém as 19 Associações (incl. Força Car
   }
 
   const expectedSeguradoras = [
+    'Ituran',
+    'Youse',
+    'Outras Seguradoras',
     'Porto Seguro',
     'Azul Seguros',
     'Itaú Seguros',
@@ -646,3 +651,62 @@ test('10) Data de abertura da OS (opened_at), splitFullName e senhas padrão ind
   assert.equal(merged.mergedOrders.find((o) => o.os_number === '6001')?.opened_at, '2026-11-12');
   assert.equal(merged.mergedOrders.find((o) => o.os_number === '6002')?.opened_at, '2026-10-20');
 });
+
+test('11) Período padrão mês-até-hoje (America/Sao_Paulo), filtro por intervalo e deduplicação de OS triplicada', () => {
+  const refDate = new Date('2026-12-23T15:00:00.000Z');
+  const range = getCurrentMonthRangeSaoPaulo(refDate);
+  assert.deepEqual(range, { dateFrom: '2026-12-01', dateTo: '2026-12-23' });
+
+  const orders = [
+    makeOrder({ id: 'o-nov', os_number: '7001', opened_at: '2026-11-30' }),
+    makeOrder({ id: 'o-dec1', os_number: '7002', opened_at: '2026-12-01' }),
+    makeOrder({ id: 'o-dec23', os_number: '7003', opened_at: '2026-12-23' }),
+    makeOrder({ id: 'o-dec24', os_number: '7004', opened_at: '2026-12-24' }),
+  ];
+  const inMonthToToday = filterInsurerOrders(orders, {
+    openedDateFrom: range.dateFrom,
+    openedDateTo: range.dateTo,
+  });
+  assert.deepEqual(
+    inMonthToToday.map((o) => o.os_number),
+    ['7002', '7003']
+  );
+
+  const triplicated = [
+    makeOrder({
+      id: 'dup-1',
+      os_number: '008899',
+      plate: '',
+      consultant_name: '',
+      checklist: {},
+    }),
+    makeOrder({
+      id: 'dup-2',
+      os_number: '8899',
+      plate: 'ABC-1D23',
+      consultant_name: 'Ana Caroline',
+      checklist: {
+        moto_chegou_foto_grupo: {
+          completed: true,
+          completed_by: 'Ana Caroline',
+          completed_at: '2026-12-20T10:00:00.000Z',
+        },
+      },
+    }),
+    makeOrder({
+      id: 'dup-3',
+      os_number: '8899',
+      plate: 'ABC-1D23',
+      chassi: '9C2KC1670KR001234',
+      consultant_name: '',
+      checklist: {},
+    }),
+  ];
+  const deduped = deduplicateInsurerOrdersByOs(triplicated);
+  assert.equal(deduped.length, 1);
+  assert.equal(deduped[0].plate, 'ABC-1D23');
+  assert.equal(deduped[0].chassi, '9C2KC1670KR001234');
+  assert.equal(deduped[0].consultant_name, 'Ana Caroline');
+  assert.equal(deduped[0].checklist.moto_chegou_foto_grupo?.completed, true);
+});
+

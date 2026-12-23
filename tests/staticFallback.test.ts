@@ -73,13 +73,23 @@ test('buildEmbeddedPublicBootstrapData e buildEmbeddedAdminBootstrapData retorna
   assert.ok(adm.revision_tabs.length === 7, 'admin inclui todas as 7 revisões');
 });
 
-test('buildEmbeddedInsurersList inclui as 19 associações (incluindo Força Car, Atlas, Bem Car e Auto 7) e 11 seguradoras', () => {
+test('buildEmbeddedInsurersList inclui as 19 associações e 14 seguradoras (incl. Ituran, Youse e Outras Seguradoras)', () => {
   const list = buildEmbeddedInsurersList();
   const associations = list.filter((i) => i.entity_type === 'Associação');
   const insurers = list.filter((i) => i.entity_type === 'Seguradora');
   assert.equal(associations.length, 19);
-  assert.equal(insurers.length, 11);
-  for (const name of ['Zeus Proteção Veicular', 'Força Car', 'Atlas', 'Bem Car', 'Auto 7', 'Porto Seguro']) {
+  assert.equal(insurers.length, 14);
+  for (const name of [
+    'Zeus Proteção Veicular',
+    'Força Car',
+    'Atlas',
+    'Bem Car',
+    'Auto 7',
+    'Ituran',
+    'Youse',
+    'Outras Seguradoras',
+    'Porto Seguro',
+  ]) {
     assert.ok(
       list.some((item) => item.name === name),
       `deve conter ${name}`

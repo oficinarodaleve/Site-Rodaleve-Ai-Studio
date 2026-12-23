@@ -612,6 +612,7 @@ export interface InsurerCompany {
   entity_type: InsurerEntityType;
   phone?: string;
   notes?: string;
+  logo_url?: string;
   active: boolean;
   sort_order: number;
   created_at?: string;
@@ -673,6 +674,49 @@ export interface InsurerOrder {
   created_at: string;
   updated_at: string;
   updated_by?: string;
+}
+
+export type ReleaseTermPartyType = 'Associado' | 'Terceiro';
+
+export interface SeguradoraReleaseTermRecord {
+  termId: string;
+  os_number: string;
+  plate: string;
+  chassi: string;
+  bike_model: string;
+  customer_name: string;
+  consultant_name: string;
+  insurer_name: string;
+  insurer_type: InsurerEntityType;
+  claim_number: string;
+  party_type: ReleaseTermPartyType;
+  has_deductible: boolean;
+  deductible_value: number;
+  city: string;
+  term_date: string;
+  updatedByUid: string;
+  updatedByName: string;
+  updatedByEmail: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type SeguradoraLogoMimeType =
+  | 'image/png'
+  | 'image/jpeg'
+  | 'image/svg+xml'
+  | 'image/webp';
+
+export interface SeguradoraLogoRecord {
+  logoId: string;
+  insurer_name: string;
+  entity_type: InsurerEntityType;
+  mime_type: SeguradoraLogoMimeType;
+  data_url: string;
+  updatedByUid: string;
+  updatedByName: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface SeguradorasBackupData {

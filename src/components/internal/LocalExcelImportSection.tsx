@@ -204,10 +204,19 @@ export function LocalExcelImportSection({
     [resolvedCanManage, state.rows, searchQuery, tabKey]
   );
 
-  const summary = useMemo(
-    () => computeImportedSummary(filteredRows, state.rows.length, tabKey),
-    [filteredRows, state.rows.length, tabKey]
-  );
+  const summary = useMemo(() => {
+    if (state.rows.length === 0 && state.cloudMetaStats && state.cloudMetaStats.totalRows > 0) {
+      return {
+        totalServico: state.cloudMetaStats.totalServico,
+        totalMercadoria: state.cloudMetaStats.totalMercadoria,
+        valorTotal: state.cloudMetaStats.valorTotal,
+        displayedRows: 0,
+        totalRows: state.cloudMetaStats.totalRows,
+        distinctOsCount: state.cloudMetaStats.distinctOsCount,
+      };
+    }
+    return computeImportedSummary(filteredRows, state.rows.length, tabKey);
+  }, [filteredRows, state.cloudMetaStats, state.rows.length, tabKey]);
 
   const totalPages = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -1026,7 +1035,9 @@ export function LocalExcelImportSection({
             Linhas (Exib. / Total)
           </span>
           <span className={`mt-1 block text-sm font-extrabold tabular-nums ${valueTextClass}`}>
-            {summary.displayedRows} / {summary.totalRows}
+            {state.rows.length === 0 && state.cloudMetaStats && state.cloudMetaStats.totalRows > 0
+              ? `${summary.totalRows} (nuvem)`
+              : `${summary.displayedRows} / ${summary.totalRows}`}
           </span>
         </div>
         <div className={cardClass}>

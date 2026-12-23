@@ -31,6 +31,7 @@ import {
   clearStaticSession,
   getStaticSessionUser,
   isJsonResponse,
+  isStaticHostMode,
   markStaticHostMode,
   readCachedOrEmbeddedPublicBootstrap,
 } from './utils/staticFallback';
@@ -387,13 +388,31 @@ export default function App() {
       normalizedPath === '/relatorio';
 
     const verifyAdminSession = async () => {
-      if (isProtectedInternalPanel && active) {
+      const instantStaticUser = getStaticSessionUser();
+      if (instantStaticUser && active) {
+        setAuthUser(instantStaticUser);
+        const instantRole =
+          instantStaticUser.role === 'consultant'
+            ? 'consultant'
+            : instantStaticUser.role === 'gestor'
+              ? 'gestor'
+              : 'admin';
+        writeStaffRoleHint(instantRole);
+        setIsAdminLoggedIn(instantRole === 'admin');
+        if (instantRole !== 'admin') {
+          setIsEditMode(false);
+          setIsHtmlEditMode(false);
+        }
+        if (isProtectedInternalPanel) {
+          setCheckingStaffAuth(false);
+        }
+      } else if (isProtectedInternalPanel && active) {
         setCheckingStaffAuth(true);
       }
       const maxCheckTimer = isProtectedInternalPanel
         ? window.setTimeout(() => {
             if (active) setCheckingStaffAuth(false);
-          }, 6500)
+          }, 3200)
         : null;
       try {
         const [{ adminFetch, setAdminToken, waitForAuthReadySafe }, { auth }, { onIdTokenChanged }] =
@@ -402,7 +421,7 @@ export default function App() {
             import('./lib/firebase'),
             import('firebase/auth'),
           ]);
-        await waitForAuthReadySafe(1500);
+        await waitForAuthReadySafe(800);
         if (!active) return;
 
         let hadFirebaseUser = Boolean(auth.currentUser);
@@ -429,8 +448,13 @@ export default function App() {
           }
         });
 
+        // Em host estático já detectado, não bloqueia esperando /api/auth/me
+        if (isStaticHostMode()) {
+          return;
+        }
+
         const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const fetchTimeout = controller ? window.setTimeout(() => controller.abort(), 5000) : null;
+        const fetchTimeout = controller ? window.setTimeout(() => controller.abort(), 2500) : null;
         const res = await adminFetch('/api/auth/me', { signal: controller?.signal }).finally(() => {
           if (fetchTimeout !== null) window.clearTimeout(fetchTimeout);
         });

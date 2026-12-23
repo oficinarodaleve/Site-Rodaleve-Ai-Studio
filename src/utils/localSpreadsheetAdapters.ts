@@ -674,5 +674,58 @@ export function adaptImportedRowsToInsurerOrders(
     });
   }
 
-  return orders;
+  const dedupedByOs = new Map<string, InsurerOrder>();
+  const finalOrders: InsurerOrder[] = [];
+  for (const order of orders) {
+    const rawKey = order.os_number.trim().toUpperCase().replace(/\s+/g, '');
+    const canonKey = /^0+(\d+)$/.test(rawKey) ? rawKey.replace(/^0+(\d+)$/, '$1') : rawKey;
+    const prev = dedupedByOs.get(canonKey);
+    if (!prev) {
+      dedupedByOs.set(canonKey, order);
+      finalOrders.push(order);
+    } else {
+      const prevScore =
+        (prev.plate ? 1 : 0) +
+        (prev.chassi ? 1 : 0) +
+        (prev.bike_model ? 1 : 0) +
+        (prev.consultant_name ? 1 : 0) +
+        (prev.notes ? 1 : 0) +
+        (prev.opened_at ? 1 : 0) +
+        (prev.status === 'Concluída' ? 1 : 0);
+      const nextScore =
+        (order.plate ? 1 : 0) +
+        (order.chassi ? 1 : 0) +
+        (order.bike_model ? 1 : 0) +
+        (order.consultant_name ? 1 : 0) +
+        (order.notes ? 1 : 0) +
+        (order.opened_at ? 1 : 0) +
+        (order.status === 'Concluída' ? 1 : 0);
+      const primary = nextScore > prevScore ? order : prev;
+      const secondary = nextScore > prevScore ? prev : order;
+      const merged: InsurerOrder = {
+        ...secondary,
+        ...primary,
+        plate: primary.plate || secondary.plate,
+        chassi: primary.chassi || secondary.chassi,
+        bike_model: primary.bike_model || secondary.bike_model,
+        customer_name:
+          primary.customer_name && primary.customer_name !== 'Cliente não informado'
+            ? primary.customer_name
+            : secondary.customer_name,
+        insurer_name:
+          primary.insurer_name && primary.insurer_name !== 'Não informada'
+            ? primary.insurer_name
+            : secondary.insurer_name,
+        consultant_name: primary.consultant_name || secondary.consultant_name,
+        consultant_username: primary.consultant_username || secondary.consultant_username,
+        notes: primary.notes || secondary.notes,
+        opened_at: primary.opened_at || secondary.opened_at,
+      };
+      const idx = finalOrders.indexOf(prev);
+      if (idx >= 0) finalOrders[idx] = merged;
+      dedupedByOs.set(canonKey, merged);
+    }
+  }
+
+  return finalOrders;
 }
