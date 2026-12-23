@@ -68,7 +68,10 @@ import {
 } from '../../utils/dataSourcesConfig';
 import {
   canUseFirestoreClientSync,
+  deleteInsurerFromFirestore,
   deleteOrderFromFirestore,
+  mergeCloudInsurerCatalogWithSeed,
+  subscribeFirestoreInsurers,
   subscribeFirestoreOrders,
   syncInsurerToFirestore,
   syncOrderToFirestore,
@@ -122,6 +125,7 @@ import {
   upsertSupabaseSeguradorasOrders,
 } from '../../utils/cloudSync';
 import {
+  DEFAULT_INSURERS_SEED,
   INSURER_CHECKLIST_STEPS,
   INSURER_ENTITY_TYPE_OPTIONS,
   INSURER_STATUS_OPTIONS,
@@ -791,6 +795,25 @@ export function TabSeguradoras({
         )
       : () => {};
 
+    const unsubInsurers = firebaseSignedIn
+      ? subscribeFirestoreInsurers(
+          (cloudDocs) => {
+            if (cancelled) return;
+            const unified = mergeCloudInsurerCatalogWithSeed(cloudDocs, DEFAULT_INSURERS_SEED);
+            setInsurers(unified);
+            setOrders((currentOrders) => {
+              persistLocalSnapshot(currentOrders, unified, consultants);
+              return currentOrders;
+            });
+          },
+          (err) => {
+            console.error('[Seguradoras Catalog Sync ERROR]', {
+              message: err.message,
+            });
+          }
+        )
+      : () => {};
+
     return () => {
       cancelled = true;
       unsubDataSources();
@@ -799,6 +822,7 @@ export function TabSeguradoras({
       unsubReleaseTerms();
       unsubLogos();
       unsubProfiles();
+      unsubInsurers();
     };
   }, [firebaseSignedIn, isAdmin, isGestor, onToast, onUserUpdated, user.avatar_url, user.email, user.id, user.name, user.role, user.username]);
 
@@ -1170,19 +1194,10 @@ export function TabSeguradoras({
     return set;
   }, [activeOrders]);
 
-  // Mantém estritamente as 33 entidades canônicas; só exibe extras se tiverem logo salva ou O.S. vinculada
-  const visibleCatalogInsurers = useMemo(
-    () =>
-      insurers.filter((ins) => {
-        const key = normalizeInsurerNameKey(ins.name || '');
-        if (!key) return false;
-        if (resolveCanonicalInsurerId(ins.name)) return true;
-        if (findLogoForInsurerName(logosById, ins.name)) return true;
-        if (linkedInsurerKeys.has(key)) return true;
-        return false;
-      }),
-    [insurers, linkedInsurerKeys, logosById]
-  );
+  // Fonte única de verdade: catálogo unificado salvo em Configurações / Firestore (34 padrão incl. Pro Motos + adições/edições/exclusões)
+  const visibleCatalogInsurers = useMemo(() => {
+    return insurers.filter((ins) => Boolean(ins.name && ins.name.trim()));
+  }, [insurers]);
 
   const activeInsurers = useMemo(
     () => visibleCatalogInsurers.filter((i) => i.active),
@@ -2052,6 +2067,28 @@ export function TabSeguradoras({
 
     setSavingInsurer(true);
     try {
+      // Caminho primário: salva diretamente no Firestore para refletir em Configurações, Logos e Termo em qualquer dispositivo
+      if (canUseFirestoreClientSync()) {
+        await syncInsurerToFirestore(localCandidate, { deleted: false });
+        const nextList = [
+          ...insurers.filter((i) => i.id !== localCandidate.id),
+          localCandidate,
+        ].sort((a, b) => {
+          if (a.entity_type !== b.entity_type) {
+            return a.entity_type === 'Associação' ? -1 : 1;
+          }
+          return a.sort_order - b.sort_order || a.name.localeCompare(b.name, 'pt-BR');
+        });
+        setInsurers(nextList);
+        persistLocalSnapshot(orders, nextList, consultants);
+        setEditingInsurerId(null);
+        setInsurerName('');
+        setInsurerPhone('');
+        setInsurerNotes('');
+        onToast('success', `${insurerEntityType} salva na nuvem (reflete em Logos e Termo)!`);
+        return;
+      }
+
       const res = await adminFetch('/api/admin/seguradoras/insurers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2061,7 +2098,7 @@ export function TabSeguradoras({
           entity_type: insurerEntityType,
           phone: insurerPhone.trim(),
           notes: insurerNotes.trim(),
-          active: true,
+          active: existingItem ? existingItem.active : true,
         }),
       });
       if (!isJsonResponse(res)) {
@@ -2082,14 +2119,6 @@ export function TabSeguradoras({
       }
       setInsurers(data.insurers);
       persistLocalSnapshot(orders, data.insurers, consultants);
-      if (
-        data.insurer &&
-        effectiveCloudConfig?.enabled &&
-        effectiveCloudConfig.provider === 'firebase' &&
-        canUseFirestoreClientSync()
-      ) {
-        void syncInsurerToFirestore(data.insurer).catch(() => {});
-      }
       setEditingInsurerId(null);
       setInsurerName('');
       setInsurerPhone('');
@@ -2118,7 +2147,7 @@ export function TabSeguradoras({
         setInsurerName('');
         setInsurerPhone('');
         setInsurerNotes('');
-        onToast('success', `${insurerEntityType} salva localmente (será sincronizada ao reconectar).`);
+        onToast('success', `${insurerEntityType} salva localmente (faça login com Google para sincronizar na nuvem).`);
       }
     } finally {
       setSavingInsurer(false);
@@ -2132,6 +2161,15 @@ export function TabSeguradoras({
       updated_at: new Date().toISOString(),
     };
     try {
+      if (canUseFirestoreClientSync()) {
+        await syncInsurerToFirestore(toggled, { deleted: false });
+        const nextList = insurers.map((i) => (i.id === insurer.id ? toggled : i));
+        setInsurers(nextList);
+        persistLocalSnapshot(orders, nextList, consultants);
+        onToast('success', `${toggled.name} marcada como ${toggled.active ? 'ativa' : 'inativa'} na nuvem.`);
+        return;
+      }
+
       const res = await adminFetch('/api/admin/seguradoras/insurers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2155,14 +2193,6 @@ export function TabSeguradoras({
       }
       setInsurers(data.insurers);
       persistLocalSnapshot(orders, data.insurers, consultants);
-      if (
-        data.insurer &&
-        effectiveCloudConfig?.enabled &&
-        effectiveCloudConfig.provider === 'firebase' &&
-        canUseFirestoreClientSync()
-      ) {
-        void syncInsurerToFirestore(data.insurer).catch(() => {});
-      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       if (msg && msg !== 'SERVER_UNAVAILABLE' && !/fetch|network/i.test(msg)) {
@@ -2180,17 +2210,28 @@ export function TabSeguradoras({
       });
       setOutbox(nextOutbox);
       setLastSyncError('Alteração salva localmente aguardando reconexão.');
-      onToast('success', 'Status alterado localmente (será sincronizado ao reconectar).');
+      onToast('success', 'Status alterado localmente (faça login com Google para sincronizar na nuvem).');
     }
   };
 
   const handleDeleteInsurer = async (id: string) => {
     const prevInsurers = insurers;
+    const target = insurers.find((i) => i.id === id);
+    const isSeedItem = DEFAULT_INSURERS_SEED.some((s) => s.id === id);
     const nextList = insurers.filter((i) => i.id !== id);
     setInsurers(nextList);
     persistLocalSnapshot(orders, nextList, consultants);
 
     try {
+      if (canUseFirestoreClientSync()) {
+        await deleteInsurerFromFirestore(
+          target || { id, name: id, entity_type: 'Seguradora', sort_order: 999 },
+          isSeedItem
+        );
+        onToast('success', 'Seguradora/Associação removida na nuvem.');
+        return;
+      }
+
       const res = await adminFetch(`/api/admin/seguradoras/insurers/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
@@ -2220,6 +2261,8 @@ export function TabSeguradoras({
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       if (msg && msg !== 'SERVER_UNAVAILABLE' && !/fetch|network/i.test(msg)) {
+        setInsurers(prevInsurers);
+        persistLocalSnapshot(orders, prevInsurers, consultants);
         onToast('error', msg);
         return;
       }
@@ -2230,7 +2273,7 @@ export function TabSeguradoras({
         queued_at: new Date().toISOString(),
       });
       setOutbox(nextOutbox);
-      onToast('success', 'Exclusão salva localmente (será sincronizada ao reconectar).');
+      onToast('success', 'Exclusão salva localmente (faça login com Google para sincronizar na nuvem).');
     }
   };
 
@@ -4852,6 +4895,7 @@ export function TabSeguradoras({
             ? releaseTermsByDocId[buildSeguradoraReleaseTermDocId(releaseTermOrder)] || null
             : null
         }
+        insurers={insurers}
         logosById={logosById}
         actor={{
           uid: auth.currentUser?.uid || String(user.id),

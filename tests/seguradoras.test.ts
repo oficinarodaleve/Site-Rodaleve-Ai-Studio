@@ -450,12 +450,13 @@ test('6) Fila offline (outbox), validação SSRF e badge de status na nuvem', ()
   assert.equal(pendingOutbox.label, 'Sincronização Pendente (2)');
 });
 
-test('7) Catálogo pré-cadastrado contém as 19 Associações e 14 Seguradoras (incl. Ituran, Youse, Outras Seguradoras)', () => {
+test('7) Catálogo pré-cadastrado contém as 20 Associações (incl. Pro Motos) e 14 Seguradoras (total 34)', () => {
   const associacoes = DEFAULT_INSURERS_SEED.filter((i) => i.entity_type === 'Associação');
   const seguradoras = DEFAULT_INSURERS_SEED.filter((i) => i.entity_type === 'Seguradora');
 
-  assert.equal(associacoes.length, 19);
+  assert.equal(associacoes.length, 20);
   assert.equal(seguradoras.length, 14);
+  assert.equal(DEFAULT_INSURERS_SEED.length, 34);
 
   const expectedAssociacoes = [
     'Zeus Proteção Veicular',
@@ -477,6 +478,7 @@ test('7) Catálogo pré-cadastrado contém as 19 Associações e 14 Seguradoras 
     'Líder Proteção Veicular',
     'Prime Proteção Veicular',
     'Segurauto',
+    'Pro Motos',
   ];
   for (const name of expectedAssociacoes) {
     assert.ok(

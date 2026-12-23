@@ -175,6 +175,10 @@
         "active": {
           "type": "boolean"
         },
+        "deleted": {
+          "type": "boolean",
+          "description": "Soft-delete tombstone so deleted default seed items stay removed across reloads and devices."
+        },
         "sort_order": {
           "type": "number"
         },

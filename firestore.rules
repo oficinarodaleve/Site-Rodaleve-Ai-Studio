@@ -161,13 +161,14 @@ service cloud.firestore {
 
     function isValidSeguradoraInsurer(data, insurerId) {
       return data.keys().hasAll(['id', 'name', 'entity_type', 'phone', 'notes', 'active', 'sort_order', 'ownerUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'name', 'entity_type', 'phone', 'notes', 'active', 'sort_order', 'ownerUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'entity_type', 'phone', 'notes', 'active', 'deleted', 'sort_order', 'ownerUid', 'createdAt', 'updatedAt'])
         && data.id is string && data.id == insurerId && isValidId(data.id)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && data.entity_type in ['Associação', 'Seguradora']
         && data.phone is string && data.phone.size() <= 40
         && data.notes is string && data.notes.size() <= 500
         && data.active is bool
+        && (!('deleted' in data) || data.deleted is bool)
         && data.sort_order is number && data.sort_order >= 0 && data.sort_order <= 9999
         && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
         && data.createdAt is timestamp
@@ -433,9 +434,9 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'entity_type', 'phone', 'notes', 'active', 'sort_order', 'updatedAt'
+          'name', 'entity_type', 'phone', 'notes', 'active', 'deleted', 'sort_order', 'updatedAt'
         ]);
-      allow delete: if isValidId(insurerId) && isAdmin();
+      allow delete: if isValidId(insurerId) && isGestorOrAdmin();
     }
 
     match /gestor_sync_state/{stateId} {

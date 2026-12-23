@@ -98,36 +98,59 @@ export function InsurerLogosManagerModal({
   const catalogItems = useMemo(() => {
     const byKey = new Map<
       string,
-      { id: string; name: string; entity_type: InsurerEntityType; sort_order: number }
+      {
+        id: string;
+        name: string;
+        entity_type: InsurerEntityType;
+        sort_order: number;
+        active: boolean;
+      }
     >();
-    const canonicalIdsIncluded = new Set<string>();
 
-    for (const seed of DEFAULT_INSURERS_SEED) {
-      byKey.set(normalizeInsurerNameKey(seed.name), {
-        id: seed.id,
-        name: seed.name,
-        entity_type: seed.entity_type,
-        sort_order: seed.sort_order,
-      });
-      canonicalIdsIncluded.add(seed.id);
-    }
+    // Fonte única de verdade: catálogo unificado salvo em Configurações / Firestore
+    const sourceList =
+      insurers.length > 0
+        ? insurers
+        : DEFAULT_INSURERS_SEED.map((s) => ({
+            id: s.id,
+            name: s.name,
+            entity_type: s.entity_type,
+            phone: '',
+            notes: '',
+            active: true,
+            sort_order: s.sort_order,
+          }));
 
-    // Só inclui extras fora das 33 entidades canônicas se tiverem logo salva OU O.S. vinculada.
-    // Assim entidades extras sem uso (como "Pro Motos") ficam ocultas sem apagar logos existentes.
-    for (const ins of insurers) {
+    for (const ins of sourceList) {
       if (!ins.name?.trim()) continue;
       const key = normalizeInsurerNameKey(ins.name);
       if (byKey.has(key)) continue;
-      const canonical = resolveCanonicalInsurerId(ins.name);
-      if (canonical && canonicalIdsIncluded.has(canonical)) continue;
-      const hasLogo = Boolean(findLogoForInsurerName(logosById, ins.name));
-      const hasLinkedOrder = Boolean(linkedInsurerKeys?.has(key));
-      if (!hasLogo && !hasLinkedOrder) continue;
       byKey.set(key, {
         id: ins.id,
         name: ins.name.trim(),
         entity_type: sanitizeInsurerEntityType(ins.entity_type, ins.name),
-        sort_order: ins.sort_order || 999,
+        sort_order: ins.sort_order ?? 999,
+        active: ins.active !== false,
+      });
+    }
+
+    // Preserva visibilidade de qualquer logo já salva na nuvem mesmo se o nome mudou
+    for (const logoRec of Object.values(logosById)) {
+      const key = normalizeInsurerNameKey(logoRec.insurer_name);
+      if (!key || byKey.has(key)) continue;
+      const canonical = resolveCanonicalInsurerId(logoRec.insurer_name);
+      const alreadyMatched = Array.from(byKey.values()).some(
+        (existing) =>
+          (canonical && resolveCanonicalInsurerId(existing.name) === canonical) ||
+          findLogoForInsurerName({ [logoRec.logoId]: logoRec }, existing.name) !== null
+      );
+      if (alreadyMatched) continue;
+      byKey.set(key, {
+        id: logoRec.logoId,
+        name: logoRec.insurer_name,
+        entity_type: sanitizeInsurerEntityType(logoRec.entity_type, logoRec.insurer_name),
+        sort_order: 999,
+        active: true,
       });
     }
 
@@ -137,7 +160,7 @@ export function InsurerLogosManagerModal({
       }
       return a.sort_order - b.sort_order || a.name.localeCompare(b.name, 'pt-BR');
     });
-  }, [insurers, linkedInsurerKeys, logosById]);
+  }, [insurers, logosById]);
 
   const counts = useMemo(() => {
     let assoc = 0;
@@ -308,15 +331,22 @@ export function InsurerLogosManagerModal({
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="truncate text-xs font-bold text-ink">{item.name}</p>
-                      <span
-                        className={`mt-1 inline-block rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                          item.entity_type === 'Associação'
-                            ? 'border-sky-300/70 bg-sky-500/10 text-sky-700 dark:text-sky-300'
-                            : 'border-violet-300/70 bg-violet-500/10 text-violet-700 dark:text-violet-300'
-                        }`}
-                      >
-                        {item.entity_type}
-                      </span>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                            item.entity_type === 'Associação'
+                              ? 'border-sky-300/70 bg-sky-500/10 text-sky-700 dark:text-sky-300'
+                              : 'border-violet-300/70 bg-violet-500/10 text-violet-700 dark:text-violet-300'
+                          }`}
+                        >
+                          {item.entity_type}
+                        </span>
+                        {!item.active && (
+                          <span className="inline-block rounded-full border border-border bg-surface-neutral px-2 py-0.5 text-[10px] font-bold text-ink-muted">
+                            Inativa
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
 

@@ -189,7 +189,104 @@ export async function deleteOrderFromFirestore(orderIdRaw: string): Promise<void
   }
 }
 
-export async function syncInsurerToFirestore(insurer: InsurerCompany): Promise<void> {
+export interface FirestoreInsurerCatalogEntry extends InsurerCompany {
+  deleted?: boolean;
+}
+
+const DEFAULT_SEED_ID_SET_CACHE: { ids: Set<string> | null } = { ids: null };
+
+export function mergeCloudInsurerCatalogWithSeed(
+  cloudDocs: FirestoreInsurerCatalogEntry[],
+  seedList: ReadonlyArray<{
+    id: string;
+    name: string;
+    entity_type: InsurerCompany['entity_type'];
+    sort_order: number;
+  }>
+): InsurerCompany[] {
+  const seedIds = new Set(seedList.map((s) => s.id));
+  DEFAULT_SEED_ID_SET_CACHE.ids = seedIds;
+  const nowIso = new Date().toISOString();
+  const byId = new Map<string, InsurerCompany>();
+  const deletedIds = new Set<string>();
+
+  for (const seed of seedList) {
+    byId.set(seed.id, {
+      id: seed.id,
+      name: seed.name,
+      entity_type: seed.entity_type,
+      phone: '',
+      notes: '',
+      active: true,
+      sort_order: seed.sort_order,
+      created_at: nowIso,
+      updated_at: nowIso,
+    });
+  }
+
+  for (const docItem of cloudDocs) {
+    const cleanId = sanitizeFirestoreId(docItem.id, 'seg');
+    if (docItem.deleted === true) {
+      deletedIds.add(cleanId);
+      byId.delete(cleanId);
+      continue;
+    }
+    deletedIds.delete(cleanId);
+    const seedFallback = byId.get(cleanId);
+    byId.set(cleanId, {
+      id: cleanId,
+      name: String(docItem.name || seedFallback?.name || cleanId).trim(),
+      entity_type: sanitizeInsurerEntityType(docItem.entity_type, docItem.name),
+      phone: String(docItem.phone || ''),
+      notes: String(docItem.notes || ''),
+      active: Boolean(docItem.active),
+      sort_order:
+        typeof docItem.sort_order === 'number' && Number.isFinite(docItem.sort_order)
+          ? docItem.sort_order
+          : (seedFallback?.sort_order ?? 999),
+      created_at: docItem.created_at || seedFallback?.created_at || nowIso,
+      updated_at: docItem.updated_at || nowIso,
+    });
+  }
+
+  // Deduplica caso exista um registro antigo na nuvem com mesmo nome normalizado de um seed não deletado
+  const byNormName = new Map<string, InsurerCompany>();
+  for (const item of byId.values()) {
+    const normKey = item.name
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ');
+    const prev = byNormName.get(normKey);
+    if (!prev) {
+      byNormName.set(normKey, item);
+      continue;
+    }
+    // Prefere o item vindo explicitamente da nuvem (não-seed) ou o com id canônico
+    const prevIsSeed = seedIds.has(prev.id) && !cloudDocs.some((d) => d.id === prev.id);
+    const curIsSeed = seedIds.has(item.id) && !cloudDocs.some((d) => d.id === item.id);
+    if (prevIsSeed && !curIsSeed) {
+      byNormName.set(normKey, item);
+    } else if (!prevIsSeed && !curIsSeed && seedIds.has(item.id) && !seedIds.has(prev.id)) {
+      byNormName.set(normKey, item);
+    }
+  }
+
+  return Array.from(byNormName.values())
+    .filter((item) => !deletedIds.has(item.id))
+    .sort((a, b) => {
+      if (a.entity_type !== b.entity_type) {
+        return a.entity_type === 'Associação' ? -1 : 1;
+      }
+      return a.sort_order - b.sort_order || a.name.localeCompare(b.name, 'pt-BR');
+    });
+}
+
+export async function syncInsurerToFirestore(
+  insurer: InsurerCompany,
+  opts?: { deleted?: boolean }
+): Promise<void> {
   const fbUser = auth.currentUser;
   if (!hasFirebaseStaffSession(fbUser) || !fbUser) return;
 
@@ -198,12 +295,14 @@ export async function syncInsurerToFirestore(insurer: InsurerCompany): Promise<v
   const ref = doc(firestore, 'seguradoras_insurers', insurerId);
 
   const insurerName = String(insurer.name || '').trim().slice(0, 120) || 'Seguradora';
+  const isDeleted = opts?.deleted === true;
   const updatable = {
     name: insurerName,
     entity_type: sanitizeInsurerEntityType(insurer.entity_type, insurerName),
     phone: String(insurer.phone || '').trim().slice(0, 40),
     notes: String(insurer.notes || '').trim().slice(0, 500),
-    active: Boolean(insurer.active),
+    active: isDeleted ? false : Boolean(insurer.active),
+    deleted: isDeleted,
     sort_order: Math.max(0, Math.min(9999, Number(insurer.sort_order) || 0)),
     updatedAt: serverTimestamp(),
   };
@@ -223,6 +322,95 @@ export async function syncInsurerToFirestore(insurer: InsurerCompany): Promise<v
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
+}
+
+export async function deleteInsurerFromFirestore(
+  insurer: InsurerCompany | { id: string; name?: string; entity_type?: InsurerCompany['entity_type']; sort_order?: number },
+  isSeedItem: boolean
+): Promise<void> {
+  const fbUser = auth.currentUser;
+  if (!hasFirebaseStaffSession(fbUser) || !fbUser) return;
+
+  const insurerId = sanitizeFirestoreId(insurer.id, 'seg');
+  const path = `seguradoras_insurers/${insurerId}`;
+  try {
+    if (isSeedItem) {
+      await syncInsurerToFirestore(
+        {
+          id: insurerId,
+          name: insurer.name || insurerId,
+          entity_type: insurer.entity_type || 'Seguradora',
+          phone: '',
+          notes: '',
+          active: false,
+          sort_order: insurer.sort_order ?? 999,
+        },
+        { deleted: true }
+      );
+    } else {
+      await deleteDoc(doc(firestore, 'seguradoras_insurers', insurerId));
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeFirestoreInsurers(
+  onInsurers: (docs: FirestoreInsurerCatalogEntry[]) => void,
+  onError?: (err: Error, meta?: { code?: string; httpStatus?: number; rawMessage: string }) => void,
+  fbConfig?: DynamicFirebaseConfigInput | null
+): () => void {
+  if (!canUseFirestoreClientSync()) {
+    return () => {};
+  }
+
+  let targetDb = firestore;
+  try {
+    targetDb = getFirestoreForConfig(fbConfig).db;
+  } catch {
+    targetDb = firestore;
+  }
+
+  const colRef = collection(targetDb, 'seguradoras_insurers');
+  const q = query(colRef, limit(200));
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: FirestoreInsurerCatalogEntry[] = snapshot.docs.map((docSnap) => {
+        const d = docSnap.data() as Record<string, unknown>;
+        const updatedIso = toIsoString(d.updatedAt, new Date().toISOString());
+        const createdIso = toIsoString(d.createdAt, updatedIso);
+        const name = String(d.name || docSnap.id).trim();
+        return {
+          id: String(d.id || docSnap.id),
+          name,
+          entity_type: sanitizeInsurerEntityType(d.entity_type, name),
+          phone: String(d.phone || ''),
+          notes: String(d.notes || ''),
+          active: Boolean(d.active),
+          deleted: d.deleted === true,
+          sort_order: Number.isFinite(Number(d.sort_order)) ? Number(d.sort_order) : 999,
+          created_at: createdIso,
+          updated_at: updatedIso,
+        };
+      });
+      onInsurers(items);
+    },
+    (error) => {
+      const fbErr = error as { code?: string; message?: string };
+      const code = String(fbErr?.code || 'unknown');
+      const httpStatus = mapFirestoreErrorCodeToHttpStatus(code) || undefined;
+      const rawMessage = error instanceof Error ? error.message : String(error);
+      if (onError) {
+        onError(error instanceof Error ? error : new Error(rawMessage), {
+          code,
+          httpStatus,
+          rawMessage,
+        });
+      }
+    }
+  );
 }
 
 export async function syncGestorStateToFirestore(

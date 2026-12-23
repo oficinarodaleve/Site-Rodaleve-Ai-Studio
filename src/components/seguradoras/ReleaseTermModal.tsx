@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  InsurerCompany,
   InsurerOrder,
   ReleaseTermPartyType,
   SeguradoraLogoRecord,
@@ -34,6 +35,7 @@ import {
 interface ReleaseTermModalProps {
   order: InsurerOrder | null;
   existingTerm?: SeguradoraReleaseTermRecord | null;
+  insurers?: InsurerCompany[];
   logosById: Record<string, SeguradoraLogoRecord>;
   actor: {
     uid?: string | null;
@@ -49,28 +51,50 @@ interface ReleaseTermModalProps {
   onToast?: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
-const RODALEVE_LOGO_URL = '/rodaleve-gestor-logo.svg';
+const RODALEVE_LOGO_SVG_INLINE = `<svg xmlns="http://www.w3.org/2000/svg" width="264" height="56" viewBox="0 0 264 56" fill="none" role="img" aria-label="Rodaleve — Especialista em Consórcio"><g transform="translate(4, 6)"><rect x="0" y="0" width="44" height="44" rx="11" fill="#C8102E"/><path d="M12 31V13h10.2c4.4 0 7.3 2.3 7.3 6.1 0 2.8-1.6 4.8-4.2 5.5L30.5 31h-5.3l-4.5-5.7H16.8V31H12Zm4.8-9.3h4.9c2 0 3.2-1 3.2-2.5 0-1.6-1.2-2.5-3.2-2.5h-4.9v5Z" fill="#FFFFFF"/><path d="M32 34.5c-4.5 2-12 2.4-20 1.2" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" opacity="0.85"/></g><text x="58" y="28" font-family="Arial, sans-serif" font-size="22" font-weight="800" letter-spacing="-0.6" fill="#111827">RODALEVE</text><rect x="58" y="33" width="22" height="2.2" rx="1.1" fill="#C8102E"/><text x="85" y="40.5" font-family="Arial, sans-serif" font-size="11" font-weight="600" letter-spacing="0.15" fill="#6B7280">Especialista em Consórcio</text></svg>`;
 
-let cachedRodaleveLogoDataUrl: string | null = null;
+const RODALEVE_LOGO_DATA_URL = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
+  RODALEVE_LOGO_SVG_INLINE
+)}`;
 
-async function loadRodaleveLogoDataUrl(): Promise<string> {
-  if (cachedRodaleveLogoDataUrl) return cachedRodaleveLogoDataUrl;
-  const absoluteUrl =
-    typeof window !== 'undefined'
-      ? `${window.location.origin}${RODALEVE_LOGO_URL}`
-      : RODALEVE_LOGO_URL;
+function ensureSvgLogoDimensions(dataUrl: string): string {
+  if (!dataUrl || !dataUrl.startsWith('data:image/svg+xml')) return dataUrl;
   try {
-    const res = await fetch(absoluteUrl, { cache: 'force-cache' });
-    if (!res.ok) return absoluteUrl;
-    const svgText = await res.text();
-    if (svgText.trim().toLowerCase().includes('<svg')) {
-      const dataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgText.trim())}`;
-      cachedRodaleveLogoDataUrl = dataUrl;
-      return dataUrl;
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx === -1) return dataUrl;
+    const prefix = dataUrl.slice(0, commaIdx + 1);
+    const payload = dataUrl.slice(commaIdx + 1);
+    const isBase64 = prefix.includes(';base64');
+    const rawSvg = isBase64 ? atob(payload) : decodeURIComponent(payload);
+    if (!/<svg\b/i.test(rawSvg)) return dataUrl;
+    const openMatch = rawSvg.match(/<svg\b[^>]*>/i);
+    if (!openMatch) return dataUrl;
+    const tag = openMatch[0];
+    if (/\bwidth\s*=/i.test(tag) && /\bheight\s*=/i.test(tag)) return dataUrl;
+    let width = 220;
+    let height = 80;
+    const vbMatch = tag.match(/viewBox\s*=\s*["']\s*[-\d.]+\s+[-\d.]+\s+([\d.]+)\s+([\d.]+)\s*["']/i);
+    if (vbMatch) {
+      const vw = Number(vbMatch[1]);
+      const vh = Number(vbMatch[2]);
+      if (vw > 0 && vh > 0) {
+        height = 80;
+        width = Math.max(40, Math.round((vw / vh) * height));
+      }
     }
-    return absoluteUrl;
+    let nextTag = tag;
+    if (!/\bwidth\s*=/i.test(nextTag)) {
+      nextTag = nextTag.replace(/^<svg\b/i, `<svg width="${width}"`);
+    }
+    if (!/\bheight\s*=/i.test(nextTag)) {
+      nextTag = nextTag.replace(/^<svg\b/i, `<svg height="${height}"`);
+    }
+    const patched = rawSvg.replace(tag, nextTag);
+    return isBase64
+      ? `${prefix}${btoa(patched)}`
+      : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(patched)}`;
   } catch {
-    return absoluteUrl;
+    return dataUrl;
   }
 }
 
@@ -141,6 +165,7 @@ function getInitials(name: string): string {
 export function ReleaseTermModal({
   order,
   existingTerm,
+  insurers,
   logosById,
   actor,
   consultantProfile,
@@ -154,22 +179,11 @@ export function ReleaseTermModal({
   const [deductibleInput, setDeductibleInput] = useState('');
   const [termDate, setTermDate] = useState(() => getTodayIsoDateLocal());
   const [manualLogoId, setManualLogoId] = useState<string>('');
-  const [rodaleveLogoSrc, setRodaleveLogoSrc] = useState<string>(RODALEVE_LOGO_URL);
   const [insurerNeedsDarkBg, setInsurerNeedsDarkBg] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const previewRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    void loadRodaleveLogoDataUrl().then((src) => {
-      if (active && src) setRodaleveLogoSrc(src);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   useEffect(() => {
     if (!order) return;
@@ -200,15 +214,27 @@ export function ReleaseTermModal({
   const manualLogoOptions = useMemo(() => {
     const seen = new Set<string>();
     const options: Array<{ id: string; name: string; entityType: string; hasLogo: boolean }> = [];
-    for (const seed of DEFAULT_INSURERS_SEED) {
-      const logo = findLogoForInsurerName(logosById, seed.name);
+    const catalog =
+      insurers && insurers.length > 0
+        ? insurers
+        : DEFAULT_INSURERS_SEED.map((s) => ({
+            id: s.id,
+            name: s.name,
+            entity_type: s.entity_type,
+            active: true,
+            sort_order: s.sort_order,
+          }));
+
+    for (const item of catalog) {
+      if (item.active === false) continue;
+      const logo = findLogoForInsurerName(logosById, item.name);
       if (logo) {
         seen.add(logo.logoId);
       }
       options.push({
-        id: logo ? logo.logoId : seed.id,
-        name: seed.name,
-        entityType: seed.entity_type,
+        id: logo ? logo.logoId : item.id,
+        name: item.name,
+        entityType: sanitizeInsurerEntityType(item.entity_type, item.name),
         hasLogo: Boolean(logo),
       });
     }
@@ -222,17 +248,23 @@ export function ReleaseTermModal({
       });
     }
     return options;
-  }, [logosById]);
+  }, [insurers, logosById]);
 
   const activeInsurerLogo = useMemo(() => {
     if (manualLogoId === '__NONE__') return null;
     if (manualLogoId) {
       if (logosById[manualLogoId]) return logosById[manualLogoId];
-      const seed = DEFAULT_INSURERS_SEED.find((s) => s.id === manualLogoId);
-      if (seed) return findLogoForInsurerName(logosById, seed.name);
+      const matchItem = insurers?.find((s) => s.id === manualLogoId)
+        || DEFAULT_INSURERS_SEED.find((s) => s.id === manualLogoId);
+      if (matchItem) return findLogoForInsurerName(logosById, matchItem.name);
     }
     return autoMatchedLogo;
-  }, [autoMatchedLogo, logosById, manualLogoId]);
+  }, [autoMatchedLogo, insurers, logosById, manualLogoId]);
+
+  const safeInsurerLogoDataUrl = useMemo(
+    () => (activeInsurerLogo?.data_url ? ensureSvgLogoDimensions(activeInsurerLogo.data_url) : ''),
+    [activeInsurerLogo?.data_url]
+  );
 
   const activeLogoLabel = activeInsurerLogo?.insurer_name || insurerName;
 
@@ -325,14 +357,13 @@ export function ReleaseTermModal({
     }
     await handleSave();
 
-    const rodaleveDataUrl = await loadRodaleveLogoDataUrl();
-    const needsDark = activeInsurerLogo?.data_url
-      ? await detectLogoNeedsDarkBackdropAsync(activeInsurerLogo.data_url, activeLogoLabel)
+    const needsDark = safeInsurerLogoDataUrl
+      ? await detectLogoNeedsDarkBackdropAsync(safeInsurerLogoDataUrl, activeLogoLabel)
       : false;
 
-    const insurerHeaderHtml = activeInsurerLogo?.data_url
+    const insurerHeaderHtml = safeInsurerLogoDataUrl
       ? `<div class="logo-box ${needsDark ? 'logo-box-dark' : 'logo-box-light'}">
-           <img src="${escapeHtml(activeInsurerLogo.data_url)}" alt="${escapeHtml(insurerName)}" class="logo-img" />
+           <img src="${escapeHtml(safeInsurerLogoDataUrl)}" alt="${escapeHtml(insurerName)}" class="insurer-img" />
          </div>`
       : `<div class="logo-text-fallback">
            <div class="logo-fallback-title">${escapeHtml(insurerName)}</div>
@@ -361,57 +392,50 @@ export function ReleaseTermModal({
       background: #ffffff;
     }
     .sheet { max-width: 720px; margin: 0 auto; }
-    .header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 20px;
+    .header-table {
+      width: 100%;
+      table-layout: fixed;
+      border-collapse: collapse;
       border-bottom: 2px solid #C8102E;
-      padding-bottom: 14px;
       margin-bottom: 18px;
     }
-    .brand-slot {
-      flex: 1;
-      min-height: 62px;
-      display: flex;
-      align-items: center;
+    .header-table td {
+      width: 50%;
+      padding: 0 0 14px 0;
+      vertical-align: middle;
     }
-    .brand-slot-left { justify-content: flex-start; }
-    .brand-slot-right { justify-content: flex-end; }
+    .header-left { text-align: left; padding-right: 12px !important; }
+    .header-right { text-align: right; padding-left: 12px !important; }
     .logo-box {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
+      display: inline-block;
       border-radius: 10px;
       padding: 8px 14px;
-      min-height: 58px;
-      max-width: 230px;
+      vertical-align: middle;
+      text-align: center;
     }
     .logo-box-light {
       background: #ffffff;
-      border: 1px solid #e2e8f0;
+      border: 1px solid #cbd5e1;
     }
     .logo-box-dark {
       background: #0f172a;
       border: 1px solid #0f172a;
     }
-    .logo-img {
+    .insurer-img {
       display: block;
-      max-height: 44px;
-      max-width: 195px;
+      height: 46px;
       width: auto;
-      height: auto;
+      min-width: 64px;
+      max-width: 210px;
       object-fit: contain;
     }
     .rodaleve-img {
       display: block;
-      max-height: 52px;
-      max-width: 210px;
-      width: auto;
-      height: auto;
+      height: 46px;
+      width: 216px;
       object-fit: contain;
     }
-    .logo-text-fallback { display: flex; flex-direction: column; justify-content: center; }
+    .logo-text-fallback { display: inline-block; text-align: left; }
     .logo-fallback-title { font-size: 15px; font-weight: 800; color: #111827; text-transform: uppercase; letter-spacing: 0.03em; }
     .logo-fallback-sub { font-size: 10px; font-weight: 600; color: #64748b; text-transform: uppercase; margin-top: 2px; }
     .title {
@@ -466,14 +490,18 @@ export function ReleaseTermModal({
       font-weight: 600;
     }
     .signatures {
-      display: flex;
-      justify-content: space-between;
-      gap: 36px;
+      width: 100%;
+      table-layout: fixed;
+      border-collapse: collapse;
       margin-top: 64px;
     }
-    .sig-box {
-      flex: 1;
+    .signatures td {
+      width: 46%;
       text-align: center;
+      vertical-align: top;
+    }
+    .signatures .sig-spacer { width: 8%; }
+    .sig-box {
       border-top: 1px solid #334155;
       padding-top: 8px;
       font-size: 11.5px;
@@ -499,14 +527,16 @@ export function ReleaseTermModal({
 </head>
 <body>
   <div class="sheet">
-    <div class="header">
-      <div class="brand-slot brand-slot-left">${insurerHeaderHtml}</div>
-      <div class="brand-slot brand-slot-right">
-        <div class="logo-box logo-box-light">
-          <img src="${escapeHtml(rodaleveDataUrl)}" alt="Rodaleve" class="rodaleve-img" />
-        </div>
-      </div>
-    </div>
+    <table class="header-table">
+      <tr>
+        <td class="header-left">${insurerHeaderHtml}</td>
+        <td class="header-right">
+          <div class="logo-box logo-box-light">
+            <img src="${escapeHtml(RODALEVE_LOGO_DATA_URL)}" width="216" height="46" alt="Rodaleve" class="rodaleve-img" />
+          </div>
+        </td>
+      </tr>
+    </table>
 
     <div class="title">TERMO DE LIBERAÇÃO DE VEÍCULO E REGULARIZAÇÃO DE SINISTRO</div>
 
@@ -551,16 +581,23 @@ export function ReleaseTermModal({
 
     <p class="date-line">${escapeHtml(RELEASE_TERM_CITY)}, ${escapeHtml(formatIsoDateLongPtBr(termDate))}.</p>
 
-    <div class="signatures">
-      <div class="sig-box">
-        Assinatura do cliente
-        <div class="sig-sub">${escapeHtml(order.customer_name || '')}</div>
-      </div>
-      <div class="sig-box">
-        Assinatura do consultor
-        <div class="sig-sub">${escapeHtml(resolvedConsultantName)}</div>
-      </div>
-    </div>
+    <table class="signatures">
+      <tr>
+        <td>
+          <div class="sig-box">
+            Assinatura do cliente
+            <div class="sig-sub">${escapeHtml(order.customer_name || '')}</div>
+          </div>
+        </td>
+        <td class="sig-spacer"></td>
+        <td>
+          <div class="sig-box">
+            Assinatura do consultor
+            <div class="sig-sub">${escapeHtml(resolvedConsultantName)}</div>
+          </div>
+        </td>
+      </tr>
+    </table>
 
     <div class="footer-note">
       <span>Rodaleve · ${escapeHtml(RELEASE_TERM_CITY)} — BA</span>
@@ -824,21 +861,21 @@ export function ReleaseTermModal({
           ref={previewRef}
           className="rounded-xl border border-slate-300 bg-white p-5 sm:p-7 text-slate-900 shadow-inner space-y-5"
         >
-          {/* Logos lado a lado (sempre ambas visíveis) */}
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b-2 border-[#C8102E] pb-4">
-            <div className="flex min-h-14 flex-1 items-center justify-start">
-              {activeInsurerLogo ? (
+          {/* Logos lado a lado em grade fixa (sempre ambas visíveis, sem colapsar) */}
+          <div className="grid grid-cols-2 items-center gap-4 border-b-2 border-[#C8102E] pb-4">
+            <div className="flex min-h-[64px] items-center justify-start">
+              {safeInsurerLogoDataUrl ? (
                 <div
-                  className={`inline-flex items-center justify-center rounded-xl px-3.5 py-2 border ${
+                  className={`inline-flex h-[60px] max-w-full items-center justify-center rounded-xl border px-3.5 py-2 ${
                     insurerNeedsDarkBg
                       ? 'border-slate-900 bg-slate-900'
                       : 'border-slate-200 bg-white'
                   }`}
                 >
                   <img
-                    src={activeInsurerLogo.data_url}
+                    src={safeInsurerLogoDataUrl}
                     alt={`Logo ${insurerName}`}
-                    className="max-h-11 max-w-[195px] object-contain"
+                    className="block h-[42px] w-auto min-w-[56px] max-w-[195px] object-contain"
                   />
                 </div>
               ) : (
@@ -852,12 +889,14 @@ export function ReleaseTermModal({
                 </div>
               )}
             </div>
-            <div className="flex min-h-14 flex-1 items-center justify-end">
-              <div className="inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white px-3 py-1.5">
+            <div className="flex min-h-[64px] items-center justify-end">
+              <div className="inline-flex h-[60px] max-w-full items-center justify-center rounded-xl border border-slate-200 bg-white px-3.5 py-2">
                 <img
-                  src={rodaleveLogoSrc}
+                  src={RODALEVE_LOGO_DATA_URL}
+                  width={216}
+                  height={46}
                   alt="Rodaleve"
-                  className="max-h-12 max-w-[205px] object-contain"
+                  className="block h-[42px] w-[198px] max-w-full object-contain"
                 />
               </div>
             </div>

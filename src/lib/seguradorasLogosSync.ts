@@ -371,6 +371,7 @@ export const INSURER_MATCH_ALIASES: Readonly<Record<string, readonly string[]>> 
   'lider-protecao-veicular': ['lider protecao veicular', 'lider protecao', 'lider pv', 'lider'],
   'prime-protecao-veicular': ['prime protecao veicular', 'prime protecao', 'prime pv', 'prime beneficios'],
   'segurauto': ['segurauto', 'segur auto', 'segurauto protecao veicular'],
+  'pro-motos': ['pro motos', 'promotos', 'pro moto', 'promoto', 'pro motos protecao veicular'],
   // 14 Seguradoras
   'ituran': ['ituran', 'ituran com seguro', 'ituran sistemas', 'ituran monitoramento'],
   'youse': ['youse', 'youse seguros', 'caixa seguradora', 'youse caixa'],
