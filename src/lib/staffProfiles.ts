@@ -12,6 +12,8 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
@@ -32,6 +34,11 @@ export interface StaffProfileDoc {
   uid: string;
   email: string;
   name: string;
+  firstName?: string;
+  lastName?: string;
+  whatsapp?: string;
+  username?: string;
+  photoDataUrl?: string;
   role: StaffRole;
   active: boolean;
   linkedUids?: string[];
@@ -43,6 +50,11 @@ export interface StaffProfileDoc {
 export interface StaffInviteDoc {
   email: string;
   name: string;
+  firstName?: string;
+  lastName?: string;
+  whatsapp?: string;
+  username?: string;
+  photoDataUrl?: string;
   role: StaffRole;
   active: boolean;
   linkedUids?: string[];
@@ -130,6 +142,220 @@ function toIso(val: unknown): string | undefined {
   return undefined;
 }
 
+const MAX_PROFILE_PHOTO_SIDE_PX = 256;
+const MAX_PROFILE_PHOTO_DATA_URL_BYTES = 180_000;
+
+export function sanitizeStaffUsername(raw?: string | null): string {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, '')
+    .slice(0, 80);
+}
+
+export function composeStaffFullName(firstName?: string, lastName?: string, fallback?: string): string {
+  const full = [String(firstName || '').trim(), String(lastName || '').trim()].filter(Boolean).join(' ');
+  return (full || String(fallback || '').trim() || 'Funcionário').slice(0, 120);
+}
+
+export function splitStaffNameParts(fullName?: string): { firstName: string; lastName: string } {
+  const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return { firstName: '', lastName: '' };
+  if (parts.length === 1) return { firstName: parts[0].slice(0, 80), lastName: '' };
+  return { firstName: parts[0].slice(0, 80), lastName: parts.slice(1).join(' ').slice(0, 80) };
+}
+
+function sanitizeSafePhotoDataUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (
+    /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(trimmed) &&
+    trimmed.length <= MAX_PROFILE_PHOTO_DATA_URL_BYTES
+  ) {
+    return trimmed;
+  }
+  return '';
+}
+
+export function compressStaffPhotoFile(file: File): Promise<
+  | { ok: true; dataUrl: string }
+  | { ok: false; error: string }
+> {
+  return new Promise((resolve) => {
+    const lowerType = (file.type || '').toLowerCase();
+    const lowerName = file.name.toLowerCase();
+    const validExt = /\.(png|jpe?g|webp|gif)$/i.test(lowerName);
+    if ((lowerType && !/^image\/(png|jpeg|jpg|webp|gif)$/.test(lowerType)) || (!lowerType && !validExt)) {
+      resolve({ ok: false, error: 'Escolha uma foto em PNG, JPG, WebP ou GIF.' });
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      resolve({ ok: false, error: 'A imagem original deve ter no máximo 5 MB.' });
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onerror = () => resolve({ ok: false, error: 'Não foi possível ler o arquivo de foto.' });
+    reader.onload = () => {
+      const src = typeof reader.result === 'string' ? reader.result : '';
+      if (!src) {
+        resolve({ ok: false, error: 'Arquivo de imagem vazio.' });
+        return;
+      }
+      const img = new Image();
+      img.onerror = () => resolve({ ok: false, error: 'Formato de imagem não suportado pelo navegador.' });
+      img.onload = () => {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        if (!w || !h) {
+          resolve({ ok: false, error: 'Dimensões inválidas da imagem.' });
+          return;
+        }
+        const scale = Math.min(1, MAX_PROFILE_PHOTO_SIDE_PX / Math.max(w, h));
+        const targetW = Math.max(1, Math.round(w * scale));
+        const targetH = Math.max(1, Math.round(h * scale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve({ ok: false, error: 'Não foi possível processar a imagem neste navegador.' });
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, targetW, targetH);
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+
+        let dataUrl = canvas.toDataURL('image/webp', 0.85);
+        if (!dataUrl.startsWith('data:image/webp') || dataUrl.length > MAX_PROFILE_PHOTO_DATA_URL_BYTES) {
+          dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+        }
+        if (dataUrl.length > MAX_PROFILE_PHOTO_DATA_URL_BYTES) {
+          dataUrl = canvas.toDataURL('image/jpeg', 0.65);
+        }
+        if (dataUrl.length > MAX_PROFILE_PHOTO_DATA_URL_BYTES) {
+          resolve({ ok: false, error: 'Foto muito grande após compressão. Escolha uma imagem menor.' });
+          return;
+        }
+        resolve({ ok: true, dataUrl });
+      };
+      img.src = src;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function decodeStaffProfileDoc(uidFallback: string, d: Record<string, unknown>): StaffProfileDoc {
+  const email = normalizeStaffEmail(typeof d.email === 'string' ? d.email : '');
+  const rawName = String(d.name || email.split('@')[0] || 'Funcionário').trim().slice(0, 120);
+  const split = splitStaffNameParts(rawName);
+  const firstName = typeof d.firstName === 'string' && d.firstName.trim() ? d.firstName.trim().slice(0, 80) : split.firstName;
+  const lastName = typeof d.lastName === 'string' ? d.lastName.trim().slice(0, 80) : split.lastName;
+  return {
+    uid: String(d.uid || uidFallback),
+    email,
+    name: composeStaffFullName(firstName, lastName, rawName),
+    firstName,
+    lastName,
+    whatsapp: typeof d.whatsapp === 'string' ? d.whatsapp.trim().slice(0, 40) : '',
+    username: typeof d.username === 'string' ? sanitizeStaffUsername(d.username) : '',
+    photoDataUrl: sanitizeSafePhotoDataUrl(d.photoDataUrl),
+    role: sanitizeRole(d.role),
+    active: d.active === true,
+    linkedUids: toStringArray(d.linkedUids),
+    authProviders: toStringArray(d.authProviders),
+    createdAt: toIso(d.createdAt),
+    updatedAt: toIso(d.updatedAt),
+  };
+}
+
+function decodeStaffInviteDoc(emailFallback: string, d: Record<string, unknown>): StaffInviteDoc {
+  const email = normalizeStaffEmail(typeof d.email === 'string' ? d.email : emailFallback);
+  const rawName = String(d.name || email.split('@')[0] || 'Funcionário').trim().slice(0, 120);
+  const split = splitStaffNameParts(rawName);
+  const firstName = typeof d.firstName === 'string' && d.firstName.trim() ? d.firstName.trim().slice(0, 80) : split.firstName;
+  const lastName = typeof d.lastName === 'string' ? d.lastName.trim().slice(0, 80) : split.lastName;
+  return {
+    email,
+    name: composeStaffFullName(firstName, lastName, rawName),
+    firstName,
+    lastName,
+    whatsapp: typeof d.whatsapp === 'string' ? d.whatsapp.trim().slice(0, 40) : '',
+    username: typeof d.username === 'string' ? sanitizeStaffUsername(d.username) : '',
+    photoDataUrl: sanitizeSafePhotoDataUrl(d.photoDataUrl),
+    role: sanitizeRole(d.role),
+    active: d.active === true,
+    linkedUids: toStringArray(d.linkedUids),
+    authProviders: toStringArray(d.authProviders),
+    createdByUid: String(d.createdByUid || ''),
+    createdAt: toIso(d.createdAt),
+    updatedAt: toIso(d.updatedAt),
+  };
+}
+
+export function findMatchingStaffProfile(
+  profiles: StaffProfileDoc[],
+  ref: { uid?: string | null; email?: string | null; username?: string | null; name?: string | null }
+): StaffProfileDoc | null {
+  if (!profiles.length) return null;
+  if (ref.uid) {
+    const byUid = profiles.find((p) => p.uid === ref.uid || p.linkedUids?.includes(ref.uid!));
+    if (byUid) return byUid;
+  }
+  const emailNorm = normalizeStaffEmail(ref.email);
+  if (emailNorm) {
+    const byEmail = profiles.find((p) => normalizeStaffEmail(p.email) === emailNorm);
+    if (byEmail) return byEmail;
+  }
+  const usernameNorm = sanitizeStaffUsername(ref.username);
+  if (usernameNorm) {
+    const byUsername = profiles.find(
+      (p) =>
+        sanitizeStaffUsername(p.username) === usernameNorm ||
+        sanitizeStaffUsername(p.email.split('@')[0]) === usernameNorm
+    );
+    if (byUsername) return byUsername;
+  }
+  const nameNorm = String(ref.name || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (nameNorm) {
+    const byName = profiles.find((p) => {
+      const pName = p.name.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      return pName === nameNorm || (nameNorm.length >= 5 && (pName.startsWith(nameNorm) || nameNorm.startsWith(pName)));
+    });
+    if (byName) return byName;
+  }
+  return null;
+}
+
+export function subscribeStaffProfiles(
+  onData: (profiles: StaffProfileDoc[]) => void,
+  onError?: (err: Error) => void
+): () => void {
+  if (!hasFirebaseStaffSession(auth.currentUser)) {
+    return () => {};
+  }
+  const q = query(collection(firestore, 'staff_profiles'), limit(200));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const list: StaffProfileDoc[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(decodeStaffProfileDoc(docSnap.id, docSnap.data() as Record<string, unknown>));
+      });
+      onData(list.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')));
+    },
+    (error) => {
+      onError?.(error instanceof Error ? error : new Error(String(error)));
+    }
+  );
+}
+
 export function formatFirebaseAuthErrorPtBr(err: unknown, fallbackMessage: string): string {
   const code =
     typeof err === 'object' && err !== null && 'code' in err
@@ -192,13 +418,17 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
   // 1. Admin de bootstrap exige e-mail verificado (login Google) para evitar spoofing
   if (isBootstrappedAdminEmail(email) && fbUser.emailVerified) {
     const profileRef = doc(firestore, 'staff_profiles', uid);
+    let resolvedDoc: StaffProfileDoc | null = null;
     try {
       const snap = await getDoc(profileRef);
       if (!snap.exists()) {
+        const split = splitStaffNameParts(fallbackName);
         await setDoc(profileRef, {
           uid,
           email,
           name: fallbackName,
+          firstName: split.firstName,
+          lastName: split.lastName,
           role: 'admin',
           active: true,
           linkedUids: [uid],
@@ -207,18 +437,18 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
           updatedAt: serverTimestamp(),
         });
       } else {
-        const data = snap.data();
+        const data = snap.data() as Record<string, unknown>;
+        resolvedDoc = decodeStaffProfileDoc(uid, data);
         const nextLinkedUids = mergeLimitedUnique(toStringArray(data.linkedUids), [uid]);
         const nextProviders = mergeLimitedUnique(toStringArray(data.authProviders), currentProviders);
         if (
           data.active !== true ||
-          !isAdminRole(data.role) ||
+          !isAdminRole(typeof data.role === 'string' ? data.role : undefined) ||
           nextLinkedUids.length !== toStringArray(data.linkedUids).length ||
           nextProviders.length !== toStringArray(data.authProviders).length
         ) {
           await updateDoc(profileRef, {
             email,
-            name: fallbackName,
             role: data.role === 'superadmin' ? 'superadmin' : 'admin',
             active: true,
             linkedUids: nextLinkedUids,
@@ -230,7 +460,7 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
     } catch {
       // Se regras ainda não tiverem sido publicadas, ainda retorna admin de bootstrap
     }
-    return {
+    return resolvedDoc || {
       uid,
       email,
       name: fallbackName,
@@ -279,11 +509,22 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
       currentProviders
     );
 
+    const mergedFirstName = String(profileData?.firstName || inviteData.firstName || splitStaffNameParts(inviteName).firstName).trim().slice(0, 80);
+    const mergedLastName = String(profileData?.lastName || inviteData.lastName || splitStaffNameParts(inviteName).lastName).trim().slice(0, 80);
+    const mergedWhatsapp = String(profileData?.whatsapp || inviteData.whatsapp || '').trim().slice(0, 40);
+    const mergedUsername = sanitizeStaffUsername(String(profileData?.username || inviteData.username || ''));
+    const mergedPhoto = sanitizeSafePhotoDataUrl(profileData?.photoDataUrl || inviteData.photoDataUrl || '');
+
     if (!profileExists) {
       await setDoc(profileRef, {
         uid,
         email,
-        name: inviteName,
+        name: composeStaffFullName(mergedFirstName, mergedLastName, inviteName),
+        firstName: mergedFirstName,
+        lastName: mergedLastName,
+        whatsapp: mergedWhatsapp,
+        username: mergedUsername,
+        photoDataUrl: mergedPhoto,
         role: inviteRole,
         active: true,
         linkedUids: mergedLinkedUids,
@@ -299,7 +540,6 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
         mergedProviders.length !== toStringArray(profileData.authProviders).length;
       if (needsProfileSync) {
         await updateDoc(profileRef, {
-          name: inviteName,
           role: inviteRole,
           active: true,
           linkedUids: mergedLinkedUids,
@@ -323,7 +563,12 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
     return {
       uid,
       email,
-      name: inviteName,
+      name: composeStaffFullName(mergedFirstName, mergedLastName, inviteName),
+      firstName: mergedFirstName,
+      lastName: mergedLastName,
+      whatsapp: mergedWhatsapp,
+      username: mergedUsername,
+      photoDataUrl: mergedPhoto,
       role: inviteRole,
       active: true,
       linkedUids: mergedLinkedUids,
@@ -346,16 +591,12 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
         updatedAt: serverTimestamp(),
       }).catch(() => {});
     }
+    const decoded = decodeStaffProfileDoc(uid, profileData as Record<string, unknown>);
     return {
-      uid,
-      email: normalizeStaffEmail(profileData.email || email),
-      name: String(profileData.name || fallbackName),
-      role: sanitizeRole(profileData.role),
-      active: true,
+      ...decoded,
+      email: decoded.email || email,
       linkedUids: mergedLinkedUids,
       authProviders: mergedProviders,
-      createdAt: toIso(profileData.createdAt),
-      updatedAt: toIso(profileData.updatedAt),
     };
   }
 
@@ -460,18 +701,7 @@ export async function listStaffInvites(): Promise<StaffInviteDoc[]> {
   const snap = await getDocs(collection(firestore, 'staff_invites'));
   const items: StaffInviteDoc[] = [];
   snap.forEach((docSnap) => {
-    const d = docSnap.data();
-    items.push({
-      email: normalizeStaffEmail(d.email || docSnap.id),
-      name: String(d.name || ''),
-      role: sanitizeRole(d.role),
-      active: d.active === true,
-      linkedUids: toStringArray(d.linkedUids),
-      authProviders: toStringArray(d.authProviders),
-      createdByUid: String(d.createdByUid || ''),
-      createdAt: toIso(d.createdAt),
-      updatedAt: toIso(d.updatedAt),
-    });
+    items.push(decodeStaffInviteDoc(docSnap.id, docSnap.data() as Record<string, unknown>));
   });
   return items.sort((a, b) => a.email.localeCompare(b.email));
 }
@@ -480,25 +710,25 @@ export async function listStaffProfiles(): Promise<StaffProfileDoc[]> {
   const snap = await getDocs(collection(firestore, 'staff_profiles'));
   const items: StaffProfileDoc[] = [];
   snap.forEach((docSnap) => {
-    const d = docSnap.data();
-    items.push({
-      uid: String(d.uid || docSnap.id),
-      email: normalizeStaffEmail(d.email),
-      name: String(d.name || ''),
-      role: sanitizeRole(d.role),
-      active: d.active === true,
-      linkedUids: toStringArray(d.linkedUids),
-      authProviders: toStringArray(d.authProviders),
-      createdAt: toIso(d.createdAt),
-      updatedAt: toIso(d.updatedAt),
-    });
+    items.push(decodeStaffProfileDoc(docSnap.id, docSnap.data() as Record<string, unknown>));
   });
   return items.sort((a, b) => a.email.localeCompare(b.email));
 }
 
+export interface StaffDetailsPatch {
+  name?: string;
+  firstName?: string;
+  lastName?: string;
+  whatsapp?: string;
+  username?: string;
+  photoDataUrl?: string;
+  role?: StaffRole;
+  active?: boolean;
+}
+
 async function syncMatchingProfilesForEmail(
   email: string,
-  patch: { role?: StaffRole; active?: boolean; name?: string }
+  patch: StaffDetailsPatch
 ): Promise<void> {
   try {
     const q = query(collection(firestore, 'staff_profiles'), where('email', '==', email));
@@ -506,17 +736,22 @@ async function syncMatchingProfilesForEmail(
     const updates: Promise<unknown>[] = [];
     snap.forEach((docSnap) => {
       const data = docSnap.data();
-      if (isBootstrappedAdminEmail(email) || isAdminRole(data.role)) {
-        // Nunca rebaixa ou desativa admin de bootstrap automaticamente sem ação explícita no perfil
-        if (!patch.role && typeof patch.active !== 'boolean') return;
-      }
       const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
-      if (patch.role) payload.role = sanitizeRole(patch.role);
-      if (typeof patch.active === 'boolean') payload.active = patch.active;
+      if (!isBootstrappedAdminEmail(email) && !isAdminRole(data.role)) {
+        if (patch.role) payload.role = sanitizeRole(patch.role);
+        if (typeof patch.active === 'boolean') payload.active = patch.active;
+      }
       if (typeof patch.name === 'string' && patch.name.trim()) {
         payload.name = patch.name.trim().slice(0, 120);
       }
-      updates.push(updateDoc(docSnap.ref, payload).catch(() => {}));
+      if (typeof patch.firstName === 'string') payload.firstName = patch.firstName.trim().slice(0, 80);
+      if (typeof patch.lastName === 'string') payload.lastName = patch.lastName.trim().slice(0, 80);
+      if (typeof patch.whatsapp === 'string') payload.whatsapp = patch.whatsapp.trim().slice(0, 40);
+      if (typeof patch.username === 'string') payload.username = sanitizeStaffUsername(patch.username);
+      if (typeof patch.photoDataUrl === 'string') payload.photoDataUrl = sanitizeSafePhotoDataUrl(patch.photoDataUrl);
+      if (Object.keys(payload).length > 1) {
+        updates.push(updateDoc(docSnap.ref, payload).catch(() => {}));
+      }
     });
     await Promise.all(updates);
   } catch {
@@ -526,7 +761,12 @@ async function syncMatchingProfilesForEmail(
 
 export async function upsertStaffInvite(input: {
   email: string;
-  name: string;
+  name?: string;
+  firstName?: string;
+  lastName?: string;
+  whatsapp?: string;
+  username?: string;
+  photoDataUrl?: string;
   role: StaffRole;
   active?: boolean;
   callerRole?: StaffRole | UserRole | null;
@@ -539,7 +779,14 @@ export async function upsertStaffInvite(input: {
   if (!isValidStaffEmail(email)) {
     throw new Error('Informe um e-mail válido.');
   }
-  const name = String(input.name || email.split('@')[0]).trim().slice(0, 120);
+  const rawFallback = String(input.name || email.split('@')[0]).trim().slice(0, 120);
+  const split = splitStaffNameParts(rawFallback);
+  const firstName = (input.firstName !== undefined ? input.firstName.trim() : split.firstName).slice(0, 80);
+  const lastName = (input.lastName !== undefined ? input.lastName.trim() : split.lastName).slice(0, 80);
+  const name = composeStaffFullName(firstName, lastName, rawFallback);
+  const whatsapp = String(input.whatsapp || '').trim().slice(0, 40);
+  const username = sanitizeStaffUsername(input.username);
+  const photoDataUrl = sanitizeSafePhotoDataUrl(input.photoDataUrl);
   const role = sanitizeRole(input.role);
   const active = input.active !== false;
 
@@ -550,16 +797,29 @@ export async function upsertStaffInvite(input: {
   const ref = doc(firestore, 'staff_invites', email);
   const existing = await getDoc(ref);
   if (existing.exists()) {
-    await updateDoc(ref, {
+    const patchPayload: Record<string, unknown> = {
       name,
+      firstName,
+      lastName,
+      whatsapp,
+      username,
       role,
       active,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (input.photoDataUrl !== undefined) {
+      patchPayload.photoDataUrl = photoDataUrl;
+    }
+    await updateDoc(ref, patchPayload);
   } else {
     await setDoc(ref, {
       email,
       name,
+      firstName,
+      lastName,
+      whatsapp,
+      username,
+      photoDataUrl,
       role,
       active,
       createdByUid: fbUser.uid,
@@ -568,11 +828,25 @@ export async function upsertStaffInvite(input: {
     });
   }
 
-  await syncMatchingProfilesForEmail(email, { name, role, active });
+  await syncMatchingProfilesForEmail(email, {
+    name,
+    firstName,
+    lastName,
+    whatsapp,
+    username,
+    ...(input.photoDataUrl !== undefined ? { photoDataUrl } : {}),
+    role,
+    active,
+  });
 
   return {
     email,
     name,
+    firstName,
+    lastName,
+    whatsapp,
+    username,
+    photoDataUrl,
     role,
     active,
     createdByUid: fbUser.uid,
@@ -585,13 +859,96 @@ export async function deleteStaffInvite(emailRaw: string): Promise<void> {
   await deleteDoc(doc(firestore, 'staff_invites', email));
 }
 
+export async function deleteStaffInviteGuarded(params: {
+  invite: StaffInviteDoc;
+  callerEmail?: string | null;
+  callerRole?: StaffRole | UserRole | null;
+  allProfiles: StaffProfileDoc[];
+  allInvites: StaffInviteDoc[];
+}): Promise<void> {
+  const targetEmail = normalizeStaffEmail(params.invite.email);
+  const callerEmail = normalizeStaffEmail(params.callerEmail);
+  if (callerEmail && targetEmail === callerEmail) {
+    throw new Error('Você não pode excluir seu próprio acesso.');
+  }
+  if (isBootstrappedAdminEmail(targetEmail)) {
+    throw new Error('Este Administrador principal não pode ser excluído.');
+  }
+  if (!isAdminRole(params.callerRole) && params.invite.role !== 'consultant') {
+    throw new Error('Somente Administradores podem excluir Gestores ou Administradores.');
+  }
+  if (isAdminRole(params.invite.role) && params.invite.active) {
+    const activeAdmins = new Set<string>();
+    for (const p of params.allProfiles) {
+      if (p.active && isAdminRole(p.role)) activeAdmins.add(normalizeStaffEmail(p.email));
+    }
+    for (const inv of params.allInvites) {
+      if (inv.active && isAdminRole(inv.role)) activeAdmins.add(normalizeStaffEmail(inv.email));
+    }
+    activeAdmins.delete(targetEmail);
+    if (activeAdmins.size === 0) {
+      throw new Error('Não é possível excluir o último Administrador ativo do sistema.');
+    }
+  }
+  await deleteDoc(doc(firestore, 'staff_invites', targetEmail));
+}
+
+export async function deleteStaffProfileGuarded(params: {
+  profile: StaffProfileDoc;
+  callerUid?: string | null;
+  callerRole?: StaffRole | UserRole | null;
+  allProfiles: StaffProfileDoc[];
+}): Promise<void> {
+  if (params.callerUid && params.profile.uid === params.callerUid) {
+    throw new Error('Você não pode excluir a si mesmo.');
+  }
+  if (isBootstrappedAdminEmail(params.profile.email)) {
+    throw new Error('Este Administrador principal não pode ser excluído.');
+  }
+  if (!isAdminRole(params.callerRole) && params.profile.role !== 'consultant') {
+    throw new Error('Somente Administradores podem excluir Gestores ou Administradores.');
+  }
+  if (isAdminRole(params.profile.role) && params.profile.active) {
+    const remainingActiveAdmins = params.allProfiles.filter(
+      (p) => p.uid !== params.profile.uid && p.active && isAdminRole(p.role)
+    );
+    if (remainingActiveAdmins.length === 0) {
+      throw new Error('Não é possível excluir o último Administrador ativo do sistema.');
+    }
+  }
+  await deleteDoc(doc(firestore, 'staff_profiles', params.profile.uid));
+  const normEmail = normalizeStaffEmail(params.profile.email);
+  if (normEmail && isValidStaffEmail(normEmail)) {
+    await deleteDoc(doc(firestore, 'staff_invites', normEmail)).catch(() => {});
+  }
+}
+
 export async function updateStaffProfileRoleOrStatus(
   uid: string,
-  patch: { role?: StaffRole; active?: boolean; name?: string },
-  options?: { email?: string; callerRole?: StaffRole | UserRole | null }
+  patch: StaffDetailsPatch,
+  options?: {
+    email?: string;
+    callerUid?: string | null;
+    callerRole?: StaffRole | UserRole | null;
+    allProfiles?: StaffProfileDoc[];
+    targetProfile?: StaffProfileDoc;
+  }
 ): Promise<void> {
   if (options?.callerRole && !isAdminRole(options.callerRole) && patch.role && isAdminRole(patch.role)) {
     throw new Error('Apenas Administradores podem promover um usuário para Administrador.');
+  }
+  if (patch.active === false && options?.targetProfile && options?.allProfiles) {
+    if (isAdminRole(options.targetProfile.role)) {
+      const remainingAdmins = options.allProfiles.filter(
+        (p) => p.uid !== uid && p.active && isAdminRole(p.role)
+      );
+      if (remainingAdmins.length === 0) {
+        throw new Error('Não é possível desativar o último Administrador ativo.');
+      }
+    }
+    if (options.callerUid && options.callerUid === uid) {
+      throw new Error('Você não pode desativar sua própria conta.');
+    }
   }
 
   const ref = doc(firestore, 'staff_profiles', uid);
@@ -600,8 +957,19 @@ export async function updateStaffProfileRoleOrStatus(
   };
   if (patch.role) payload.role = sanitizeRole(patch.role);
   if (typeof patch.active === 'boolean') payload.active = patch.active;
+  if (typeof patch.firstName === 'string') payload.firstName = patch.firstName.trim().slice(0, 80);
+  if (typeof patch.lastName === 'string') payload.lastName = patch.lastName.trim().slice(0, 80);
+  if (typeof patch.whatsapp === 'string') payload.whatsapp = patch.whatsapp.trim().slice(0, 40);
+  if (typeof patch.username === 'string') payload.username = sanitizeStaffUsername(patch.username);
+  if (typeof patch.photoDataUrl === 'string') payload.photoDataUrl = sanitizeSafePhotoDataUrl(patch.photoDataUrl);
   if (typeof patch.name === 'string' && patch.name.trim()) {
     payload.name = patch.name.trim().slice(0, 120);
+  } else if (patch.firstName !== undefined || patch.lastName !== undefined) {
+    payload.name = composeStaffFullName(
+      patch.firstName ?? options?.targetProfile?.firstName,
+      patch.lastName ?? options?.targetProfile?.lastName,
+      options?.targetProfile?.name
+    );
   }
   await updateDoc(ref, payload);
 
@@ -613,9 +981,12 @@ export async function updateStaffProfileRoleOrStatus(
       const invPatch: Record<string, unknown> = { updatedAt: serverTimestamp() };
       if (patch.role) invPatch.role = sanitizeRole(patch.role);
       if (typeof patch.active === 'boolean') invPatch.active = patch.active;
-      if (typeof patch.name === 'string' && patch.name.trim()) {
-        invPatch.name = patch.name.trim().slice(0, 120);
-      }
+      if (typeof payload.name === 'string') invPatch.name = payload.name;
+      if (typeof patch.firstName === 'string') invPatch.firstName = patch.firstName.trim().slice(0, 80);
+      if (typeof patch.lastName === 'string') invPatch.lastName = patch.lastName.trim().slice(0, 80);
+      if (typeof patch.whatsapp === 'string') invPatch.whatsapp = patch.whatsapp.trim().slice(0, 40);
+      if (typeof patch.username === 'string') invPatch.username = sanitizeStaffUsername(patch.username);
+      if (typeof patch.photoDataUrl === 'string') invPatch.photoDataUrl = sanitizeSafePhotoDataUrl(patch.photoDataUrl);
       await updateDoc(inviteRef, invPatch).catch(() => {});
     }
   }

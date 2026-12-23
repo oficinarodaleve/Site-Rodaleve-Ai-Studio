@@ -1,43 +1,86 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
   AlertTriangle,
+  Camera,
   CheckCircle2,
   KeyRound,
+  Loader2,
   Mail,
+  Pencil,
+  Phone,
   Plus,
   RefreshCw,
   ShieldCheck,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import { auth } from '../../lib/firebase';
 import {
   type StaffInviteDoc,
   type StaffProfileDoc,
   type StaffRole,
-  deleteStaffInvite,
+  composeStaffFullName,
+  compressStaffPhotoFile,
+  deleteStaffInviteGuarded,
+  deleteStaffProfileGuarded,
   hasFirebaseStaffSession,
   isAdminRole,
   isBootstrappedAdminEmail,
   isGestorOrAdminRole,
   listStaffInvites,
   listStaffProfiles,
+  normalizeStaffEmail,
   resolveCurrentFirebaseStaffProfile,
+  sanitizeStaffUsername,
   sendStaffPasswordReset,
+  splitStaffNameParts,
   updateStaffProfileRoleOrStatus,
   upsertStaffInvite,
 } from '../../lib/staffProfiles';
 
 interface StaffAccessPanelProps {
   onToast: (type: 'success' | 'error', msg: string) => void;
+  onProfilesUpdated?: (profiles: StaffProfileDoc[]) => void;
 }
+
+type EditableEntry =
+  | {
+      kind: 'invite';
+      email: string;
+      firstName: string;
+      lastName: string;
+      whatsapp: string;
+      username: string;
+      photoDataUrl: string;
+      role: StaffRole;
+      active: boolean;
+      invite: StaffInviteDoc;
+    }
+  | {
+      kind: 'profile';
+      uid: string;
+      email: string;
+      firstName: string;
+      lastName: string;
+      whatsapp: string;
+      username: string;
+      photoDataUrl: string;
+      role: StaffRole;
+      active: boolean;
+      profile: StaffProfileDoc;
+    };
+
+type DeleteTarget =
+  | { kind: 'invite'; invite: StaffInviteDoc; label: string; email: string }
+  | { kind: 'profile'; profile: StaffProfileDoc; label: string; email: string };
 
 const ROLE_LABELS: Record<StaffRole, string> = {
   superadmin: 'Super Admin',
   admin: 'Administrador',
   gestor: 'Gestor',
-  consultant: 'Consultor (somente leitura)',
+  consultant: 'Consultor',
 };
 
 function formatProviderLabel(providerId: string): string {
@@ -46,25 +89,60 @@ function formatProviderLabel(providerId: string): string {
   return providerId;
 }
 
-export function StaffAccessPanel({ onToast }: StaffAccessPanelProps) {
+function getInitials(name?: string, email?: string): string {
+  const parts = String(name || email || 'RL').trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+  return (parts[0] || 'RL').slice(0, 2).toUpperCase();
+}
+
+export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPanelProps) {
   const [fbReady, setFbReady] = useState(false);
   const [fbSignedIn, setFbSignedIn] = useState(false);
   const [fbEmail, setFbEmail] = useState<string>('');
   const [callerProfile, setCallerProfile] = useState<StaffProfileDoc | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [sendingResetFor, setSendingResetFor] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [invites, setInvites] = useState<StaffInviteDoc[]>([]);
   const [profiles, setProfiles] = useState<StaffProfileDoc[]>([]);
 
+  // Novo cadastro completo
   const [newEmail, setNewEmail] = useState('');
-  const [newName, setNewName] = useState('');
+  const [newFirstName, setNewFirstName] = useState('');
+  const [newLastName, setNewLastName] = useState('');
+  const [newWhatsapp, setNewWhatsapp] = useState('');
+  const [newUsername, setNewUsername] = useState('');
+  const [newPhotoDataUrl, setNewPhotoDataUrl] = useState('');
   const [newRole, setNewRole] = useState<StaffRole>('consultant');
+  const [newActive, setNewActive] = useState(true);
+  const newPhotoInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Modal de edição
+  const [editing, setEditing] = useState<EditableEntry | null>(null);
+  const editPhotoInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Modal de exclusão com confirmação forte
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+
+  const callerUid = auth.currentUser?.uid || callerProfile?.uid || '';
+  const callerEmailNorm = normalizeStaffEmail(fbEmail || callerProfile?.email);
   const callerIsAdmin = Boolean(callerProfile && isAdminRole(callerProfile.role));
   const callerCanManageTeam = Boolean(callerProfile && isGestorOrAdminRole(callerProfile.role));
+
+  const activeAdminEmails = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of profiles) {
+      if (p.active && isAdminRole(p.role)) set.add(normalizeStaffEmail(p.email));
+    }
+    for (const inv of invites) {
+      if (inv.active && isAdminRole(inv.role)) set.add(normalizeStaffEmail(inv.email));
+    }
+    return set;
+  }, [invites, profiles]);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
@@ -98,6 +176,7 @@ export function StaffAccessPanel({ onToast }: StaffAccessPanelProps) {
       }
       setInvites(invList);
       setProfiles(profList);
+      onProfilesUpdated?.(profList);
     } catch (err) {
       const msg =
         err instanceof Error
@@ -107,7 +186,7 @@ export function StaffAccessPanel({ onToast }: StaffAccessPanelProps) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [onProfilesUpdated]);
 
   useEffect(() => {
     if (fbReady && fbSignedIn) {
@@ -115,28 +194,58 @@ export function StaffAccessPanel({ onToast }: StaffAccessPanelProps) {
     }
   }, [fbReady, fbSignedIn, refreshLists]);
 
+  const handlePhotoFileSelected = async (
+    file: File | undefined,
+    onLoaded: (dataUrl: string) => void
+  ) => {
+    if (!file) return;
+    setUploadingPhoto(true);
+    try {
+      const res = await compressStaffPhotoFile(file);
+      if (!res.ok) {
+        onToast('error', res.error);
+        return;
+      }
+      onLoaded(res.dataUrl);
+      onToast('success', 'Foto carregada. Clique em salvar para aplicar na nuvem.');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
   const handleAddInvite = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setErrorMsg(null);
     try {
+      const fullName = composeStaffFullName(newFirstName, newLastName, newEmail.split('@')[0]);
       await upsertStaffInvite({
         email: newEmail,
-        name: newName,
+        name: fullName,
+        firstName: newFirstName,
+        lastName: newLastName,
+        whatsapp: newWhatsapp,
+        username: newUsername,
+        photoDataUrl: newPhotoDataUrl,
         role: newRole,
-        active: true,
+        active: newActive,
         callerRole: callerProfile?.role,
       });
       setNewEmail('');
-      setNewName('');
+      setNewFirstName('');
+      setNewLastName('');
+      setNewWhatsapp('');
+      setNewUsername('');
+      setNewPhotoDataUrl('');
       setNewRole('consultant');
+      setNewActive(true);
       await refreshLists();
       onToast(
         'success',
-        'E-mail autorizado salvo no Firestore! O funcionário já pode entrar com Google ou criar a própria senha no 1º acesso.'
+        'Usuário salvo na nuvem! Ele já pode entrar com Google ou criar a própria senha no 1º acesso.'
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Erro ao autorizar funcionário.';
+      const msg = err instanceof Error ? err.message : 'Erro ao cadastrar usuário.';
       setErrorMsg(msg);
       onToast('error', msg);
     } finally {
@@ -144,20 +253,58 @@ export function StaffAccessPanel({ onToast }: StaffAccessPanelProps) {
     }
   };
 
-  const handleUpdateInviteRole = async (invite: StaffInviteDoc, nextRole: StaffRole) => {
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editing) return;
+    const trimmedFirst = editing.firstName.trim();
+    if (!trimmedFirst) {
+      onToast('error', 'Informe o nome.');
+      return;
+    }
+
     setSaving(true);
     try {
-      await upsertStaffInvite({
-        email: invite.email,
-        name: invite.name || invite.email,
-        role: nextRole,
-        active: invite.active,
-        callerRole: callerProfile?.role,
-      });
+      const fullName = composeStaffFullName(trimmedFirst, editing.lastName, editing.email.split('@')[0]);
+      if (editing.kind === 'invite') {
+        await upsertStaffInvite({
+          email: editing.email,
+          name: fullName,
+          firstName: trimmedFirst,
+          lastName: editing.lastName.trim(),
+          whatsapp: editing.whatsapp.trim(),
+          username: sanitizeStaffUsername(editing.username),
+          photoDataUrl: editing.photoDataUrl,
+          role: editing.role,
+          active: editing.active,
+          callerRole: callerProfile?.role,
+        });
+      } else {
+        await updateStaffProfileRoleOrStatus(
+          editing.uid,
+          {
+            name: fullName,
+            firstName: trimmedFirst,
+            lastName: editing.lastName.trim(),
+            whatsapp: editing.whatsapp.trim(),
+            username: sanitizeStaffUsername(editing.username),
+            photoDataUrl: editing.photoDataUrl,
+            role: editing.role,
+            active: editing.active,
+          },
+          {
+            email: editing.email,
+            callerUid,
+            callerRole: callerProfile?.role,
+            allProfiles: profiles,
+            targetProfile: editing.profile,
+          }
+        );
+      }
+      setEditing(null);
       await refreshLists();
-      onToast('success', `Perfil de ${invite.email} alterado para ${ROLE_LABELS[nextRole]}.`);
+      onToast('success', 'Perfil atualizado e compartilhado na nuvem.');
     } catch (err) {
-      onToast('error', err instanceof Error ? err.message : 'Erro ao alterar perfil do convite.');
+      onToast('error', err instanceof Error ? err.message : 'Erro ao salvar perfil.');
     } finally {
       setSaving(false);
     }
@@ -166,9 +313,22 @@ export function StaffAccessPanel({ onToast }: StaffAccessPanelProps) {
   const handleToggleInvite = async (invite: StaffInviteDoc) => {
     setSaving(true);
     try {
+      const isLastAdmin =
+        invite.active &&
+        isAdminRole(invite.role) &&
+        activeAdminEmails.size <= 1 &&
+        activeAdminEmails.has(normalizeStaffEmail(invite.email));
+      if (isLastAdmin) {
+        throw new Error('Não é possível desativar o último Administrador ativo.');
+      }
       await upsertStaffInvite({
         email: invite.email,
         name: invite.name,
+        firstName: invite.firstName,
+        lastName: invite.lastName,
+        whatsapp: invite.whatsapp,
+        username: invite.username,
+        photoDataUrl: invite.photoDataUrl,
         role: invite.role,
         active: !invite.active,
         callerRole: callerProfile?.role,
@@ -176,37 +336,7 @@ export function StaffAccessPanel({ onToast }: StaffAccessPanelProps) {
       await refreshLists();
       onToast('success', invite.active ? 'Acesso suspenso.' : 'Acesso reativado.');
     } catch (err) {
-      onToast('error', err instanceof Error ? err.message : 'Erro ao atualizar convite.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleDeleteInvite = async (email: string) => {
-    setSaving(true);
-    try {
-      await deleteStaffInvite(email);
-      await refreshLists();
-      onToast('success', `Convite removido para ${email}.`);
-    } catch (err) {
-      onToast('error', err instanceof Error ? err.message : 'Erro ao remover convite.');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleUpdateProfileRole = async (profile: StaffProfileDoc, role: StaffRole) => {
-    setSaving(true);
-    try {
-      await updateStaffProfileRoleOrStatus(
-        profile.uid,
-        { role },
-        { email: profile.email, callerRole: callerProfile?.role }
-      );
-      await refreshLists();
-      onToast('success', `Perfil de ${profile.email} atualizado para ${ROLE_LABELS[role]}.`);
-    } catch (err) {
-      onToast('error', err instanceof Error ? err.message : 'Erro ao atualizar perfil.');
+      onToast('error', err instanceof Error ? err.message : 'Erro ao atualizar acesso.');
     } finally {
       setSaving(false);
     }
@@ -218,7 +348,13 @@ export function StaffAccessPanel({ onToast }: StaffAccessPanelProps) {
       await updateStaffProfileRoleOrStatus(
         profile.uid,
         { active: !profile.active },
-        { email: profile.email, callerRole: callerProfile?.role }
+        {
+          email: profile.email,
+          callerUid,
+          callerRole: callerProfile?.role,
+          allProfiles: profiles,
+          targetProfile: profile,
+        }
       );
       await refreshLists();
       onToast('success', profile.active ? 'Usuário desativado.' : 'Usuário reativado.');
@@ -229,11 +365,52 @@ export function StaffAccessPanel({ onToast }: StaffAccessPanelProps) {
     }
   };
 
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    const expectedToken = deleteTarget.email.toLowerCase();
+    const typed = deleteConfirmText.trim().toLowerCase();
+    if (typed !== 'excluir' && typed !== expectedToken) {
+      onToast('error', `Digite EXCLUIR ou ${deleteTarget.email} para confirmar.`);
+      return;
+    }
+
+    setSaving(true);
+    try {
+      if (deleteTarget.kind === 'invite') {
+        await deleteStaffInviteGuarded({
+          invite: deleteTarget.invite,
+          callerEmail: callerEmailNorm,
+          callerRole: callerProfile?.role,
+          allProfiles: profiles,
+          allInvites: invites,
+        });
+      } else {
+        await deleteStaffProfileGuarded({
+          profile: deleteTarget.profile,
+          callerUid,
+          callerRole: callerProfile?.role,
+          allProfiles: profiles,
+        });
+      }
+      setDeleteTarget(null);
+      setDeleteConfirmText('');
+      await refreshLists();
+      onToast('success', `Usuário ${deleteTarget.label} excluído com segurança.`);
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : 'Erro ao excluir usuário.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSendPasswordReset = async (email: string) => {
     setSendingResetFor(email);
     try {
       await sendStaffPasswordReset(email);
-      onToast('success', `Link de definição/redefinição de senha enviado para ${email}.`);
+      onToast(
+        'success',
+        `E-mail seguro de redefinição de senha enviado para ${email} (nenhuma senha é exibida na tela).`
+      );
     } catch (err) {
       onToast(
         'error',
@@ -244,6 +421,10 @@ export function StaffAccessPanel({ onToast }: StaffAccessPanelProps) {
     }
   };
 
+  if (fbSignedIn && callerProfile && !callerCanManageTeam) {
+    return null;
+  }
+
   return (
     <div className="glass-card lg:col-span-2 space-y-4 rounded-2xl border p-5">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/70 pb-4">
@@ -251,13 +432,12 @@ export function StaffAccessPanel({ onToast }: StaffAccessPanelProps) {
           <div className="flex items-center gap-2">
             <Users className="h-4 w-4 text-brand-text" />
             <h3 className="font-display text-sm font-bold text-ink">
-              Equipe Autorizada (Google + E-mail/Senha · Firebase Auth)
+              Equipe Autorizada &amp; Perfis na Nuvem
             </h3>
           </div>
           <p className="mt-1 text-xs text-ink-muted">
-            Cadastre o e-mail do funcionário em <code className="font-mono">/staff_invites</code> (Gmail ou e-mail corporativo).{' '}
-            Ele poderá entrar com <strong className="text-ink">Google</strong> ou criar a própria senha no <strong className="text-ink">1º acesso</strong> (sem senhas padrão no sistema).{' '}
-            <strong className="text-ink">Consultor</strong> lê BOX, Relatórios e atualiza checklists de Seguradoras; <strong className="text-ink">Gestor</strong> e <strong className="text-ink">Administrador</strong> também importam/limpam planilhas e gerenciam a equipe.
+            Cadastre, edite, desative ou exclua consultores, gestores e administradores. Fotos e nomes
+            ficam salvos no Firestore e refletem no cabeçalho, checklists e assinatura do Termo de Liberação.
           </p>
         </div>
 
@@ -287,7 +467,8 @@ export function StaffAccessPanel({ onToast }: StaffAccessPanelProps) {
 
       {!fbSignedIn ? (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-900 dark:text-amber-200">
-          Para cadastrar ou editar a equipe no Firestore, conecte-se com uma conta <strong>Google</strong> ou <strong>E-mail/Senha</strong> de Gestor ou Administrador no cartão de conexão Firebase desta página.
+          Para gerenciar usuários e perfis compartilhados na nuvem, conecte-se com uma conta{' '}
+          <strong>Google</strong> ou <strong>E-mail/Senha</strong> de Gestor ou Administrador.
         </div>
       ) : (
         <>
@@ -300,70 +481,170 @@ export function StaffAccessPanel({ onToast }: StaffAccessPanelProps) {
           {callerCanManageTeam && (
             <form
               onSubmit={handleAddInvite}
-              className="glass-soft grid grid-cols-1 gap-3 rounded-xl border p-4 md:grid-cols-12"
+              className="glass-soft space-y-3 rounded-xl border p-4"
             >
-              <div className="md:col-span-4">
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
-                  E-mail do Funcionário (Google ou E-mail/Senha)
-                </label>
-                <input
-                  type="email"
-                  required
-                  value={newEmail}
-                  onChange={(e) => setNewEmail(e.target.value)}
-                  placeholder="nome@rodaleve.com.br ou @gmail.com"
-                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
-                />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-ink">
+                  Incluir Novo Consultor, Gestor ou Administrador
+                </span>
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={newPhotoInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      void handlePhotoFileSelected(file, setNewPhotoDataUrl);
+                    }}
+                  />
+                  {newPhotoDataUrl && (
+                    <img
+                      src={newPhotoDataUrl}
+                      alt="Prévia da foto"
+                      className="h-8 w-8 rounded-full border border-border object-cover"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    disabled={uploadingPhoto}
+                    onClick={() => newPhotoInputRef.current?.click()}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-brand/50"
+                  >
+                    {uploadingPhoto ? <Loader2 className="h-3 w-3 animate-spin" /> : <Camera className="h-3 w-3" />}
+                    {newPhotoDataUrl ? 'Alterar foto' : 'Enviar foto'}
+                  </button>
+                  {newPhotoDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setNewPhotoDataUrl('')}
+                      className="cursor-pointer rounded-lg border border-border bg-card px-2 py-1 text-[11px] font-semibold text-ink-muted hover:text-brand-text"
+                    >
+                      Remover
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="md:col-span-3">
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
-                  Nome
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder="Ex.: Consultora Vitória"
-                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
-                />
-              </div>
-              <div className="md:col-span-3">
-                <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
-                  Perfil de Permissão
-                </label>
-                <select
-                  value={newRole}
-                  onChange={(e) => setNewRole(e.target.value as StaffRole)}
-                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink focus:border-brand focus:outline-none"
-                >
-                  <option value="consultant">Consultor (somente leitura)</option>
-                  <option value="gestor">Gestor (pode importar/limpar)</option>
-                  {callerIsAdmin && <option value="admin">Administrador (acesso total)</option>}
-                </select>
-              </div>
-              <div className="flex items-end md:col-span-2">
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-brand px-3 py-2 text-xs font-bold text-on-brand hover:bg-brand-hover disabled:opacity-50"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Autorizar
-                </button>
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+                <div className="md:col-span-3">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                    Nome *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={80}
+                    value={newFirstName}
+                    onChange={(e) => setNewFirstName(e.target.value)}
+                    placeholder="Ex.: Ana"
+                    className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                    Sobrenome
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={newLastName}
+                    onChange={(e) => setNewLastName(e.target.value)}
+                    placeholder="Ex.: Caroline"
+                    className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                    E-mail *
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={newEmail}
+                    onChange={(e) => setNewEmail(e.target.value)}
+                    placeholder="nome@rodaleve.com.br"
+                    className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                    WhatsApp
+                  </label>
+                  <input
+                    type="tel"
+                    maxLength={40}
+                    value={newWhatsapp}
+                    onChange={(e) => setNewWhatsapp(e.target.value)}
+                    placeholder="(77) 99999-9999"
+                    className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                    Usuário
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={newUsername}
+                    onChange={(e) => setNewUsername(sanitizeStaffUsername(e.target.value))}
+                    placeholder="ex: anacaroline"
+                    className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none"
+                  />
+                </div>
+                <div className="md:col-span-4">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                    Perfil de Permissão
+                  </label>
+                  <select
+                    value={newRole}
+                    onChange={(e) => setNewRole(e.target.value as StaffRole)}
+                    className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink focus:border-brand focus:outline-none"
+                  >
+                    <option value="consultant">Consultor (leitura, checklist e termo)</option>
+                    <option value="gestor">Gestor (importação, logos e consultores)</option>
+                    {callerIsAdmin && <option value="admin">Administrador (acesso total)</option>}
+                  </select>
+                </div>
+                <div className="md:col-span-2">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                    Status
+                  </label>
+                  <select
+                    value={newActive ? 'active' : 'inactive'}
+                    onChange={(e) => setNewActive(e.target.value === 'active')}
+                    className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink focus:border-brand focus:outline-none"
+                  >
+                    <option value="active">Ativo</option>
+                    <option value="inactive">Inativo</option>
+                  </select>
+                </div>
+                <div className="flex items-end md:col-span-3">
+                  <button
+                    type="submit"
+                    disabled={saving || uploadingPhoto}
+                    className="inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-brand px-3 py-2 text-xs font-bold text-on-brand hover:bg-brand-hover disabled:opacity-50"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Incluir Usuário
+                  </button>
+                </div>
               </div>
             </form>
           )}
 
           <div className="rounded-xl border border-sky-500/25 bg-sky-500/5 px-3.5 py-2.5 text-[11px] text-ink-muted">
-            <strong className="text-ink">Como o funcionário define a senha:</strong> após pré-autorizar o e-mail aqui, o funcionário clica em{' '}
-            <strong className="text-ink">1º acesso — Criar minha senha</strong> na tela de login (ou usa{' '}
-            <strong className="text-ink">Entrar com Google</strong>). Quem já entra com Google e quiser também senha pode usar{' '}
-            <strong className="text-ink">Esqueci minha senha</strong> para vincular uma senha ao mesmo e-mail sem duplicar o perfil.
+            <strong className="text-ink">Segurança de senha:</strong> nenhuma senha padrão ou valor
+            de reset é exibido na tela. Após cadastrar o e-mail, o funcionário entra com{' '}
+            <strong className="text-ink">Google</strong>, cria sua própria senha no{' '}
+            <strong className="text-ink">1º acesso</strong> ou recebe um link seguro por e-mail pelo
+            botão de envelope.
           </div>
 
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-            {/* Convites pendentes/cadastrados */}
+            {/* Pré-autorizações */}
             <div className="rounded-xl border border-border bg-surface/60 p-3.5">
               <div className="mb-2.5 flex items-center justify-between">
                 <h4 className="text-xs font-bold text-ink">
@@ -372,51 +653,66 @@ export function StaffAccessPanel({ onToast }: StaffAccessPanelProps) {
               </div>
               {invites.length === 0 ? (
                 <p className="text-xs text-ink-muted">
-                  Nenhum e-mail cadastrado ainda. Adicione o e-mail acima para liberar o login Google ou E-mail/Senha do funcionário.
+                  Nenhum convite pendente. Use o formulário acima para autorizar um novo membro.
                 </p>
               ) : (
                 <div className="space-y-2">
                   {invites.map((inv) => {
+                    const invEmailNorm = normalizeStaffEmail(inv.email);
+                    const isSelf = Boolean(callerEmailNorm && invEmailNorm === callerEmailNorm);
+                    const isBootstrapped = isBootstrappedAdminEmail(inv.email);
                     const rowIsAdmin = isAdminRole(inv.role);
-                    const canModifyRow = callerIsAdmin || !rowIsAdmin;
+                    const isLastAdmin =
+                      inv.active && rowIsAdmin && activeAdminEmails.size <= 1 && activeAdminEmails.has(invEmailNorm);
+                    const canEditRow = callerIsAdmin || !rowIsAdmin;
+                    const canDeleteRow =
+                      !isSelf &&
+                      !isBootstrapped &&
+                      !isLastAdmin &&
+                      (callerIsAdmin || inv.role === 'consultant');
+                    const split = splitStaffNameParts(inv.name);
+
                     return (
                       <div
                         key={inv.email}
                         className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card p-2.5 text-xs"
                       >
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <p className="truncate font-semibold text-ink">{inv.name || inv.email}</p>
-                            {inv.authProviders && inv.authProviders.length > 0 && (
-                              <span className="rounded bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-ink-muted">
-                                {inv.authProviders.map(formatProviderLabel).join(' + ')}
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          {inv.photoDataUrl ? (
+                            <img
+                              src={inv.photoDataUrl}
+                              alt={inv.name || inv.email}
+                              className="h-9 w-9 shrink-0 rounded-full border border-border object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-soft text-[11px] font-extrabold text-brand-text">
+                              {getInitials(inv.name, inv.email)}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="truncate font-semibold text-ink">{inv.name || inv.email}</p>
+                              <span className="rounded bg-surface px-1.5 py-0.5 text-[10px] font-bold text-ink-muted">
+                                {ROLE_LABELS[inv.role]}
                               </span>
+                              {inv.username && (
+                                <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                                  @{inv.username}
+                                </span>
+                              )}
+                            </div>
+                            <p className="truncate font-mono text-[11px] text-ink-muted">{inv.email}</p>
+                            {inv.whatsapp && (
+                              <p className="inline-flex items-center gap-1 text-[10px] text-ink-muted">
+                                <Phone className="h-2.5 w-2.5" /> {inv.whatsapp}
+                              </p>
                             )}
                           </div>
-                          <p className="truncate font-mono text-[11px] text-ink-muted">{inv.email}</p>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <select
-                            disabled={saving || !canModifyRow}
-                            value={inv.role}
-                            onChange={(e) =>
-                              void handleUpdateInviteRole(inv, e.target.value as StaffRole)
-                            }
-                            aria-label={`Perfil de ${inv.email}`}
-                            className="rounded-lg border border-border bg-surface px-2 py-1 text-[10px] font-bold text-ink disabled:opacity-60"
-                          >
-                            <option value="consultant">Consultor</option>
-                            <option value="gestor">Gestor</option>
-                            {(callerIsAdmin || inv.role === 'admin') && (
-                              <option value="admin">Admin</option>
-                            )}
-                            {inv.role === 'superadmin' && (
-                              <option value="superadmin">Super Admin</option>
-                            )}
-                          </select>
                           <button
                             type="button"
-                            disabled={saving || !canModifyRow}
+                            disabled={saving || !canEditRow || isLastAdmin}
                             onClick={() => void handleToggleInvite(inv)}
                             className={`cursor-pointer rounded-lg px-2 py-1 text-[10px] font-bold disabled:opacity-50 ${
                               inv.active
@@ -424,25 +720,59 @@ export function StaffAccessPanel({ onToast }: StaffAccessPanelProps) {
                                 : 'border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300'
                             }`}
                           >
-                            {inv.active ? 'Ativo' : 'Suspenso'}
+                            {inv.active ? 'Ativo' : 'Inativo'}
                           </button>
+                          {canEditRow && (
+                            <button
+                              type="button"
+                              disabled={saving}
+                              title="Editar perfil"
+                              aria-label={`Editar ${inv.email}`}
+                              onClick={() =>
+                                setEditing({
+                                  kind: 'invite',
+                                  email: inv.email,
+                                  firstName: inv.firstName || split.firstName,
+                                  lastName: inv.lastName || split.lastName,
+                                  whatsapp: inv.whatsapp || '',
+                                  username: inv.username || '',
+                                  photoDataUrl: inv.photoDataUrl || '',
+                                  role: inv.role,
+                                  active: inv.active,
+                                  invite: inv,
+                                })
+                              }
+                              className="cursor-pointer rounded-lg border border-border p-1 text-ink-muted hover:border-brand hover:text-ink"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             disabled={saving || sendingResetFor === inv.email}
-                            title="Enviar e-mail de criação/redefinição de senha para este usuário"
+                            title="Enviar link seguro de redefinição de senha"
                             aria-label={`Enviar redefinição de senha para ${inv.email}`}
                             onClick={() => void handleSendPasswordReset(inv.email)}
                             className="cursor-pointer rounded-lg border border-border p-1 text-ink-muted hover:border-brand hover:text-ink disabled:opacity-50"
                           >
                             <Mail className="h-3.5 w-3.5" />
                           </button>
-                          {canModifyRow && (
+                          {canDeleteRow && (
                             <button
                               type="button"
                               disabled={saving}
-                              aria-label={`Remover convite ${inv.email}`}
-                              onClick={() => void handleDeleteInvite(inv.email)}
-                              className="cursor-pointer rounded-lg border border-border p-1 text-ink-muted hover:border-brand hover:text-brand-text"
+                              title="Excluir acesso"
+                              aria-label={`Excluir ${inv.email}`}
+                              onClick={() => {
+                                setDeleteConfirmText('');
+                                setDeleteTarget({
+                                  kind: 'invite',
+                                  invite: inv,
+                                  label: inv.name || inv.email,
+                                  email: inv.email,
+                                });
+                              }}
+                              className="cursor-pointer rounded-lg border border-border p-1 text-ink-muted hover:border-red-300 hover:bg-red-50 hover:text-red-700"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -455,7 +785,7 @@ export function StaffAccessPanel({ onToast }: StaffAccessPanelProps) {
               )}
             </div>
 
-            {/* Perfis já ativos */}
+            {/* Contas Ativas */}
             <div className="rounded-xl border border-border bg-surface/60 p-3.5">
               <div className="mb-2.5 flex items-center justify-between">
                 <h4 className="flex items-center gap-1.5 text-xs font-bold text-ink">
@@ -465,53 +795,76 @@ export function StaffAccessPanel({ onToast }: StaffAccessPanelProps) {
               </div>
               {profiles.length === 0 ? (
                 <p className="text-xs text-ink-muted">
-                  Nenhuma conta vinculada ainda. Assim que o funcionário entrar com Google ou E-mail/Senha, o perfil aparece aqui.
+                  Nenhuma conta vinculada ainda. Assim que o funcionário entrar com Google ou
+                  E-mail/Senha, o perfil aparece aqui.
                 </p>
               ) : (
                 <div className="space-y-2">
                   {profiles.map((prof) => {
+                    const isSelf = Boolean(callerUid && prof.uid === callerUid);
                     const isBootstrapped = isBootstrappedAdminEmail(prof.email);
                     const rowIsAdmin = isAdminRole(prof.role);
-                    const canModifyRow = !isBootstrapped && (callerIsAdmin || !rowIsAdmin);
+                    const isLastAdmin =
+                      prof.active &&
+                      rowIsAdmin &&
+                      activeAdminEmails.size <= 1 &&
+                      activeAdminEmails.has(normalizeStaffEmail(prof.email));
+                    const canEditRow = callerIsAdmin || !rowIsAdmin;
+                    const canToggleActive = !isBootstrapped && !isSelf && !isLastAdmin && canEditRow;
+                    const canDeleteRow =
+                      !isSelf &&
+                      !isBootstrapped &&
+                      !isLastAdmin &&
+                      (callerIsAdmin || prof.role === 'consultant');
+                    const split = splitStaffNameParts(prof.name);
+
                     return (
                       <div
                         key={prof.uid}
                         className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card p-2.5 text-xs"
                       >
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <p className="truncate font-semibold text-ink">{prof.name || prof.email}</p>
-                            {prof.authProviders && prof.authProviders.length > 0 && (
-                              <span className="inline-flex items-center gap-1 rounded bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-ink-muted">
-                                <KeyRound className="h-2.5 w-2.5" />
-                                {prof.authProviders.map(formatProviderLabel).join(' + ')}
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          {prof.photoDataUrl ? (
+                            <img
+                              src={prof.photoDataUrl}
+                              alt={prof.name || prof.email}
+                              className="h-9 w-9 shrink-0 rounded-full border border-border object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-soft text-[11px] font-extrabold text-brand-text">
+                              {getInitials(prof.name, prof.email)}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="truncate font-semibold text-ink">{prof.name || prof.email}</p>
+                              <span className="rounded bg-surface px-1.5 py-0.5 text-[10px] font-bold text-ink-muted">
+                                {ROLE_LABELS[prof.role]}
                               </span>
+                              {prof.username && (
+                                <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                                  @{prof.username}
+                                </span>
+                              )}
+                              {prof.authProviders && prof.authProviders.length > 0 && (
+                                <span className="inline-flex items-center gap-0.5 rounded bg-surface px-1.5 py-0.5 text-[10px] text-ink-muted">
+                                  <KeyRound className="h-2.5 w-2.5" />
+                                  {prof.authProviders.map(formatProviderLabel).join(' + ')}
+                                </span>
+                              )}
+                            </div>
+                            <p className="truncate font-mono text-[11px] text-ink-muted">{prof.email}</p>
+                            {prof.whatsapp && (
+                              <p className="inline-flex items-center gap-1 text-[10px] text-ink-muted">
+                                <Phone className="h-2.5 w-2.5" /> {prof.whatsapp}
+                              </p>
                             )}
                           </div>
-                          <p className="truncate font-mono text-[11px] text-ink-muted">{prof.email}</p>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <select
-                            disabled={saving || !canModifyRow}
-                            value={prof.role}
-                            onChange={(e) =>
-                              void handleUpdateProfileRole(prof, e.target.value as StaffRole)
-                            }
-                            aria-label={`Perfil de ${prof.email}`}
-                            className="rounded-lg border border-border bg-surface px-2 py-1 text-[10px] font-bold text-ink disabled:opacity-60"
-                          >
-                            <option value="consultant">Consultor</option>
-                            <option value="gestor">Gestor</option>
-                            {(callerIsAdmin || rowIsAdmin) && (
-                              <option value="admin">Admin</option>
-                            )}
-                            {prof.role === 'superadmin' && (
-                              <option value="superadmin">Super Admin</option>
-                            )}
-                          </select>
                           <button
                             type="button"
-                            disabled={saving || !canModifyRow}
+                            disabled={saving || !canToggleActive}
                             onClick={() => void handleToggleProfileActive(prof)}
                             className={`cursor-pointer rounded-lg px-2 py-1 text-[10px] font-bold disabled:opacity-50 ${
                               prof.active
@@ -519,18 +872,64 @@ export function StaffAccessPanel({ onToast }: StaffAccessPanelProps) {
                                 : 'border border-brand/30 bg-brand-soft text-brand-text'
                             }`}
                           >
-                            {prof.active ? 'Ativo' : 'Bloqueado'}
+                            {prof.active ? 'Ativo' : 'Inativo'}
                           </button>
+                          {(canEditRow || isSelf) && (
+                            <button
+                              type="button"
+                              disabled={saving}
+                              title="Editar perfil e foto"
+                              aria-label={`Editar ${prof.email}`}
+                              onClick={() =>
+                                setEditing({
+                                  kind: 'profile',
+                                  uid: prof.uid,
+                                  email: prof.email,
+                                  firstName: prof.firstName || split.firstName,
+                                  lastName: prof.lastName || split.lastName,
+                                  whatsapp: prof.whatsapp || '',
+                                  username: prof.username || '',
+                                  photoDataUrl: prof.photoDataUrl || '',
+                                  role: prof.role,
+                                  active: prof.active,
+                                  profile: prof,
+                                })
+                              }
+                              className="cursor-pointer rounded-lg border border-border p-1 text-ink-muted hover:border-brand hover:text-ink"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                           {prof.email && (
                             <button
                               type="button"
                               disabled={saving || sendingResetFor === prof.email}
-                              title="Enviar redefinição de senha"
+                              title="Enviar link seguro de redefinição de senha"
                               aria-label={`Enviar redefinição de senha para ${prof.email}`}
                               onClick={() => void handleSendPasswordReset(prof.email)}
                               className="cursor-pointer rounded-lg border border-border p-1 text-ink-muted hover:border-brand hover:text-ink disabled:opacity-50"
                             >
                               <Mail className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          {canDeleteRow && (
+                            <button
+                              type="button"
+                              disabled={saving}
+                              title="Excluir conta"
+                              aria-label={`Excluir ${prof.email}`}
+                              onClick={() => {
+                                setDeleteConfirmText('');
+                                setDeleteTarget({
+                                  kind: 'profile',
+                                  profile: prof,
+                                  label: prof.name || prof.email,
+                                  email: prof.email,
+                                });
+                              }}
+                              className="cursor-pointer rounded-lg border border-border p-1 text-ink-muted hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
                             </button>
                           )}
                         </div>
@@ -542,6 +941,264 @@ export function StaffAccessPanel({ onToast }: StaffAccessPanelProps) {
             </div>
           </div>
         </>
+      )}
+
+      {/* Modal de Edição de Perfil */}
+      {editing && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-ink/60 p-4 backdrop-blur-xs"
+          onClick={() => setEditing(null)}
+        >
+          <form
+            onSubmit={handleSaveEdit}
+            onClick={(e) => e.stopPropagation()}
+            className="glass-card w-full max-w-lg space-y-4 rounded-2xl border p-5 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-border/70 pb-3">
+              <div>
+                <h4 className="font-display text-sm font-bold text-ink">Editar Perfil</h4>
+                <p className="font-mono text-[11px] text-ink-muted">{editing.email}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="cursor-pointer rounded-lg p-1 text-ink-muted hover:bg-surface-neutral hover:text-ink"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-4 rounded-xl border border-border bg-surface/60 p-3">
+              {editing.photoDataUrl ? (
+                <img
+                  src={editing.photoDataUrl}
+                  alt={editing.firstName}
+                  className="h-14 w-14 shrink-0 rounded-full border border-border object-cover"
+                />
+              ) : (
+                <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-brand-soft text-base font-extrabold text-brand-text">
+                  {getInitials(`${editing.firstName} ${editing.lastName}`, editing.email)}
+                </div>
+              )}
+              <div className="space-y-1.5">
+                <input
+                  ref={editPhotoInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    void handlePhotoFileSelected(file, (dataUrl) =>
+                      setEditing((prev) => (prev ? { ...prev, photoDataUrl: dataUrl } : prev))
+                    );
+                  }}
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={uploadingPhoto}
+                    onClick={() => editPhotoInputRef.current?.click()}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-brand/50"
+                  >
+                    <Camera className="h-3 w-3" />
+                    {editing.photoDataUrl ? 'Alterar foto' : 'Enviar foto'}
+                  </button>
+                  {editing.photoDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditing((prev) => (prev ? { ...prev, photoDataUrl: '' } : prev))
+                      }
+                      className="cursor-pointer rounded-lg border border-border bg-card px-2 py-1 text-[11px] font-semibold text-ink-muted hover:text-brand-text"
+                    >
+                      Remover foto
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                  Nome *
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={80}
+                  value={editing.firstName}
+                  onChange={(e) =>
+                    setEditing((prev) => (prev ? { ...prev, firstName: e.target.value } : prev))
+                  }
+                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                  Sobrenome
+                </label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={editing.lastName}
+                  onChange={(e) =>
+                    setEditing((prev) => (prev ? { ...prev, lastName: e.target.value } : prev))
+                  }
+                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                  WhatsApp
+                </label>
+                <input
+                  type="tel"
+                  maxLength={40}
+                  value={editing.whatsapp}
+                  onChange={(e) =>
+                    setEditing((prev) => (prev ? { ...prev, whatsapp: e.target.value } : prev))
+                  }
+                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                  Usuário
+                </label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={editing.username}
+                  onChange={(e) =>
+                    setEditing((prev) =>
+                      prev ? { ...prev, username: sanitizeStaffUsername(e.target.value) } : prev
+                    )
+                  }
+                  className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+              {!isBootstrappedAdminEmail(editing.email) &&
+                !(editing.kind === 'profile' && editing.uid === callerUid) && (
+                  <>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                        Perfil
+                      </label>
+                      <select
+                        value={editing.role}
+                        onChange={(e) =>
+                          setEditing((prev) =>
+                            prev ? { ...prev, role: e.target.value as StaffRole } : prev
+                          )
+                        }
+                        className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink focus:border-brand focus:outline-none"
+                      >
+                        <option value="consultant">Consultor</option>
+                        <option value="gestor">Gestor</option>
+                        {callerIsAdmin && <option value="admin">Administrador</option>}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                        Status
+                      </label>
+                      <select
+                        value={editing.active ? 'active' : 'inactive'}
+                        onChange={(e) =>
+                          setEditing((prev) =>
+                            prev ? { ...prev, active: e.target.value === 'active' } : prev
+                          )
+                        }
+                        className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink focus:border-brand focus:outline-none"
+                      >
+                        <option value="active">Ativo</option>
+                        <option value="inactive">Inativo</option>
+                      </select>
+                    </div>
+                  </>
+                )}
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-border/70 pt-3">
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="cursor-pointer rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink-muted hover:text-ink"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={saving || uploadingPhoto}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-xs font-bold text-on-brand hover:bg-brand-hover disabled:opacity-50"
+              >
+                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Salvar Alterações
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal de Confirmação Forte para Exclusão */}
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-ink/60 p-4 backdrop-blur-xs"
+          onClick={() => setDeleteTarget(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="glass-card w-full max-w-md space-y-4 rounded-2xl border p-5 shadow-2xl"
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-500/15 text-red-700 dark:text-red-300">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div>
+                <h4 className="font-display text-sm font-bold text-ink">Confirmar exclusão</h4>
+                <p className="mt-1 text-xs text-ink-muted">
+                  Você está prestes a excluir permanentemente <strong className="text-ink">{deleteTarget.label}</strong> ({deleteTarget.email}). Esta ação remove o acesso do usuário à nuvem.
+                </p>
+              </div>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-ink-muted">
+                Digite <strong className="text-ink">EXCLUIR</strong> ou o e-mail do usuário para confirmar:
+              </label>
+              <input
+                type="text"
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+                placeholder="EXCLUIR"
+                className="mt-1.5 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink focus:border-brand focus:outline-none"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="cursor-pointer rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink-muted hover:text-ink"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={
+                  saving ||
+                  (deleteConfirmText.trim().toLowerCase() !== 'excluir' &&
+                    deleteConfirmText.trim().toLowerCase() !== deleteTarget.email.toLowerCase())
+                }
+                onClick={() => void handleConfirmDelete()}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-45"
+              >
+                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Excluir definitivamente
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

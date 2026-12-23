@@ -35,7 +35,13 @@ import {
 } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '../../lib/firebase';
-import { hasFirebaseStaffSession } from '../../lib/staffProfiles';
+import {
+  findMatchingStaffProfile,
+  hasFirebaseStaffSession,
+  sendStaffPasswordReset,
+  subscribeStaffProfiles,
+  type StaffProfileDoc,
+} from '../../lib/staffProfiles';
 import { StaffAccessPanel } from './StaffAccessPanel';
 import { StaffFirebaseAuthCard } from '../internal/StaffFirebaseAuthCard';
 import { LocalExcelImportSection } from '../internal/LocalExcelImportSection';
@@ -76,7 +82,11 @@ import {
   buildSeguradoraReleaseTermDocId,
   subscribeSeguradoraReleaseTerms,
 } from '../../lib/seguradorasReleaseTermsSync';
-import { subscribeSeguradoraLogos } from '../../lib/seguradorasLogosSync';
+import {
+  findLogoForInsurerName,
+  resolveCanonicalInsurerId,
+  subscribeSeguradoraLogos,
+} from '../../lib/seguradorasLogosSync';
 import { ReleaseTermModal } from '../seguradoras/ReleaseTermModal';
 import { InsurerLogosManagerModal } from '../seguradoras/InsurerLogosManagerModal';
 import {
@@ -132,7 +142,6 @@ import {
   filterInsurerOrders,
   formatDatePtBr,
   getCurrentMonthRangeSaoPaulo,
-  getDefaultPasswordLabelForUser,
   getTodayIsoDateLocal,
   loadSeguradorasOfflineCache,
   loadSeguradorasOutbox,
@@ -307,6 +316,7 @@ export function TabSeguradoras({
   const [checklistsByDocId, setChecklistsByDocId] = useState<Record<string, SeguradoraChecklistRecord>>({});
   const [releaseTermsByDocId, setReleaseTermsByDocId] = useState<Record<string, SeguradoraReleaseTermRecord>>({});
   const [logosById, setLogosById] = useState<Record<string, SeguradoraLogoRecord>>({});
+  const [cloudStaffProfiles, setCloudStaffProfiles] = useState<StaffProfileDoc[]>([]);
   const [savingChecklistId, setSavingChecklistId] = useState<string | null>(null);
   const [releaseTermOrder, setReleaseTermOrder] = useState<InsurerOrder | null>(null);
   const [logosModalOpen, setLogosModalOpen] = useState(false);
@@ -749,6 +759,38 @@ export function TabSeguradoras({
         )
       : () => {};
 
+    const unsubProfiles = firebaseSignedIn
+      ? subscribeStaffProfiles(
+          (profiles) => {
+            if (!cancelled) {
+              setCloudStaffProfiles(profiles);
+              const myMatch = findMatchingStaffProfile(profiles, {
+                uid: auth.currentUser?.uid || undefined,
+                email: auth.currentUser?.email || user.email,
+                username: user.username,
+                name: user.name,
+              });
+              if (myMatch && onUserUpdated) {
+                const nextName = myMatch.name?.trim() || user.name;
+                const nextAvatar = myMatch.photoDataUrl || user.avatar_url;
+                if (nextName !== user.name || nextAvatar !== user.avatar_url) {
+                  onUserUpdated({
+                    ...user,
+                    name: nextName,
+                    avatar_url: nextAvatar,
+                  });
+                }
+              }
+            }
+          },
+          (err) => {
+            console.error('[Seguradoras Staff Profiles Sync ERROR]', {
+              message: err.message,
+            });
+          }
+        )
+      : () => {};
+
     return () => {
       cancelled = true;
       unsubDataSources();
@@ -756,8 +798,9 @@ export function TabSeguradoras({
       unsubChecklists();
       unsubReleaseTerms();
       unsubLogos();
+      unsubProfiles();
     };
-  }, [firebaseSignedIn, isAdmin, isGestor, onToast, user.email, user.id, user.name, user.role]);
+  }, [firebaseSignedIn, isAdmin, isGestor, onToast, onUserUpdated, user.avatar_url, user.email, user.id, user.name, user.role, user.username]);
 
   const handleImportStateChange = useCallback(
     (next: TabImportState, meta: { action: 'import' | 'clear' }) => {
@@ -962,23 +1005,64 @@ export function TabSeguradoras({
     );
   }, [activeOrders, dataSource, isConsultant, loggedConsultantKey]);
 
+  // Escopo do período selecionado: garante consistência total entre KPIs, totais, filtros e lista
+  const periodScopeOrders = useMemo(
+    () =>
+      filterInsurerOrders(baseScopeOrders, {
+        search: '',
+        status: 'ALL',
+        insurerType: 'ALL',
+        insurer: 'ALL',
+        vistoriaStatus: 'ALL',
+        consultant: 'ALL',
+        openedDate: filterOpenedDate || 'ALL',
+        openedDateFrom: filterDateFrom || 'ALL',
+        openedDateTo: filterDateTo || 'ALL',
+      }),
+    [baseScopeOrders, filterDateFrom, filterDateTo, filterOpenedDate]
+  );
+
   // Por padrão, NÃO exibe OS com status CONCLUÍDA (exceto quando "Mostrar concluídas" marcado ou filtro explícito = Concluída)
   const visibleScopeOrders = useMemo(() => {
-    if (showCompleted || filterStatus === 'Concluída') return baseScopeOrders;
-    return baseScopeOrders.filter((order) => order.status !== 'Concluída');
-  }, [baseScopeOrders, filterStatus, showCompleted]);
-
-  const hiddenCompletedCount = useMemo(() => {
-    if (showCompleted || filterStatus === 'Concluída') return 0;
-    return baseScopeOrders.length - visibleScopeOrders.length;
-  }, [baseScopeOrders.length, filterStatus, showCompleted, visibleScopeOrders.length]);
-
-  const kpis = useMemo(() => computeInsurerKpis(visibleScopeOrders), [visibleScopeOrders]);
+    if (showCompleted || filterStatus === 'Concluída') return periodScopeOrders;
+    return periodScopeOrders.filter((order) => order.status !== 'Concluída');
+  }, [filterStatus, periodScopeOrders, showCompleted]);
 
   const effectiveConsultantFilter =
     isConsultant && dataSource !== 'import'
       ? loggedConsultantKey || 'ALL'
       : filterConsultant;
+
+  const filteredWithoutStatusOrders = useMemo(
+    () =>
+      filterInsurerOrders(periodScopeOrders, {
+        search,
+        status: 'ALL',
+        insurerType: filterInsurerType,
+        insurer: filterInsurer,
+        vistoriaStatus: filterVistoria,
+        consultant: effectiveConsultantFilter,
+        openedDate: filterOpenedDate || 'ALL',
+        openedDateFrom: filterDateFrom || 'ALL',
+        openedDateTo: filterDateTo || 'ALL',
+      }),
+    [
+      effectiveConsultantFilter,
+      filterDateFrom,
+      filterDateTo,
+      filterInsurer,
+      filterInsurerType,
+      filterOpenedDate,
+      filterVistoria,
+      periodScopeOrders,
+      search,
+    ]
+  );
+
+  const hiddenCompletedCount = useMemo(() => {
+    if (showCompleted || filterStatus === 'Concluída') return 0;
+    return filteredWithoutStatusOrders.filter((order) => order.status === 'Concluída').length;
+  }, [filterStatus, filteredWithoutStatusOrders, showCompleted]);
 
   const filteredOrders = useMemo(
     () =>
@@ -1006,6 +1090,9 @@ export function TabSeguradoras({
       visibleScopeOrders,
     ]
   );
+
+  // KPIs sempre refletem exatamente o mesmo período e filtros ativos da lista
+  const kpis = useMemo(() => computeInsurerKpis(filteredOrders), [filteredOrders]);
 
   const ORDERS_PAGE_SIZE = 50;
   const totalOrderPages = Math.max(1, Math.ceil(filteredOrders.length / ORDERS_PAGE_SIZE));
@@ -1050,7 +1137,7 @@ export function TabSeguradoras({
 
   const importedConsultantOptions = useMemo(() => {
     const map = new Map<string, string>();
-    for (const order of baseScopeOrders) {
+    for (const order of periodScopeOrders) {
       const label = (order.consultant_name || order.consultant_username || '').trim();
       if (!label) continue;
       const key = normalizeConsultantUsername(order.consultant_username || label);
@@ -1059,24 +1146,47 @@ export function TabSeguradoras({
     return Array.from(map.entries())
       .map(([username, display_name]) => ({ username, display_name }))
       .sort((a, b) => a.display_name.localeCompare(b.display_name, 'pt-BR'));
-  }, [baseScopeOrders]);
+  }, [periodScopeOrders]);
 
   const statusFilterOptions = useMemo(() => {
     const distinct = new Set<string>(INSURER_STATUS_OPTIONS);
-    for (const o of baseScopeOrders) {
+    for (const o of periodScopeOrders) {
       if (o.status) distinct.add(o.status);
     }
     return Array.from(distinct);
-  }, [baseScopeOrders]);
+  }, [periodScopeOrders]);
 
   const gestorProfiles = useMemo(
     () => consultants.filter((c) => c.role === 'gestor' || c.username === 'rafaelsertao'),
     [consultants]
   );
 
+  const linkedInsurerKeys = useMemo(() => {
+    const set = new Set<string>();
+    for (const order of activeOrders) {
+      const key = normalizeInsurerNameKey(order.insurer_name || '');
+      if (key) set.add(key);
+    }
+    return set;
+  }, [activeOrders]);
+
+  // Mantém estritamente as 33 entidades canônicas; só exibe extras se tiverem logo salva ou O.S. vinculada
+  const visibleCatalogInsurers = useMemo(
+    () =>
+      insurers.filter((ins) => {
+        const key = normalizeInsurerNameKey(ins.name || '');
+        if (!key) return false;
+        if (resolveCanonicalInsurerId(ins.name)) return true;
+        if (findLogoForInsurerName(logosById, ins.name)) return true;
+        if (linkedInsurerKeys.has(key)) return true;
+        return false;
+      }),
+    [insurers, linkedInsurerKeys, logosById]
+  );
+
   const activeInsurers = useMemo(
-    () => insurers.filter((i) => i.active),
-    [insurers]
+    () => visibleCatalogInsurers.filter((i) => i.active),
+    [visibleCatalogInsurers]
   );
 
   const groupedActiveInsurers = useMemo(() => {
@@ -1112,14 +1222,14 @@ export function TabSeguradoras({
       };
     }
 
-    const associations = insurers.filter(
+    const associations = visibleCatalogInsurers.filter(
       (i) => sanitizeInsurerEntityType(i.entity_type, i.name) === 'Associação'
     );
-    const seguradoras = insurers.filter(
+    const seguradoras = visibleCatalogInsurers.filter(
       (i) => sanitizeInsurerEntityType(i.entity_type, i.name) === 'Seguradora'
     );
     return { associations, seguradoras };
-  }, [dataSource, insurers, visibleScopeOrders]);
+  }, [dataSource, visibleCatalogInsurers, visibleScopeOrders]);
 
   useEffect(() => {
     if (!insurerPickerOpen) return;
@@ -2163,21 +2273,34 @@ export function TabSeguradoras({
         setConsultants(nextConsultants);
         persistLocalSnapshot(orders, insurers, nextConsultants);
         setConsultantPasswordDrafts((prev) => ({ ...prev, [username]: '' }));
-        const resolvedDefault = getDefaultPasswordLabelForUser(
-          staticRes.consultant.username,
-          staticRes.consultant.role
-        );
+        if (opts.resetToDefault) {
+          const matchedCloud = findMatchingStaffProfile(cloudStaffProfiles, {
+            username: staticRes.consultant.username,
+            name: staticRes.consultant.display_name,
+          });
+          if (matchedCloud?.email) {
+            try {
+              await sendStaffPasswordReset(matchedCloud.email);
+              onToast(
+                'success',
+                `Link seguro de redefinição enviado para o e-mail de ${staticRes.consultant.display_name}.`
+              );
+              return;
+            } catch {
+              // segue com confirmação segura sem expor senha
+            }
+          }
+        }
         onToast(
           'success',
           opts.resetToDefault
-            ? `Senha de ${staticRes.consultant.display_name} redefinida para a senha padrão (${resolvedDefault}).`
+            ? `Redefinição de senha solicitada para ${staticRes.consultant.display_name}. Nenhuma senha é exibida na tela por segurança.`
             : `Nova senha de ${staticRes.consultant.display_name} salva localmente! Já vale no próximo login.`
         );
         return;
       }
       const data = (await res.json().catch(() => ({}))) as {
         consultant?: ConsultantProfile;
-        default_label?: string;
         error?: string;
       };
       if (!res.ok || !data.consultant) {
@@ -2189,13 +2312,10 @@ export function TabSeguradoras({
       setConsultants(nextConsultants);
       persistLocalSnapshot(orders, insurers, nextConsultants);
       setConsultantPasswordDrafts((prev) => ({ ...prev, [username]: '' }));
-      const resolvedDefault =
-        data.default_label ||
-        getDefaultPasswordLabelForUser(data.consultant.username, data.consultant.role);
       onToast(
         'success',
         opts.resetToDefault
-          ? `Senha de ${data.consultant.display_name} redefinida para a senha padrão (${resolvedDefault}).`
+          ? `Senha de ${data.consultant.display_name} redefinida com segurança. Nenhuma senha é exibida na tela.`
           : `Nova senha de ${data.consultant.display_name} salva com sucesso! Já vale no próximo login.`
       );
     } catch (err) {
@@ -2398,18 +2518,18 @@ export function TabSeguradoras({
   }, [activeInsurers, insurers, orderForm.insurer_name]);
 
   const settingsCatalogStats = useMemo(() => {
-    const assocCount = insurers.filter(
+    const assocCount = visibleCatalogInsurers.filter(
       (i) => sanitizeInsurerEntityType(i.entity_type, i.name) === 'Associação'
     ).length;
-    const segCount = insurers.filter(
+    const segCount = visibleCatalogInsurers.filter(
       (i) => sanitizeInsurerEntityType(i.entity_type, i.name) === 'Seguradora'
     ).length;
-    const visibleList = insurers.filter((i) => {
+    const visibleList = visibleCatalogInsurers.filter((i) => {
       if (settingsTypeFilter === 'ALL') return true;
       return sanitizeInsurerEntityType(i.entity_type, i.name) === settingsTypeFilter;
     });
-    return { assocCount, segCount, visibleList };
-  }, [insurers, settingsTypeFilter]);
+    return { assocCount, segCount, visibleList, totalCount: visibleCatalogInsurers.length };
+  }, [visibleCatalogInsurers, settingsTypeFilter]);
 
   return (
     <div className="space-y-5">
@@ -3327,12 +3447,27 @@ export function TabSeguradoras({
                                   <span className="text-xs font-bold text-ink">
                                     {step.number}. {step.title}
                                   </span>
-                                  {checked && state?.completed_by && (
-                                    <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                                      Concluído por {state.completed_by} em{' '}
-                                      {formatDateTimePt(state.completed_at)}
-                                    </span>
-                                  )}
+                                  {checked && state?.completed_by && (() => {
+                                    const actorProfile = findMatchingStaffProfile(cloudStaffProfiles, {
+                                      name: state.completed_by,
+                                      username: state.completed_by,
+                                    });
+                                    return (
+                                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                                        {actorProfile?.photoDataUrl && (
+                                          <img
+                                            src={actorProfile.photoDataUrl}
+                                            alt={actorProfile.name || state.completed_by}
+                                            className="h-4 w-4 rounded-full border border-emerald-300/70 object-cover"
+                                          />
+                                        )}
+                                        <span>
+                                          Concluído por {actorProfile?.name || state.completed_by} em{' '}
+                                          {formatDateTimePt(state.completed_at)}
+                                        </span>
+                                      </span>
+                                    );
+                                  })()}
                                 </div>
                                 <p className="mt-0.5 text-[11px] text-ink-muted">
                                   {step.description}
@@ -4028,10 +4163,26 @@ export function TabSeguradoras({
               </button>
             </div>
 
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand/25 bg-brand-soft/40 px-3.5 py-2.5 text-xs">
+              <span className="text-ink-muted">
+                Para incluir, editar perfil, alterar foto, desativar ou excluir consultores e gestores na nuvem, use <strong className="text-ink">Equipe Autorizada</strong>.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setGestorPasswordsOpen(false);
+                  setEquipeOpen(true);
+                }}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-on-brand hover:bg-brand-hover"
+              >
+                <Users className="h-3.5 w-3.5" />
+                Abrir Equipe Autorizada
+              </button>
+            </div>
+
             <div className="mt-4 space-y-2.5">
               {consultantOnlyProfiles.map((profile) => {
                 const busyRow = busyConsultantAction === profile.username;
-                const defaultPass = getDefaultPasswordLabelForUser(profile.username, 'consultant');
                 const showPass = Boolean(showDraftPasswords[profile.username]);
                 return (
                   <div
@@ -4136,11 +4287,11 @@ export function TabSeguradoras({
                             resetToDefault: true,
                           })
                         }
-                        title={`Redefinir senha para o padrão inicial (${defaultPass})`}
+                        title="Solicitar redefinição segura de senha"
                         className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-brand-text hover:bg-brand-soft disabled:opacity-50"
                       >
                         <RotateCcw className="h-3 w-3" />
-                        Reset {defaultPass}
+                        Redefinir senha
                       </button>
                     </div>
                   </div>
@@ -4181,18 +4332,27 @@ export function TabSeguradoras({
 
             {/* Seção 1: Usuários / Consultores */}
             <div className="mt-5 space-y-3">
-              <div className="flex items-center gap-2">
-                <Users className="h-4 w-4 text-brand-text" />
-                <h4 className="text-sm font-bold text-ink">Consultores Cadastrados</h4>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Users className="h-4 w-4 text-brand-text" />
+                  <h4 className="text-sm font-bold text-ink">Consultores Cadastrados</h4>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    setEquipeOpen(true);
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-on-brand hover:bg-brand-hover"
+                >
+                  <Users className="h-3.5 w-3.5" />
+                  Gerenciar usuários e fotos
+                </button>
               </div>
 
               <div className="space-y-2.5">
                 {consultantOnlyProfiles.map((profile) => {
                   const busyRow = busyConsultantAction === profile.username;
-                  const defaultPass = getDefaultPasswordLabelForUser(
-                    profile.username,
-                    'consultant'
-                  );
                   const showPass = Boolean(showDraftPasswords[profile.username]);
                   return (
                     <div
@@ -4297,11 +4457,11 @@ export function TabSeguradoras({
                               resetToDefault: true,
                             })
                           }
-                          title={`Redefinir senha para o padrão inicial (${defaultPass})`}
+                          title="Solicitar redefinição segura de senha"
                           className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-brand-text hover:bg-brand-soft disabled:opacity-50"
                         >
                           <RotateCcw className="h-3 w-3" />
-                          Reset {defaultPass}
+                          Redefinir senha
                         </button>
                         <button
                           type="button"
@@ -4329,7 +4489,6 @@ export function TabSeguradoras({
                 <div className="space-y-2.5">
                   {gestorProfiles.map((profile) => {
                     const busyRow = busyConsultantAction === profile.username;
-                    const defaultPass = getDefaultPasswordLabelForUser(profile.username, 'gestor');
                     const showPass = Boolean(showDraftPasswords[profile.username]);
                     return (
                       <div
@@ -4437,11 +4596,11 @@ export function TabSeguradoras({
                                 resetToDefault: true,
                               })
                             }
-                            title={`Redefinir senha para o padrão inicial (${defaultPass})`}
+                            title="Solicitar redefinição segura de senha"
                             className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-brand-text hover:bg-brand-soft disabled:opacity-50"
                           >
                             <RotateCcw className="h-3 w-3" />
-                            Reset {defaultPass}
+                            Redefinir senha
                           </button>
                           <button
                             type="button"
@@ -4478,7 +4637,7 @@ export function TabSeguradoras({
                         : 'border-border bg-surface text-ink-muted'
                     }`}
                   >
-                    Todas ({insurers.length})
+                    Todas ({settingsCatalogStats.totalCount})
                   </button>
                   <button
                     type="button"
@@ -4661,7 +4820,10 @@ export function TabSeguradoras({
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <StaffAccessPanel onToast={onToast} />
+            <StaffAccessPanel
+              onToast={onToast}
+              onProfilesUpdated={setCloudStaffProfiles}
+            />
           </div>
         </div>
       )}
@@ -4673,6 +4835,7 @@ export function TabSeguradoras({
           onClose={() => setLogosModalOpen(false)}
           insurers={insurers}
           logosById={logosById}
+          linkedInsurerKeys={linkedInsurerKeys}
           actorName={user.name}
           onLogosChanged={setLogosById}
           onToast={(msg, type) =>
@@ -4695,6 +4858,25 @@ export function TabSeguradoras({
           name: user.name,
           email: user.email,
         }}
+        consultantProfile={(() => {
+          if (!releaseTermOrder) return null;
+          const match = findMatchingStaffProfile(cloudStaffProfiles, {
+            username: releaseTermOrder.consultant_username,
+            name: releaseTermOrder.consultant_name || user.name,
+            uid: auth.currentUser?.uid,
+            email: user.email,
+          });
+          if (!match) {
+            return {
+              name: releaseTermOrder.consultant_name || releaseTermOrder.consultant_username || user.name,
+              photoDataUrl: user.avatar_url || null,
+            };
+          }
+          return {
+            name: match.name || releaseTermOrder.consultant_name || user.name,
+            photoDataUrl: match.photoDataUrl || null,
+          };
+        })()}
         onClose={() => setReleaseTermOrder(null)}
         onSaved={(record) =>
           setReleaseTermsByDocId((prev) => ({

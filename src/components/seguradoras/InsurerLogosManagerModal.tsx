@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Building2, ImagePlus, Loader2, Trash2, X } from 'lucide-react';
 import type { InsurerCompany, InsurerEntityType, SeguradoraLogoRecord } from '../../types';
 import {
@@ -7,8 +7,11 @@ import {
   sanitizeInsurerEntityType,
 } from '../../utils/seguradoras';
 import {
+  detectLogoNeedsDarkBackdropAsync,
   findLogoForInsurerName,
+  hintLogoNeedsDarkBackdrop,
   removeSeguradoraLogo,
+  resolveCanonicalInsurerId,
   saveSeguradoraLogo,
 } from '../../lib/seguradorasLogosSync';
 
@@ -17,9 +20,61 @@ interface InsurerLogosManagerModalProps {
   onClose: () => void;
   insurers: InsurerCompany[];
   logosById: Record<string, SeguradoraLogoRecord>;
+  linkedInsurerKeys?: Set<string>;
   actorName?: string | null;
   onLogosChanged: (nextMap: Record<string, SeguradoraLogoRecord>) => void;
   onToast?: (msg: string, type?: 'success' | 'error' | 'info') => void;
+}
+
+function LogoPreviewThumb({
+  logo,
+  name,
+  isGeneric,
+}: {
+  logo: SeguradoraLogoRecord | null;
+  name: string;
+  isGeneric: boolean;
+}) {
+  const [darkBg, setDarkBg] = useState(() =>
+    logo ? hintLogoNeedsDarkBackdrop(name) : false
+  );
+
+  useEffect(() => {
+    if (!logo?.data_url) {
+      setDarkBg(false);
+      return;
+    }
+    let cancelled = false;
+    setDarkBg(hintLogoNeedsDarkBackdrop(name));
+    void detectLogoNeedsDarkBackdropAsync(logo.data_url, name).then((needsDark) => {
+      if (!cancelled) setDarkBg(needsDark);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [logo?.data_url, name]);
+
+  return (
+    <div
+      className={`flex h-16 items-center justify-center rounded-lg border p-2 transition-colors ${
+        logo && darkBg
+          ? 'border-slate-800 bg-slate-900'
+          : 'border-dashed border-border bg-white'
+      }`}
+    >
+      {logo ? (
+        <img
+          src={logo.data_url}
+          alt={`Logo ${name}`}
+          className="max-h-12 max-w-full object-contain"
+        />
+      ) : (
+        <span className="px-2 text-center text-[11px] font-medium text-slate-400">
+          {isGeneric ? 'Opção genérica (logo opcional)' : 'Sem logo cadastrada'}
+        </span>
+      )}
+    </div>
+  );
 }
 
 export function InsurerLogosManagerModal({
@@ -27,6 +82,7 @@ export function InsurerLogosManagerModal({
   onClose,
   insurers,
   logosById,
+  linkedInsurerKeys,
   actorName,
   onLogosChanged,
   onToast,
@@ -44,6 +100,7 @@ export function InsurerLogosManagerModal({
       string,
       { id: string; name: string; entity_type: InsurerEntityType; sort_order: number }
     >();
+    const canonicalIdsIncluded = new Set<string>();
 
     for (const seed of DEFAULT_INSURERS_SEED) {
       byKey.set(normalizeInsurerNameKey(seed.name), {
@@ -52,19 +109,26 @@ export function InsurerLogosManagerModal({
         entity_type: seed.entity_type,
         sort_order: seed.sort_order,
       });
+      canonicalIdsIncluded.add(seed.id);
     }
 
+    // Só inclui extras fora das 33 entidades canônicas se tiverem logo salva OU O.S. vinculada.
+    // Assim entidades extras sem uso (como "Pro Motos") ficam ocultas sem apagar logos existentes.
     for (const ins of insurers) {
       if (!ins.name?.trim()) continue;
       const key = normalizeInsurerNameKey(ins.name);
-      if (!byKey.has(key)) {
-        byKey.set(key, {
-          id: ins.id,
-          name: ins.name.trim(),
-          entity_type: sanitizeInsurerEntityType(ins.entity_type, ins.name),
-          sort_order: ins.sort_order || 999,
-        });
-      }
+      if (byKey.has(key)) continue;
+      const canonical = resolveCanonicalInsurerId(ins.name);
+      if (canonical && canonicalIdsIncluded.has(canonical)) continue;
+      const hasLogo = Boolean(findLogoForInsurerName(logosById, ins.name));
+      const hasLinkedOrder = Boolean(linkedInsurerKeys?.has(key));
+      if (!hasLogo && !hasLinkedOrder) continue;
+      byKey.set(key, {
+        id: ins.id,
+        name: ins.name.trim(),
+        entity_type: sanitizeInsurerEntityType(ins.entity_type, ins.name),
+        sort_order: ins.sort_order || 999,
+      });
     }
 
     return Array.from(byKey.values()).sort((a, b) => {
@@ -73,7 +137,7 @@ export function InsurerLogosManagerModal({
       }
       return a.sort_order - b.sort_order || a.name.localeCompare(b.name, 'pt-BR');
     });
-  }, [insurers]);
+  }, [insurers, linkedInsurerKeys, logosById]);
 
   const counts = useMemo(() => {
     let assoc = 0;
@@ -256,19 +320,11 @@ export function InsurerLogosManagerModal({
                     </div>
                   </div>
 
-                  <div className="flex h-16 items-center justify-center rounded-lg border border-dashed border-border bg-white p-2">
-                    {logo ? (
-                      <img
-                        src={logo.data_url}
-                        alt={`Logo ${item.name}`}
-                        className="max-h-12 max-w-full object-contain"
-                      />
-                    ) : (
-                      <span className="px-2 text-center text-[11px] font-medium text-slate-400">
-                        {isGeneric ? 'Opção genérica (logo opcional)' : 'Sem logo cadastrada'}
-                      </span>
-                    )}
-                  </div>
+                  <LogoPreviewThumb
+                    logo={logo}
+                    name={item.name}
+                    isGeneric={isGeneric}
+                  />
                 </div>
 
                 <div className="flex items-center gap-1.5">

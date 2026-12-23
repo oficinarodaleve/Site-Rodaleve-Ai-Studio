@@ -22,6 +22,12 @@ import {
   updateStaticStaffProfile,
 } from '../../utils/staticFallback';
 import { upsertRodaleveUsuariosViaSdk } from '../../lib/supabaseClient';
+import { auth } from '../../lib/firebase';
+import {
+  compressStaffPhotoFile,
+  hasFirebaseStaffSession,
+  updateStaffProfileRoleOrStatus,
+} from '../../lib/staffProfiles';
 
 export interface StaffProfileModalProps {
   open: boolean;
@@ -217,11 +223,26 @@ export function StaffProfileModal({
 
       if (!isJsonResponse(res)) {
         markStaticHostMode();
-        const dataBase64 = await readFileAsBase64(file);
-        const dataUrl = `data:${file.type || 'image/png'};base64,${dataBase64}`;
+        const compressed = await compressStaffPhotoFile(file);
+        if (!compressed.ok) {
+          throw new Error(compressed.error);
+        }
+        const dataUrl = compressed.dataUrl;
         const updated = user.username
           ? updateStaticStaffProfile(user.username, { avatar_url: dataUrl })
           : null;
+        if (hasFirebaseStaffSession(auth.currentUser) && auth.currentUser) {
+          await updateStaffProfileRoleOrStatus(
+            auth.currentUser.uid,
+            {
+              firstName: firstName.trim() || user.name,
+              lastName: lastName.trim(),
+              whatsapp: whatsapp.trim(),
+              photoDataUrl: dataUrl,
+            },
+            { email: auth.currentUser.email || user.email }
+          ).catch(() => {});
+        }
         setAvatarUrl(dataUrl);
         URL.revokeObjectURL(localPreview);
         setPreviewObjectUrl(null);
@@ -239,7 +260,11 @@ export function StaffProfileModal({
             },
           ]).catch(() => {});
         }
-        setProfileSavedMsg('Foto de perfil salva localmente!');
+        setProfileSavedMsg(
+          hasFirebaseStaffSession(auth.currentUser)
+            ? 'Foto de perfil salva na nuvem!'
+            : 'Foto de perfil salva localmente!'
+        );
         onToast?.('success', 'Foto de perfil atualizada com sucesso!');
         return;
       }
@@ -313,6 +338,18 @@ export function StaffProfileModal({
               avatar_url: '',
             })
           : null;
+        if (hasFirebaseStaffSession(auth.currentUser) && auth.currentUser) {
+          await updateStaffProfileRoleOrStatus(
+            auth.currentUser.uid,
+            {
+              firstName: firstName.trim() || user.name,
+              lastName: lastName.trim(),
+              whatsapp: whatsapp.trim(),
+              photoDataUrl: '',
+            },
+            { email: auth.currentUser.email || user.email }
+          ).catch(() => {});
+        }
         setAvatarUrl('');
         if (previewObjectUrl) {
           URL.revokeObjectURL(previewObjectUrl);
@@ -381,9 +418,28 @@ export function StaffProfileModal({
               avatar_url: avatarUrl,
             })
           : null;
-        if (updated?.user) {
-          onUserUpdated?.(updated.user);
+        if (hasFirebaseStaffSession(auth.currentUser) && auth.currentUser) {
+          await updateStaffProfileRoleOrStatus(
+            auth.currentUser.uid,
+            {
+              firstName: trimmedFirst,
+              lastName: lastName.trim(),
+              whatsapp: whatsapp.trim(),
+              ...(avatarUrl.startsWith('data:image/') ? { photoDataUrl: avatarUrl } : {}),
+            },
+            { email: auth.currentUser.email || user.email }
+          ).catch(() => {});
         }
+        onUserUpdated?.(
+          updated?.user || {
+            ...user,
+            first_name: trimmedFirst,
+            last_name: lastName.trim(),
+            name: `${trimmedFirst} ${lastName.trim()}`.trim(),
+            whatsapp: whatsapp.trim(),
+            avatar_url: avatarUrl,
+          }
+        );
         if (user.username) {
           void upsertRodaleveUsuariosViaSdk([
             {
@@ -397,8 +453,12 @@ export function StaffProfileModal({
             },
           ]).catch(() => {});
         }
-        setProfileSavedMsg('Perfil salvo com sucesso!');
-        onToast?.('success', 'Dados do perfil atualizados localmente!');
+        setProfileSavedMsg(
+          hasFirebaseStaffSession(auth.currentUser)
+            ? 'Perfil salvo na nuvem!'
+            : 'Perfil salvo com sucesso!'
+        );
+        onToast?.('success', 'Dados do perfil atualizados com sucesso!');
         return;
       }
       const data = (await res.json().catch(() => ({}))) as {

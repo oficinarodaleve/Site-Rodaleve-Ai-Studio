@@ -295,22 +295,329 @@ export function subscribeSeguradoraLogos(
   );
 }
 
+const CORPORATE_NOISE_WORDS = new Set([
+  'ltda',
+  'me',
+  'epp',
+  'eireli',
+  'sa',
+  'cia',
+  'companhia',
+  'de',
+  'do',
+  'da',
+  'dos',
+  'das',
+  'e',
+  'em',
+  'gerais',
+  'seguro',
+  'seguros',
+  'seguradora',
+  'seguradoras',
+  'associacao',
+  'associação',
+  'beneficios',
+  'clube',
+  'grupo',
+  'sociedade',
+  'anonima',
+  'corretora',
+  'servico',
+  'servicos',
+  'administradora',
+  'residencia',
+  'previdencia',
+  'vida',
+  'ramos',
+  'elementares',
+  'brasil',
+  'brasileira',
+  'nacional',
+  'protecao',
+  'veicular',
+]);
+
+export function normalizeCorporateInsurerKey(raw: string): string {
+  const base = normalizeInsurerNameKey(raw)
+    .replace(/\bs\s*\.?\s*\/?\s*a\.?\b/g, ' ')
+    .replace(/\bauto\s*\/\s*re\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  if (!base) return '';
+  const tokens = base.split(/\s+/).filter(Boolean);
+  const filtered = tokens.filter((tok) => !CORPORATE_NOISE_WORDS.has(tok));
+  return (filtered.length > 0 ? filtered : tokens).join(' ');
+}
+
+export const INSURER_MATCH_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  // 19 Associações
+  'zeus-protecao-veicular': ['zeus protecao veicular', 'zeus protecao', 'zeus pv', 'zeus'],
+  'br-motos': ['br motos', 'brmotos', 'br moto', 'brmoto'],
+  'ative-motos': ['ative motos', 'ativemotos', 'ative moto', 'ativa motos', 'ative'],
+  'protecar': ['protecar', 'prote car', 'protecar protecao veicular', 'protecar brasil'],
+  'forca-car': ['forca car', 'forcacar', 'forca car protecao veicular'],
+  'atlas': ['atlas', 'atlas protecao', 'atlas protecao veicular', 'atlas seguros', 'atlas beneficios'],
+  'bem-car': ['bem car', 'bemcar', 'bem car protecao veicular', 'bem protege'],
+  'auto-7': ['auto 7', 'auto7', 'auto sete', 'autosete'],
+  'apvs-brasil': ['apvs brasil', 'apvs', 'apvs protecao veicular', 'associacao de protecao veicular e servicos sociais'],
+  'proauto': ['proauto', 'pro auto', 'proauto protecao veicular'],
+  'avap': ['avap', 'avap protecao veicular', 'avap brasil'],
+  'uniauto': ['uniauto', 'uni auto', 'uniauto protecao veicular', 'uniauto protecao'],
+  'lion-protecao-veicular': ['lion protecao veicular', 'lion protecao', 'lion pv', 'lion', 'lion beneficios'],
+  'agv-brasil': ['agv brasil', 'agv', 'agv protecao veicular'],
+  'america-protecao-veicular': ['america protecao veicular', 'america protecao', 'america pv', 'america beneficios'],
+  'solidy-protecao-veicular': ['solidy protecao veicular', 'solidy protecao', 'solidy pv', 'solidy'],
+  'lider-protecao-veicular': ['lider protecao veicular', 'lider protecao', 'lider pv', 'lider'],
+  'prime-protecao-veicular': ['prime protecao veicular', 'prime protecao', 'prime pv', 'prime beneficios'],
+  'segurauto': ['segurauto', 'segur auto', 'segurauto protecao veicular'],
+  // 14 Seguradoras
+  'ituran': ['ituran', 'ituran com seguro', 'ituran sistemas', 'ituran monitoramento'],
+  'youse': ['youse', 'youse seguros', 'caixa seguradora', 'youse caixa'],
+  'outras-seguradoras': ['outras seguradoras', 'outra seguradora', 'outras', 'diversas'],
+  'porto-seguro': ['porto seguro', 'portoseguro', 'porto seguro cia', 'porto seguros', 'porto'],
+  'azul-seguros': ['azul seguros', 'azul companhia', 'azul seguro', 'azul'],
+  'itau-seguros': ['itau seguros', 'itau auto', 'itau seguradora', 'itau unibanco seguros', 'itau'],
+  'tokio-marine': ['tokio marine', 'tokiomarine', 'tokio marine seguradora', 'tokyo marine', 'tokio'],
+  'suhai': ['suhai seguradora', 'suhai seguros', 'suhai'],
+  'allianz': ['allianz', 'allianz seguros', 'alianz', 'allianz seguradora'],
+  'mapfre': ['mapfre', 'mapfre seguros', 'mapfre seguradora', 'mafre', 'mapfre vera cruz'],
+  'bradesco-seguros': ['bradesco seguros', 'bradesco auto', 'bradesco seguradora', 'bradesco'],
+  'hdi-seguros': ['hdi seguros', 'hdi seguradora', 'hdi global', 'hdi'],
+  'liberty-yelum': ['liberty yelum', 'liberty', 'yelum', 'liberty seguros', 'yelum seguros', 'yelum seguradora', 'liberty seguradora'],
+  'zurich': ['zurich', 'zurich seguros', 'zurich minas brasil', 'zurich seguradora', 'zurich santander'],
+};
+
+const ALIAS_LOOKUP_ENTRIES: ReadonlyArray<{
+  canonicalId: string;
+  aliasRaw: string;
+  aliasCorp: string;
+}> = Object.entries(INSURER_MATCH_ALIASES)
+  .flatMap(([canonicalId, aliases]) =>
+    aliases.map((alias) => ({
+      canonicalId,
+      aliasRaw: normalizeInsurerNameKey(alias).replace(/[^a-z0-9]+/g, ' ').trim(),
+      aliasCorp: normalizeCorporateInsurerKey(alias),
+    }))
+  )
+  .filter((entry) => entry.aliasRaw.length > 0)
+  .sort((a, b) => b.aliasRaw.length - a.aliasRaw.length);
+
+function matchesWordBoundary(haystack: string, needle: string): boolean {
+  if (!haystack || !needle) return false;
+  if (haystack === needle) return true;
+  if (needle.length < 3) return false;
+  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|\\s)${escaped}(?:$|\\s)`).test(haystack);
+}
+
+export function resolveCanonicalInsurerId(insurerName: string): string | null {
+  const rawSlug = buildInsurerLogoDocId(insurerName);
+  if (rawSlug && INSURER_MATCH_ALIASES[rawSlug]) {
+    return rawSlug;
+  }
+
+  const rawSpaced = normalizeInsurerNameKey(insurerName)
+    .replace(/\bs\s*\.?\s*\/?\s*a\.?\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  const corpSpaced = normalizeCorporateInsurerKey(insurerName);
+
+  if (!rawSpaced && !corpSpaced) return null;
+
+  // 1) Exato no alias normalizado ou corporativo
+  for (const entry of ALIAS_LOOKUP_ENTRIES) {
+    if (entry.aliasRaw === rawSpaced || (corpSpaced && entry.aliasCorp === corpSpaced)) {
+      return entry.canonicalId;
+    }
+  }
+
+  // 2) Casamento por fronteira de palavra (mais específico primeiro)
+  for (const entry of ALIAS_LOOKUP_ENTRIES) {
+    if (entry.canonicalId === 'outras-seguradoras') continue;
+    if (
+      matchesWordBoundary(rawSpaced, entry.aliasRaw) ||
+      (entry.aliasCorp && matchesWordBoundary(corpSpaced, entry.aliasCorp))
+    ) {
+      return entry.canonicalId;
+    }
+  }
+
+  // 3) Verifica se "outras seguradoras" bate explicitamente
+  if (matchesWordBoundary(rawSpaced, 'outras seguradoras') || rawSpaced === 'outras') {
+    return 'outras-seguradoras';
+  }
+
+  return null;
+}
+
 export function findLogoForInsurerName(
   logosById: Record<string, SeguradoraLogoRecord>,
   insurerName: string
 ): SeguradoraLogoRecord | null {
+  if (!insurerName || !insurerName.trim()) return null;
+
   const targetId = buildInsurerLogoDocId(insurerName);
   if (logosById[targetId]) return logosById[targetId];
 
   const targetKey = normalizeInsurerNameKey(insurerName);
-  if (!targetKey) return null;
+  const targetCorp = normalizeCorporateInsurerKey(insurerName);
+  const allRecords = Object.values(logosById);
+  if (allRecords.length === 0) return null;
 
-  for (const record of Object.values(logosById)) {
-    if (normalizeInsurerNameKey(record.insurer_name) === targetKey) {
-      return record;
+  // 1) Nome normalizado exato
+  if (targetKey) {
+    for (const record of allRecords) {
+      if (normalizeInsurerNameKey(record.insurer_name) === targetKey) {
+        return record;
+      }
     }
   }
+
+  // 2) Canonical ID (casa razão social completa da O.S. com nome curto do catálogo)
+  const canonicalId = resolveCanonicalInsurerId(insurerName);
+  if (canonicalId) {
+    if (logosById[canonicalId]) return logosById[canonicalId];
+    for (const record of allRecords) {
+      if (
+        buildInsurerLogoDocId(record.insurer_name) === canonicalId ||
+        resolveCanonicalInsurerId(record.insurer_name) === canonicalId
+      ) {
+        return record;
+      }
+    }
+  }
+
+  // 3) Chave corporativa exata (sem S.A., LTDA, Seguros, Proteção Veicular, etc.)
+  if (targetCorp) {
+    for (const record of allRecords) {
+      if (normalizeCorporateInsurerKey(record.insurer_name) === targetCorp) {
+        return record;
+      }
+    }
+  }
+
+  // 4) Fronteira de palavra usando os nomes cadastrados (mais longo primeiro)
+  const rawSpaced = targetKey
+    .replace(/\bs\s*\.?\s*\/?\s*a\.?\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  const candidates = allRecords
+    .map((record) => ({
+      record,
+      corp: normalizeCorporateInsurerKey(record.insurer_name),
+      raw: normalizeInsurerNameKey(record.insurer_name)
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim(),
+    }))
+    .filter((c) => c.corp.length >= 3 || c.raw.length >= 3)
+    .sort((a, b) => b.corp.length - a.corp.length);
+
+  for (const c of candidates) {
+    if (
+      matchesWordBoundary(rawSpaced, c.raw) ||
+      (c.corp && matchesWordBoundary(targetCorp, c.corp))
+    ) {
+      return c.record;
+    }
+  }
+
   return null;
+}
+
+const KNOWN_LIGHT_LOGO_IDS = new Set(['atlas', 'lion-protecao-veicular']);
+const darkBackdropCache = new Map<string, boolean>();
+
+export function hintLogoNeedsDarkBackdrop(insurerName?: string): boolean {
+  if (!insurerName) return false;
+  const canonical = resolveCanonicalInsurerId(insurerName);
+  return canonical ? KNOWN_LIGHT_LOGO_IDS.has(canonical) : false;
+}
+
+export function detectLogoNeedsDarkBackdropAsync(
+  dataUrl: string,
+  insurerName?: string
+): Promise<boolean> {
+  const cacheKey = `${insurerName || ''}::${dataUrl.slice(0, 64)}:${dataUrl.length}`;
+  const cached = darkBackdropCache.get(cacheKey);
+  if (typeof cached === 'boolean') {
+    return Promise.resolve(cached);
+  }
+  const fallback = hintLogoNeedsDarkBackdrop(insurerName);
+  if (typeof document === 'undefined' || !dataUrl.startsWith('data:image/')) {
+    return Promise.resolve(fallback);
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    const timer = setTimeout(() => {
+      resolve(fallback);
+    }, 1500);
+
+    img.onerror = () => {
+      clearTimeout(timer);
+      darkBackdropCache.set(cacheKey, fallback);
+      resolve(fallback);
+    };
+
+    img.onload = () => {
+      clearTimeout(timer);
+      try {
+        const w = Math.min(96, Math.max(16, img.naturalWidth || 64));
+        const h = Math.min(96, Math.max(16, img.naturalHeight || 64));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(fallback);
+          return;
+        }
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        const pixels = ctx.getImageData(0, 0, w, h).data;
+
+        let opaqueCount = 0;
+        let brightOpaqueCount = 0;
+        let lumSum = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          const a = pixels[i + 3];
+          if (a < 40) continue;
+          const r = pixels[i];
+          const g = pixels[i + 1];
+          const b = pixels[i + 2];
+          const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          opaqueCount += 1;
+          lumSum += lum;
+          if (lum >= 205) brightOpaqueCount += 1;
+        }
+
+        if (opaqueCount === 0) {
+          darkBackdropCache.set(cacheKey, fallback);
+          resolve(fallback);
+          return;
+        }
+
+        const totalPixels = w * h;
+        const transparentRatio = 1 - opaqueCount / totalPixels;
+        const avgLum = lumSum / opaqueCount;
+        const brightRatio = brightOpaqueCount / opaqueCount;
+
+        // Logos com fundo transparente e traço majoritariamente branco/claro exigem fundo escuro
+        const needsDark =
+          (transparentRatio >= 0.12 && (avgLum >= 195 || brightRatio >= 0.62)) ||
+          (fallback && transparentRatio >= 0.08 && avgLum >= 160);
+
+        darkBackdropCache.set(cacheKey, needsDark);
+        resolve(needsDark);
+      } catch {
+        darkBackdropCache.set(cacheKey, fallback);
+        resolve(fallback);
+      }
+    };
+
+    img.src = dataUrl;
+  });
 }
 
 export async function saveSeguradoraLogo(params: {

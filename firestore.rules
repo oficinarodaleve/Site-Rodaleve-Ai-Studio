@@ -326,10 +326,15 @@ service cloud.firestore {
 
     function isValidStaffProfile(data, uid) {
       return data.keys().hasAll(['uid', 'email', 'name', 'role', 'active', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'name', 'role', 'active', 'linkedUids', 'authProviders', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'createdAt', 'updatedAt'])
         && data.uid is string && data.uid == uid && isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && (!('firstName' in data) || (data.firstName is string && data.firstName.size() <= 80))
+        && (!('lastName' in data) || (data.lastName is string && data.lastName.size() <= 80))
+        && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 40))
+        && (!('username' in data) || (data.username is string && data.username.size() <= 80))
+        && (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 250000))
         && data.role in ['superadmin', 'admin', 'gestor', 'consultant']
         && data.active is bool
         && (!('linkedUids' in data) || (data.linkedUids is list && data.linkedUids.size() <= 10))
@@ -340,9 +345,14 @@ service cloud.firestore {
 
     function isValidStaffInvite(data, emailId) {
       return data.keys().hasAll(['email', 'name', 'role', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['email', 'name', 'role', 'active', 'linkedUids', 'authProviders', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'createdByUid', 'createdAt', 'updatedAt'])
         && data.email is string && data.email == emailId && isValidEmailDocId(data.email)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && (!('firstName' in data) || (data.firstName is string && data.firstName.size() <= 80))
+        && (!('lastName' in data) || (data.lastName is string && data.lastName.size() <= 80))
+        && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 40))
+        && (!('username' in data) || (data.username is string && data.username.size() <= 80))
+        && (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 250000))
         && data.role in ['superadmin', 'admin', 'gestor', 'consultant']
         && data.active is bool
         && (!('linkedUids' in data) || (data.linkedUids is list && data.linkedUids.size() <= 10))
@@ -450,8 +460,8 @@ service cloud.firestore {
     }
 
     match /staff_profiles/{uid} {
-      allow get: if isValidId(uid) && (isOwner(uid) || isGestorOrAdmin());
-      allow list: if isGestorOrAdmin();
+      allow get: if isValidId(uid) && (isOwner(uid) || isAuthorizedStaff());
+      allow list: if isAuthorizedStaff();
       allow create: if isValidId(uid)
         && isAuthenticatedUser()
         && isValidStaffProfile(incoming(), uid)
@@ -488,20 +498,20 @@ service cloud.firestore {
         && (
           (
             isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'name', 'role', 'active', 'linkedUids', 'authProviders', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'updatedAt'])
           ) ||
           (
             isGestorOrAdmin()
             && !(existing().role in ['admin', 'superadmin'])
             && incoming().role in ['gestor', 'consultant']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'name', 'role', 'active', 'linkedUids', 'authProviders', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'updatedAt'])
           ) ||
           (
             isOwner(uid)
             && incoming().email.lower() == existing().email.lower()
             && incoming().role == existing().role
             && incoming().active == existing().active
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'linkedUids', 'authProviders', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'linkedUids', 'authProviders', 'updatedAt'])
           ) ||
           (
             isOwner(uid)
@@ -510,10 +520,13 @@ service cloud.firestore {
             && get(staffInvitePath()).data.active == true
             && incoming().role == get(staffInvitePath()).data.role
             && incoming().active == get(staffInvitePath()).data.active
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'linkedUids', 'authProviders', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(uid) && (isAdmin() || (isGestorOrAdmin() && !(existing().role in ['admin', 'superadmin'])));
+      allow delete: if isValidId(uid)
+        && isAuthenticatedUser()
+        && request.auth.uid != uid
+        && (isAdmin() || (isGestorOrAdmin() && existing().role == 'consultant'));
     }
 
     match /staff_invites/{emailId} {
@@ -538,22 +551,25 @@ service cloud.firestore {
         && (
           (
             isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'linkedUids', 'authProviders', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'updatedAt'])
           ) ||
           (
             isGestorOrAdmin()
             && !(existing().role in ['admin', 'superadmin'])
             && incoming().role in ['gestor', 'consultant']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'linkedUids', 'authProviders', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'updatedAt'])
           ) ||
           (
             isAuthenticatedUser()
             && normalizedAuthEmail() == emailId
             && existing().active == true
-            && incoming().diff(existing()).affectedKeys().hasOnly(['linkedUids', 'authProviders', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'linkedUids', 'authProviders', 'updatedAt'])
           )
         );
-      allow delete: if isValidEmailDocId(emailId) && (isAdmin() || (isGestorOrAdmin() && !(existing().role in ['admin', 'superadmin'])));
+      allow delete: if isValidEmailDocId(emailId)
+        && isAuthenticatedUser()
+        && normalizedAuthEmail() != emailId
+        && (isAdmin() || (isGestorOrAdmin() && existing().role == 'consultant'));
     }
 
     match /internal_imports/{tabKey} {

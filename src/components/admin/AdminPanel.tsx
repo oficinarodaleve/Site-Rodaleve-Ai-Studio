@@ -1196,8 +1196,16 @@ export function AdminPanel({
             </div>
 
             {isConsultant && (
-              <span className="glass-pill inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold text-ink">
-                <UserCheck className="h-3.5 w-3.5 text-brand-text" />
+              <span className="glass-pill inline-flex items-center gap-1.5 rounded-full border py-1 pl-1.5 pr-3 text-xs font-bold text-ink">
+                {user.avatar_url ? (
+                  <img
+                    src={user.avatar_url}
+                    alt={user.name}
+                    className="h-5 w-5 rounded-full border border-border/80 object-cover"
+                  />
+                ) : (
+                  <UserCheck className="h-3.5 w-3.5 text-brand-text" />
+                )}
                 {user.name} · Consultor
               </span>
             )}
@@ -1318,8 +1326,16 @@ export function AdminPanel({
               </>
             )}
 
-            <span className="glass-pill hidden items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold text-ink sm:inline-flex">
-              <ShieldCheck className="h-3.5 w-3.5 text-brand-text" />
+            <span className="glass-pill hidden items-center gap-1.5 rounded-full border py-1 pl-1.5 pr-3 text-xs font-semibold text-ink sm:inline-flex">
+              {user.avatar_url ? (
+                <img
+                  src={user.avatar_url}
+                  alt={user.name}
+                  className="h-5 w-5 rounded-full border border-border/80 object-cover"
+                />
+              ) : (
+                <ShieldCheck className="h-3.5 w-3.5 text-brand-text" />
+              )}
               <span>{user.name}</span>
             </span>
 
