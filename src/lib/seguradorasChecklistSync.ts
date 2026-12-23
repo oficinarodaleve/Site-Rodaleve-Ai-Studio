@@ -15,6 +15,7 @@ import {
   firestore,
   mapFirestoreErrorCodeToHttpStatus,
 } from './firebase.ts';
+import { hasFirebaseStaffSession } from './staffProfiles.ts';
 import type {
   InsurerChecklistMap,
   InsurerOrder,
@@ -166,7 +167,7 @@ export function subscribeSeguradoraChecklists(
   onError?: (err: Error, meta?: { code?: string; httpStatus?: number }) => void
 ): () => void {
   const fbUser = auth.currentUser;
-  if (!fbUser || !fbUser.uid || !fbUser.emailVerified) {
+  if (!hasFirebaseStaffSession(fbUser)) {
     return () => {};
   }
 
@@ -205,13 +206,13 @@ export async function saveSeguradoraChecklistUpdate(params: {
   const checklistId = buildSeguradoraChecklistDocId(order);
 
   const fbUser = auth.currentUser;
-  if (!fbUser || !fbUser.uid || !fbUser.emailVerified) {
+  if (!hasFirebaseStaffSession(fbUser) || !fbUser) {
     return {
       ok: false,
       checklistId,
       errorCode: 'unauthenticated',
       httpStatus: 401,
-      error: 'Sessão Google necessária para salvar o checklist na nuvem compartilhada.',
+      error: 'Sessão Firebase (Google ou E-mail/Senha) necessária para salvar o checklist na nuvem compartilhada.',
     };
   }
 

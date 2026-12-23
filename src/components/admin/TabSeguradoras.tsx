@@ -35,6 +35,9 @@ import {
 } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '../../lib/firebase';
+import { hasFirebaseStaffSession } from '../../lib/staffProfiles';
+import { StaffAccessPanel } from './StaffAccessPanel';
+import { StaffFirebaseAuthCard } from '../internal/StaffFirebaseAuthCard';
 import { LocalExcelImportSection } from '../internal/LocalExcelImportSection';
 import {
   adaptImportedRowsToInsurerOrders,
@@ -273,7 +276,7 @@ export function TabSeguradoras({
     () => cloudSyncConfig || readStoredCloudSyncConfig() || undefined
   );
   const [firebaseSignedIn, setFirebaseSignedIn] = useState<boolean>(() =>
-    Boolean(auth.currentUser && auth.currentUser.emailVerified)
+    hasFirebaseStaffSession(auth.currentUser)
   );
   const [outbox, setOutbox] = useState<SeguradorasOutboxItem[]>(() => loadSeguradorasOutbox());
   const [online, setOnline] = useState<boolean>(() =>
@@ -341,8 +344,9 @@ export function TabSeguradoras({
   // Fallback local do Modal Meu Perfil (caso renderizado fora da SeguradorasPage)
   const [localProfileOpen, setLocalProfileOpen] = useState(false);
 
-  // Modal de Redefinição de Senhas de Consultores (para Gestor)
+  // Modal de Redefinição de Senhas de Consultores (para Gestor) e Equipe Autorizada (Gestor + Admin)
   const [gestorPasswordsOpen, setGestorPasswordsOpen] = useState(false);
+  const [equipeOpen, setEquipeOpen] = useState(false);
 
   // Modal Configurações de Seguradoras & Associações (Somente Admin)
   const [settingsOpen, setSettingsOpen] = useState<boolean>(() => {
@@ -389,7 +393,7 @@ export function TabSeguradoras({
     window.addEventListener(CLOUD_SYNC_UPDATED_EVENT, handleCloudUpdated);
     window.addEventListener('storage', handleStorage);
     const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
-      setFirebaseSignedIn(Boolean(fbUser && fbUser.emailVerified));
+      setFirebaseSignedIn(hasFirebaseStaffSession(fbUser));
     });
     return () => {
       window.removeEventListener(CLOUD_SYNC_UPDATED_EVENT, handleCloudUpdated);
@@ -2372,7 +2376,7 @@ export function TabSeguradoras({
                 !firebaseSignedIn || importState.cloudSyncStatus === 'not_authenticated' ? (
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/70 bg-amber-500/10 px-3 py-1 text-xs font-bold text-amber-800 dark:border-amber-700/60 dark:text-amber-300">
                     <CloudOff className="h-3.5 w-3.5" />
-                    Login Google necessário
+                    Login Firebase necessário
                   </span>
                 ) : !importHydrated || importState.cloudSyncStatus === 'syncing' ? (
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-300/70 bg-sky-500/10 px-3 py-1 text-xs font-bold text-sky-800 dark:border-sky-700/60 dark:text-sky-300">
@@ -2585,6 +2589,17 @@ export function TabSeguradoras({
             {!isConsultant && (
               <button
                 type="button"
+                onClick={() => setEquipeOpen(true)}
+                className="glass-pill inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold text-ink transition-colors hover:border-brand/40 hover:text-brand-text"
+              >
+                <Users className="h-3.5 w-3.5 text-brand-text" />
+                Equipe Autorizada
+              </button>
+            )}
+
+            {!isConsultant && (
+              <button
+                type="button"
                 onClick={openNewOrderModal}
                 className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-xs font-bold text-on-brand shadow-sm transition-colors hover:bg-brand-hover"
               >
@@ -2595,6 +2610,16 @@ export function TabSeguradoras({
           </div>
         </div>
       </div>
+
+      <StaffFirebaseAuthCard
+        variant="glass"
+        currentUser={user}
+        onAuthResolved={(resolvedUser) => {
+          setFirebaseSignedIn(true);
+          onUserUpdated?.(resolvedUser);
+          reloadSharedImport();
+        }}
+      />
 
       <LocalExcelImportSection
         tabKey="seguradoras"
@@ -4477,6 +4502,36 @@ export function TabSeguradoras({
                 })}
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Equipe Autorizada (Gestor e Administrador) */}
+      {equipeOpen && !isConsultant && (
+        <div
+          className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/55 p-4 pt-10 backdrop-blur-xs"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setEquipeOpen(false);
+          }}
+        >
+          <div className="glass-card w-full max-w-4xl rounded-2xl border p-5 shadow-xl space-y-4">
+            <div className="flex items-center justify-between gap-3 border-b border-border pb-3">
+              <div className="flex items-center gap-2">
+                <Users className="h-4 w-4 text-brand-text" />
+                <h3 className="font-display text-base font-bold text-ink">
+                  Equipe Autorizada (Google + E-mail e Senha)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEquipeOpen(false)}
+                aria-label="Fechar Equipe Autorizada"
+                className="cursor-pointer rounded-lg p-1.5 text-ink-muted hover:bg-surface-neutral hover:text-ink"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <StaffAccessPanel onToast={onToast} />
           </div>
         </div>
       )}

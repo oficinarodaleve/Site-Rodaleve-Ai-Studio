@@ -21,11 +21,14 @@ import {
   READ_TIMEOUT_MS,
   canUserManageImport,
   compactRowForFirestore,
+  computeChunkHash,
   computeDirtyChunkIndexes,
+  computeRetryBackoffMs,
   computeStatusCounts,
   decodeCompactRowTuple,
   encodeCompactRowTuple,
   estimateJsonBytes,
+  filterDirtyChunksByHash,
   formatFirestoreErrorDetails,
   getActiveFirestoreTargetInfo,
   getChunkDocId,
@@ -38,6 +41,11 @@ import {
   saveSharedTabImportState,
   withTimeout,
 } from '../src/utils/sharedSpreadsheetStore.ts';
+import {
+  clearPendingUploadQueue,
+  loadPendingUploadQueue,
+  savePendingUploadQueue,
+} from '../src/utils/localSpreadsheetStore.ts';
 import {
   buildStableRowKey,
   computeImportedSummary,
@@ -54,9 +62,11 @@ import {
   mapSpreadsheetStatusToInsurerStatus,
 } from '../src/utils/localSpreadsheetAdapters.ts';
 import {
+  hasFirebaseStaffSession,
   isAdminRole,
   isAuthorizedStaffRole,
   isGestorOrAdminRole,
+  isValidStaffEmail,
 } from '../src/lib/staffProfiles.ts';
 import {
   buildSyncedRobotsTxt,
@@ -135,13 +145,13 @@ test('dataSourcesConfig: persiste e dispara evento local ao salvar configuraçã
   }
 });
 
-test('sharedSpreadsheetStore: chunks compactos v2 (<=2 ops, <=600KB), timeout e bloqueio sem Firebase Auth', async () => {
+test('sharedSpreadsheetStore: chunks compactos v2 (<=1 op, <=280KB), timeout e bloqueio sem Firebase Auth', async () => {
   assert.equal(CHUNK_FORMAT_VERSION, 2);
-  assert.equal(MAX_CHUNK_ROWS, 2000);
-  assert.equal(MAX_CHUNK_BYTES, 450_000);
-  assert.equal(MAX_BATCH_OPS, 2);
-  assert.equal(MAX_BATCH_BYTES, 600_000);
-  assert.ok(BATCH_TIMEOUT_MS >= 15_000 && BATCH_TIMEOUT_MS <= 30_000);
+  assert.equal(MAX_CHUNK_ROWS, 1200);
+  assert.equal(MAX_CHUNK_BYTES, 180_000);
+  assert.equal(MAX_BATCH_OPS, 1);
+  assert.equal(MAX_BATCH_BYTES, 280_000);
+  assert.ok(BATCH_TIMEOUT_MS >= 15_000 && BATCH_TIMEOUT_MS <= 60_000);
   assert.ok(READ_TIMEOUT_MS >= 10_000 && READ_TIMEOUT_MS <= 30_000);
   assert.equal(isFirebaseAuthConnected(), false);
 
@@ -251,8 +261,8 @@ test('sharedSpreadsheetStore: empacotamento v2 reduz 41.243 linhas para dezenas 
 
   const packed = packRowsIntoCompactChunks(rows41k, boxCols);
   assert.ok(
-    packed.chunks.length >= 15 && packed.chunks.length <= 45,
-    `esperado 15..45 chunks para 41.243 linhas, obtido ${packed.chunks.length}`
+    packed.chunks.length >= 30 && packed.chunks.length <= 100,
+    `esperado 30..100 chunks compactos para 41.243 linhas, obtido ${packed.chunks.length}`
   );
   let totalPackedRows = 0;
   for (const ch of packed.chunks) {
@@ -289,7 +299,7 @@ test('sharedSpreadsheetStore: empacotamento v2 reduz 41.243 linhas para dezenas 
     estimatedBytes: ch.estimatedBytes,
   }));
   const batches = planSequentialBatches(fakeOps, MAX_BATCH_OPS, MAX_BATCH_BYTES);
-  assert.ok(batches.length <= packed.chunks.length && batches.length >= Math.ceil(packed.chunks.length / 2));
+  assert.ok(batches.length <= packed.chunks.length && batches.length >= packed.chunks.length);
   for (const b of batches) {
     assert.ok(b.ops.length <= MAX_BATCH_OPS, 'batch excedeu MAX_BATCH_OPS');
     assert.ok(b.estimatedBytes <= MAX_BATCH_BYTES, 'batch excedeu MAX_BATCH_BYTES');
@@ -639,8 +649,8 @@ test('Seguradoras parser agrupado: reconhece Situação abreviada/mesclada, excl
 });
 
 test('Escala 50k: dirty chunks incremental com limite configurável', () => {
-  const dirty = computeDirtyChunkIndexes(50000, MAX_CHUNK_ROWS, [0, 1999, 2000, 49999], 25);
-  assert.deepEqual(dirty, [0, 1, 24]);
+  const dirty = computeDirtyChunkIndexes(50000, MAX_CHUNK_ROWS, [0, 1199, 1200, 49999], 42);
+  assert.deepEqual(dirty, [0, 1, 41]);
 });
 
 test('SEO & robots.txt: garante Disallow para /gestor, /box, /relatorio e /seguradoras', () => {
@@ -687,5 +697,158 @@ test('Segurança e rotas internas: Firestore rules RBAC, checklists de Segurador
     path.resolve(process.cwd(), 'src/components/PublicPage.tsx'),
     'utf8'
   );
-  assert.match(publicPageSrc, /\{isStaffLoggedIn && \(\s*<div className="mt-2\.5 flex items-center">\s*<a\s+href="\/gestor"/);
+  assert.match(publicPageSrc, /<div className="mt-2\.5 flex items-center">\s*<a\s+href="\/gestor"[\s\S]*?<Lock\b/);
+  assert.doesNotMatch(
+    publicPageSrc,
+    /\{isStaffLoggedIn && \(\s*<div className="mt-2\.5 flex items-center">\s*<a\s+href="\/gestor"/
+  );
+});
+
+test('Resiliência Firestore: computeChunkHash, filterDirtyChunksByHash, backoff 429/504 e fila persistente', async () => {
+  const boxCols = getColumnsForTab('box');
+  const sampleRows: ImportedSpreadsheetRow[] = Array.from({ length: 1500 }, (_, i) => ({
+    id: `h-${i}`,
+    dedupKey: `dk-${i}`,
+    cells: {
+      emissao: '2026-12-22',
+      situacaoApontamento: 'ABERTA',
+      dataEntrega: '2026-12-22',
+      numeroOs: String(30000 + i),
+      tipoOs: 'REVISAO',
+      pessoa: `Cliente ${i}`,
+      modelo: 'POP 110I',
+      placa: `RDV${1000 + i}`,
+      consultor: 'Ana',
+      solicitacaoCliente: 'Revisão 1000km',
+      tecnico: 'Carlos',
+      tmoServico: '0,5',
+      valorServico: 100,
+      valorMercadoria: 50,
+      valorTotal: 150,
+    },
+  }));
+
+  const packedA = packRowsIntoCompactChunks(sampleRows, boxCols);
+  const packedB = packRowsIntoCompactChunks(sampleRows, boxCols);
+  assert.equal(packedA.chunkHashes.length, packedA.chunks.length);
+  assert.deepEqual(packedA.chunkHashes, packedB.chunkHashes);
+  assert.equal(
+    computeChunkHash(packedA.chunks[0]),
+    packedA.chunks[0].contentHash
+  );
+
+  // Hash diff pula 100% dos chunks idênticos e seleciona apenas os alterados
+  const skippedAll = filterDirtyChunksByHash(
+    packedA.chunks,
+    packedA.dirtyChunkIndexes,
+    packedA.chunkHashes
+  );
+  assert.deepEqual(skippedAll, []);
+
+  const modifiedRows = [...sampleRows];
+  modifiedRows[0] = {
+    ...modifiedRows[0],
+    cells: { ...modifiedRows[0].cells, valorServico: 200, valorTotal: 250 },
+  };
+  const packedModified = packRowsIntoCompactChunks(modifiedRows, boxCols);
+  const onlyChanged = filterDirtyChunksByHash(
+    packedModified.chunks,
+    packedModified.dirtyChunkIndexes,
+    packedA.chunkHashes
+  );
+  assert.deepEqual(onlyChanged, [0]);
+
+  // Backoff exponencial com jitter para 429 e 504
+  assert.equal(computeRetryBackoffMs(0, 'resource-exhausted', () => 0), 4000);
+  assert.equal(computeRetryBackoffMs(1, 'resource-exhausted', () => 1), 11500);
+  assert.equal(computeRetryBackoffMs(0, 'deadline-exceeded', () => 0), 1500);
+  assert.equal(computeRetryBackoffMs(2, 'deadline-exceeded', () => 0.5), 9400);
+
+  // Fila persistente sobrevive e limpa após conclusão
+  await clearPendingUploadQueue('box');
+  await savePendingUploadQueue({
+    tabKey: 'box',
+    fileName: 'box_50k.xlsx',
+    candidateState: {
+      tabKey: 'box',
+      rows: sampleRows.slice(0, 2),
+      lastImportedAt: null,
+      lastFileName: 'box_50k.xlsx',
+      updatedAt: null,
+    },
+    changedIndexes: [0, 1],
+    confirmedChunkIndexes: [0, 2],
+    chunksTotal: 5,
+    chunkHashes: ['abc', 'def'],
+    lastReport: { addedCount: 2, updatedCount: 0, duplicateCount: 0, errorCount: 0 },
+    attemptCount: 1,
+    nextRetryAt: null,
+    lastError: 'HTTP 429',
+    lastErrorCode: 'resource-exhausted',
+    lastHttpStatus: 429,
+    updatedAt: new Date().toISOString(),
+  });
+  const loadedQueue = await loadPendingUploadQueue('box');
+  assert.ok(loadedQueue);
+  assert.equal(loadedQueue.fileName, 'box_50k.xlsx');
+  assert.deepEqual(loadedQueue.confirmedChunkIndexes, [0, 2]);
+  assert.equal(loadedQueue.lastHttpStatus, 429);
+  await clearPendingUploadQueue('box');
+  assert.equal(await loadPendingUploadQueue('box'), null);
+});
+
+test('Regras Firestore e validação de equipe: Gestor autorizado sem promoção para Admin e allow list sem erro 403', () => {
+  assert.equal(isValidStaffEmail('consultora@empresa.com.br'), true);
+  assert.equal(isValidStaffEmail('  Rafael@RodaLeve.com.br '), true);
+  assert.equal(isValidStaffEmail('invalido'), false);
+  assert.equal(hasFirebaseStaffSession(null), false);
+  assert.equal(
+    hasFirebaseStaffSession({ uid: 'u1', email: 'gestor@empresa.com.br', emailVerified: false } as never),
+    true
+  );
+
+  const rules = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
+  // Listagem sem filtro resource.data.* nas coleções internas (previne HTTP 403 no listener/query)
+  assert.match(rules, /match \/seguradoras_checklists\/\{checklistId\}[\s\S]*?allow list:\s*if isAuthorizedStaff\(\);/);
+  assert.match(rules, /match \/internal_imports\/\{tabKey\}[\s\S]*?allow list:\s*if isAuthorizedStaff\(\);/);
+  // Gestor gerencia convites/perfis sem poder criar/editar Admin ou Superadmin
+  assert.match(rules, /isGestorOrAdmin\(\)[\s\S]*?incoming\(\)\.role in \['gestor', 'consultant'\]/);
+  assert.match(rules, /isGestorOrAdmin\(\)[\s\S]*?!\(existing\(\)\.role in \['admin', 'superadmin'\]\)/);
+  // Staff pode autenticar por E-mail/Senha quando convidado em /staff_invites
+  assert.match(rules, /function hasActiveStaffInvite\(\)/);
+});
+
+test('Escala real BOX (50.668 linhas) e Relatórios (49.791 linhas): resumo de O.S. distintas consistente', () => {
+  const mkRows = (count: number, distinctOs: number): ImportedSpreadsheetRow[] =>
+    Array.from({ length: count }, (_, i) => ({
+      id: `s-${i}`,
+      dedupKey: `dk-${i}`,
+      cells: {
+        emissao: '2026-12-22',
+        situacaoApontamento: 'FECHADA',
+        dataEntrega: '2026-12-22',
+        numeroOs: String(100000 + (i % distinctOs)),
+        tipoOs: 'REVISAO',
+        pessoa: `Cliente ${i % 200}`,
+        modelo: 'CG 160 FAN',
+        placa: 'ABC1D23',
+        consultor: 'Carol',
+        solicitacaoCliente: 'Revisão',
+        tecnico: 'Lucas',
+        tmoServico: '1,0',
+        valorServico: 100,
+        valorMercadoria: 50,
+        valorTotal: 150,
+      },
+    }));
+
+  const boxSample = mkRows(50668, 38328);
+  const boxSummary = computeImportedSummary(boxSample, boxSample.length, 'box');
+  assert.equal(boxSummary.totalRows, 50668);
+  assert.equal(boxSummary.distinctOsCount, 38328);
+
+  const relSample = mkRows(49791, 37576);
+  const relSummary = computeImportedSummary(relSample, relSample.length, 'relatorio');
+  assert.equal(relSummary.totalRows, 49791);
+  assert.equal(relSummary.distinctOsCount, 37576);
 });

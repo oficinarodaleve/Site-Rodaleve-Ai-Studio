@@ -1,5 +1,6 @@
 import { doc, getDoc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, firestore } from '../lib/firebase.ts';
+import { hasFirebaseStaffSession } from '../lib/staffProfiles.ts';
 
 export type TabDataSourceMode = 'import' | 'api';
 export type InternalTabKey = 'box' | 'relatorio' | 'seguradoras';
@@ -66,7 +67,7 @@ export async function loadDataSourcesConfig(): Promise<DataSourcesConfig> {
   const local = readLocalDataSourcesConfig();
 
   const user = auth.currentUser;
-  if (!user || !user.emailVerified) {
+  if (!hasFirebaseStaffSession(user)) {
     return local;
   }
 
@@ -126,7 +127,7 @@ export async function saveDataSourcesConfig(
   saveLocalDataSourcesConfig(merged);
 
   const fbUser = auth.currentUser;
-  if (fbUser && fbUser.emailVerified) {
+  if (hasFirebaseStaffSession(fbUser) && fbUser) {
     try {
       const ref = doc(firestore, 'internal_config', 'data_sources');
       await setDoc(
@@ -179,7 +180,7 @@ export function subscribeDataSourcesConfig(
 
   let unsubFirestore: (() => void) | null = null;
   const user = auth.currentUser;
-  if (user && user.emailVerified) {
+  if (hasFirebaseStaffSession(user)) {
     try {
       const ref = doc(firestore, 'internal_config', 'data_sources');
       unsubFirestore = onSnapshot(

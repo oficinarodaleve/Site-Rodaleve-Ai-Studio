@@ -288,6 +288,11 @@
           "items": { "type": "number" },
           "description": "Row count per compact chunk document for incremental partial updates."
         },
+        "chunkHashes": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Deterministic content hashes per chunk to skip unchanged rewrites and validate local cache."
+        },
         "statusCounts": {
           "type": "object",
           "description": "Pre-aggregated count per status string."
@@ -330,6 +335,11 @@
         },
         "rowCount": {
           "type": "number"
+        },
+        "contentHash": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Deterministic content hash for chunk deduplication and resume verification."
         },
         "updatedAt": {
           "type": "string",
@@ -384,6 +394,8 @@
         "name": { "type": "string", "maxLength": 120 },
         "role": { "type": "string", "enum": ["superadmin", "admin", "gestor", "consultant"] },
         "active": { "type": "boolean" },
+        "linkedUids": { "type": "array", "items": { "type": "string" } },
+        "authProviders": { "type": "array", "items": { "type": "string" } },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -391,13 +403,15 @@
     },
     "StaffInviteDoc": {
       "title": "StaffInviteDoc",
-      "description": "Admin-managed Google email allowlist mapping employees to RBAC roles.",
+      "description": "Admin/Gestor-managed email allowlist mapping employees to RBAC roles for Google and Email/Password login.",
       "type": "object",
       "properties": {
         "email": { "type": "string", "format": "email", "maxLength": 180 },
         "name": { "type": "string", "maxLength": 120 },
         "role": { "type": "string", "enum": ["superadmin", "admin", "gestor", "consultant"] },
         "active": { "type": "boolean" },
+        "linkedUids": { "type": "array", "items": { "type": "string" } },
+        "authProviders": { "type": "array", "items": { "type": "string" } },
         "createdByUid": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

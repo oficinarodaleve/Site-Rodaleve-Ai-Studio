@@ -16,7 +16,7 @@ import {
   firestore,
   mapFirestoreErrorCodeToHttpStatus,
 } from '../lib/firebase.ts';
-import { isGestorOrAdminRole } from '../lib/staffProfiles.ts';
+import { hasFirebaseStaffSession, isGestorOrAdminRole } from '../lib/staffProfiles.ts';
 import {
   buildRowDeduplicationKey,
   buildStableRowKey,
@@ -34,26 +34,31 @@ import {
   type TabImportState,
 } from './localSpreadsheetImport.ts';
 import {
+  clearPendingUploadQueue,
   clearTabImportState,
+  loadPendingUploadQueue,
   loadTabImportState,
+  savePendingUploadQueue,
   saveTabImportState,
+  type PendingUploadQueueEntry,
 } from './localSpreadsheetStore.ts';
 
 /**
- * Formato compacto v2 para reduzir drasticamente o nº de documentos/gravações no Firestore:
- * - Cada chunk armazena `cols` (1x por documento) e `rows: string[]` (tuplas JSON compactas, SEM arrays aninhados)
- * - Empacotamento dinâmico por orçamento de bytes (~450 KB UTF-8 ou 2.000 linhas/chunk, <50% do limite de 1 MiB)
- * - Batches sequenciais pequenos (<= 2 ops e <= 600 KB por commit) -> ~21-26 chunks para 41.243 linhas em vez de 413
+ * Formato compacto v2 ajustado para evitar estourar cota/tempo do Firestore (HTTP 504 / 429):
+ * - Chunks menores (~180 KB UTF-8 ou 1.200 linhas) para commit rápido e seguro
+ * - Batches unitários e sequenciais (1 op por commit, <= 280 KB) com pacing entre lotes
+ * - Diff por hash de conteúdo (`contentHash`): nunca reescreve chunks idênticos aos já salvos na nuvem
  */
 export const CHUNK_FORMAT_VERSION = 2;
-export const MAX_CHUNK_ROWS = 2000;
-export const MAX_CHUNK_BYTES = 450_000;
-export const MAX_BATCH_OPS = 2;
-export const MAX_BATCH_BYTES = 600_000;
+export const MAX_CHUNK_ROWS = 1200;
+export const MAX_CHUNK_BYTES = 180_000;
+export const MAX_BATCH_OPS = 1;
+export const MAX_BATCH_BYTES = 280_000;
 export const MAX_DOC_SAFE_BYTES = 850_000;
-export const BATCH_TIMEOUT_MS = 25_000;
+export const BATCH_TIMEOUT_MS = 45_000;
 export const READ_TIMEOUT_MS = 20_000;
-export const MAX_BATCH_RETRIES = 2;
+export const MAX_BATCH_RETRIES = 4;
+export const INTER_BATCH_PACING_MS = 180;
 
 export interface SharedImportUserContext {
   uid?: string | null;
@@ -76,6 +81,7 @@ export interface SharedImportMeta {
   valorTotal: number;
   chunkCount: number;
   chunkRowCounts?: number[];
+  chunkHashes?: string[];
   statusCounts?: Record<string, number>;
   lastReport?: ImportReportStats | null;
   updatedAt: string;
@@ -126,7 +132,7 @@ export interface PlannedFirestoreBatch {
 const lastSelfConfirmedUpdatedByTab = new Map<LocalImportTabKey, string>();
 
 export function isFirebaseAuthConnected(): boolean {
-  return Boolean(auth.currentUser && auth.currentUser.uid && auth.currentUser.emailVerified);
+  return hasFirebaseStaffSession(auth.currentUser);
 }
 
 export function canUserManageImport(role?: string | null): boolean {
@@ -153,6 +159,49 @@ export interface CompactPackedChunk {
   startRowIndex: number;
   endRowIndex: number;
   estimatedBytes: number;
+  contentHash: string;
+}
+
+/**
+ * Gera hash determinístico de 64 bits (FNV-1a dupla semente) para um chunk compacto.
+ * Permite pular reescritas no Firestore quando o conteúdo do chunk é idêntico ao da nuvem.
+ */
+export function computeChunkHash(
+  chunk: Pick<CompactPackedChunk, 'v' | 'cols' | 'rows'>
+): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  const feed = (str: string) => {
+    for (let i = 0; i < str.length; i += 1) {
+      const ch = str.charCodeAt(i);
+      h1 ^= ch;
+      h1 = Math.imul(h1, 0x01000193);
+      h2 ^= ch + (i & 0xff);
+      h2 = Math.imul(h2, 0x85ebca6b);
+    }
+  };
+  feed(`v=${chunk.v}|c=${chunk.cols.join(',')}|n=${chunk.rows.length}`);
+  for (let i = 0; i < chunk.rows.length; i += 1) {
+    feed('\n');
+    feed(chunk.rows[i]);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+export function filterDirtyChunksByHash(
+  chunks: CompactPackedChunk[],
+  dirtyIndexes: number[],
+  prevChunkHashes?: string[] | null,
+  forceRewriteAll?: boolean
+): number[] {
+  if (forceRewriteAll || !Array.isArray(prevChunkHashes) || prevChunkHashes.length === 0) {
+    return dirtyIndexes;
+  }
+  return dirtyIndexes.filter((idx) => {
+    const ch = chunks[idx];
+    if (!ch) return false;
+    return prevChunkHashes[idx] !== ch.contentHash;
+  });
 }
 
 /**
@@ -270,6 +319,7 @@ export function packRowsIntoCompactChunks(
 ): {
   chunks: CompactPackedChunk[];
   chunkRowCounts: number[];
+  chunkHashes: string[];
   dirtyChunkIndexes: number[];
 } {
   const maxChunkRows = options?.maxChunkRows ?? MAX_CHUNK_ROWS;
@@ -279,7 +329,7 @@ export function packRowsIntoCompactChunks(
   const colsOverheadBytes = utf8ByteLength(JSON.stringify(colKeys)) + 180;
 
   if (rows.length === 0) {
-    return { chunks: [], chunkRowCounts: [], dirtyChunkIndexes: [] };
+    return { chunks: [], chunkRowCounts: [], chunkHashes: [], dirtyChunkIndexes: [] };
   }
 
   const prevCounts = Array.isArray(options?.existingChunkRowCounts)
@@ -356,6 +406,11 @@ export function packRowsIntoCompactChunks(
           startRowIndex: range.start,
           endRowIndex: effectiveEnd,
           estimatedBytes: bytes,
+          contentHash: computeChunkHash({
+            v: CHUNK_FORMAT_VERSION,
+            cols: colKeys,
+            rows: encodedRows,
+          }),
         });
       }
 
@@ -386,19 +441,25 @@ export function packRowsIntoCompactChunks(
             startRowIndex: start,
             endRowIndex: cursor,
             estimatedBytes: bytes,
+            contentHash: computeChunkHash({
+              v: CHUNK_FORMAT_VERSION,
+              cols: colKeys,
+              rows: encodedRows,
+            }),
           });
         }
 
         return {
           chunks,
           chunkRowCounts: chunks.map((c) => c.rowCount),
+          chunkHashes: chunks.map((c) => c.contentHash),
           dirtyChunkIndexes: Array.from(dirtySet).sort((a, b) => a - b),
         };
       }
     }
   }
 
-  // Empacotamento completo por orçamento de bytes (~450 KB / até 2.000 linhas)
+  // Empacotamento completo por orçamento de bytes (~180 KB / até 1.200 linhas)
   const chunks: CompactPackedChunk[] = [];
   let cursor = 0;
   while (cursor < rows.length) {
@@ -429,12 +490,18 @@ export function packRowsIntoCompactChunks(
       startRowIndex: start,
       endRowIndex: cursor,
       estimatedBytes: bytes,
+      contentHash: computeChunkHash({
+        v: CHUNK_FORMAT_VERSION,
+        cols: colKeys,
+        rows: encodedRows,
+      }),
     });
   }
 
   return {
     chunks,
     chunkRowCounts: chunks.map((c) => c.rowCount),
+    chunkHashes: chunks.map((c) => c.contentHash),
     dirtyChunkIndexes: chunks.map((c) => c.chunkIndex),
   };
 }
@@ -586,7 +653,8 @@ function isRetryableFirestoreError(err: unknown): boolean {
     code === 'unavailable' ||
     code === 'deadline-exceeded' ||
     code === 'aborted' ||
-    code === 'internal'
+    code === 'internal' ||
+    code === 'resource-exhausted'
   ) {
     return true;
   }
@@ -597,8 +665,28 @@ function isRetryableFirestoreError(err: unknown): boolean {
     msg.includes('offline') ||
     msg.includes('network') ||
     msg.includes('failed to fetch') ||
-    msg.includes('unavailable')
+    msg.includes('unavailable') ||
+    msg.includes('resource-exhausted') ||
+    msg.includes('429')
   );
+}
+
+export function computeRetryBackoffMs(
+  attempt: number,
+  errorCode: string,
+  jitterFn: () => number = Math.random
+): number {
+  const safeAttempt = Math.max(0, Math.min(3, Math.floor(attempt)));
+  const normCode = String(errorCode || '').trim().toLowerCase();
+  const isQuotaOrRateLimit = normCode === 'resource-exhausted' || normCode.includes('429');
+  if (isQuotaOrRateLimit) {
+    const schedule = [4000, 10000, 22000, 45000];
+    const jitter = Math.round(Math.max(0, Math.min(1, jitterFn())) * 1500);
+    return schedule[safeAttempt] + jitter;
+  }
+  const schedule = [1500, 4000, 9000, 18000];
+  const jitter = Math.round(Math.max(0, Math.min(1, jitterFn())) * 800);
+  return schedule[safeAttempt] + jitter;
 }
 
 function isNetworkOrOfflineError(err: unknown): boolean {
@@ -632,12 +720,13 @@ export function formatFirestoreErrorDetails(
   let cause = rawMessage;
   if (code === 'permission-denied') {
     cause =
-      'Permissão negada pelo Firestore. Confirme se seu e-mail Google está ativo em Equipe Autorizada (/staff_invites ou /staff_profiles) com perfil Gestor ou Administrador e se as regras estão publicadas.';
+      'Permissão negada pelo Firestore. Confirme se seu e-mail (Google ou E-mail/Senha) está ativo em Equipe Autorizada (/staff_invites ou /staff_profiles) com perfil Gestor ou Administrador e se as regras estão publicadas.';
   } else if (code === 'unauthenticated') {
-    cause = 'Sessão Google/Firebase Auth expirada ou inválida. Faça login novamente com Google.';
+    cause =
+      'Sessão Firebase Auth expirada ou inválida. Faça login novamente com Google ou E-mail/Senha.';
   } else if (code === 'resource-exhausted') {
     cause =
-      'Limite de cota diária ou taxa de gravação do Firestore atingido. Aguarde alguns minutos ou verifique a cota do projeto.';
+      'Limite de cota diária ou taxa de gravação do Firestore atingido (HTTP 429). Os lotes já confirmados estão salvos e a fila pendente será retomada automaticamente quando a cota estiver disponível.';
   } else if (code === 'invalid-argument') {
     cause = `Payload rejeitado pelo Firestore (tamanho de documento/lote ou campo inválido): ${rawMessage}`;
   } else if (code === 'not-found') {
@@ -762,9 +851,12 @@ async function commitSingleBatchWithRetry(
       return;
     } catch (err) {
       lastErr = err;
-      const canRetry = attempt < maxRetries && isRetryableFirestoreError(err);
+      const errCode = extractFirestoreErrorCode(err);
+      const effectiveMaxRetries =
+        errCode === 'resource-exhausted' ? Math.min(maxRetries, 2) : maxRetries;
+      const canRetry = attempt < effectiveMaxRetries && isRetryableFirestoreError(err);
       if (!canRetry) break;
-      const backoffMs = 600 * (attempt + 1);
+      const backoffMs = computeRetryBackoffMs(attempt, errCode);
       await new Promise((resolve) => setTimeout(resolve, backoffMs));
     }
   }
@@ -773,7 +865,7 @@ async function commitSingleBatchWithRetry(
 
 /**
  * Divide qualquer lista de operações em batches pequenos e sequenciais,
- * com timeout por lote, retry apenas do lote falho e callback de confirmação por lote.
+ * com pacing entre lotes, timeout por lote, retry exponencial e callback de confirmação por lote.
  */
 export async function commitFirestoreOpsInBatches(
   ops: Array<
@@ -786,6 +878,7 @@ export async function commitFirestoreOpsInBatches(
     maxBytes?: number;
     timeoutMs?: number;
     maxRetries?: number;
+    pacingMs?: number;
   }
 ): Promise<{
   ok: true;
@@ -816,9 +909,13 @@ export async function commitFirestoreOpsInBatches(
     options?.maxOps ?? MAX_BATCH_OPS,
     options?.maxBytes ?? MAX_BATCH_BYTES
   );
+  const pacingMs = options?.pacingMs ?? INTER_BATCH_PACING_MS;
   const confirmedChunkIndexes: number[] = [];
 
   for (let i = 0; i < batches.length; i += 1) {
+    if (i > 0 && pacingMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, pacingMs));
+    }
     const batchPlan = batches[i];
     try {
       await commitSingleBatchWithRetry(
@@ -896,7 +993,7 @@ export async function loadSharedTabImportState(
       ...createEmptyTabImportState(tabKey),
       cloudSyncStatus: 'not_authenticated',
       cloudSyncError:
-        'Entre com sua conta Google autorizada para carregar os dados compartilhados no Firebase.',
+        'Entre com Google ou E-mail/Senha autorizado para carregar os dados compartilhados no Firebase.',
     };
   }
 
@@ -922,6 +1019,9 @@ export async function loadSharedTabImportState(
     const totalRows = Number(metaData.totalRows || 0);
     const remoteUpdatedIso = toIsoTimestamp(metaData.updatedAt, '') || '';
     const lastImportedIso = toIsoTimestamp(metaData.lastImportedAt, null);
+    const remoteChunkHashes = Array.isArray(metaData.chunkHashes)
+      ? metaData.chunkHashes.map((h: unknown) => String(h))
+      : undefined;
     const lastReport =
       metaData.lastReport && typeof metaData.lastReport === 'object'
         ? (metaData.lastReport as ImportReportStats)
@@ -939,14 +1039,21 @@ export async function loadSharedTabImportState(
       };
     }
 
-    // Usa IndexedDB apenas como acelerador se o carimbo de atualização e total coincidirem exatamente com a nuvem
+    // Usa IndexedDB apenas como acelerador se o carimbo de atualização (ou chunkHashes) e total coincidirem com a nuvem
     if (!options?.skipLocalCache) {
       const local = await loadTabImportState(tabKey);
+      const updatedMatch = Boolean(remoteUpdatedIso && local.updatedAt === remoteUpdatedIso);
+      const hashesMatch = Boolean(
+        remoteChunkHashes &&
+          remoteChunkHashes.length > 0 &&
+          local.chunkHashes &&
+          local.chunkHashes.length === remoteChunkHashes.length &&
+          local.chunkHashes.every((h, idx) => h === remoteChunkHashes[idx])
+      );
       if (
         local.rows.length === totalRows &&
         local.cloudSyncStatus === 'synced' &&
-        remoteUpdatedIso &&
-        local.updatedAt === remoteUpdatedIso
+        (updatedMatch || hashesMatch)
       ) {
         return {
           ...local,
@@ -966,6 +1073,7 @@ export async function loadSharedTabImportState(
           lastFileName:
             typeof metaData.fileName === 'string' ? metaData.fileName : local.lastFileName,
           lastReport: lastReport ?? local.lastReport,
+          chunkHashes: remoteChunkHashes ?? local.chunkHashes,
           cloudSyncStatus: 'synced',
           cloudSyncError: null,
         };
@@ -1013,6 +1121,7 @@ export async function loadSharedTabImportState(
       cloudSyncStatus: 'synced',
       cloudSyncError: null,
       lastReport,
+      chunkHashes: remoteChunkHashes,
     };
 
     // Atualiza cache local apenas como espelho validado da nuvem
@@ -1061,6 +1170,9 @@ export async function saveSharedTabImportState(
     previousChunkCount?: number;
     alreadyConfirmedChunkIndexes?: number[];
     lastReport?: ImportReportStats | null;
+    forceRewriteAllChunks?: boolean;
+    attemptCount?: number;
+    skippedGroupHeaders?: number;
     onProgress?: (progress: SpreadsheetParseProgress) => void;
     onChunkBatchConfirmed?: (confirmedChunkIndexes: number[]) => void;
   }
@@ -1071,7 +1183,7 @@ export async function saveSharedTabImportState(
       cloudSync: 'not_authenticated',
       blockedReason: 'auth_required',
       error:
-        'Importação bloqueada: sua sessão não está conectada ao Google/Firebase Auth. Entre com sua conta Google autorizada para salvar na nuvem compartilhada.',
+        'Importação bloqueada: sua sessão não está conectada ao Firebase Auth (Google ou E-mail/Senha). Entre com sua conta autorizada para salvar na nuvem compartilhada.',
     };
   }
 
@@ -1091,7 +1203,7 @@ export async function saveSharedTabImportState(
       ok: false,
       cloudSync: 'not_authenticated',
       blockedReason: 'auth_required',
-      error: 'Sessão Firebase Auth inválida. Faça login novamente com sua conta Google.',
+      error: 'Sessão Firebase Auth inválida. Faça login novamente com Google ou E-mail/Senha.',
     };
   }
 
@@ -1102,6 +1214,25 @@ export async function saveSharedTabImportState(
   const lastReport = options?.lastReport ?? state.lastReport ?? null;
   const confirmedSet = new Set<number>(options?.alreadyConfirmedChunkIndexes || []);
   const targetInfo = getActiveFirestoreTargetInfo();
+  const attemptCount = Math.max(1, options?.attemptCount ?? 1);
+
+  let queueDraft: PendingUploadQueueEntry = {
+    tabKey,
+    fileName: resolvedFileName,
+    candidateState: state,
+    changedIndexes: options?.changedIndexes || [],
+    confirmedChunkIndexes: Array.from(confirmedSet),
+    chunksTotal: 0,
+    chunkHashes: [],
+    lastReport,
+    skippedGroupHeaders: options?.skippedGroupHeaders,
+    attemptCount,
+    nextRetryAt: null,
+    lastError: null,
+    lastErrorCode: null,
+    lastHttpStatus: 0,
+    updatedAt: new Date().toISOString(),
+  };
 
   try {
     const metaRef = doc(firestore, 'internal_imports', tabKey);
@@ -1109,6 +1240,7 @@ export async function saveSharedTabImportState(
     let prevChunkCount = options?.previousChunkCount;
     let prevTotalRows = 0;
     let prevChunkRowCounts: number[] | null = null;
+    let prevChunkHashes: string[] | null = null;
     if (prevChunkCount === undefined) {
       try {
         const prevMetaSnap = await withTimeout(
@@ -1122,6 +1254,9 @@ export async function saveSharedTabImportState(
           prevTotalRows = Number(prevData.totalRows || 0);
           if (Array.isArray(prevData.chunkRowCounts)) {
             prevChunkRowCounts = prevData.chunkRowCounts.map((n: unknown) => Number(n || 0));
+          }
+          if (Array.isArray(prevData.chunkHashes)) {
+            prevChunkHashes = prevData.chunkHashes.map((h: unknown) => String(h));
           }
         } else {
           prevChunkCount = 0;
@@ -1144,23 +1279,30 @@ export async function saveSharedTabImportState(
     });
 
     const newChunkCount = packed.chunks.length;
-    const allDirtyChunkIndexes = packed.dirtyChunkIndexes;
-    const pendingChunkIndexes = allDirtyChunkIndexes.filter((idx) => !confirmedSet.has(idx));
+    const rawDirtyChunkIndexes = packed.dirtyChunkIndexes;
+    const hashFilteredDirtyIndexes = filterDirtyChunksByHash(
+      packed.chunks,
+      rawDirtyChunkIndexes,
+      prevChunkHashes,
+      options?.forceRewriteAllChunks
+    );
+    const pendingChunkIndexes = hashFilteredDirtyIndexes.filter((idx) => !confirmedSet.has(idx));
+    const hasTrailingOrphansToDelete = Boolean(prevChunkCount && prevChunkCount > newChunkCount);
 
-    // Atalho incremental leve: se já existe base v2 na nuvem e nada mudou (100% duplicadas)
+    // Atalho por hash/incremento: nada novo para gravar ou remover
     if (
       prevChunkCount > 0 &&
-      prevChunkRowCounts &&
-      prevChunkRowCounts.length === newChunkCount &&
       prevTotalRows === state.rows.length &&
-      allDirtyChunkIndexes.length === 0
+      !hasTrailingOrphansToDelete &&
+      hashFilteredDirtyIndexes.length === 0
     ) {
+      await clearPendingUploadQueue(tabKey).catch(() => {});
       options?.onProgress?.({
         phase: 'done',
         percent: 100,
         processed: state.rows.length,
         total: state.rows.length,
-        message: 'Nenhuma alteração nova — base na nuvem já está atualizada.',
+        message: 'Nenhuma alteração nova — base na nuvem já está atualizada (0 gravações extras).',
       });
       return {
         ok: true,
@@ -1174,12 +1316,21 @@ export async function saveSharedTabImportState(
       };
     }
 
+    const totalChunksToSend = hashFilteredDirtyIndexes.length;
+    queueDraft = {
+      ...queueDraft,
+      chunksTotal: totalChunksToSend,
+      chunkHashes: packed.chunkHashes,
+      confirmedChunkIndexes: Array.from(confirmedSet),
+    };
+    await savePendingUploadQueue(queueDraft).catch(() => {});
+
     const ops: Array<
       | { type: 'set'; ref: DocumentReference; data: Record<string, unknown>; chunkIndex: number }
       | { type: 'delete'; ref: DocumentReference; chunkIndex: number }
     > = [];
 
-    // 1. Prepara chunks v2 compactados por orçamento de bytes e valida teto seguro por documento
+    // 1. Prepara somente chunks com hash diferente (e ainda não confirmados)
     for (const chunkIdx of pendingChunkIndexes) {
       const packedChunk = packed.chunks[chunkIdx];
       if (!packedChunk) continue;
@@ -1190,6 +1341,7 @@ export async function saveSharedTabImportState(
         cols: packedChunk.cols,
         rows: packedChunk.rows,
         rowCount: packedChunk.rowCount,
+        contentHash: packedChunk.contentHash,
         updatedAt: serverTimestamp(),
       };
       if (packedChunk.estimatedBytes > MAX_DOC_SAFE_BYTES) {
@@ -1229,7 +1381,6 @@ export async function saveSharedTabImportState(
       }
     }
 
-    const totalChunksToSend = allDirtyChunkIndexes.length;
     const alreadyDoneChunks = confirmedSet.size;
     const plannedBatchesPreview = planSequentialBatches(
       ops.map((op) => ({
@@ -1252,6 +1403,7 @@ export async function saveSharedTabImportState(
       maxChunkRows: MAX_CHUNK_ROWS,
       maxChunkBytes: MAX_CHUNK_BYTES,
       dirtyChunks: pendingChunkIndexes.length,
+      skippedByHash: rawDirtyChunkIndexes.length - hashFilteredDirtyIndexes.length,
       alreadyConfirmed: alreadyDoneChunks,
       totalBatches: plannedBatchesPreview.length,
     });
@@ -1269,7 +1421,7 @@ export async function saveSharedTabImportState(
       message:
         alreadyDoneChunks > 0
           ? `Retomando envio: ${pendingChunkIndexes.length} lote(s) compacto(s) pendente(s)...`
-          : `Enviando ${pendingChunkIndexes.length} chunk(s) compacto(s) em ${totalBatches} lote(s)...`,
+          : `Enviando ${pendingChunkIndexes.length} chunk(s) em ${totalBatches} lote(s)...`,
     });
 
     let writtenChunksCount = alreadyDoneChunks;
@@ -1280,7 +1432,13 @@ export async function saveSharedTabImportState(
           confirmedSet.add(ci);
         }
         writtenChunksCount = confirmedSet.size;
-        options?.onChunkBatchConfirmed?.(Array.from(confirmedSet));
+        const confirmedList = Array.from(confirmedSet);
+        queueDraft = {
+          ...queueDraft,
+          confirmedChunkIndexes: confirmedList,
+        };
+        void savePendingUploadQueue(queueDraft).catch(() => {});
+        options?.onChunkBatchConfirmed?.(confirmedList);
         const pct =
           totalChunksToSend > 0
             ? Math.min(94, Math.round((writtenChunksCount / totalChunksToSend) * 92))
@@ -1298,6 +1456,7 @@ export async function saveSharedTabImportState(
         maxBytes: MAX_BATCH_BYTES,
         timeoutMs: BATCH_TIMEOUT_MS,
         maxRetries: MAX_BATCH_RETRIES,
+        pacingMs: INTER_BATCH_PACING_MS,
       }
     );
 
@@ -1306,6 +1465,21 @@ export async function saveSharedTabImportState(
         confirmedSet.add(ci);
       }
       const details = formatFirestoreErrorDetails(batchResult.error, 'gravação');
+      const backoffMs = computeRetryBackoffMs(attemptCount - 1, details.code);
+      const nextRetryIso = isRetryableFirestoreError(batchResult.error)
+        ? new Date(Date.now() + backoffMs).toISOString()
+        : null;
+      const errorMsg = `Falha no lote ${batchResult.failedBatchNumber}/${batchResult.totalBatches} (${confirmedSet.size}/${totalChunksToSend} chunks confirmados). ${details.message}`;
+
+      await savePendingUploadQueue({
+        ...queueDraft,
+        confirmedChunkIndexes: Array.from(confirmedSet),
+        nextRetryAt: nextRetryIso,
+        lastError: errorMsg,
+        lastErrorCode: details.code,
+        lastHttpStatus: details.httpStatus,
+      }).catch(() => {});
+
       console.error('[sharedSpreadsheetStore] Falha no envio sequencial:', {
         ...targetInfo,
         tabKey,
@@ -1319,10 +1493,10 @@ export async function saveSharedTabImportState(
       });
       return {
         ok: false,
-        cloudSync: details.isOffline ? 'pending' : 'error',
+        cloudSync: details.isOffline || details.code === 'resource-exhausted' ? 'pending' : 'error',
         errorCode: details.code,
         httpStatus: details.httpStatus,
-        error: `Falha no lote ${batchResult.failedBatchNumber}/${batchResult.totalBatches} (${confirmedSet.size}/${totalChunksToSend} chunks confirmados). ${details.message}`,
+        error: errorMsg,
         chunksWritten: confirmedSet.size,
         chunksTotal: totalChunksToSend,
         confirmedChunkIndexes: Array.from(confirmedSet),
@@ -1353,6 +1527,7 @@ export async function saveSharedTabImportState(
       valorTotal: summary.valorTotal,
       chunkCount: newChunkCount,
       chunkRowCounts: packed.chunkRowCounts,
+      chunkHashes: packed.chunkHashes,
       statusCounts,
       ...(lastReport ? { lastReport } : {}),
       lastImportedAt: serverTimestamp(),
@@ -1396,8 +1571,10 @@ export async function saveSharedTabImportState(
       cloudSyncStatus: 'synced',
       cloudSyncError: null,
       lastReport,
+      chunkHashes: packed.chunkHashes,
     };
 
+    await clearPendingUploadQueue(tabKey).catch(() => {});
     await saveTabImportState(tabKey, syncedRecord).catch(() => {});
 
     console.info('[sharedSpreadsheetStore] Gravação confirmada no Firestore', {
@@ -1427,6 +1604,20 @@ export async function saveSharedTabImportState(
     };
   } catch (err) {
     const details = formatFirestoreErrorDetails(err, 'gravação');
+    const backoffMs = computeRetryBackoffMs(attemptCount - 1, details.code);
+    const nextRetryIso = isRetryableFirestoreError(err)
+      ? new Date(Date.now() + backoffMs).toISOString()
+      : null;
+
+    await savePendingUploadQueue({
+      ...queueDraft,
+      confirmedChunkIndexes: Array.from(confirmedSet),
+      nextRetryAt: nextRetryIso,
+      lastError: details.message,
+      lastErrorCode: details.code,
+      lastHttpStatus: details.httpStatus,
+    }).catch(() => {});
+
     console.error('[sharedSpreadsheetStore] Erro ao gravar Firestore:', {
       ...targetInfo,
       tabKey,
@@ -1437,15 +1628,37 @@ export async function saveSharedTabImportState(
     });
     return {
       ok: false,
-      cloudSync: details.isOffline ? 'pending' : 'error',
+      cloudSync: details.isOffline || details.code === 'resource-exhausted' ? 'pending' : 'error',
       errorCode: details.code,
       httpStatus: details.httpStatus,
-      error: details.isOffline
-        ? `Pendente de sincronização: ${details.message}`
-        : `Erro ao salvar no Firebase: ${details.message}`,
+      error:
+        details.isOffline || details.code === 'resource-exhausted'
+          ? `Pendente de sincronização: ${details.message}`
+          : `Erro ao salvar no Firebase: ${details.message}`,
       confirmedChunkIndexes: Array.from(confirmedSet),
     };
   }
+}
+
+export async function resumePendingUploadForTab(
+  tabKey: LocalImportTabKey,
+  user?: SharedImportUserContext | null,
+  options?: {
+    onProgress?: (progress: SpreadsheetParseProgress) => void;
+    onChunkBatchConfirmed?: (confirmedChunkIndexes: number[]) => void;
+  }
+): Promise<SaveSharedImportResult | null> {
+  const entry = await loadPendingUploadQueue(tabKey);
+  if (!entry) return null;
+  return saveSharedTabImportState(tabKey, entry.candidateState, user, entry.fileName, {
+    changedIndexes: entry.changedIndexes,
+    alreadyConfirmedChunkIndexes: entry.confirmedChunkIndexes,
+    lastReport: entry.lastReport,
+    attemptCount: (entry.attemptCount || 0) + 1,
+    skippedGroupHeaders: entry.skippedGroupHeaders,
+    onProgress: options?.onProgress,
+    onChunkBatchConfirmed: options?.onChunkBatchConfirmed,
+  });
 }
 
 /**
@@ -1624,6 +1837,7 @@ export async function clearSharedTabImportState(
     await withTimeout(metaBatch.commit(), BATCH_TIMEOUT_MS, `limpeza de metadados (${tabKey})`);
 
     lastSelfConfirmedUpdatedByTab.delete(tabKey);
+    await clearPendingUploadQueue(tabKey).catch(() => {});
     await clearTabImportState(tabKey).catch(() => {});
     return { ok: true, cloudSync: 'synced' };
   } catch (err) {

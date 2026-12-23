@@ -4801,22 +4801,20 @@ export function PublicPage({
                       {dict.manageCookies}
                     </button>
                   </div>
-                  {isStaffLoggedIn && (
-                    <div className="mt-2.5 flex items-center">
-                      <a
-                        href="/gestor"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          onNavigate('/gestor');
-                        }}
-                        className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted underline-offset-4 transition-colors hover:text-[#c8102e] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c8102e]/40 focus-visible:rounded-sm"
-                        aria-label={dict.restrictedAccess}
-                      >
-                        <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>{dict.restrictedAccess}</span>
-                      </a>
-                    </div>
-                  )}
+                  <div className="mt-2.5 flex items-center">
+                    <a
+                      href="/gestor"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        onNavigate('/gestor');
+                      }}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted underline-offset-4 transition-colors hover:text-[#c8102e] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c8102e]/40 focus-visible:rounded-sm"
+                      aria-label={dict.restrictedAccess}
+                    >
+                      <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{dict.restrictedAccess}</span>
+                    </a>
+                  </div>
                   <EditableText
                     as="p"
                     textKey="footer_disclaimer"

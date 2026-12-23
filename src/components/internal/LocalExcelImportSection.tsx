@@ -35,6 +35,10 @@ import {
   type TabImportState,
 } from '../../utils/localSpreadsheetImport';
 import {
+  clearPendingUploadQueue,
+  loadPendingUploadQueue,
+} from '../../utils/localSpreadsheetStore';
+import {
   clearSharedTabImportState,
   isFirebaseAuthConnected,
   loadSharedTabImportState,
@@ -130,6 +134,10 @@ export function LocalExcelImportSection({
     report: ImportReportStats;
     chunksTotal: number;
     skippedGroupHeaders?: number;
+    attemptCount?: number;
+    nextRetryAt?: string | null;
+    lastError?: string | null;
+    lastErrorCode?: string | null;
   } | null>(null);
   const [retryingRead, setRetryingRead] = useState(false);
   const [feedback, setFeedback] = useState<{
@@ -140,6 +148,42 @@ export function LocalExcelImportSection({
   const isFbConnected = firebaseAuthenticated ?? isFirebaseAuthConnected();
   const state = isControlled ? externalState : internalState;
   const hydrated = isControlled ? (externalHydrated ?? true) : internalHydrated;
+
+  // Hidrata fila persistente em IndexedDB após recarregar a página
+  useEffect(() => {
+    if (!resolvedCanManage) {
+      setPendingResume(null);
+      return;
+    }
+    let active = true;
+    void loadPendingUploadQueue(tabKey).then((queued) => {
+      if (!active || !queued) return;
+      setPendingResume((prev) => {
+        if (prev) return prev;
+        return {
+          candidateState: queued.candidateState,
+          changedIndexes: queued.changedIndexes,
+          confirmedChunkIndexes: queued.confirmedChunkIndexes,
+          fileName: queued.fileName,
+          report: queued.lastReport || {
+            addedCount: queued.candidateState.rows.length,
+            updatedCount: 0,
+            duplicateCount: 0,
+            errorCount: 0,
+          },
+          chunksTotal: queued.chunksTotal,
+          skippedGroupHeaders: queued.skippedGroupHeaders,
+          attemptCount: queued.attemptCount,
+          nextRetryAt: queued.nextRetryAt,
+          lastError: queued.lastError,
+          lastErrorCode: queued.lastErrorCode,
+        };
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [resolvedCanManage, tabKey]);
 
   useEffect(() => {
     if (!resolvedCanManage || isControlled) return;
@@ -270,10 +314,12 @@ export function LocalExcelImportSection({
       fileName: string;
       report: ImportReportStats;
       skippedGroupHeaders?: number;
+      attemptCount?: number;
     }) => {
       setImporting(true);
       setFeedback(null);
       const trackedConfirmed = new Set<number>(payload.confirmedChunkIndexes);
+      const nextAttempt = (payload.attemptCount || 0) + 1;
 
       try {
         const saveRes = await saveSharedTabImportState(
@@ -285,6 +331,8 @@ export function LocalExcelImportSection({
             changedIndexes: payload.changedIndexes,
             alreadyConfirmedChunkIndexes: Array.from(trackedConfirmed),
             lastReport: payload.report,
+            attemptCount: nextAttempt,
+            skippedGroupHeaders: payload.skippedGroupHeaders,
             onChunkBatchConfirmed: (confirmedList) => {
               for (const ci of confirmedList) trackedConfirmed.add(ci);
             },
@@ -307,6 +355,9 @@ export function LocalExcelImportSection({
             report: payload.report,
             chunksTotal: saveRes.chunksTotal || 0,
             skippedGroupHeaders: payload.skippedGroupHeaders,
+            attemptCount: nextAttempt,
+            lastError: saveRes.error || null,
+            lastErrorCode: saveRes.errorCode || null,
           });
           setFeedback({
             kind: saveRes.cloudSync === 'pending' ? 'warning' : 'error',
@@ -497,7 +548,7 @@ export function LocalExcelImportSection({
   );
 
   const handleResumeUpload = useCallback(() => {
-    if (!pendingResume || importing) return;
+    if (!pendingResume || importing || !isFbConnected) return;
     void executeUploadWithResume({
       candidateState: pendingResume.candidateState,
       changedIndexes: pendingResume.changedIndexes,
@@ -505,8 +556,24 @@ export function LocalExcelImportSection({
       fileName: pendingResume.fileName,
       report: pendingResume.report,
       skippedGroupHeaders: pendingResume.skippedGroupHeaders,
+      attemptCount: pendingResume.attemptCount,
     });
-  }, [executeUploadWithResume, importing, pendingResume]);
+  }, [executeUploadWithResume, importing, isFbConnected, pendingResume]);
+
+  // Retomada automática segura quando a conexão volta (apenas para falhas transitórias de rede/timeout)
+  useEffect(() => {
+    if (!pendingResume || importing || !isFbConnected || !resolvedCanManage) return;
+    const errCode = String(pendingResume.lastErrorCode || '').toLowerCase();
+    const isTransient =
+      errCode === 'unavailable' || errCode === 'deadline-exceeded' || errCode === 'aborted';
+    if (!isTransient || (pendingResume.attemptCount || 1) >= 3) return;
+
+    const handleOnline = () => {
+      handleResumeUpload();
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [handleResumeUpload, importing, isFbConnected, pendingResume, resolvedCanManage]);
 
   const handleConfirmClear = useCallback(async () => {
     if (!resolvedCanManage) return;
@@ -514,7 +581,7 @@ export function LocalExcelImportSection({
       setConfirmClearOpen(false);
       setFeedback({
         kind: 'error',
-        message: 'Conecte com o Google para limpar os dados compartilhados no Firebase.',
+        message: 'Conecte-se com Google ou E-mail/Senha para limpar os dados compartilhados no Firebase.',
       });
       return;
     }
@@ -588,7 +655,7 @@ export function LocalExcelImportSection({
     if (!isFbConnected || state.cloudSyncStatus === 'not_authenticated') {
       return (
         <span
-          title="Login Google/Firebase Auth obrigatório para salvar e ler a base compartilhada."
+          title="Login Firebase Auth (Google ou E-mail/Senha) obrigatório para salvar e ler a base compartilhada."
           className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
             variant === 'glass'
               ? 'border-amber-300/70 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300'
@@ -596,7 +663,7 @@ export function LocalExcelImportSection({
           }`}
         >
           <CloudOff className="h-3.5 w-3.5 text-amber-600" />
-          Login Google necessário
+          Login Firebase necessário
         </span>
       );
     }
@@ -730,7 +797,7 @@ export function LocalExcelImportSection({
         </div>
       </div>
 
-      {/* Aviso bloqueante quando sessão não tem Firebase Auth (Google) */}
+      {/* Aviso bloqueante quando sessão não tem Firebase Auth (Google ou E-mail/Senha) */}
       {!isFbConnected && (
         <div
           role="alert"
@@ -740,10 +807,10 @@ export function LocalExcelImportSection({
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
             <div>
               <p className="font-bold">
-                Importação bloqueada nesta sessão (sem login Google / Firebase Auth)
+                Importação bloqueada nesta sessão (sem login Firebase Auth — Google ou E-mail/Senha)
               </p>
               <p className="mt-0.5 text-[11px] text-amber-900">
-                Para garantir que todos os funcionários vejam exatamente os mesmos dados em qualquer computador, as planilhas só são gravadas no Firebase compartilhado. Entre com sua conta Google autorizada para importar e sincronizar.
+                Para garantir que todos os funcionários vejam exatamente os mesmos dados em qualquer computador, as planilhas só são gravadas no Firebase compartilhado. Entre com Google ou com E-mail e Senha no card acima para importar e sincronizar.
               </p>
             </div>
           </div>
@@ -835,32 +902,38 @@ export function LocalExcelImportSection({
         </div>
       )}
 
-      {/* Botão de retomada segura quando um envio é interrompido no meio */}
+      {/* Botão de retomada segura quando um envio é interrompido no meio (persistido em IndexedDB) */}
       {pendingResume && !importing && (
         <div
           role="alert"
           className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950"
         >
-          <div>
+          <div className="max-w-2xl">
             <p className="font-bold">
-              Envio interrompido: {pendingResume.confirmedChunkIndexes.length} de {pendingResume.chunksTotal || '?'} chunk(s) já foram confirmados no Firebase.
+              Envio pendente ({pendingResume.fileName}): {pendingResume.confirmedChunkIndexes.length} de {pendingResume.chunksTotal || '?'} chunk(s) já confirmados no Firebase.
             </p>
             <p className="mt-0.5 text-[11px] text-amber-900">
-              Clique em retomar para enviar apenas os lotes pendentes sem regravar o que já foi confirmado.
+              {pendingResume.lastError
+                ? `${pendingResume.lastError} Os lotes já confirmados estão salvos; retome sem regravar o que já subiu.`
+                : 'Clique em retomar para enviar apenas os lotes pendentes sem regravar o que já foi confirmado.'}
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setPendingResume(null)}
+              onClick={() => {
+                setPendingResume(null);
+                void clearPendingUploadQueue(tabKey);
+              }}
               className="cursor-pointer rounded-md border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
             >
               Descartar retomada
             </button>
             <button
               type="button"
+              disabled={!isFbConnected}
               onClick={handleResumeUpload}
-              className="cursor-pointer rounded-md bg-amber-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-800"
+              className="cursor-pointer rounded-md bg-amber-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-800 disabled:opacity-50"
             >
               Retomar envio pendente
             </button>

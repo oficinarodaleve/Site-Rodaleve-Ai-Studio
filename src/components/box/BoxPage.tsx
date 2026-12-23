@@ -33,6 +33,7 @@ import {
 } from "../../utils/boxNormalize";
 import type { AdminUser, PanelPageSeoConfig } from "../../types";
 import { LocalExcelImportSection } from "../internal/LocalExcelImportSection";
+import { StaffFirebaseAuthCard } from "../internal/StaffFirebaseAuthCard";
 import {
   adaptImportedRowsToBoxOrders,
   sumFinancialTotals,
@@ -44,6 +45,7 @@ import {
 import { loadTabImportState } from "../../utils/localSpreadsheetStore";
 import { onAuthStateChanged } from "firebase/auth";
 import { auth } from "../../lib/firebase";
+import { hasFirebaseStaffSession } from "../../lib/staffProfiles";
 import {
   loadSharedTabImportState,
   migrateLocalImportsToFirestore,
@@ -469,13 +471,19 @@ export function BoxPage({
   onNavigate,
   onLogoutPanel,
 }: BoxPageProps) {
-  const hideGestorNav = authUser?.role === "consultant" || authUser?.role === "gestor";
+  const [effectiveAuthUser, setEffectiveAuthUser] = useState<AdminUser | null>(authUser ?? null);
+  useEffect(() => {
+    setEffectiveAuthUser(authUser ?? null);
+  }, [authUser]);
+
+  const hideGestorNav =
+    effectiveAuthUser?.role === "consultant" || effectiveAuthUser?.role === "gestor";
   const canManageImport =
-    authUser?.role === "admin" ||
-    authUser?.role === "superadmin" ||
-    authUser?.role === "gestor";
+    effectiveAuthUser?.role === "admin" ||
+    effectiveAuthUser?.role === "superadmin" ||
+    effectiveAuthUser?.role === "gestor";
   const [firebaseSignedIn, setFirebaseSignedIn] = useState<boolean>(() =>
-    Boolean(auth.currentUser && auth.currentUser.uid && auth.currentUser.emailVerified)
+    hasFirebaseStaffSession(auth.currentUser)
   );
   const [dataSource, setDataSource] = useState<"import" | "api">("import");
   const [importState, setImportState] = useState<TabImportState>(() =>
@@ -911,16 +919,16 @@ export function BoxPage({
   // 2. Listener de Firebase Auth (isolado para não reiniciar relógio/API)
   useEffect(() => {
     const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
-      setFirebaseSignedIn(Boolean(fbUser && fbUser.uid && fbUser.emailVerified));
+      setFirebaseSignedIn(hasFirebaseStaffSession(fbUser));
     });
     return () => unsubAuth();
   }, []);
 
   // 3. Migração automática + carregamento inicial + listener em tempo real no Firestore
-  const authUserId = authUser ? String(authUser.id) : null;
-  const authUserName = authUser?.name;
-  const authUserEmail = authUser?.email;
-  const authUserRole = authUser?.role;
+  const authUserId = effectiveAuthUser ? String(effectiveAuthUser.id) : null;
+  const authUserName = effectiveAuthUser?.name;
+  const authUserEmail = effectiveAuthUser?.email;
+  const authUserRole = effectiveAuthUser?.role;
 
   useEffect(() => {
     let cancelled = false;
@@ -1661,16 +1669,16 @@ export function BoxPage({
           >
             ⤢
           </button>
-          {authUser?.name && (
+          {effectiveAuthUser?.name && (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 py-1 pl-1.5 pr-2.5 text-xs font-semibold text-slate-700 whitespace-nowrap">
-              {authUser.avatar_url && (
+              {effectiveAuthUser.avatar_url && (
                 <img
-                  src={authUser.avatar_url}
-                  alt={authUser.name}
+                  src={effectiveAuthUser.avatar_url}
+                  alt={effectiveAuthUser.name}
                   className="h-5 w-5 rounded-full object-cover border border-slate-200"
                 />
               )}
-              <span>{authUser.name}</span>
+              <span>{effectiveAuthUser.name}</span>
             </span>
           )}
           {onLogoutPanel && (
@@ -1688,6 +1696,15 @@ export function BoxPage({
 
       {/* Conteúdo Principal */}
       <main className="flex-1 w-full px-4 sm:px-6 py-5 space-y-5">
+        <StaffFirebaseAuthCard
+          variant="slate"
+          currentUser={effectiveAuthUser}
+          onAuthResolved={(resolvedUser) => {
+            setEffectiveAuthUser(resolvedUser);
+            setFirebaseSignedIn(true);
+          }}
+        />
+
         <LocalExcelImportSection
           tabKey="box"
           variant="slate"
@@ -1704,12 +1721,12 @@ export function BoxPage({
             });
           }}
           currentUser={
-            authUser
+            effectiveAuthUser
               ? {
-                  uid: auth.currentUser?.uid || String(authUser.id),
-                  name: authUser.name,
-                  email: authUser.email,
-                  role: authUser.role,
+                  uid: auth.currentUser?.uid || String(effectiveAuthUser.id),
+                  name: effectiveAuthUser.name,
+                  email: effectiveAuthUser.email,
+                  role: effectiveAuthUser.role,
                 }
               : undefined
           }

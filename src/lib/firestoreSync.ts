@@ -35,6 +35,7 @@ import {
   handleFirestoreError,
   mapFirestoreErrorCodeToHttpStatus,
 } from './firebase';
+import { hasFirebaseStaffSession } from './staffProfiles';
 
 function sanitizeFirestoreId(raw: string, fallbackPrefix = 'item'): string {
   const cleaned = String(raw || '')
@@ -82,8 +83,7 @@ function normalizeChecklistForFirestore(checklist: InsurerChecklistMap | undefin
 
 export function canUseFirestoreClientSync(): boolean {
   if (typeof window === 'undefined') return false;
-  const user = auth.currentUser;
-  return Boolean(user && user.uid && user.emailVerified);
+  return hasFirebaseStaffSession(auth.currentUser);
 }
 
 export async function ensureFirestoreAdminDoc(user: AdminUser): Promise<void> {
@@ -131,7 +131,7 @@ export async function ensureFirestoreAdminDoc(user: AdminUser): Promise<void> {
 
 export async function syncOrderToFirestore(order: InsurerOrder): Promise<void> {
   const fbUser = auth.currentUser;
-  if (!fbUser || !fbUser.emailVerified) return;
+  if (!hasFirebaseStaffSession(fbUser) || !fbUser) return;
 
   const orderId = sanitizeFirestoreId(order.id, 'os');
   const path = `seguradoras_orders/${orderId}`;
@@ -178,7 +178,7 @@ export async function syncOrderToFirestore(order: InsurerOrder): Promise<void> {
 
 export async function deleteOrderFromFirestore(orderIdRaw: string): Promise<void> {
   const fbUser = auth.currentUser;
-  if (!fbUser || !fbUser.emailVerified) return;
+  if (!hasFirebaseStaffSession(fbUser)) return;
 
   const orderId = sanitizeFirestoreId(orderIdRaw, 'os');
   const path = `seguradoras_orders/${orderId}`;
@@ -191,7 +191,7 @@ export async function deleteOrderFromFirestore(orderIdRaw: string): Promise<void
 
 export async function syncInsurerToFirestore(insurer: InsurerCompany): Promise<void> {
   const fbUser = auth.currentUser;
-  if (!fbUser || !fbUser.emailVerified) return;
+  if (!hasFirebaseStaffSession(fbUser) || !fbUser) return;
 
   const insurerId = sanitizeFirestoreId(insurer.id, 'seg');
   const path = `seguradoras_insurers/${insurerId}`;
@@ -231,7 +231,7 @@ export async function syncGestorStateToFirestore(
   updatedBy = 'Gestor Rodaleve'
 ): Promise<void> {
   const fbUser = auth.currentUser;
-  if (!fbUser || !fbUser.emailVerified) return;
+  if (!hasFirebaseStaffSession(fbUser) || !fbUser) return;
 
   const stateId = sanitizeFirestoreId(stateKeyRaw, 'state');
   const path = `gestor_sync_state/${stateId}`;
@@ -339,7 +339,7 @@ export async function testFirestoreReadWriteConnection(
     };
   }
 
-  if (!fbUser || !fbUser.emailVerified) {
+  if (!hasFirebaseStaffSession(fbUser) || !fbUser) {
     return {
       ok: false,
       mode: 'unauthenticated',
@@ -350,7 +350,7 @@ export async function testFirestoreReadWriteConnection(
       latencyMs: Date.now() - startedAt,
       testedAt,
       message:
-        'Sessão Google verificada não está ativa neste navegador. Verificando acessibilidade do banco via REST...',
+        'Sessão Firebase (Google ou E-mail/Senha) não está ativa neste navegador. Verificando acessibilidade do banco via REST...',
     };
   }
 

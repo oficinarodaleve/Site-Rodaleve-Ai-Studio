@@ -24,8 +24,25 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isGoogleVerifiedUser() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email is string;
+    }
+
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isGoogleVerifiedUser();
+    }
+
+    function isAuthenticatedUser() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email.size() >= 3
+        && request.auth.token.email.size() <= 180;
+    }
+
+    function normalizedAuthEmail() {
+      return request.auth.token.email.lower();
     }
 
     function isOwner(uid) {
@@ -33,9 +50,9 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdminEmail() {
-      return isVerifiedUser() && request.auth.token.email is string && (
-        request.auth.token.email.lower() == 'lazarovictor.rodaleve@gmail.com' ||
-        request.auth.token.email.lower() == 'admin@rodaleve.com.br'
+      return isGoogleVerifiedUser() && (
+        normalizedAuthEmail() == 'lazarovictor.rodaleve@gmail.com' ||
+        normalizedAuthEmail() == 'admin@rodaleve.com.br'
       );
     }
 
@@ -47,30 +64,46 @@ service cloud.firestore {
       return /databases/$(database)/documents/staff_profiles/$(request.auth.uid);
     }
 
+    function staffInvitePath() {
+      return /databases/$(database)/documents/staff_invites/$(normalizedAuthEmail());
+    }
+
+    function hasDisabledStaffProfile() {
+      return isAuthenticatedUser()
+        && exists(staffProfilePath())
+        && get(staffProfilePath()).data.active == false;
+    }
+
     function hasActiveStaffProfile() {
-      return isVerifiedUser()
+      return isAuthenticatedUser()
         && exists(staffProfilePath())
         && get(staffProfilePath()).data.active == true;
     }
 
+    function hasActiveStaffInvite() {
+      return isAuthenticatedUser()
+        && !hasDisabledStaffProfile()
+        && exists(staffInvitePath())
+        && get(staffInvitePath()).data.active == true;
+    }
+
     function isAdmin() {
-      return isVerifiedUser() && (
-        isBootstrappedAdminEmail() ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (hasActiveStaffProfile() && get(staffProfilePath()).data.role in ['superadmin', 'admin'])
-      );
+      return isBootstrappedAdminEmail()
+        || (isGoogleVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)))
+        || (hasActiveStaffProfile() && get(staffProfilePath()).data.role in ['superadmin', 'admin'])
+        || (hasActiveStaffInvite() && get(staffInvitePath()).data.role in ['superadmin', 'admin']);
     }
 
     function isGestorOrAdmin() {
-      return isAdmin() || (
-        hasActiveStaffProfile() && get(staffProfilePath()).data.role == 'gestor'
-      );
+      return isAdmin()
+        || (hasActiveStaffProfile() && get(staffProfilePath()).data.role == 'gestor')
+        || (hasActiveStaffInvite() && get(staffInvitePath()).data.role == 'gestor');
     }
 
     function isAuthorizedStaff() {
-      return isGestorOrAdmin() || (
-        hasActiveStaffProfile() && get(staffProfilePath()).data.role == 'consultant'
-      );
+      return isGestorOrAdmin()
+        || (hasActiveStaffProfile() && get(staffProfilePath()).data.role == 'consultant')
+        || (hasActiveStaffInvite() && get(staffInvitePath()).data.role == 'consultant');
     }
 
     // 3. Entity Validators (No resource/existing/diff inside validators)
@@ -161,7 +194,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'tabKey', 'lastImportedAt', 'importedByUid', 'importedByName', 'importedByEmail',
           'fileName', 'totalRows', 'distinctOsCount', 'totalServico', 'totalMercadoria',
-          'valorTotal', 'chunkCount', 'chunkRowCounts', 'statusCounts', 'lastReport', 'updatedAt'
+          'valorTotal', 'chunkCount', 'chunkRowCounts', 'chunkHashes', 'statusCounts', 'lastReport', 'updatedAt'
         ])
         && data.tabKey in ['box', 'relatorio', 'seguradoras']
         && data.tabKey == tabKey
@@ -177,6 +210,7 @@ service cloud.firestore {
         && data.valorTotal is number
         && data.chunkCount is number && data.chunkCount >= 0 && data.chunkCount <= 5000
         && (!('chunkRowCounts' in data) || (data.chunkRowCounts is list && data.chunkRowCounts.size() <= 5000))
+        && (!('chunkHashes' in data) || (data.chunkHashes is list && data.chunkHashes.size() <= 5000))
         && (!('statusCounts' in data) || data.statusCounts is map)
         && (!('lastReport' in data) || data.lastReport is map)
         && data.updatedAt is timestamp;
@@ -184,7 +218,7 @@ service cloud.firestore {
 
     function isValidInternalImportChunk(data, tabKey) {
       return data.keys().hasAll(['tabKey', 'chunkIndex', 'rows', 'rowCount', 'updatedAt'])
-        && data.keys().hasOnly(['tabKey', 'chunkIndex', 'v', 'cols', 'rows', 'rowCount', 'updatedAt'])
+        && data.keys().hasOnly(['tabKey', 'chunkIndex', 'v', 'cols', 'rows', 'rowCount', 'contentHash', 'updatedAt'])
         && data.tabKey in ['box', 'relatorio', 'seguradoras']
         && data.tabKey == tabKey
         && data.chunkIndex is number && data.chunkIndex >= 0 && data.chunkIndex < 5000
@@ -192,6 +226,7 @@ service cloud.firestore {
         && (!('cols' in data) || (data.cols is list && data.cols.size() <= 40))
         && data.rows is list && data.rows.size() <= 3000
         && data.rowCount is number && data.rowCount >= 0 && data.rowCount <= 3000
+        && (!('contentHash' in data) || (data.contentHash is string && data.contentHash.size() <= 128))
         && data.updatedAt is timestamp;
     }
 
@@ -236,23 +271,27 @@ service cloud.firestore {
 
     function isValidStaffProfile(data, uid) {
       return data.keys().hasAll(['uid', 'email', 'name', 'role', 'active', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'name', 'role', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'name', 'role', 'active', 'linkedUids', 'authProviders', 'createdAt', 'updatedAt'])
         && data.uid is string && data.uid == uid && isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && data.role in ['superadmin', 'admin', 'gestor', 'consultant']
         && data.active is bool
+        && (!('linkedUids' in data) || (data.linkedUids is list && data.linkedUids.size() <= 10))
+        && (!('authProviders' in data) || (data.authProviders is list && data.authProviders.size() <= 10))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
     function isValidStaffInvite(data, emailId) {
       return data.keys().hasAll(['email', 'name', 'role', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['email', 'name', 'role', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'name', 'role', 'active', 'linkedUids', 'authProviders', 'createdByUid', 'createdAt', 'updatedAt'])
         && data.email is string && data.email == emailId && isValidEmailDocId(data.email)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && data.role in ['superadmin', 'admin', 'gestor', 'consultant']
         && data.active is bool
+        && (!('linkedUids' in data) || (data.linkedUids is list && data.linkedUids.size() <= 10))
+        && (!('authProviders' in data) || (data.authProviders is list && data.authProviders.size() <= 10))
         && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -267,7 +306,7 @@ service cloud.firestore {
         && isValidAdminUser(incoming(), uid)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && (isAdmin() || (isOwner(uid) && isBootstrappedAdminEmail() && incoming().email == request.auth.token.email));
+        && (isAdmin() || (isOwner(uid) && isBootstrappedAdminEmail() && incoming().email.lower() == normalizedAuthEmail()));
       allow update: if isValidId(uid)
         && isAdmin()
         && isValidAdminUser(incoming(), uid)
@@ -279,25 +318,27 @@ service cloud.firestore {
     }
 
     match /seguradoras_orders/{orderId} {
-      allow get: if isValidId(orderId) && isVerifiedUser() && (isAdmin() || existing().ownerUid == request.auth.uid);
-      allow list: if isVerifiedUser() && (isAdmin() || resource.data.ownerUid == request.auth.uid);
+      allow get: if isValidId(orderId) && isAuthenticatedUser() && (isAuthorizedStaff() || existing().ownerUid == request.auth.uid);
+      allow list: if isAuthenticatedUser() && isAuthorizedStaff();
       allow create: if isValidId(orderId)
-        && isVerifiedUser()
+        && isAuthenticatedUser()
+        && isAuthorizedStaff()
         && isValidSeguradoraOrder(incoming(), orderId)
         && incoming().ownerUid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && (isAdmin() || (incoming().status != 'Fechado' && incoming().status != 'Concluída'));
+        && (isGestorOrAdmin() || (incoming().status != 'Fechado' && incoming().status != 'Concluída'));
       allow update: if isValidId(orderId)
-        && isVerifiedUser()
+        && isAuthenticatedUser()
+        && isAuthorizedStaff()
         && isValidSeguradoraOrder(incoming(), orderId)
-        && (isAdmin() || existing().ownerUid == request.auth.uid)
-        && (isAdmin() || (existing().status != 'Fechado' && existing().status != 'Concluída'))
+        && (isGestorOrAdmin() || existing().ownerUid == request.auth.uid)
+        && (isGestorOrAdmin() || (existing().status != 'Fechado' && existing().status != 'Concluída'))
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+          (isGestorOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'os_number', 'plate', 'bike_model', 'customer_name', 'whatsapp',
             'insurer_name', 'insurer_type', 'consultant_username', 'consultant_name', 'status',
             'vistoria_status', 'notes', 'checklist', 'opened_at', 'closed_at', 'updated_by', 'updatedAt'
@@ -308,20 +349,20 @@ service cloud.firestore {
             'opened_at', 'closed_at', 'updated_by', 'updatedAt'
           ]))
         );
-      allow delete: if isValidId(orderId) && isVerifiedUser() && isAdmin();
+      allow delete: if isValidId(orderId) && isGestorOrAdmin();
     }
 
     match /seguradoras_insurers/{insurerId} {
-      allow get: if isValidId(insurerId) && isVerifiedUser() && (isAdmin() || existing().ownerUid == request.auth.uid);
-      allow list: if isVerifiedUser() && (isAdmin() || resource.data.ownerUid == request.auth.uid);
+      allow get: if isValidId(insurerId) && isAuthenticatedUser() && (isAuthorizedStaff() || existing().ownerUid == request.auth.uid);
+      allow list: if isAuthenticatedUser() && isAuthorizedStaff();
       allow create: if isValidId(insurerId)
-        && isAdmin()
+        && isGestorOrAdmin()
         && isValidSeguradoraInsurer(incoming(), insurerId)
         && incoming().ownerUid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(insurerId)
-        && isAdmin()
+        && isGestorOrAdmin()
         && isValidSeguradoraInsurer(incoming(), insurerId)
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
@@ -333,16 +374,16 @@ service cloud.firestore {
     }
 
     match /gestor_sync_state/{stateId} {
-      allow get: if isValidId(stateId) && isVerifiedUser() && (isAdmin() || existing().ownerUid == request.auth.uid);
-      allow list: if isVerifiedUser() && (isAdmin() || resource.data.ownerUid == request.auth.uid);
+      allow get: if isValidId(stateId) && isAuthenticatedUser() && (isGestorOrAdmin() || existing().ownerUid == request.auth.uid);
+      allow list: if isAuthenticatedUser() && isGestorOrAdmin();
       allow create: if isValidId(stateId)
-        && isAdmin()
+        && isGestorOrAdmin()
         && isValidGestorSyncState(incoming(), stateId)
         && incoming().ownerUid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(stateId)
-        && isAdmin()
+        && isGestorOrAdmin()
         && isValidGestorSyncState(incoming(), stateId)
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
@@ -354,65 +395,115 @@ service cloud.firestore {
     }
 
     match /staff_profiles/{uid} {
-      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
-      allow list: if isAdmin();
+      allow get: if isValidId(uid) && (isOwner(uid) || isGestorOrAdmin());
+      allow list: if isGestorOrAdmin();
       allow create: if isValidId(uid)
-        && isVerifiedUser()
+        && isAuthenticatedUser()
         && isValidStaffProfile(incoming(), uid)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
           (
+            isGestorOrAdmin()
+            && incoming().role in ['gestor', 'consultant']
+          ) ||
+          (
             isOwner(uid)
             && isBootstrappedAdminEmail()
-            && incoming().email == request.auth.token.email.lower()
+            && incoming().email.lower() == normalizedAuthEmail()
             && incoming().role in ['admin', 'superadmin']
             && incoming().active == true
           ) ||
           (
             isOwner(uid)
-            && incoming().email == request.auth.token.email.lower()
+            && incoming().email.lower() == normalizedAuthEmail()
             && incoming().active == true
-            && exists(/databases/$(database)/documents/staff_invites/$(request.auth.token.email.lower()))
-            && get(/databases/$(database)/documents/staff_invites/$(request.auth.token.email.lower())).data.active == true
-            && incoming().role == get(/databases/$(database)/documents/staff_invites/$(request.auth.token.email.lower())).data.role
+            && exists(staffInvitePath())
+            && get(staffInvitePath()).data.active == true
+            && incoming().role == get(staffInvitePath()).data.role
           )
         );
       allow update: if isValidId(uid)
-        && isAdmin()
+        && isAuthenticatedUser()
         && isValidStaffProfile(incoming(), uid)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'name', 'role', 'active', 'updatedAt']);
-      allow delete: if isValidId(uid) && isAdmin();
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'name', 'role', 'active', 'linkedUids', 'authProviders', 'updatedAt'])
+          ) ||
+          (
+            isGestorOrAdmin()
+            && !(existing().role in ['admin', 'superadmin'])
+            && incoming().role in ['gestor', 'consultant']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'name', 'role', 'active', 'linkedUids', 'authProviders', 'updatedAt'])
+          ) ||
+          (
+            isOwner(uid)
+            && incoming().email.lower() == existing().email.lower()
+            && incoming().role == existing().role
+            && incoming().active == existing().active
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'linkedUids', 'authProviders', 'updatedAt'])
+          ) ||
+          (
+            isOwner(uid)
+            && incoming().email.lower() == existing().email.lower()
+            && exists(staffInvitePath())
+            && get(staffInvitePath()).data.active == true
+            && incoming().role == get(staffInvitePath()).data.role
+            && incoming().active == get(staffInvitePath()).data.active
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'linkedUids', 'authProviders', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(uid) && (isAdmin() || (isGestorOrAdmin() && !(existing().role in ['admin', 'superadmin'])));
     }
 
     match /staff_invites/{emailId} {
       allow get: if isValidEmailDocId(emailId)
-        && (isAdmin() || (isVerifiedUser() && request.auth.token.email.lower() == emailId));
-      allow list: if isAdmin();
+        && (isGestorOrAdmin() || (isAuthenticatedUser() && normalizedAuthEmail() == emailId));
+      allow list: if isGestorOrAdmin();
       allow create: if isValidEmailDocId(emailId)
-        && isAdmin()
         && isValidStaffInvite(incoming(), emailId)
         && incoming().createdByUid == request.auth.uid
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isGestorOrAdmin() && incoming().role in ['gestor', 'consultant'])
+        );
       allow update: if isValidEmailDocId(emailId)
-        && isAdmin()
         && isValidStaffInvite(incoming(), emailId)
         && incoming().email == existing().email
         && incoming().createdByUid == existing().createdByUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'updatedAt']);
-      allow delete: if isValidEmailDocId(emailId) && isAdmin();
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'linkedUids', 'authProviders', 'updatedAt'])
+          ) ||
+          (
+            isGestorOrAdmin()
+            && !(existing().role in ['admin', 'superadmin'])
+            && incoming().role in ['gestor', 'consultant']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active', 'linkedUids', 'authProviders', 'updatedAt'])
+          ) ||
+          (
+            isAuthenticatedUser()
+            && normalizedAuthEmail() == emailId
+            && existing().active == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['linkedUids', 'authProviders', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidEmailDocId(emailId) && (isAdmin() || (isGestorOrAdmin() && !(existing().role in ['admin', 'superadmin'])));
     }
 
     match /internal_imports/{tabKey} {
       allow get: if isAuthorizedStaff() && tabKey in ['box', 'relatorio', 'seguradoras'];
-      allow list: if isAuthorizedStaff() && resource.data.tabKey in ['box', 'relatorio', 'seguradoras'];
+      allow list: if isAuthorizedStaff();
       allow create, update: if isGestorOrAdmin()
         && tabKey in ['box', 'relatorio', 'seguradoras']
         && isValidInternalImportMeta(incoming(), tabKey)
@@ -422,7 +513,7 @@ service cloud.firestore {
 
       match /chunks/{chunkId} {
         allow get: if isAuthorizedStaff() && tabKey in ['box', 'relatorio', 'seguradoras'] && isValidId(chunkId);
-        allow list: if isAuthorizedStaff() && tabKey in ['box', 'relatorio', 'seguradoras'] && resource.data.tabKey == tabKey;
+        allow list: if isAuthorizedStaff() && tabKey in ['box', 'relatorio', 'seguradoras'];
         allow create, update: if isGestorOrAdmin()
           && tabKey in ['box', 'relatorio', 'seguradoras']
           && isValidId(chunkId)
@@ -434,14 +525,12 @@ service cloud.firestore {
 
     match /seguradoras_checklists/{checklistId} {
       allow get: if isAuthorizedStaff() && isValidId(checklistId);
-      allow list: if isAuthorizedStaff()
-        && resource.data.checklistId is string
-        && resource.data.os_number is string;
+      allow list: if isAuthorizedStaff();
       allow create: if isAuthorizedStaff()
         && isValidId(checklistId)
         && isValidSeguradoraChecklist(incoming(), checklistId)
         && incoming().updatedByUid == request.auth.uid
-        && incoming().updatedByEmail == request.auth.token.email.lower()
+        && incoming().updatedByEmail.lower() == normalizedAuthEmail()
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isAuthorizedStaff()
@@ -453,16 +542,16 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().updatedByUid == request.auth.uid
-        && incoming().updatedByEmail == request.auth.token.email.lower()
+        && incoming().updatedByEmail.lower() == normalizedAuthEmail()
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'checklist', 'vistoria_status', 'updatedByUid', 'updatedByName', 'updatedByEmail', 'updatedAt'
         ]);
-      allow delete: if isValidId(checklistId) && isAdmin();
+      allow delete: if isValidId(checklistId) && isGestorOrAdmin();
     }
 
     match /internal_config/{configId} {
       allow get: if isAuthorizedStaff() && isValidId(configId);
-      allow list: if isAuthorizedStaff() && resource.data.configId is string;
+      allow list: if isAuthorizedStaff();
       allow create, update: if isGestorOrAdmin()
         && isValidId(configId)
         && isValidInternalConfig(incoming(), configId)
@@ -471,7 +560,7 @@ service cloud.firestore {
     }
 
     match /test/connection {
-      allow get: if isVerifiedUser();
+      allow get: if isSignedIn();
     }
   }
 }

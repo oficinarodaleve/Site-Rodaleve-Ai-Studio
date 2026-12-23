@@ -46,6 +46,7 @@ export interface TabImportState {
   cloudSyncStatus?: CloudSyncState;
   cloudSyncError?: string | null;
   lastReport?: ImportReportStats | null;
+  chunkHashes?: string[];
 }
 
 export interface ImportSummaryStats {

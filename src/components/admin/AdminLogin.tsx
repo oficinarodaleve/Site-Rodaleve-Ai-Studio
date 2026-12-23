@@ -3,17 +3,28 @@ import { signInWithPopup, signOut } from 'firebase/auth';
 import {
   ArrowLeft,
   Briefcase,
+  ChevronDown,
+  ChevronUp,
   Eye,
   EyeOff,
   KeyRound,
   Lock,
+  Mail,
   ShieldCheck,
   UserCheck,
   Users,
 } from 'lucide-react';
 import { auth, googleAuthProvider } from '../../lib/firebase';
 import { ensureFirestoreAdminDoc } from '../../lib/firestoreSync';
-import { isAdminRole, resolveCurrentFirebaseStaffProfile } from '../../lib/staffProfiles';
+import {
+  activateStaffInviteWithPassword,
+  formatFirebaseAuthErrorPtBr,
+  isAdminRole,
+  resolveCurrentFirebaseStaffProfile,
+  sendStaffPasswordReset,
+  signInWithStaffEmailPassword,
+  type StaffProfileDoc,
+} from '../../lib/staffProfiles';
 import { AdminUser } from '../../types';
 import {
   adminFetch,
@@ -87,8 +98,18 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
   const [serverLogoUrl, setServerLogoUrl] = useState<string>(() => readCachedBootstrapLogo());
   const [logoImgFailed, setLogoImgFailed] = useState(false);
 
-  // Estado de login do Administrador
+  // Estado de login Firebase (Google + E-mail/Senha) para Consultor, Gestor e Admin
   const [loadingGoogle, setLoadingGoogle] = useState(false);
+  const [loadingEmailAuth, setLoadingEmailAuth] = useState(false);
+  const [emailAuthMode, setEmailAuthMode] = useState<'login' | 'first_access' | 'reset'>('login');
+  const [fbEmail, setFbEmail] = useState('');
+  const [fbPassword, setFbPassword] = useState('');
+  const [fbConfirmPassword, setFbConfirmPassword] = useState('');
+  const [fbDisplayName, setFbDisplayName] = useState('');
+  const [showFbPassword, setShowFbPassword] = useState(false);
+  const [showLegacyLogin, setShowLegacyLogin] = useState(false);
+
+  // Estado de login local do Administrador
   const [loadingPassword, setLoadingPassword] = useState(false);
   const [checkingPasswordStatus, setCheckingPasswordStatus] = useState(true);
   const [passwordConfigured, setPasswordConfigured] = useState(true);
@@ -96,7 +117,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
-  // Estado de login do Consultor
+  // Estado de login local do Consultor
   const [selectedConsultant, setSelectedConsultant] = useState<string>(
     CONSULTANT_SEED_PROFILES[0]?.username || 'anacaroline'
   );
@@ -105,7 +126,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
   const [showConsultantPassword, setShowConsultantPassword] = useState(false);
   const [loadingConsultant, setLoadingConsultant] = useState(false);
 
-  // Estado de login do Gestor
+  // Estado de login local do Gestor
   const [selectedGestor, setSelectedGestor] = useState<string>(
     GESTOR_SEED_PROFILES[0]?.username || 'rafaelsertao'
   );
@@ -115,6 +136,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
   const [loadingGestor, setLoadingGestor] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
+  const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
   const resolvedLogoSrc = useMemo(
     () => resolveSafeLogoSrc(logoUrl || serverLogoUrl),
@@ -414,42 +436,41 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
     }
   };
 
-  const handleGoogleSignIn = async () => {
-    setLoadingGoogle(true);
-    setError(null);
-    try {
-      const credential = await signInWithPopup(auth, googleAuthProvider);
-      const idToken = await credential.user.getIdToken();
-      setAdminToken(idToken);
+  const finishFirebaseStaffLogin = async (staffProfile: StaffProfileDoc) => {
+    const currentFb = auth.currentUser;
+    if (!currentFb) {
+      throw new Error('Sessão Firebase Auth expirada. Tente entrar novamente.');
+    }
 
-      const staffProfile = await resolveCurrentFirebaseStaffProfile();
+    const idToken = await currentFb.getIdToken();
+    setAdminToken(idToken);
+
+    const fallbackFbUser: AdminUser = {
+      id: 0,
+      email: staffProfile.email,
+      name: staffProfile.name || currentFb.displayName || staffProfile.email,
+      role: staffProfile.role,
+      avatar_url: currentFb.photoURL || '',
+    };
+
+    try {
       const res = await adminFetch('/api/auth/me');
       if (!isJsonResponse(res)) {
         markStaticHostMode();
-        if (!staffProfile) {
-          clearAdminToken();
-          writeStaffRoleHint(null);
-          await signOut(auth).catch(() => {});
-          setError(
-            'Esta conta Google não está cadastrada como funcionário autorizado. Solicite ao Administrador o cadastro do seu e-mail.'
-          );
-          return;
-        }
-        const fbUser: AdminUser = {
-          id: 0,
-          email: staffProfile.email,
-          name: staffProfile.name || credential.user.displayName || staffProfile.email,
-          role: staffProfile.role,
-          avatar_url: credential.user.photoURL || '',
-        };
-        setStaticSessionUser(fbUser);
+        setStaticSessionUser(fallbackFbUser);
         setStaticPanelUnlocked(true);
         setPanelUnlockedHint(true);
-        writeStaffRoleHint(isAdminRole(staffProfile.role) ? 'admin' : staffProfile.role === 'gestor' ? 'gestor' : 'consultant');
+        writeStaffRoleHint(
+          isAdminRole(staffProfile.role)
+            ? 'admin'
+            : staffProfile.role === 'gestor'
+              ? 'gestor'
+              : 'consultant'
+        );
         if (isAdminRole(staffProfile.role)) {
-          void ensureFirestoreAdminDoc(fbUser).catch(() => {});
+          void ensureFirestoreAdminDoc(fallbackFbUser).catch(() => {});
         }
-        await onSuccess(fbUser);
+        await onSuccess(fallbackFbUser);
         return;
       }
 
@@ -459,65 +480,128 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
       };
 
       if (!res.ok || !data.user) {
-        if (staffProfile) {
-          const fbUser: AdminUser = {
-            id: 0,
-            email: staffProfile.email,
-            name: staffProfile.name || credential.user.displayName || staffProfile.email,
-            role: staffProfile.role,
-            avatar_url: credential.user.photoURL || '',
-          };
-          setPanelUnlockedHint(true);
-          writeStaffRoleHint(isAdminRole(staffProfile.role) ? 'admin' : staffProfile.role === 'gestor' ? 'gestor' : 'consultant');
-          await onSuccess(fbUser);
-          return;
-        }
-        clearAdminToken();
-        writeStaffRoleHint(null);
-        await signOut(auth).catch(() => {});
-        setError(
-          data.error ||
-            'Esta conta Google não possui permissão de acesso ao painel interno.'
+        setPanelUnlockedHint(true);
+        writeStaffRoleHint(
+          isAdminRole(staffProfile.role)
+            ? 'admin'
+            : staffProfile.role === 'gestor'
+              ? 'gestor'
+              : 'consultant'
         );
+        if (isAdminRole(staffProfile.role)) {
+          void ensureFirestoreAdminDoc(fallbackFbUser).catch(() => {});
+        }
+        await onSuccess(fallbackFbUser);
         return;
       }
 
-      const resolvedRole = staffProfile?.role || data.user.role || 'admin';
+      const resolvedRole = staffProfile.role || data.user.role || 'consultant';
       const mergedUser: AdminUser = {
         ...data.user,
         role: resolvedRole,
       };
-      writeStaffRoleHint(isAdminRole(resolvedRole) ? 'admin' : resolvedRole === 'gestor' ? 'gestor' : 'consultant');
+      writeStaffRoleHint(
+        isAdminRole(resolvedRole)
+          ? 'admin'
+          : resolvedRole === 'gestor'
+            ? 'gestor'
+            : 'consultant'
+      );
       if (isAdminRole(resolvedRole)) {
         void ensureFirestoreAdminDoc(mergedUser).catch(() => {});
       }
       await onSuccess(mergedUser);
+    } catch {
+      setStaticSessionUser(fallbackFbUser);
+      setStaticPanelUnlocked(true);
+      setPanelUnlockedHint(true);
+      writeStaffRoleHint(
+        isAdminRole(staffProfile.role)
+          ? 'admin'
+          : staffProfile.role === 'gestor'
+            ? 'gestor'
+            : 'consultant'
+      );
+      if (isAdminRole(staffProfile.role)) {
+        void ensureFirestoreAdminDoc(fallbackFbUser).catch(() => {});
+      }
+      await onSuccess(fallbackFbUser);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    setLoadingGoogle(true);
+    setError(null);
+    setInfoMessage(null);
+    try {
+      await signInWithPopup(auth, googleAuthProvider);
+      const staffProfile = await resolveCurrentFirebaseStaffProfile();
+      if (!staffProfile) {
+        clearAdminToken();
+        writeStaffRoleHint(null);
+        await signOut(auth).catch(() => {});
+        setError(
+          'Esta conta Google não está ativa na Equipe Autorizada (/staff_invites). Solicite ao Gestor ou Administrador o cadastro do seu e-mail.'
+        );
+        return;
+      }
+      await finishFirebaseStaffLogin(staffProfile);
     } catch (err) {
       clearAdminToken();
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code?: unknown }).code)
-          : '';
-
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setError('Login cancelado. Selecione sua conta Google autorizada para continuar.');
-      } else if (code === 'auth/popup-blocked') {
-        setError(
-          'O navegador bloqueou a janela de login do Google. Permita pop-ups para este site e tente novamente.'
-        );
-      } else {
-        setError(
-          err instanceof Error && err.message
-            ? err.message
-            : 'Erro ao autenticar com o Google. Tente novamente.'
-        );
-      }
+      setError(
+        formatFirebaseAuthErrorPtBr(err, 'Erro ao autenticar com o Google. Tente novamente.')
+      );
     } finally {
       setLoadingGoogle(false);
     }
   };
 
-  const busy = loadingGoogle || loadingPassword || loadingConsultant || loadingGestor;
+  const handleFirebaseEmailSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setInfoMessage(null);
+    setLoadingEmailAuth(true);
+
+    try {
+      if (emailAuthMode === 'reset') {
+        await sendStaffPasswordReset(fbEmail);
+        setInfoMessage(
+          `Link para criar ou redefinir sua senha enviado para ${fbEmail.trim().toLowerCase()}. Verifique sua caixa de entrada e o spam.`
+        );
+        setEmailAuthMode('login');
+        return;
+      }
+
+      if (emailAuthMode === 'first_access') {
+        if (fbPassword !== fbConfirmPassword) {
+          setError('A confirmação da senha não coincide.');
+          return;
+        }
+        const profile = await activateStaffInviteWithPassword(
+          fbEmail,
+          fbPassword,
+          fbDisplayName
+        );
+        await finishFirebaseStaffLogin(profile);
+        return;
+      }
+
+      const profile = await signInWithStaffEmailPassword(fbEmail, fbPassword);
+      await finishFirebaseStaffLogin(profile);
+    } catch (err) {
+      clearAdminToken();
+      setError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Erro ao autenticar com E-mail e Senha.'
+      );
+    } finally {
+      setLoadingEmailAuth(false);
+    }
+  };
+
+  const busy =
+    loadingGoogle || loadingEmailAuth || loadingPassword || loadingConsultant || loadingGestor;
 
   return (
     <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-surface px-4 py-12">
@@ -570,69 +654,256 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
             </div>
           )}
           <p className="mt-3 text-sm text-ink-muted">
-            Acesso restrito para Consultores, Gestores e Administradores
+            Acesso restrito — Gestor, BOX, Relatórios e Seguradoras (Consultores, Gestores e Administradores)
           </p>
         </div>
 
-        {/* Seletor de Perfil (3 Abas: Consultor | Gestor | Administrador) */}
-        <div
-          role="tablist"
-          aria-label="Perfil de acesso"
-          className="mt-6 grid grid-cols-3 gap-1 rounded-xl border border-border bg-surface-neutral p-1"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={loginMode === 'consultant'}
-            disabled={busy}
-            onClick={() => handleModeSwitch('consultant')}
-            className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-bold transition-all ${
-              loginMode === 'consultant'
-                ? 'bg-card text-brand-text shadow-xs'
-                : 'text-ink-muted hover:text-ink'
-            }`}
-          >
-            <Users className="h-3.5 w-3.5 shrink-0" />
-            <span>Consultor</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={loginMode === 'gestor'}
-            disabled={busy}
-            onClick={() => handleModeSwitch('gestor')}
-            className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-bold transition-all ${
-              loginMode === 'gestor'
-                ? 'bg-card text-brand-text shadow-xs'
-                : 'text-ink-muted hover:text-ink'
-            }`}
-          >
-            <Briefcase className="h-3.5 w-3.5 shrink-0" />
-            <span>Gestor</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={loginMode === 'admin'}
-            disabled={busy}
-            onClick={() => handleModeSwitch('admin')}
-            className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-bold transition-all ${
-              loginMode === 'admin'
-                ? 'bg-card text-brand-text shadow-xs'
-                : 'text-ink-muted hover:text-ink'
-            }`}
-          >
-            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-            <span>Administrador</span>
-          </button>
-        </div>
-
-        <div className="mt-5 space-y-5">
+        <div className="mt-5 space-y-4">
           {error && (
             <div className="rounded-xl border border-brand/30 bg-brand-soft px-3.5 py-2.5 text-xs font-medium text-brand-text">
               {error}
             </div>
           )}
+
+          {infoMessage && (
+            <div className="rounded-xl border border-emerald-300/70 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-medium text-emerald-800 dark:text-emerald-300">
+              {infoMessage}
+            </div>
+          )}
+
+          {/* Bloco Principal Firebase (Google + E-mail e Senha para Consultor, Gestor e Admin) */}
+          <div className="space-y-3 rounded-xl border border-border bg-surface-neutral/70 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-ink">
+                Acesso na nuvem (Equipe Autorizada)
+              </span>
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-ink-muted">
+                <ShieldCheck className="h-3.5 w-3.5 text-brand-text" />
+                Consultor · Gestor · Admin
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleGoogleSignIn()}
+              disabled={busy}
+              className="flex w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl bg-brand px-4 py-2.5 text-sm font-bold text-on-brand shadow-xs transition-colors hover:bg-brand-hover disabled:opacity-60"
+            >
+              <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  fill="currentColor"
+                  d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27c3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10c5.35 0 9.25-3.67 9.25-9.09c0-1.15-.15-1.81-.15-1.81Z"
+                />
+              </svg>
+              {loadingGoogle ? 'Autenticando...' : 'Entrar com Google'}
+            </button>
+
+            <div className="relative flex items-center py-0.5">
+              <div className="grow border-t border-border" />
+              <span className="mx-3 shrink-0 text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                ou entre com e-mail e senha
+              </span>
+              <div className="grow border-t border-border" />
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setEmailAuthMode('login');
+                  setError(null);
+                  setInfoMessage(null);
+                }}
+                className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                  emailAuthMode === 'login'
+                    ? 'bg-card text-brand-text shadow-xs border border-brand/30'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                Entrar
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setEmailAuthMode('first_access');
+                  setError(null);
+                  setInfoMessage(null);
+                }}
+                className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                  emailAuthMode === 'first_access'
+                    ? 'bg-card text-brand-text shadow-xs border border-brand/30'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                1º acesso — Criar minha senha
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setEmailAuthMode('reset');
+                  setError(null);
+                  setInfoMessage(null);
+                }}
+                className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                  emailAuthMode === 'reset'
+                    ? 'bg-card text-brand-text shadow-xs border border-brand/30'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                Esqueci minha senha
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void handleFirebaseEmailSubmit(e)} className="space-y-2.5">
+              <div className="relative">
+                <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
+                <input
+                  type="email"
+                  value={fbEmail}
+                  onChange={(e) => setFbEmail(e.target.value)}
+                  autoComplete="email"
+                  required
+                  disabled={busy}
+                  placeholder="seu.email@empresa.com.br"
+                  className="w-full rounded-xl border border-border bg-surface py-2 pl-9 pr-3 text-xs text-ink placeholder:text-ink-muted/70 focus:border-brand focus:outline-none disabled:opacity-60"
+                />
+              </div>
+
+              {emailAuthMode === 'first_access' && (
+                <input
+                  type="text"
+                  value={fbDisplayName}
+                  onChange={(e) => setFbDisplayName(e.target.value)}
+                  disabled={busy}
+                  placeholder="Seu nome completo (opcional)"
+                  className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-ink placeholder:text-ink-muted/70 focus:border-brand focus:outline-none disabled:opacity-60"
+                />
+              )}
+
+              {emailAuthMode !== 'reset' && (
+                <div className="relative">
+                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
+                  <input
+                    type={showFbPassword ? 'text' : 'password'}
+                    value={fbPassword}
+                    onChange={(e) => setFbPassword(e.target.value)}
+                    autoComplete={emailAuthMode === 'first_access' ? 'new-password' : 'current-password'}
+                    required
+                    disabled={busy}
+                    placeholder={
+                      emailAuthMode === 'first_access'
+                        ? 'Crie sua senha (mín. 6 caracteres)'
+                        : 'Digite sua senha'
+                    }
+                    className="w-full rounded-xl border border-border bg-surface py-2 pl-9 pr-9 text-xs text-ink placeholder:text-ink-muted/70 focus:border-brand focus:outline-none disabled:opacity-60"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowFbPassword((v) => !v)}
+                    aria-label="Mostrar ou ocultar senha"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer text-ink-muted hover:text-ink"
+                  >
+                    {showFbPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
+              )}
+
+              {emailAuthMode === 'first_access' && (
+                <input
+                  type={showFbPassword ? 'text' : 'password'}
+                  value={fbConfirmPassword}
+                  onChange={(e) => setFbConfirmPassword(e.target.value)}
+                  autoComplete="new-password"
+                  required
+                  disabled={busy}
+                  placeholder="Confirmar nova senha"
+                  className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-ink placeholder:text-ink-muted/70 focus:border-brand focus:outline-none disabled:opacity-60"
+                />
+              )}
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border bg-card px-4 py-2 text-xs font-bold text-ink transition-colors hover:border-brand/50 hover:text-brand-text disabled:opacity-60"
+              >
+                <Mail className="h-3.5 w-3.5 text-brand-text" />
+                {loadingEmailAuth
+                  ? 'Processando...'
+                  : emailAuthMode === 'first_access'
+                    ? 'Criar senha e entrar'
+                    : emailAuthMode === 'reset'
+                      ? 'Enviar link para criar/redefinir senha'
+                      : 'Entrar com E-mail e Senha'}
+              </button>
+            </form>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowLegacyLogin((v) => !v)}
+            className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-border/80 bg-surface px-3.5 py-2 text-xs font-semibold text-ink-muted transition-colors hover:text-ink"
+          >
+            <span>Acesso alternativo (usuário ou senha local do painel)</span>
+            {showLegacyLogin ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+          </button>
+
+          {showLegacyLogin && (
+            <>
+              {/* Seletor de Perfil (3 Abas: Consultor | Gestor | Administrador) */}
+              <div
+                role="tablist"
+                aria-label="Perfil de acesso"
+                className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-surface-neutral p-1"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={loginMode === 'consultant'}
+                  disabled={busy}
+                  onClick={() => handleModeSwitch('consultant')}
+                  className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-bold transition-all ${
+                    loginMode === 'consultant'
+                      ? 'bg-card text-brand-text shadow-xs'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  <Users className="h-3.5 w-3.5 shrink-0" />
+                  <span>Consultor</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={loginMode === 'gestor'}
+                  disabled={busy}
+                  onClick={() => handleModeSwitch('gestor')}
+                  className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-bold transition-all ${
+                    loginMode === 'gestor'
+                      ? 'bg-card text-brand-text shadow-xs'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  <Briefcase className="h-3.5 w-3.5 shrink-0" />
+                  <span>Gestor</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={loginMode === 'admin'}
+                  disabled={busy}
+                  onClick={() => handleModeSwitch('admin')}
+                  className={`flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-bold transition-all ${
+                    loginMode === 'admin'
+                      ? 'bg-card text-brand-text shadow-xs'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                  <span>Administrador</span>
+                </button>
+              </div>
 
           {loginMode === 'consultant' ? (
             <form onSubmit={(e) => void handleConsultantSubmit(e)} className="space-y-3.5">
@@ -910,6 +1181,8 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
                   Apenas contas Google autorizadas ou a senha única definida no Gestor.
                 </p>
               </div>
+            </>
+          )}
             </>
           )}
         </div>
