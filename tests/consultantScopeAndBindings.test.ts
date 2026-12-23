@@ -130,7 +130,7 @@ test('insurer bindings seed mappings, CNPJ matching, and WhatsApp helper', async
     getReportLabelForTab,
   } = await import('../src/lib/internalHistorySettings.ts');
 
-  assert.equal(SEEDED_INSURER_BINDINGS.length, 16);
+  assert.equal(SEEDED_INSURER_BINDINGS.length, 17);
   for (const seed of SEEDED_INSURER_BINDINGS) {
     assert.deepEqual(seed.cnpjs, [], `Seed ${seed.insurerId} must not invent CNPJs`);
   }
@@ -282,5 +282,23 @@ test('ReleaseTerm customer resolution rejects insurer names and SVG percentage l
   const tabSrc = readFileSync('src/components/admin/TabSeguradoras.tsx', 'utf8');
   assert.equal(tabSrc.includes('subscribeSeguradoraReleaseTerms'), false);
   assert.ok(tabSrc.includes('saveSeguradoraChecklistUpdate'));
+
+  // Assinatura do consultor no PDF inclui foto circular quando cadastrada e iniciais no fallback
+  const { buildReleaseTermConsultantSignatureHtml } = await import(
+    '../src/utils/releaseTermHelpers.ts'
+  );
+  const withPhotoHtml = buildReleaseTermConsultantSignatureHtml({
+    consultantName: 'Ana Caroline',
+    consultantPhotoUrl: 'data:image/jpeg;base64,/9j/4AAQ',
+  });
+  assert.match(withPhotoHtml, /<img src="data:image\/jpeg;base64,\/9j\/4AAQ"/);
+  assert.match(withPhotoHtml, /class="sig-avatar"/);
+  assert.match(withPhotoHtml, />Ana Caroline</);
+
+  const fallbackHtml = buildReleaseTermConsultantSignatureHtml({
+    consultantName: 'Kailane Almeida',
+    consultantPhotoUrl: '',
+  });
+  assert.match(fallbackHtml, /class="sig-initials">KA</);
 });
 

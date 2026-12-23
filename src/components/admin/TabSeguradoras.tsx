@@ -12,16 +12,15 @@ import {
   Copy,
   Download,
   ExternalLink,
-  Eye,
-  EyeOff,
   FileSearch,
   KeyRound,
+  Loader2,
+  Mail,
   MessageCircle,
   Pencil,
   Phone,
   Plus,
   RefreshCw,
-  RotateCcw,
   Search,
   Settings,
   ShieldCheck,
@@ -36,8 +35,14 @@ import {
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '../../lib/firebase';
 import {
+  createStaffSyncHandlers,
   findMatchingStaffProfile,
   hasFirebaseStaffSession,
+  loadCachedStaffInvites,
+  loadCachedStaffProfiles,
+  mergeTeamWithLegacyMigration,
+  saveCachedStaffInvites,
+  saveCachedStaffProfiles,
   sendStaffPasswordReset,
   subscribeStaffProfiles,
   type StaffProfileDoc,
@@ -106,7 +111,9 @@ import {
 import {
   loadCachedInsurerLogos,
   loadCachedInsurerLogosSync,
+  loadCachedRodaleveLogoSync,
   refreshCachedLogosBindingMetadata,
+  saveCachedRodaleveLogo,
 } from '../../lib/seguradorasLogosCache';
 import {
   createInsurerBindingSyncHandler,
@@ -193,7 +200,6 @@ import {
   isJsonResponse,
   isStaticHostMode,
   markStaticHostMode,
-  resetStaticStaffPassword,
   updateStaticStaffProfile,
 } from '../../utils/staticFallback';
 import { StaffProfileModal } from '../seguradoras/StaffProfileModal';
@@ -355,7 +361,24 @@ export function TabSeguradoras({
   const [logosLastSyncedAt, setLogosLastSyncedAt] = useState<string | null>(null);
   const [logosSyncError, setLogosSyncError] = useState<string | null>(null);
   const [bindings, setBindings] = useState<InsurerBindingDoc[]>(() => getCachedInsurerBindings());
-  const [cloudStaffProfiles, setCloudStaffProfiles] = useState<StaffProfileDoc[]>([]);
+  const [cloudStaffProfiles, setCloudStaffProfiles] = useState<StaffProfileDoc[]>(() => {
+    const merged = mergeTeamWithLegacyMigration({
+      legacyConsultants: consultants,
+      invites: loadCachedStaffInvites(),
+      profiles: loadCachedStaffProfiles(),
+      currentAdmin: isAdmin
+        ? {
+            uid: auth.currentUser?.uid || String(user.id),
+            email: user.email,
+            name: user.name,
+            avatar_url: user.avatar_url,
+          }
+        : null,
+    });
+    saveCachedStaffInvites(merged.invites);
+    saveCachedStaffProfiles(merged.profiles);
+    return merged.combinedProfiles;
+  });
   const [savingChecklistId, setSavingChecklistId] = useState<string | null>(null);
   const [releaseTermOrder, setReleaseTermOrder] = useState<InsurerOrder | null>(null);
   const [logosModalOpen, setLogosModalOpen] = useState(false);
@@ -434,9 +457,36 @@ export function TabSeguradoras({
   const [insurerPhone, setInsurerPhone] = useState('');
   const [insurerNotes, setInsurerNotes] = useState('');
   const [savingInsurer, setSavingInsurer] = useState(false);
-  const [consultantPasswordDrafts, setConsultantPasswordDrafts] = useState<Record<string, string>>({});
-  const [showDraftPasswords, setShowDraftPasswords] = useState<Record<string, boolean>>({});
+  const [sendingResetEmail, setSendingResetEmail] = useState<string | null>(null);
   const [busyConsultantAction, setBusyConsultantAction] = useState<string | null>(null);
+
+  useEffect(() => {
+    const cleanUrl = (logoUrl || '').trim();
+    if (!cleanUrl) return;
+    if (cleanUrl.startsWith('data:image/')) {
+      void saveCachedRodaleveLogo(cleanUrl, cleanUrl).catch(() => {});
+      return;
+    }
+    if (loadCachedRodaleveLogoSync(cleanUrl)) return;
+    let cancelled = false;
+    void fetch(cleanUrl)
+      .then((res) => (res.ok ? res.blob() : null))
+      .then((blob) => {
+        if (!blob || cancelled) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+          if (!cancelled && dataUrl.startsWith('data:image/')) {
+            void saveCachedRodaleveLogo(cleanUrl, dataUrl).catch(() => {});
+          }
+        };
+        reader.readAsDataURL(blob);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [logoUrl]);
 
   const effectiveCloudConfig = serverCloudSync || cloudSyncConfig;
   const effectiveCloudConfigRef = useRef<CloudSyncConfig | undefined>(effectiveCloudConfig);
@@ -814,48 +864,59 @@ export function TabSeguradoras({
       }
     );
 
-    const unsubProfiles = firebaseSignedIn
-      ? subscribeStaffProfiles(
-          (profiles) => {
-            if (!cancelled) {
-              setCloudStaffProfiles(profiles);
-              const myMatch = findMatchingStaffProfile(profiles, {
-                uid: auth.currentUser?.uid || undefined,
-                email: auth.currentUser?.email || user.email,
-                username: user.username,
-                name: user.name,
-              });
-              if (myMatch && onUserUpdated) {
-                const nextName = myMatch.name?.trim() || user.name;
-                const nextAvatar = myMatch.photoDataUrl || user.avatar_url;
-                const nextAliases = Array.isArray(myMatch.microworkAliases)
-                  ? myMatch.microworkAliases
-                  : [];
-                const prevAliases = Array.isArray(user.microworkAliases)
-                  ? user.microworkAliases
-                  : [];
-                if (
-                  nextName !== user.name ||
-                  nextAvatar !== user.avatar_url ||
-                  nextAliases.join('|') !== prevAliases.join('|')
-                ) {
-                  onUserUpdated({
-                    ...user,
-                    name: nextName,
-                    avatar_url: nextAvatar,
-                    microworkAliases: nextAliases,
-                  });
+    const unsubProfiles = subscribeStaffProfiles(
+      (profiles) => {
+        if (!cancelled) {
+          const merged = mergeTeamWithLegacyMigration({
+            legacyConsultants: consultants,
+            invites: loadCachedStaffInvites(),
+            profiles,
+            currentAdmin: isAdmin
+              ? {
+                  uid: auth.currentUser?.uid || String(user.id),
+                  email: user.email,
+                  name: user.name,
+                  avatar_url: user.avatar_url,
                 }
-              }
+              : null,
+          });
+          setCloudStaffProfiles(merged.combinedProfiles);
+          const myMatch = findMatchingStaffProfile(merged.combinedProfiles, {
+            uid: auth.currentUser?.uid || undefined,
+            email: auth.currentUser?.email || user.email,
+            username: user.username,
+            name: user.name,
+          });
+          if (myMatch && onUserUpdated) {
+            const nextName = myMatch.name?.trim() || user.name;
+            const nextAvatar = myMatch.photoDataUrl || user.avatar_url;
+            const nextAliases = Array.isArray(myMatch.microworkAliases)
+              ? myMatch.microworkAliases
+              : [];
+            const prevAliases = Array.isArray(user.microworkAliases)
+              ? user.microworkAliases
+              : [];
+            if (
+              nextName !== user.name ||
+              nextAvatar !== user.avatar_url ||
+              nextAliases.join('|') !== prevAliases.join('|')
+            ) {
+              onUserUpdated({
+                ...user,
+                name: nextName,
+                avatar_url: nextAvatar,
+                microworkAliases: nextAliases,
+              });
             }
-          },
-          (err) => {
-            console.error('[Seguradoras Staff Profiles Sync ERROR]', {
-              message: err.message,
-            });
           }
-        )
-      : () => {};
+        }
+      },
+      (err) => {
+        console.error('[Seguradoras Staff Profiles Sync ERROR]', {
+          message: err.message,
+        });
+      }
+    );
 
     const unsubInsurers = firebaseSignedIn
       ? subscribeFirestoreInsurers(
@@ -920,14 +981,16 @@ export function TabSeguradoras({
     async (options?: { force?: boolean; onlyId?: string }) => {
       if (!firebaseSignedIn) return;
       const pendingRelevant = listOfflineMutations({
-        entityTypes: ['seguradora_logo', 'insurer_binding'],
+        entityTypes: ['seguradora_logo', 'insurer_binding', 'staff_profile', 'staff_invite'],
       });
       if (pendingRelevant.length === 0) return;
 
+      const staffHandlers = createStaffSyncHandlers();
       const res = await flushOfflineMutations(
         {
           seguradora_logo: createSeguradoraLogoSyncHandler(),
           insurer_binding: createInsurerBindingSyncHandler(),
+          ...staffHandlers,
         },
         options
       );
@@ -937,14 +1000,28 @@ export function TabSeguradoras({
         setLogosCloudStatus('cloud');
         setLogosLastSyncedAt(new Date().toISOString());
         setLogosSyncError(null);
+        const refreshedTeam = mergeTeamWithLegacyMigration({
+          legacyConsultants: consultants,
+          invites: loadCachedStaffInvites(),
+          profiles: loadCachedStaffProfiles(),
+          currentAdmin: isAdmin
+            ? {
+                uid: auth.currentUser?.uid || String(user.id),
+                email: user.email,
+                name: user.name,
+                avatar_url: user.avatar_url,
+              }
+            : null,
+        });
+        setCloudStaffProfiles(refreshedTeam.combinedProfiles);
         if (options?.force) {
-          onToast('success', `${res.synced} pendência(s) de logos/vínculos sincronizada(s) com a nuvem.`);
+          onToast('success', `${res.synced} pendência(s) sincronizada(s) com a nuvem.`);
         }
       } else if (options?.force && res.failed > 0) {
-        onToast('error', 'A nuvem ainda está indisponível ou sem cota. As logos seguem salvas no cache local.');
+        onToast('error', 'A nuvem ainda está indisponível ou sem cota. As alterações seguem salvas no cache local.');
       }
     },
-    [firebaseSignedIn, onToast]
+    [consultants, firebaseSignedIn, isAdmin, onToast, user.avatar_url, user.email, user.id, user.name]
   );
 
   // Listeners online/offline; carga do servidor somente quando usuário ativar fonte nuvem/API
@@ -1372,11 +1449,6 @@ export function TabSeguradoras({
     }
     return Array.from(distinct);
   }, [periodScopeOrders]);
-
-  const gestorProfiles = useMemo(
-    () => consultants.filter((c) => c.role === 'gestor' || c.username === 'rafaelsertao'),
-    [consultants]
-  );
 
   const linkedInsurerKeys = useMemo(() => {
     const set = new Set<string>();
@@ -2470,94 +2542,29 @@ export function TabSeguradoras({
     }
   };
 
-  const handleAdminConsultantPassword = async (
-    username: string,
-    opts: { resetToDefault?: boolean }
-  ) => {
-    const newPass = consultantPasswordDrafts[username] || '';
-    if (!opts.resetToDefault && newPass.trim().length < 6) {
-      onToast('error', 'Digite uma nova senha com pelo menos 6 caracteres para definir.');
+  const handleSendSafePasswordResetLink = async (email: string, displayName: string) => {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!cleanEmail || cleanEmail.endsWith('.local')) {
+      onToast(
+        'error',
+        `Defina um e-mail real para ${displayName} em Equipe Autorizada antes de enviar o link seguro de senha.`
+      );
       return;
     }
-    setBusyConsultantAction(username);
+    setSendingResetEmail(cleanEmail);
     try {
-      const res = await adminFetch(
-        `/api/seguradoras/consultants/${encodeURIComponent(username)}/password`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(
-            opts.resetToDefault
-              ? { reset_to_default: true }
-              : { new_password: newPass.trim() }
-          ),
-        }
-      );
-      if (!isJsonResponse(res)) {
-        markStaticHostMode();
-        setStaticMode(true);
-        const staticRes = await resetStaticStaffPassword(username, {
-          resetToDefault: opts.resetToDefault,
-          newPassword: newPass.trim(),
-        });
-        if (!staticRes.ok || !staticRes.consultant) {
-          throw new Error(staticRes.error || 'Falha ao atualizar senha do consultor.');
-        }
-        const nextConsultants = consultants.map((c) =>
-          c.username === username ? staticRes.consultant! : c
-        );
-        setConsultants(nextConsultants);
-        persistLocalSnapshot(orders, insurers, nextConsultants);
-        setConsultantPasswordDrafts((prev) => ({ ...prev, [username]: '' }));
-        if (opts.resetToDefault) {
-          const matchedCloud = findMatchingStaffProfile(cloudStaffProfiles, {
-            username: staticRes.consultant.username,
-            name: staticRes.consultant.display_name,
-          });
-          if (matchedCloud?.email) {
-            try {
-              await sendStaffPasswordReset(matchedCloud.email);
-              onToast(
-                'success',
-                `Link seguro de redefinição enviado para o e-mail de ${staticRes.consultant.display_name}.`
-              );
-              return;
-            } catch {
-              // segue com confirmação segura sem expor senha
-            }
-          }
-        }
-        onToast(
-          'success',
-          opts.resetToDefault
-            ? `Redefinição de senha solicitada para ${staticRes.consultant.display_name}. Nenhuma senha é exibida na tela por segurança.`
-            : `Nova senha de ${staticRes.consultant.display_name} salva localmente! Já vale no próximo login.`
-        );
-        return;
-      }
-      const data = (await res.json().catch(() => ({}))) as {
-        consultant?: ConsultantProfile;
-        error?: string;
-      };
-      if (!res.ok || !data.consultant) {
-        throw new Error(data.error || 'Falha ao atualizar senha do consultor.');
-      }
-      const nextConsultants = consultants.map((c) =>
-        c.username === username ? data.consultant! : c
-      );
-      setConsultants(nextConsultants);
-      persistLocalSnapshot(orders, insurers, nextConsultants);
-      setConsultantPasswordDrafts((prev) => ({ ...prev, [username]: '' }));
+      await sendStaffPasswordReset(cleanEmail);
       onToast(
         'success',
-        opts.resetToDefault
-          ? `Senha de ${data.consultant.display_name} redefinida com segurança. Nenhuma senha é exibida na tela.`
-          : `Nova senha de ${data.consultant.display_name} salva com sucesso! Já vale no próximo login.`
+        `Link seguro de definição/redefinição de senha enviado para ${cleanEmail}. Nenhuma senha é exibida na tela.`
       );
     } catch (err) {
-      onToast('error', err instanceof Error ? err.message : 'Erro ao atualizar consultor.');
+      onToast(
+        'error',
+        err instanceof Error ? err.message : 'Não foi possível enviar o link seguro de senha.'
+      );
     } finally {
-      setBusyConsultantAction(null);
+      setSendingResetEmail(null);
     }
   };
 
@@ -4444,10 +4451,10 @@ export function TabSeguradoras({
             <div className="flex items-center justify-between border-b border-border/70 pb-3">
               <div>
                 <h3 className="font-display text-lg font-bold text-ink">
-                  Redefinir Senhas dos Consultores
+                  Acesso e Redefinição Segura dos Consultores
                 </h3>
                 <p className="text-xs text-ink-muted">
-                  Defina diretamente uma nova senha para qualquer consultor (sem precisar da senha atual) ou restaure a senha inicial padrão.
+                  Envie um link seguro de definição ou redefinição de senha para o e-mail do consultor (nenhuma senha é exibida ou armazenada na tela).
                 </p>
               </div>
               <button
@@ -4477,122 +4484,72 @@ export function TabSeguradoras({
             </div>
 
             <div className="mt-4 space-y-2.5">
-              {consultantOnlyProfiles.map((profile) => {
-                const busyRow = busyConsultantAction === profile.username;
-                const showPass = Boolean(showDraftPasswords[profile.username]);
-                return (
-                  <div
-                    key={profile.username}
-                    className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-surface p-3.5 sm:flex-row sm:items-center"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      {profile.avatar_url ? (
-                        <img
-                          src={profile.avatar_url}
-                          alt={profile.display_name}
-                          className="h-10 w-10 shrink-0 rounded-full border border-border object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-soft text-xs font-extrabold text-brand-text">
-                          {profile.display_name.slice(0, 2).toUpperCase()}
-                        </div>
-                      )}
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-xs font-bold text-ink truncate">
-                            {profile.display_name}
-                          </span>
-                          <span className="rounded border border-border bg-card px-2 py-0.5 font-mono text-[11px] text-ink-muted">
-                            {profile.username}
-                          </span>
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                              profile.active
-                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                : 'bg-brand-soft text-brand-text'
-                            }`}
-                          >
-                            {profile.active ? 'Ativo' : 'Bloqueado'}
-                          </span>
-                        </div>
-                        <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
-                          {profile.whatsapp && (
-                            <span className="inline-flex items-center gap-1">
-                              <Phone className="h-3 w-3" /> {profile.whatsapp}
+              {cloudStaffProfiles
+                .filter((p) => p.role === 'consultant')
+                .map((staff) => {
+                  const busyMail = sendingResetEmail === staff.email;
+                  return (
+                    <div
+                      key={staff.uid}
+                      className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-surface p-3.5 sm:flex-row sm:items-center"
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        {staff.photoDataUrl ? (
+                          <img
+                            src={staff.photoDataUrl}
+                            alt={staff.name}
+                            className="h-10 w-10 shrink-0 rounded-full border border-border object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-soft text-xs font-extrabold text-brand-text">
+                            {staff.name.slice(0, 2).toUpperCase()}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-xs font-bold text-ink">
+                              {staff.name}
                             </span>
-                          )}
-                          <span>
-                            Último login:{' '}
-                            {profile.last_login_at
-                              ? formatDateTimePt(profile.last_login_at)
-                              : 'Nunca acessou'}
-                          </span>
-                        </p>
+                            {staff.username && (
+                              <span className="rounded border border-border bg-card px-2 py-0.5 font-mono text-[11px] text-ink-muted">
+                                @{staff.username}
+                              </span>
+                            )}
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                staff.active
+                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-brand-soft text-brand-text'
+                              }`}
+                            >
+                              {staff.active ? 'Ativo' : 'Inativo'}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
+                            <span className="font-mono">{staff.email}</span>
+                            {staff.whatsapp && (
+                              <span className="inline-flex items-center gap-1">
+                                <Phone className="h-3 w-3" /> {staff.whatsapp}
+                              </span>
+                            )}
+                          </p>
+                        </div>
                       </div>
-                    </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <div className="relative">
-                        <input
-                          type={showPass ? 'text' : 'password'}
-                          value={consultantPasswordDrafts[profile.username] || ''}
-                          onChange={(e) =>
-                            setConsultantPasswordDrafts((prev) => ({
-                              ...prev,
-                              [profile.username]: e.target.value,
-                            }))
-                          }
-                          placeholder="Nova senha (mín. 6)"
-                          className="w-40 rounded-xl border border-border bg-card py-1.5 pl-2.5 pr-8 text-xs text-ink focus:border-brand focus:outline-none"
-                        />
+                      <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
-                          onClick={() =>
-                            setShowDraftPasswords((prev) => ({
-                              ...prev,
-                              [profile.username]: !prev[profile.username],
-                            }))
-                          }
-                          className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer text-ink-muted hover:text-ink"
-                          aria-label="Mostrar ou ocultar nova senha"
+                          disabled={busyMail}
+                          onClick={() => void handleSendSafePasswordResetLink(staff.email, staff.name)}
+                          className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-brand px-3 py-1.5 text-xs font-bold text-on-brand transition-colors hover:bg-brand-hover disabled:opacity-50"
                         >
-                          {showPass ? (
-                            <EyeOff className="h-3.5 w-3.5" />
-                          ) : (
-                            <Eye className="h-3.5 w-3.5" />
-                          )}
+                          {busyMail ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mail className="h-3.5 w-3.5" />}
+                          Enviar link seguro de senha
                         </button>
                       </div>
-                      <button
-                        type="button"
-                        disabled={busyRow}
-                        onClick={() =>
-                          void handleAdminConsultantPassword(profile.username, {
-                            resetToDefault: false,
-                          })
-                        }
-                        className="cursor-pointer rounded-xl bg-brand px-3 py-1.5 text-xs font-bold text-on-brand transition-colors hover:bg-brand-hover disabled:opacity-50"
-                      >
-                        Definir
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyRow}
-                        onClick={() =>
-                          void handleAdminConsultantPassword(profile.username, {
-                            resetToDefault: true,
-                          })
-                        }
-                        title="Solicitar redefinição segura de senha"
-                        className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-brand-text hover:bg-brand-soft disabled:opacity-50"
-                      >
-                        <RotateCcw className="h-3 w-3" />
-                        Redefinir senha
-                      </button>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
             </div>
           </div>
         </div>
@@ -4614,7 +4571,7 @@ export function TabSeguradoras({
                   Configurações de Seguradoras, Consultores &amp; Gestor
                 </h3>
                 <p className="text-xs text-ink-muted">
-                  Gerencie o catálogo de seguradoras e redefina diretamente as senhas dos consultores e gestores (sem precisar da senha atual).
+                  Gerencie o catálogo de seguradoras e envie links seguros de acesso (Google ou criação de senha pelo próprio funcionário).
                 </p>
               </div>
               <button
@@ -4647,135 +4604,91 @@ export function TabSeguradoras({
               </div>
 
               <div className="space-y-2.5">
-                {consultantOnlyProfiles.map((profile) => {
-                  const busyRow = busyConsultantAction === profile.username;
-                  const showPass = Boolean(showDraftPasswords[profile.username]);
-                  return (
-                    <div
-                      key={profile.username}
-                      className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-surface p-3.5 sm:flex-row sm:items-center"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        {profile.avatar_url ? (
-                          <img
-                            src={profile.avatar_url}
-                            alt={profile.display_name}
-                            className="h-9 w-9 shrink-0 rounded-full border border-border object-cover"
-                          />
-                        ) : (
-                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-soft text-xs font-extrabold text-brand-text">
-                            {profile.display_name.slice(0, 2).toUpperCase()}
-                          </div>
-                        )}
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs font-bold text-ink">
-                              {profile.display_name}
-                            </span>
-                            <span className="rounded border border-border bg-card px-2 py-0.5 font-mono text-[11px] text-ink-muted">
-                              {profile.username}
-                            </span>
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                profile.active
-                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                  : 'bg-brand-soft text-brand-text'
-                              }`}
-                            >
-                              {profile.active ? 'Ativo' : 'Bloqueado'}
-                            </span>
-                          </div>
-                          <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
-                            {profile.whatsapp && (
-                              <span className="inline-flex items-center gap-1">
-                                <Phone className="h-3 w-3" /> {profile.whatsapp}
+                {cloudStaffProfiles
+                  .filter((p) => p.role === 'consultant')
+                  .map((staff) => {
+                    const busyMail = sendingResetEmail === staff.email;
+                    const legacyMatch = consultants.find(
+                      (c) =>
+                        c.username === staff.username ||
+                        c.display_name.toLowerCase() === staff.name.toLowerCase()
+                    );
+                    const busyRow = legacyMatch && busyConsultantAction === legacyMatch.username;
+                    return (
+                      <div
+                        key={staff.uid}
+                        className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-surface p-3.5 sm:flex-row sm:items-center"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          {staff.photoDataUrl ? (
+                            <img
+                              src={staff.photoDataUrl}
+                              alt={staff.name}
+                              className="h-9 w-9 shrink-0 rounded-full border border-border object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand-soft text-xs font-extrabold text-brand-text">
+                              {staff.name.slice(0, 2).toUpperCase()}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs font-bold text-ink">{staff.name}</span>
+                              {staff.username && (
+                                <span className="rounded border border-border bg-card px-2 py-0.5 font-mono text-[11px] text-ink-muted">
+                                  @{staff.username}
+                                </span>
+                              )}
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                  staff.active
+                                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                    : 'bg-brand-soft text-brand-text'
+                                }`}
+                              >
+                                {staff.active ? 'Ativo' : 'Inativo'}
                               </span>
-                            )}
-                            <span>
-                              Último login:{' '}
-                              {profile.last_login_at
-                                ? formatDateTimePt(profile.last_login_at)
-                                : 'Nunca acessou'}
-                            </span>
-                          </p>
+                            </div>
+                            <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
+                              <span className="font-mono">{staff.email}</span>
+                              {staff.whatsapp && (
+                                <span className="inline-flex items-center gap-1">
+                                  <Phone className="h-3 w-3" /> {staff.whatsapp}
+                                </span>
+                              )}
+                            </p>
+                          </div>
                         </div>
-                      </div>
 
-                      <div className="flex flex-wrap items-center gap-2">
-                        <div className="relative">
-                          <input
-                            type={showPass ? 'text' : 'password'}
-                            value={consultantPasswordDrafts[profile.username] || ''}
-                            onChange={(e) =>
-                              setConsultantPasswordDrafts((prev) => ({
-                                ...prev,
-                                [profile.username]: e.target.value,
-                              }))
-                            }
-                            placeholder="Nova senha (mín. 6)"
-                            className="w-40 rounded-xl border border-border bg-card py-1.5 pl-2.5 pr-8 text-xs text-ink focus:border-brand focus:outline-none"
-                          />
+                        <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            onClick={() =>
-                              setShowDraftPasswords((prev) => ({
-                                ...prev,
-                                [profile.username]: !prev[profile.username],
-                              }))
-                            }
-                            className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer text-ink-muted hover:text-ink"
-                            aria-label="Mostrar ou ocultar nova senha"
+                            disabled={busyMail}
+                            onClick={() => void handleSendSafePasswordResetLink(staff.email, staff.name)}
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-semibold text-brand-text hover:bg-brand-soft disabled:opacity-50"
                           >
-                            {showPass ? (
-                              <EyeOff className="h-3.5 w-3.5" />
-                            ) : (
-                              <Eye className="h-3.5 w-3.5" />
-                            )}
+                            {busyMail ? <Loader2 className="h-3 w-3 animate-spin" /> : <Mail className="h-3 w-3" />}
+                            Enviar link de senha
                           </button>
+                          {legacyMatch && (
+                            <button
+                              type="button"
+                              disabled={Boolean(busyRow)}
+                              onClick={() => void handleToggleConsultantActive(legacyMatch)}
+                              className="cursor-pointer rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-ink-muted hover:text-ink disabled:opacity-50"
+                            >
+                              {legacyMatch.active ? 'Desativar' : 'Ativar'}
+                            </button>
+                          )}
                         </div>
-                        <button
-                          type="button"
-                          disabled={busyRow}
-                          onClick={() =>
-                            void handleAdminConsultantPassword(profile.username, {
-                              resetToDefault: false,
-                            })
-                          }
-                          className="cursor-pointer rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-ink hover:border-brand/50 disabled:opacity-50"
-                        >
-                          Definir
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyRow}
-                          onClick={() =>
-                            void handleAdminConsultantPassword(profile.username, {
-                              resetToDefault: true,
-                            })
-                          }
-                          title="Solicitar redefinição segura de senha"
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-brand-text hover:bg-brand-soft disabled:opacity-50"
-                        >
-                          <RotateCcw className="h-3 w-3" />
-                          Redefinir senha
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyRow}
-                          onClick={() => void handleToggleConsultantActive(profile)}
-                          className="cursor-pointer rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-ink-muted hover:text-ink disabled:opacity-50"
-                        >
-                          {profile.active ? 'Desativar' : 'Ativar'}
-                        </button>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
               </div>
             </div>
 
             {/* Seção 1B: Gestores Cadastrados */}
-            {gestorProfiles.length > 0 && (
+            {cloudStaffProfiles.some((p) => p.role === 'gestor') && (
               <div className="mt-5 space-y-3 border-t border-border/70 pt-5">
                 <div className="flex items-center gap-2">
                   <ShieldCheck className="h-4 w-4 text-brand-text" />
@@ -4783,133 +4696,89 @@ export function TabSeguradoras({
                 </div>
 
                 <div className="space-y-2.5">
-                  {gestorProfiles.map((profile) => {
-                    const busyRow = busyConsultantAction === profile.username;
-                    const showPass = Boolean(showDraftPasswords[profile.username]);
-                    return (
-                      <div
-                        key={profile.username}
-                        className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-surface p-3.5 sm:flex-row sm:items-center"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          {profile.avatar_url ? (
-                            <img
-                              src={profile.avatar_url}
-                              alt={profile.display_name}
-                              className="h-9 w-9 shrink-0 rounded-full border border-border object-cover"
-                            />
-                          ) : (
-                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-sky-500/15 text-xs font-extrabold text-sky-700">
-                              {profile.display_name.slice(0, 2).toUpperCase()}
-                            </div>
-                          )}
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-xs font-bold text-ink">
-                                {profile.display_name}
-                              </span>
-                              <span className="rounded border border-border bg-card px-2 py-0.5 font-mono text-[11px] text-ink-muted">
-                                {profile.username}
-                              </span>
-                              <span className="rounded-full border border-sky-300/70 bg-sky-500/10 px-2 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300">
-                                Gestor
-                              </span>
-                              <span
-                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                  profile.active
-                                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                    : 'bg-brand-soft text-brand-text'
-                                }`}
-                              >
-                                {profile.active ? 'Ativo' : 'Bloqueado'}
-                              </span>
-                            </div>
-                            <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
-                              {profile.whatsapp && (
-                                <span className="inline-flex items-center gap-1">
-                                  <Phone className="h-3 w-3" /> {profile.whatsapp}
+                  {cloudStaffProfiles
+                    .filter((p) => p.role === 'gestor')
+                    .map((staff) => {
+                      const busyMail = sendingResetEmail === staff.email;
+                      const legacyMatch = consultants.find(
+                        (c) =>
+                          c.username === staff.username ||
+                          c.display_name.toLowerCase() === staff.name.toLowerCase()
+                      );
+                      const busyRow = legacyMatch && busyConsultantAction === legacyMatch.username;
+                      return (
+                        <div
+                          key={staff.uid}
+                          className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-surface p-3.5 sm:flex-row sm:items-center"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            {staff.photoDataUrl ? (
+                              <img
+                                src={staff.photoDataUrl}
+                                alt={staff.name}
+                                className="h-9 w-9 shrink-0 rounded-full border border-border object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-sky-500/15 text-xs font-extrabold text-sky-700">
+                                {staff.name.slice(0, 2).toUpperCase()}
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-xs font-bold text-ink">{staff.name}</span>
+                                {staff.username && (
+                                  <span className="rounded border border-border bg-card px-2 py-0.5 font-mono text-[11px] text-ink-muted">
+                                    @{staff.username}
+                                  </span>
+                                )}
+                                <span className="rounded-full border border-sky-300/70 bg-sky-500/10 px-2 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300">
+                                  Gestor
                                 </span>
-                              )}
-                              <span>
-                                Último login:{' '}
-                                {profile.last_login_at
-                                  ? formatDateTimePt(profile.last_login_at)
-                                  : 'Nunca acessou'}
-                              </span>
-                            </p>
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                    staff.active
+                                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                      : 'bg-brand-soft text-brand-text'
+                                  }`}
+                                >
+                                  {staff.active ? 'Ativo' : 'Inativo'}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-ink-muted">
+                                <span className="font-mono">{staff.email}</span>
+                                {staff.whatsapp && (
+                                  <span className="inline-flex items-center gap-1">
+                                    <Phone className="h-3 w-3" /> {staff.whatsapp}
+                                  </span>
+                                )}
+                              </p>
+                            </div>
                           </div>
-                        </div>
 
-                        <div className="flex flex-wrap items-center gap-2">
-                          <div className="relative">
-                            <input
-                              type={showPass ? 'text' : 'password'}
-                              value={consultantPasswordDrafts[profile.username] || ''}
-                              onChange={(e) =>
-                                setConsultantPasswordDrafts((prev) => ({
-                                  ...prev,
-                                  [profile.username]: e.target.value,
-                                }))
-                              }
-                              placeholder="Nova senha (mín. 6)"
-                              className="w-40 rounded-xl border border-border bg-card py-1.5 pl-2.5 pr-8 text-xs text-ink focus:border-brand focus:outline-none"
-                            />
+                          <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
-                              onClick={() =>
-                                setShowDraftPasswords((prev) => ({
-                                  ...prev,
-                                  [profile.username]: !prev[profile.username],
-                                }))
-                              }
-                              className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer text-ink-muted hover:text-ink"
-                              aria-label="Mostrar ou ocultar nova senha"
+                              disabled={busyMail}
+                              onClick={() => void handleSendSafePasswordResetLink(staff.email, staff.name)}
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-semibold text-brand-text hover:bg-brand-soft disabled:opacity-50"
                             >
-                              {showPass ? (
-                                <EyeOff className="h-3.5 w-3.5" />
-                              ) : (
-                                <Eye className="h-3.5 w-3.5" />
-                              )}
+                              {busyMail ? <Loader2 className="h-3 w-3 animate-spin" /> : <Mail className="h-3 w-3" />}
+                              Enviar link de senha
                             </button>
+                            {legacyMatch && (
+                              <button
+                                type="button"
+                                disabled={Boolean(busyRow)}
+                                onClick={() => void handleToggleConsultantActive(legacyMatch)}
+                                className="cursor-pointer rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-ink-muted hover:text-ink disabled:opacity-50"
+                              >
+                                {legacyMatch.active ? 'Desativar' : 'Ativar'}
+                              </button>
+                            )}
                           </div>
-                          <button
-                            type="button"
-                            disabled={busyRow}
-                            onClick={() =>
-                              void handleAdminConsultantPassword(profile.username, {
-                                resetToDefault: false,
-                              })
-                            }
-                            className="cursor-pointer rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-ink hover:border-brand/50 disabled:opacity-50"
-                          >
-                            Definir
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyRow}
-                            onClick={() =>
-                              void handleAdminConsultantPassword(profile.username, {
-                                resetToDefault: true,
-                              })
-                            }
-                            title="Solicitar redefinição segura de senha"
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-brand-text hover:bg-brand-soft disabled:opacity-50"
-                          >
-                            <RotateCcw className="h-3 w-3" />
-                            Redefinir senha
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyRow}
-                            onClick={() => void handleToggleConsultantActive(profile)}
-                            className="cursor-pointer rounded-xl border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-ink-muted hover:text-ink disabled:opacity-50"
-                          >
-                            {profile.active ? 'Desativar' : 'Ativar'}
-                          </button>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
                 </div>
               </div>
             )}
@@ -5119,6 +4988,14 @@ export function TabSeguradoras({
             <StaffAccessPanel
               onToast={onToast}
               onProfilesUpdated={setCloudStaffProfiles}
+              currentAppUser={{
+                uid: auth.currentUser?.uid || String(user.id),
+                email: user.email,
+                name: user.name,
+                avatar_url: user.avatar_url,
+                role: user.role,
+              }}
+              legacyConsultants={consultants}
             />
           </div>
         </div>
@@ -5140,6 +5017,7 @@ export function TabSeguradoras({
           actorUid={auth.currentUser?.uid || String(user.id)}
           actorName={user.name}
           actorEmail={user.email}
+          actorRole={user.role}
           onLogosChanged={setLogosById}
           onSyncPendingLogos={() => syncPendingSeguradorasQueue({ force: true })}
           onBindingChanged={(updatedBinding) =>
@@ -5213,21 +5091,48 @@ export function TabSeguradoras({
         }}
         consultantProfile={(() => {
           if (!releaseTermOrder) return null;
-          const match = findMatchingStaffProfile(cloudStaffProfiles, {
-            username: releaseTermOrder.consultant_username,
-            name: releaseTermOrder.consultant_name || user.name,
-            uid: auth.currentUser?.uid,
-            email: user.email,
-          });
-          if (!match) {
-            return {
-              name: releaseTermOrder.consultant_name || releaseTermOrder.consultant_username || user.name,
-              photoDataUrl: user.avatar_url || null,
-            };
-          }
+          const orderUsername = releaseTermOrder.consultant_username?.trim();
+          const orderName = releaseTermOrder.consultant_name?.trim();
+          const hasOrderConsultant = Boolean(orderUsername || orderName);
+
+          const match = hasOrderConsultant
+            ? findMatchingStaffProfile(cloudStaffProfiles, {
+                username: orderUsername,
+                name: orderName,
+              })
+            : findMatchingStaffProfile(cloudStaffProfiles, {
+                uid: auth.currentUser?.uid,
+                email: user.email,
+                username: user.username,
+                name: user.name,
+              });
+
+          const legacyFallback = hasOrderConsultant
+            ? consultants.find(
+                (c) =>
+                  (orderUsername &&
+                    normalizeConsultantUsername(c.username) ===
+                      normalizeConsultantUsername(orderUsername)) ||
+                  (orderName &&
+                    c.display_name.trim().toLowerCase() === orderName.toLowerCase())
+              )
+            : undefined;
+
+          const resolvedName =
+            match?.name ||
+            legacyFallback?.display_name ||
+            orderName ||
+            orderUsername ||
+            user.name;
+
+          const resolvedPhoto =
+            match?.photoDataUrl ||
+            legacyFallback?.avatar_url ||
+            (!hasOrderConsultant ? user.avatar_url || null : null);
+
           return {
-            name: match.name || releaseTermOrder.consultant_name || user.name,
-            photoDataUrl: match.photoDataUrl || null,
+            name: resolvedName,
+            photoDataUrl: resolvedPhoto,
           };
         })()}
         onClose={() => setReleaseTermOrder(null)}

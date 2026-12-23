@@ -271,7 +271,20 @@ function writeFallbackStorageMap(map: Record<string, SeguradoraLogoRecord>): voi
   try {
     localStorage.setItem(LOGOS_FALLBACK_STORAGE_KEY, JSON.stringify(map));
   } catch {
-    // Se exceder cota do localStorage, mantemos ao menos os metadados + IndexedDB
+    // Se exceder cota do localStorage, prioriza itens pendentes locais para não perder envios
+    try {
+      const pendingOnly: Record<string, SeguradoraLogoRecord> = {};
+      for (const [id, rec] of Object.entries(map)) {
+        if (rec.pendingSync) pendingOnly[id] = rec;
+      }
+      if (Object.keys(pendingOnly).length > 0) {
+        localStorage.setItem(LOGOS_FALLBACK_STORAGE_KEY, JSON.stringify(pendingOnly));
+      } else {
+        localStorage.removeItem(LOGOS_FALLBACK_STORAGE_KEY);
+      }
+    } catch {
+      // IndexedDB e metadados preservam o restante
+    }
   }
 }
 

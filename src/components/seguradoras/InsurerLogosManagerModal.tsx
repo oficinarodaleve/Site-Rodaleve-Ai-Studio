@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { InsurerCompany, InsurerEntityType, SeguradoraLogoRecord } from '../../types';
+import type { InsurerCompany, InsurerEntityType, SeguradoraLogoRecord, UserRole } from '../../types';
 import {
   DEFAULT_INSURERS_SEED,
   normalizeInsurerNameKey,
@@ -53,6 +53,7 @@ interface InsurerLogosManagerModalProps {
   actorUid?: string | null;
   actorName?: string | null;
   actorEmail?: string | null;
+  actorRole?: UserRole | string | null;
   onLogosChanged: (nextMap: Record<string, SeguradoraLogoRecord>) => void;
   onSyncPendingLogos?: () => Promise<void> | void;
   onBindingChanged?: (binding: InsurerBindingDoc) => void;
@@ -131,6 +132,7 @@ export function InsurerLogosManagerModal({
   actorUid,
   actorName,
   actorEmail,
+  actorRole,
   onLogosChanged,
   onSyncPendingLogos,
   onBindingChanged,
@@ -382,6 +384,7 @@ export function InsurerLogosManagerModal({
         actorUid,
         actorName,
         actorEmail,
+        actorRole,
       });
       if (!res.ok || !res.record) {
         onToast?.(res.error || 'Falha ao enviar logo.', 'error');
@@ -414,6 +417,7 @@ export function InsurerLogosManagerModal({
         actorUid,
         actorName,
         actorEmail,
+        actorRole,
         existingRecord: existing,
       });
       if (!res.ok) {

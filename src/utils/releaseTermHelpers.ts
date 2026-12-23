@@ -127,3 +127,39 @@ export function ensureSvgLogoDimensions(dataUrl: string): string {
     return dataUrl;
   }
 }
+
+function escapeHtmlAttrAndText(value: string): string {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function getConsultantInitials(name: string): string {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'RL';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+export function buildReleaseTermConsultantSignatureHtml(params: {
+  consultantName: string;
+  consultantPhotoUrl?: string | null;
+}): string {
+  const safeName = escapeHtmlAttrAndText(params.consultantName || 'Rodaleve');
+  const photo = String(params.consultantPhotoUrl || '').trim();
+  const avatarHtml = photo
+    ? `<img src="${escapeHtmlAttrAndText(photo)}" alt="${safeName}" class="sig-avatar" />`
+    : `<span class="sig-initials">${escapeHtmlAttrAndText(getConsultantInitials(params.consultantName || 'RL'))}</span>`;
+
+  return `<div class="sig-box">
+            <div class="sig-consultant-row">
+              ${avatarHtml}
+              <span>Assinatura do consultor</span>
+            </div>
+            <div class="sig-sub">${safeName}</div>
+          </div>`;
+}
+

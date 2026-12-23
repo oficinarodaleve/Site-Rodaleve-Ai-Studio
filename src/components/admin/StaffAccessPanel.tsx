@@ -23,6 +23,7 @@ import {
   type StaffRole,
   composeStaffFullName,
   compressStaffPhotoFile,
+  createStaffSyncHandlers,
   deleteStaffInviteGuarded,
   deleteStaffProfileGuarded,
   hasFirebaseStaffSession,
@@ -31,19 +32,39 @@ import {
   isGestorOrAdminRole,
   listStaffInvites,
   listStaffProfiles,
+  loadCachedStaffInvites,
+  loadCachedStaffProfiles,
+  mergeTeamWithLegacyMigration,
   normalizeStaffEmail,
   resolveCurrentFirebaseStaffProfile,
   sanitizeStaffUsername,
+  saveCachedStaffInvites,
+  saveCachedStaffProfiles,
+  seedMissingLegacyInvitesToCloud,
   sendStaffPasswordReset,
   splitStaffNameParts,
   updateStaffProfileRoleOrStatus,
   upsertStaffInvite,
 } from '../../lib/staffProfiles';
+import {
+  flushOfflineMutations,
+  isOfflineOrQuotaError,
+  listOfflineMutations,
+} from '../../lib/offlineMutationQueue';
+import type { ConsultantProfile, UserRole } from '../../types';
 import { parseMicroworkAliasesInput } from '../../utils/consultantScope';
 
 interface StaffAccessPanelProps {
   onToast: (type: 'success' | 'error', msg: string) => void;
   onProfilesUpdated?: (profiles: StaffProfileDoc[]) => void;
+  currentAppUser?: {
+    uid?: string;
+    email?: string;
+    name?: string;
+    avatar_url?: string;
+    role?: UserRole | string;
+  } | null;
+  legacyConsultants?: ConsultantProfile[];
 }
 
 type EditableEntry =
@@ -98,19 +119,45 @@ function getInitials(name?: string, email?: string): string {
   return (parts[0] || 'RL').slice(0, 2).toUpperCase();
 }
 
-export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPanelProps) {
+function collectPendingTeamIds(): Set<string> {
+  const pending = listOfflineMutations({ entityTypes: ['staff_invite', 'staff_profile'] });
+  return new Set(pending.map((m) => m.entityId));
+}
+
+export function StaffAccessPanel({
+  onToast,
+  onProfilesUpdated,
+  currentAppUser,
+  legacyConsultants = [],
+}: StaffAccessPanelProps) {
   const [fbReady, setFbReady] = useState(false);
-  const [fbSignedIn, setFbSignedIn] = useState(false);
-  const [fbEmail, setFbEmail] = useState<string>('');
+  const [fbSignedIn, setFbSignedIn] = useState(() => hasFirebaseStaffSession(auth.currentUser));
+  const [fbEmail, setFbEmail] = useState<string>(() => auth.currentUser?.email || '');
   const [callerProfile, setCallerProfile] = useState<StaffProfileDoc | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [syncingPending, setSyncingPending] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [sendingResetFor, setSendingResetFor] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [offlineWarning, setOfflineWarning] = useState<string | null>(null);
+  const [pendingSyncIds, setPendingSyncIds] = useState<Set<string>>(() => collectPendingTeamIds());
+  const seededCloudOnceRef = useRef(false);
 
-  const [invites, setInvites] = useState<StaffInviteDoc[]>([]);
-  const [profiles, setProfiles] = useState<StaffProfileDoc[]>([]);
+  const initialMerged = useMemo(
+    () =>
+      mergeTeamWithLegacyMigration({
+        legacyConsultants,
+        invites: loadCachedStaffInvites(),
+        profiles: loadCachedStaffProfiles(),
+        currentAdmin: currentAppUser,
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
+  const [invites, setInvites] = useState<StaffInviteDoc[]>(initialMerged.invites);
+  const [profiles, setProfiles] = useState<StaffProfileDoc[]>(initialMerged.profiles);
 
   // Novo cadastro completo
   const [newEmail, setNewEmail] = useState('');
@@ -132,10 +179,16 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
 
-  const callerUid = auth.currentUser?.uid || callerProfile?.uid || '';
-  const callerEmailNorm = normalizeStaffEmail(fbEmail || callerProfile?.email);
-  const callerIsAdmin = Boolean(callerProfile && isAdminRole(callerProfile.role));
-  const callerCanManageTeam = Boolean(callerProfile && isGestorOrAdminRole(callerProfile.role));
+  const effectiveCallerRole: StaffRole | UserRole | null =
+    callerProfile?.role ||
+    (currentAppUser?.role ? (currentAppUser.role as StaffRole | UserRole) : null);
+  const callerUid = auth.currentUser?.uid || callerProfile?.uid || currentAppUser?.uid || '';
+  const callerEmailNorm = normalizeStaffEmail(
+    fbEmail || callerProfile?.email || currentAppUser?.email
+  );
+  const callerIsAdmin = Boolean(isAdminRole(effectiveCallerRole));
+  const callerCanManageTeam = Boolean(isGestorOrAdminRole(effectiveCallerRole));
+  const canUsePanel = fbSignedIn || callerCanManageTeam;
 
   const activeAdminEmails = useMemo(() => {
     const set = new Set<string>();
@@ -149,15 +202,25 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
   }, [invites, profiles]);
 
   useEffect(() => {
+    saveCachedStaffInvites(initialMerged.invites);
+    saveCachedStaffProfiles(initialMerged.profiles);
+    onProfilesUpdated?.(initialMerged.combinedProfiles);
+  }, [initialMerged, onProfilesUpdated]);
+
+  useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       setFbReady(true);
       const valid = hasFirebaseStaffSession(user);
       setFbSignedIn(valid);
       setFbEmail(valid ? user?.email || '' : '');
       if (valid) {
-        void resolveCurrentFirebaseStaffProfile().then((prof) => {
-          setCallerProfile(prof);
-        });
+        void resolveCurrentFirebaseStaffProfile()
+          .then((prof) => {
+            setCallerProfile(prof);
+          })
+          .catch(() => {
+            // Mantém reconhecimento via perfil em cache/sessão em caso de cota 429
+          });
       } else {
         setCallerProfile(null);
       }
@@ -165,38 +228,107 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
     return () => unsub();
   }, []);
 
+  const applyLocalCachedTeamState = useCallback(() => {
+    const merged = mergeTeamWithLegacyMigration({
+      legacyConsultants,
+      invites: loadCachedStaffInvites(),
+      profiles: loadCachedStaffProfiles(),
+      currentAdmin: currentAppUser,
+    });
+    saveCachedStaffInvites(merged.invites);
+    saveCachedStaffProfiles(merged.profiles);
+    setInvites(merged.invites);
+    setProfiles(merged.profiles);
+    setPendingSyncIds(collectPendingTeamIds());
+    onProfilesUpdated?.(merged.combinedProfiles);
+    return merged;
+  }, [currentAppUser, legacyConsultants, onProfilesUpdated]);
+
   const refreshLists = useCallback(async () => {
-    if (!hasFirebaseStaffSession(auth.currentUser)) return;
+    if (!hasFirebaseStaffSession(auth.currentUser)) {
+      applyLocalCachedTeamState();
+      setOfflineWarning(
+        'Modo local ativo (sem sessão Firebase neste momento). Edições serão salvas no cache local como Pendente de sincronização.'
+      );
+      return;
+    }
     setLoading(true);
     setErrorMsg(null);
+    setOfflineWarning(null);
     try {
       const [profResolved, invList, profList] = await Promise.all([
-        resolveCurrentFirebaseStaffProfile(),
+        resolveCurrentFirebaseStaffProfile().catch(() => null),
         listStaffInvites(),
         listStaffProfiles(),
       ]);
+      const resolvedRole = profResolved?.role || effectiveCallerRole;
       if (profResolved) {
         setCallerProfile(profResolved);
       }
-      setInvites(invList);
-      setProfiles(profList);
-      onProfilesUpdated?.(profList);
+      const merged = mergeTeamWithLegacyMigration({
+        legacyConsultants,
+        invites: invList,
+        profiles: profList,
+        currentAdmin: currentAppUser,
+      });
+      saveCachedStaffInvites(merged.invites);
+      saveCachedStaffProfiles(merged.profiles);
+      setInvites(merged.invites);
+      setProfiles(merged.profiles);
+      setPendingSyncIds(collectPendingTeamIds());
+      onProfilesUpdated?.(merged.combinedProfiles);
+
+      if (
+        !seededCloudOnceRef.current &&
+        merged.missingInvitesToSeed.length > 0 &&
+        isGestorOrAdminRole(resolvedRole)
+      ) {
+        seededCloudOnceRef.current = true;
+        void seedMissingLegacyInvitesToCloud(merged.missingInvitesToSeed, resolvedRole).catch(() => {});
+      }
     } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Não foi possível carregar a lista de funcionários do Firestore.';
-      setErrorMsg(msg);
+      if (isOfflineOrQuotaError(err)) {
+        applyLocalCachedTeamState();
+        setOfflineWarning(
+          'Firebase/cota temporariamente indisponível — exibindo equipe migrada e salva no cache local.'
+        );
+      } else {
+        applyLocalCachedTeamState();
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível carregar a lista de funcionários do Firestore.';
+        setErrorMsg(msg);
+      }
     } finally {
       setLoading(false);
     }
-  }, [onProfilesUpdated]);
+  }, [applyLocalCachedTeamState, currentAppUser, effectiveCallerRole, legacyConsultants, onProfilesUpdated]);
 
   useEffect(() => {
     if (fbReady && fbSignedIn) {
       void refreshLists();
     }
   }, [fbReady, fbSignedIn, refreshLists]);
+
+  const handleSyncPendingTeam = async () => {
+    if (!hasFirebaseStaffSession(auth.currentUser)) {
+      onToast('error', 'Entre com uma conta Google ou E-mail/Senha no Firebase para sincronizar.');
+      return;
+    }
+    setSyncingPending(true);
+    try {
+      const res = await flushOfflineMutations(createStaffSyncHandlers(), { force: true });
+      await refreshLists();
+      if (res.synced > 0) {
+        onToast('success', `${res.synced} alteração(ões) da equipe sincronizada(s) com o Firebase.`);
+      } else if (res.failed > 0) {
+        onToast('error', 'A nuvem ainda está sem cota ou indisponível. Alterações seguem salvas no cache local.');
+      }
+    } finally {
+      setSyncingPending(false);
+    }
+  };
 
   const handlePhotoFileSelected = async (
     file: File | undefined,
@@ -223,7 +355,7 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
     setErrorMsg(null);
     try {
       const fullName = composeStaffFullName(newFirstName, newLastName, newEmail.split('@')[0]);
-      await upsertStaffInvite({
+      const result = await upsertStaffInvite({
         email: newEmail,
         name: fullName,
         firstName: newFirstName,
@@ -234,7 +366,7 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
         photoDataUrl: newPhotoDataUrl,
         role: newRole,
         active: newActive,
-        callerRole: callerProfile?.role,
+        callerRole: effectiveCallerRole,
       });
       setNewEmail('');
       setNewFirstName('');
@@ -245,11 +377,19 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
       setNewPhotoDataUrl('');
       setNewRole('consultant');
       setNewActive(true);
-      await refreshLists();
-      onToast(
-        'success',
-        'Usuário salvo na nuvem! Ele já pode entrar com Google ou criar a própria senha no 1º acesso.'
-      );
+      applyLocalCachedTeamState();
+      if (result.synced) {
+        await refreshLists();
+        onToast(
+          'success',
+          'Usuário salvo na nuvem! Ele já pode entrar com Google ou criar a própria senha no 1º acesso.'
+        );
+      } else {
+        onToast(
+          'success',
+          `Usuário salvo no cache local (Pendente de sincronização): ${result.pendingReason || 'cota/conexão indisponível'}`
+        );
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erro ao cadastrar usuário.';
       setErrorMsg(msg);
@@ -271,8 +411,10 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
     setSaving(true);
     try {
       const fullName = composeStaffFullName(trimmedFirst, editing.lastName, editing.email.split('@')[0]);
+      let synced = false;
+      let pendingReason: string | undefined;
       if (editing.kind === 'invite') {
-        await upsertStaffInvite({
+        const res = await upsertStaffInvite({
           email: editing.email,
           name: fullName,
           firstName: trimmedFirst,
@@ -283,10 +425,12 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
           photoDataUrl: editing.photoDataUrl,
           role: editing.role,
           active: editing.active,
-          callerRole: callerProfile?.role,
+          callerRole: effectiveCallerRole,
         });
+        synced = res.synced;
+        pendingReason = res.pendingReason;
       } else {
-        await updateStaffProfileRoleOrStatus(
+        const res = await updateStaffProfileRoleOrStatus(
           editing.uid,
           {
             name: fullName,
@@ -302,15 +446,25 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
           {
             email: editing.email,
             callerUid,
-            callerRole: callerProfile?.role,
+            callerRole: effectiveCallerRole,
             allProfiles: profiles,
             targetProfile: editing.profile,
           }
         );
+        synced = res.synced;
+        pendingReason = res.pendingReason;
       }
       setEditing(null);
-      await refreshLists();
-      onToast('success', 'Perfil atualizado e compartilhado na nuvem.');
+      applyLocalCachedTeamState();
+      if (synced) {
+        await refreshLists();
+        onToast('success', 'Perfil atualizado e compartilhado na nuvem.');
+      } else {
+        onToast(
+          'success',
+          `Perfil salvo no cache local (Pendente de sincronização): ${pendingReason || 'aguardando nuvem.'}`
+        );
+      }
     } catch (err) {
       onToast('error', err instanceof Error ? err.message : 'Erro ao salvar perfil.');
     } finally {
@@ -329,7 +483,7 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
       if (isLastAdmin) {
         throw new Error('Não é possível desativar o último Administrador ativo.');
       }
-      await upsertStaffInvite({
+      const res = await upsertStaffInvite({
         email: invite.email,
         name: invite.name,
         firstName: invite.firstName,
@@ -339,10 +493,15 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
         photoDataUrl: invite.photoDataUrl,
         role: invite.role,
         active: !invite.active,
-        callerRole: callerProfile?.role,
+        callerRole: effectiveCallerRole,
       });
-      await refreshLists();
-      onToast('success', invite.active ? 'Acesso suspenso.' : 'Acesso reativado.');
+      applyLocalCachedTeamState();
+      if (res.synced) {
+        await refreshLists();
+        onToast('success', invite.active ? 'Acesso suspenso.' : 'Acesso reativado.');
+      } else {
+        onToast('success', `${invite.active ? 'Acesso suspenso' : 'Acesso reativado'} localmente (Pendente de sincronização).`);
+      }
     } catch (err) {
       onToast('error', err instanceof Error ? err.message : 'Erro ao atualizar acesso.');
     } finally {
@@ -353,19 +512,24 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
   const handleToggleProfileActive = async (profile: StaffProfileDoc) => {
     setSaving(true);
     try {
-      await updateStaffProfileRoleOrStatus(
+      const res = await updateStaffProfileRoleOrStatus(
         profile.uid,
         { active: !profile.active },
         {
           email: profile.email,
           callerUid,
-          callerRole: callerProfile?.role,
+          callerRole: effectiveCallerRole,
           allProfiles: profiles,
           targetProfile: profile,
         }
       );
-      await refreshLists();
-      onToast('success', profile.active ? 'Usuário desativado.' : 'Usuário reativado.');
+      applyLocalCachedTeamState();
+      if (res.synced) {
+        await refreshLists();
+        onToast('success', profile.active ? 'Usuário desativado.' : 'Usuário reativado.');
+      } else {
+        onToast('success', `${profile.active ? 'Usuário desativado' : 'Usuário reativado'} localmente (Pendente de sincronização).`);
+      }
     } catch (err) {
       onToast('error', err instanceof Error ? err.message : 'Erro ao alterar status.');
     } finally {
@@ -384,26 +548,35 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
 
     setSaving(true);
     try {
+      let synced = false;
       if (deleteTarget.kind === 'invite') {
-        await deleteStaffInviteGuarded({
+        const res = await deleteStaffInviteGuarded({
           invite: deleteTarget.invite,
           callerEmail: callerEmailNorm,
-          callerRole: callerProfile?.role,
+          callerRole: effectiveCallerRole,
           allProfiles: profiles,
           allInvites: invites,
         });
+        synced = res.synced;
       } else {
-        await deleteStaffProfileGuarded({
+        const res = await deleteStaffProfileGuarded({
           profile: deleteTarget.profile,
           callerUid,
-          callerRole: callerProfile?.role,
+          callerRole: effectiveCallerRole,
           allProfiles: profiles,
         });
+        synced = res.synced;
       }
+      const deletedLabel = deleteTarget.label;
       setDeleteTarget(null);
       setDeleteConfirmText('');
-      await refreshLists();
-      onToast('success', `Usuário ${deleteTarget.label} excluído com segurança.`);
+      applyLocalCachedTeamState();
+      if (synced) {
+        await refreshLists();
+        onToast('success', `Usuário ${deletedLabel} excluído com segurança.`);
+      } else {
+        onToast('success', `Exclusão de ${deletedLabel} salva localmente (Pendente de sincronização).`);
+      }
     } catch (err) {
       onToast('error', err instanceof Error ? err.message : 'Erro ao excluir usuário.');
     } finally {
@@ -412,6 +585,13 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
   };
 
   const handleSendPasswordReset = async (email: string) => {
+    if (email.toLowerCase().endsWith('.local')) {
+      onToast(
+        'error',
+        'Edite o e-mail deste membro pelo lápis para informar um e-mail real antes de enviar o link de senha.'
+      );
+      return;
+    }
     setSendingResetFor(email);
     try {
       await sendStaffPasswordReset(email);
@@ -429,7 +609,7 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
     }
   };
 
-  if (fbSignedIn && callerProfile && !callerCanManageTeam) {
+  if (canUsePanel && !callerCanManageTeam) {
     return null;
   }
 
@@ -445,11 +625,22 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
           </div>
           <p className="mt-1 text-xs text-ink-muted">
             Cadastre, edite, desative ou exclua consultores, gestores e administradores. Fotos e nomes
-            ficam salvos no Firestore e refletem no cabeçalho, checklists e assinatura do Termo de Liberação.
+            ficam salvos no Firestore + cache local e refletem no cabeçalho, checklists e assinatura do Termo de Liberação.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {pendingSyncIds.size > 0 && fbSignedIn && (
+            <button
+              type="button"
+              disabled={syncingPending}
+              onClick={() => void handleSyncPendingTeam()}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-800 hover:bg-amber-500/25 disabled:opacity-50 dark:text-amber-200"
+            >
+              {syncingPending ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+              Sincronizar pendentes ({pendingSyncIds.size})
+            </button>
+          )}
           {fbSignedIn ? (
             <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
               <CheckCircle2 className="h-3.5 w-3.5" />
@@ -458,7 +649,7 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
           ) : (
             <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
               <AlertTriangle className="h-3.5 w-3.5" />
-              Firebase Auth necessário
+              Cache local ativo
             </span>
           )}
           <button
@@ -473,13 +664,18 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
         </div>
       </div>
 
-      {!fbSignedIn ? (
+      {!canUsePanel ? (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-900 dark:text-amber-200">
           Para gerenciar usuários e perfis compartilhados na nuvem, conecte-se com uma conta{' '}
           <strong>Google</strong> ou <strong>E-mail/Senha</strong> de Gestor ou Administrador.
         </div>
       ) : (
         <>
+          {offlineWarning && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200">
+              {offlineWarning}
+            </div>
+          )}
           {errorMsg && (
             <div className="rounded-xl border border-brand/30 bg-brand-soft p-3 text-xs text-brand-text">
               {errorMsg}
@@ -720,6 +916,11 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
                                   @{inv.username}
                                 </span>
                               )}
+                              {pendingSyncIds.has(invEmailNorm) && (
+                                <span className="rounded border border-amber-500/35 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-200">
+                                  Pendente de sincronização
+                                </span>
+                              )}
                             </div>
                             <p className="truncate font-mono text-[11px] text-ink-muted">{inv.email}</p>
                             {inv.whatsapp && (
@@ -878,6 +1079,11 @@ export function StaffAccessPanel({ onToast, onProfilesUpdated }: StaffAccessPane
                                 <span className="inline-flex items-center gap-0.5 rounded bg-surface px-1.5 py-0.5 text-[10px] text-ink-muted">
                                   <KeyRound className="h-2.5 w-2.5" />
                                   {prof.authProviders.map(formatProviderLabel).join(' + ')}
+                                </span>
+                              )}
+                              {pendingSyncIds.has(prof.uid) && (
+                                <span className="rounded border border-amber-500/35 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-200">
+                                  Pendente de sincronização
                                 </span>
                               )}
                             </div>

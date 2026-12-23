@@ -225,3 +225,124 @@ test('logo da Rodaleve do Gestor permanece disponível no cache local sem nuvem'
   const asyncHit = await loadCachedRodaleveLogo('');
   assert.equal(asyncHit?.dataUrl, sampleDataUrl);
 });
+
+test('saveSeguradoraLogo mantém logo no cache local como pendente para Admin sob HTTP 403 ou 429 e bloqueia Consultor', async () => {
+  installMockLocalStorage();
+  clearMemoryLogoCacheForTests();
+  const { saveSeguradoraLogo } = await import('../src/lib/seguradorasLogosSync.ts');
+
+  const sampleUpload = {
+    mimeType: 'image/png' as const,
+    dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ',
+  };
+
+  // Consultor deve ser bloqueado imediatamente
+  const deniedConsultant = await saveSeguradoraLogo({
+    insurerName: 'Ative Motos',
+    entityType: 'Associação',
+    preparedUpload: sampleUpload,
+    actorUid: 'u-consult',
+    actorName: 'Consultora Carol',
+    actorRole: 'consultant',
+  });
+  assert.equal(deniedConsultant.ok, false);
+  assert.equal(Object.keys(await loadCachedInsurerLogos()).length, 0);
+
+  // Admin com erro permission-denied (403) mantém logo no cache local como Pendente de sincronização
+  const admin403 = await saveSeguradoraLogo({
+    insurerName: 'Ative Motos',
+    entityType: 'Associação',
+    preparedUpload: sampleUpload,
+    actorUid: 'uid-admin',
+    actorName: 'Administrador Rodaleve',
+    actorRole: 'admin',
+    cloudOps: {
+      hasSession: () => ({ signedIn: true, uid: 'uid-admin' }),
+      writeLogo: async () => {
+        const err = new Error('Missing or insufficient permissions.') as Error & { code?: string };
+        err.code = 'permission-denied';
+        throw err;
+      },
+    },
+  });
+  assert.equal(admin403.ok, true);
+  assert.equal(admin403.synced, false);
+  assert.equal(admin403.pendingSync, true);
+  const after403 = await loadCachedInsurerLogos();
+  assert.equal(after403['ative-motos']?.pendingSync, true);
+  assert.equal(after403['ative-motos']?.data_url, sampleUpload.dataUrl);
+
+  // Gestor sob resource-exhausted (429) também preserva cache local como pendente
+  const gestor429 = await saveSeguradoraLogo({
+    insurerName: 'Pro Motos',
+    entityType: 'Associação',
+    preparedUpload: sampleUpload,
+    actorUid: 'uid-gestor',
+    actorName: 'Gestor Rodaleve',
+    actorRole: 'gestor',
+    cloudOps: {
+      hasSession: () => ({ signedIn: true, uid: 'uid-gestor' }),
+      writeLogo: async () => {
+        const err = new Error('Quota exceeded.') as Error & { code?: string };
+        err.code = 'resource-exhausted';
+        throw err;
+      },
+    },
+  });
+  assert.equal(gestor429.ok, true);
+  assert.equal(gestor429.pendingSync, true);
+  assert.equal(listOfflineMutations({ entityTypes: ['seguradora_logo'] }).length, 2);
+});
+
+test('mergeTeamWithLegacyMigration migra anacaroline, kailanealmeida e lazarovictor sem duplicar Admin nem perder aliases', async () => {
+  installMockLocalStorage();
+  const {
+    findMatchingStaffProfile,
+    mergeTeamWithLegacyMigration,
+  } = await import('../src/lib/staffProfiles.ts');
+
+  const merged = mergeTeamWithLegacyMigration({
+    legacyConsultants: [
+      {
+        id: 1,
+        username: 'anacaroline',
+        display_name: 'Ana Caroline',
+        role: 'consultant',
+        avatar_url: 'data:image/jpeg;base64,CAROLPHOTO',
+        active: true,
+        updated_at: '',
+      },
+    ],
+    invites: [],
+    profiles: [
+      {
+        uid: 'uid-admin-1',
+        email: 'lazarovictor.rodaleve@gmail.com',
+        name: 'Lazaro Victor',
+        role: 'admin',
+        active: true,
+      },
+    ],
+    currentAdmin: {
+      uid: 'uid-admin-1',
+      email: 'lazarovictor.rodaleve@gmail.com',
+      name: 'Lazaro Victor',
+    },
+  });
+
+  // Todos os 4 legados migrados como convites + 1 admin em profiles = 5 registros combinados sem duplicar admin
+  const usernames = merged.invites.map((i) => i.username).sort();
+  assert.deepEqual(usernames, ['anacaroline', 'kailanealmeida', 'lazarovictor', 'rafaelsertao']);
+  assert.equal(
+    merged.combinedProfiles.filter((p) => p.email === 'lazarovictor.rodaleve@gmail.com').length,
+    1
+  );
+
+  // Match por alias do Microwork ("CAROL") encontra Ana Caroline com sua foto mesmo quando Admin abriu o Termo
+  const matched = findMatchingStaffProfile(merged.combinedProfiles, {
+    name: 'CAROL',
+  });
+  assert.equal(matched?.username, 'anacaroline');
+  assert.equal(matched?.photoDataUrl, 'data:image/jpeg;base64,CAROLPHOTO');
+});
+

@@ -2,8 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
+  Download,
   FileText,
   Link2,
+  Loader2,
   Printer,
   Search,
   Share2,
@@ -43,9 +45,11 @@ import {
 } from '../../lib/insurerBindings';
 import { RELEASE_TERM_CITY } from '../../lib/seguradorasReleaseTermsSync';
 import {
+  buildReleaseTermConsultantSignatureHtml,
   ensureSvgLogoDimensions,
   resolveReleaseTermCustomerName,
 } from '../../utils/releaseTermHelpers';
+import { generateReleaseTermImage } from '../../utils/releaseTermImage';
 
 interface ReleaseTermModalProps {
   order: InsurerOrder | null;
@@ -197,6 +201,9 @@ export function ReleaseTermModal({
   const [rodaleveNeedsDarkBg, setRodaleveNeedsDarkBg] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [generatingImageAction, setGeneratingImageAction] = useState<
+    'share' | 'whatsapp' | 'download' | null
+  >(null);
   const previewRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -548,9 +555,16 @@ export function ReleaseTermModal({
       return;
     }
 
-    const needsDark = safeInsurerLogoDataUrl
-      ? await detectLogoNeedsDarkBackdropAsync(safeInsurerLogoDataUrl, activeLogoLabel)
-      : false;
+    const [needsDark, preloadedConsultantPhoto] = await Promise.all([
+      safeInsurerLogoDataUrl
+        ? detectLogoNeedsDarkBackdropAsync(safeInsurerLogoDataUrl, activeLogoLabel)
+        : Promise.resolve(false),
+      resolvedConsultantPhoto
+        ? preloadImageUrlAsDataUrl(resolvedConsultantPhoto).then(
+            (res) => res || resolvedConsultantPhoto
+          )
+        : Promise.resolve(null),
+    ]);
 
     const insurerHeaderHtml = safeInsurerLogoDataUrl
       ? `<div class="logo-box ${needsDark ? 'logo-box-dark' : 'logo-box-light'}">
@@ -560,6 +574,11 @@ export function ReleaseTermModal({
            <div class="logo-fallback-title">${escapeHtml(insurerName)}</div>
            <div class="logo-fallback-sub">${escapeHtml(insurerType)}</div>
          </div>`;
+
+    const consultantSignatureHtml = buildReleaseTermConsultantSignatureHtml({
+      consultantName: resolvedConsultantName,
+      consultantPhotoUrl: preloadedConsultantPhoto,
+    });
 
     const html = `<!doctype html>
 <html lang="pt-BR">
@@ -705,7 +724,36 @@ export function ReleaseTermModal({
       font-size: 10.5px;
       font-weight: 400;
       color: #475569;
-      margin-top: 2px;
+      margin-top: 3px;
+    }
+    .sig-consultant-row {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+    }
+    .sig-avatar {
+      width: 26px;
+      height: 26px;
+      border-radius: 9999px;
+      object-fit: cover;
+      border: 1px solid #cbd5e1;
+      vertical-align: middle;
+      flex-shrink: 0;
+    }
+    .sig-initials {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 26px;
+      height: 26px;
+      border-radius: 9999px;
+      background: #e2e8f0;
+      color: #334155;
+      font-size: 9.5px;
+      font-weight: 800;
+      vertical-align: middle;
+      flex-shrink: 0;
     }
     .footer-note {
       margin-top: 32px;
@@ -784,10 +832,7 @@ export function ReleaseTermModal({
         </td>
         <td class="sig-spacer"></td>
         <td>
-          <div class="sig-box">
-            Assinatura do consultor
-            <div class="sig-sub">${escapeHtml(resolvedConsultantName)}</div>
-          </div>
+          ${consultantSignatureHtml}
         </td>
       </tr>
     </table>
@@ -860,29 +905,219 @@ export function ReleaseTermModal({
     }
   };
 
-  const handleShare = async () => {
-    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-      try {
-        await navigator.share({
-          title: `Termo de Liberação — OS ${order.os_number || 'S/N'}`,
-          text: sharePlainText,
-        });
-        return;
-      } catch {
-        // Usuário cancelou ou API indisponível; cai para cópia de texto
-      }
+  const triggerBlobDownload = (blob: Blob, filename: string) => {
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = filename;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+  };
+
+  const openExternalWhatsAppSafe = (url: string) => {
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.target = '_blank';
+    anchor.rel = 'noopener noreferrer';
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+  };
+
+  const buildRenderedTermImage = async () => {
+    setValidationError(null);
+    if (hasDeductible && deductibleNumeric <= 0) {
+      setValidationError('Informe um valor válido em R$ para a franquia ou selecione "Não se aplica".');
+      return null;
+    }
+
+    const [needsInsurerDark, needsRodaleveDark, preloadedConsultantPhoto, preloadedRodaleveLogo] =
+      await Promise.all([
+        safeInsurerLogoDataUrl
+          ? detectLogoNeedsDarkBackdropAsync(safeInsurerLogoDataUrl, activeLogoLabel)
+          : Promise.resolve(false),
+        activeRodaleveLogoSrc
+          ? detectLogoNeedsDarkBackdropAsync(activeRodaleveLogoSrc, 'Rodaleve')
+          : Promise.resolve(false),
+        resolvedConsultantPhoto
+          ? preloadImageUrlAsDataUrl(resolvedConsultantPhoto).then(
+              (res) => res || resolvedConsultantPhoto
+            )
+          : Promise.resolve(null),
+        activeRodaleveLogoSrc.startsWith('data:image/')
+          ? Promise.resolve(activeRodaleveLogoSrc)
+          : preloadImageUrlAsDataUrl(activeRodaleveLogoSrc).then(
+              (res) => res || activeRodaleveLogoSrc
+            ),
+      ]);
+
+    return generateReleaseTermImage({
+      osNumber: order.os_number || 'S/N',
+      customerName: resolvedCustomerName,
+      bikeModel: order.bike_model || '—',
+      plate: order.plate || '—',
+      chassi: order.chassi || '—',
+      consultantName: resolvedConsultantName,
+      consultantPhotoUrl: preloadedConsultantPhoto,
+      insurerName,
+      insurerType,
+      insurerLogoDataUrl: safeInsurerLogoDataUrl || null,
+      insurerNeedsDarkBg: needsInsurerDark,
+      rodaleveLogoSrc: preloadedRodaleveLogo || RODALEVE_LOGO_DATA_URL,
+      rodaleveNeedsDarkBg: needsRodaleveDark,
+      claimNumber: claimNumber.trim(),
+      partyType,
+      deductibleSummary: deductibleSummaryText,
+      city: RELEASE_TERM_CITY,
+      termDateIso: termDate,
+      termDateLongPtBr: formatIsoDateLongPtBr(termDate),
+      termDateShortPtBr: formatDatePtBr(termDate),
+      format: 'image/png',
+    });
+  };
+
+  const tryCopyImageToClipboard = async (blob: Blob): Promise<boolean> => {
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.clipboard ||
+      typeof navigator.clipboard.write !== 'function' ||
+      typeof ClipboardItem === 'undefined'
+    ) {
+      return false;
     }
     try {
-      await navigator.clipboard.writeText(sharePlainText);
-      setCopied(true);
-      onToast?.('Resumo do Termo copiado para a área de transferência.', 'success');
-      window.setTimeout(() => setCopied(false), 2500);
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      return true;
     } catch {
-      onToast?.('Não foi possível copiar automaticamente.', 'error');
+      return false;
     }
   };
 
-  const whatsappUrl = `https://wa.me/?text=${encodeURIComponent(sharePlainText)}`;
+  const handleDownloadImage = async () => {
+    setGeneratingImageAction('download');
+    try {
+      const rendered = await buildRenderedTermImage();
+      if (!rendered) return;
+      triggerBlobDownload(rendered.blob, rendered.filename);
+      onToast?.('Imagem PNG do Termo baixada com sucesso.', 'success');
+    } catch (err) {
+      onToast?.(
+        err instanceof Error ? err.message : 'Não foi possível gerar a imagem do termo.',
+        'error'
+      );
+    } finally {
+      setGeneratingImageAction(null);
+    }
+  };
+
+  const handleShare = async () => {
+    setGeneratingImageAction('share');
+    try {
+      const rendered = await buildRenderedTermImage();
+      if (!rendered) return;
+
+      const shortCaption = `Termo de Liberação — OS ${order.os_number || 'S/N'} (${resolvedCustomerName || 'Cliente'})`;
+      const canShareFiles =
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function' &&
+        (typeof navigator.canShare !== 'function' || navigator.canShare({ files: [rendered.file] }));
+
+      if (canShareFiles) {
+        try {
+          await navigator.share({
+            files: [rendered.file],
+            title: `Termo de Liberação — OS ${order.os_number || 'S/N'}`,
+            text: shortCaption,
+          });
+          onToast?.('Imagem do Termo compartilhada!', 'success');
+          return;
+        } catch (shareErr) {
+          if (shareErr instanceof Error && shareErr.name === 'AbortError') {
+            return;
+          }
+          // Cai para cópia/download da imagem no desktop
+        }
+      }
+
+      const copiedImg = await tryCopyImageToClipboard(rendered.blob);
+      triggerBlobDownload(rendered.blob, rendered.filename);
+      if (copiedImg) {
+        setCopied(true);
+        onToast?.(
+          'Imagem PNG do Termo copiada para a área de transferência e baixada! Cole (Ctrl+V) ou envie o arquivo.',
+          'success'
+        );
+        window.setTimeout(() => setCopied(false), 2600);
+      } else {
+        onToast?.(
+          'Imagem PNG do Termo baixada! Use o arquivo gerado para enviar ao cliente ou seguradora.',
+          'success'
+        );
+      }
+    } catch (err) {
+      onToast?.(
+        err instanceof Error ? err.message : 'Não foi possível gerar a imagem do termo.',
+        'error'
+      );
+    } finally {
+      setGeneratingImageAction(null);
+    }
+  };
+
+  const handleShareWhatsApp = async () => {
+    setGeneratingImageAction('whatsapp');
+    try {
+      const rendered = await buildRenderedTermImage();
+      if (!rendered) return;
+
+      const shortWhatsAppCaption = `Segue o Termo de Liberação — OS ${order.os_number || 'S/N'}${
+        resolvedCustomerName ? ` (${resolvedCustomerName})` : ''
+      }.`;
+
+      const canShareFiles =
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function' &&
+        (typeof navigator.canShare !== 'function' || navigator.canShare({ files: [rendered.file] }));
+
+      if (canShareFiles) {
+        try {
+          await navigator.share({
+            files: [rendered.file],
+            title: `Termo de Liberação — OS ${order.os_number || 'S/N'}`,
+            text: shortWhatsAppCaption,
+          });
+          return;
+        } catch (shareErr) {
+          if (shareErr instanceof Error && shareErr.name === 'AbortError') {
+            return;
+          }
+        }
+      }
+
+      const copiedImg = await tryCopyImageToClipboard(rendered.blob);
+      triggerBlobDownload(rendered.blob, rendered.filename);
+      openExternalWhatsAppSafe(
+        `https://wa.me/?text=${encodeURIComponent(shortWhatsAppCaption)}`
+      );
+      onToast?.(
+        copiedImg
+          ? 'Imagem PNG do Termo copiada e baixada! No WhatsApp, cole (Ctrl+V) ou anexe a imagem.'
+          : 'Imagem PNG do Termo baixada! Anexe o arquivo gerado na conversa do WhatsApp.',
+        'success'
+      );
+    } catch (err) {
+      onToast?.(
+        err instanceof Error ? err.message : 'Não foi possível preparar a imagem para WhatsApp.',
+        'error'
+      );
+    } finally {
+      setGeneratingImageAction(null);
+    }
+  };
 
   return (
     <div
@@ -1324,25 +1559,45 @@ export function ReleaseTermModal({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              disabled={generatingImageAction !== null}
               onClick={() => void handleShare()}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink hover:bg-surface-neutral"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink hover:bg-surface-neutral disabled:opacity-60"
             >
-              {copied ? (
+              {generatingImageAction === 'share' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : copied ? (
                 <Check className="h-3.5 w-3.5 text-emerald-600" />
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}
-              {copied ? 'Copiado!' : 'Compartilhar / Copiar'}
+              {copied ? 'Imagem Copiada!' : 'Compartilhar / Copiar Imagem'}
             </button>
-            <a
-              href={whatsappUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300/70 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-500/20 dark:text-emerald-300"
+            <button
+              type="button"
+              disabled={generatingImageAction !== null}
+              onClick={() => void handleDownloadImage()}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink hover:bg-surface-neutral disabled:opacity-60"
             >
-              <Share2 className="h-3.5 w-3.5" />
-              WhatsApp
-            </a>
+              {generatingImageAction === 'download' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+              Baixar Imagem (PNG)
+            </button>
+            <button
+              type="button"
+              disabled={generatingImageAction !== null}
+              onClick={() => void handleShareWhatsApp()}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-300/70 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-500/20 disabled:opacity-60 dark:text-emerald-300"
+            >
+              {generatingImageAction === 'whatsapp' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Share2 className="h-3.5 w-3.5" />
+              )}
+              WhatsApp (Imagem)
+            </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

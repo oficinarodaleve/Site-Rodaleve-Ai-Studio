@@ -20,12 +20,15 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import type { UserRole } from '../types.ts';
+import type { ConsultantProfile, UserRole } from '../types.ts';
 import { auth, firestore } from './firebase.ts';
 import { parseMicroworkAliasesInput } from '../utils/consultantScope.ts';
 import {
   enqueueOfflineMutation,
   isOfflineOrQuotaError,
+  removeOfflineMutation,
+  type OfflineMutationItem,
+  type OfflineSyncHandler,
 } from './offlineMutationQueue.ts';
 
 export const BOOTSTRAPPED_ADMIN_EMAILS: readonly string[] = [
@@ -304,6 +307,121 @@ function decodeStaffInviteDoc(emailFallback: string, d: Record<string, unknown>)
   };
 }
 
+export const STAFF_PROFILES_CACHE_KEY = 'rodaleve_team_profiles_cache_v1';
+export const STAFF_INVITES_CACHE_KEY = 'rodaleve_team_invites_cache_v1';
+export const STAFF_LEGACY_MIGRATED_KEY = 'rodaleve_team_legacy_migrated_v1';
+
+function normalizePersonKey(raw?: string | null): string {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
+}
+
+export interface LegacyTeamSeedEntry {
+  username: string;
+  firstName: string;
+  lastName: string;
+  name: string;
+  email: string;
+  role: StaffRole;
+  microworkAliases: string[];
+}
+
+export const LEGACY_TEAM_SEED_ENTRIES: readonly LegacyTeamSeedEntry[] = [
+  {
+    username: 'anacaroline',
+    firstName: 'Ana',
+    lastName: 'Caroline',
+    name: 'Ana Caroline',
+    email: 'anacaroline@rodaleve.com.br',
+    role: 'consultant',
+    microworkAliases: ['CAROL', 'ANA CAROLINE'],
+  },
+  {
+    username: 'kailanealmeida',
+    firstName: 'Kailane',
+    lastName: 'Almeida',
+    name: 'Kailane Almeida',
+    email: 'kailanealmeida@rodaleve.com.br',
+    role: 'consultant',
+    microworkAliases: ['KAILANE', 'KAILANE ALMEIDA'],
+  },
+  {
+    username: 'lazarovictor',
+    firstName: 'Lazaro',
+    lastName: 'Victor',
+    name: 'Lazaro Victor',
+    email: 'lazarovictor@rodaleve.com.br',
+    role: 'consultant',
+    microworkAliases: ['LAZARO', 'LAZARO VICTOR'],
+  },
+  {
+    username: 'rafaelsertao',
+    firstName: 'Rafael',
+    lastName: 'Sertão',
+    name: 'Rafael Sertão',
+    email: 'rafaelsertao@rodaleve.com.br',
+    role: 'gestor',
+    microworkAliases: [],
+  },
+];
+
+export function loadCachedStaffProfiles(): StaffProfileDoc[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(STAFF_PROFILES_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as StaffProfileDoc[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveCachedStaffProfiles(list: StaffProfileDoc[]): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(STAFF_PROFILES_CACHE_KEY, JSON.stringify(list));
+  } catch {
+    // Se exceder cota com fotos, mantém versão sem fotos como fallback
+    try {
+      const stripped = list.map((p) => ({ ...p, photoDataUrl: '' }));
+      localStorage.setItem(STAFF_PROFILES_CACHE_KEY, JSON.stringify(stripped));
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function loadCachedStaffInvites(): StaffInviteDoc[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(STAFF_INVITES_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as StaffInviteDoc[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveCachedStaffInvites(list: StaffInviteDoc[]): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(STAFF_INVITES_CACHE_KEY, JSON.stringify(list));
+  } catch {
+    try {
+      const stripped = list.map((inv) => ({ ...inv, photoDataUrl: '' }));
+      localStorage.setItem(STAFF_INVITES_CACHE_KEY, JSON.stringify(stripped));
+    } catch {
+      // ignore
+    }
+  }
+}
+
 export function findMatchingStaffProfile(
   profiles: StaffProfileDoc[],
   ref: { uid?: string | null; email?: string | null; username?: string | null; name?: string | null }
@@ -323,18 +441,20 @@ export function findMatchingStaffProfile(
     const byUsername = profiles.find(
       (p) =>
         sanitizeStaffUsername(p.username) === usernameNorm ||
-        sanitizeStaffUsername(p.email.split('@')[0]) === usernameNorm
+        sanitizeStaffUsername(p.email.split('@')[0]) === usernameNorm ||
+        (p.microworkAliases || []).some((a) => sanitizeStaffUsername(a) === usernameNorm)
     );
     if (byUsername) return byUsername;
   }
-  const nameNorm = String(ref.name || '')
-    .trim()
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
+  const nameNorm = normalizePersonKey(ref.name);
   if (nameNorm) {
+    const byAlias = profiles.find((p) =>
+      (p.microworkAliases || []).some((alias) => normalizePersonKey(alias) === nameNorm)
+    );
+    if (byAlias) return byAlias;
+
     const byName = profiles.find((p) => {
-      const pName = p.name.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      const pName = normalizePersonKey(p.name);
       return pName === nameNorm || (nameNorm.length >= 5 && (pName.startsWith(nameNorm) || nameNorm.startsWith(pName)));
     });
     if (byName) return byName;
@@ -342,10 +462,201 @@ export function findMatchingStaffProfile(
   return null;
 }
 
+/**
+ * Converte convites (/staff_invites) em perfis virtuais quando o membro ainda não vinculou UID,
+ * garantindo que foto, nome e aliases fiquem disponíveis no Termo de Liberação e no cache local.
+ */
+export function combineProfilesWithInvites(
+  profiles: StaffProfileDoc[],
+  invites: StaffInviteDoc[]
+): StaffProfileDoc[] {
+  const byEmail = new Map<string, StaffProfileDoc>();
+  for (const p of profiles) {
+    const key = normalizeStaffEmail(p.email) || p.uid;
+    if (key) byEmail.set(key, p);
+  }
+
+  for (const inv of invites) {
+    const key = normalizeStaffEmail(inv.email);
+    if (!key) continue;
+    const existing = byEmail.get(key);
+    if (!existing) {
+      byEmail.set(key, {
+        uid: `invite:${inv.username || key}`,
+        email: inv.email,
+        name: inv.name,
+        firstName: inv.firstName,
+        lastName: inv.lastName,
+        whatsapp: inv.whatsapp,
+        username: inv.username,
+        photoDataUrl: inv.photoDataUrl,
+        role: inv.role,
+        active: inv.active,
+        linkedUids: inv.linkedUids,
+        authProviders: inv.authProviders,
+        microworkAliases: inv.microworkAliases,
+        createdAt: inv.createdAt,
+        updatedAt: inv.updatedAt,
+      });
+    } else {
+      byEmail.set(key, {
+        ...existing,
+        photoDataUrl: existing.photoDataUrl || inv.photoDataUrl || '',
+        whatsapp: existing.whatsapp || inv.whatsapp || '',
+        username: existing.username || inv.username || '',
+        microworkAliases:
+          (existing.microworkAliases || []).length > 0
+            ? existing.microworkAliases
+            : inv.microworkAliases || [],
+      });
+    }
+  }
+
+  return Array.from(byEmail.values()).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+}
+
+/**
+ * Migra de forma idempotente os consultores/gestores locais (anacaroline, kailanealmeida,
+ * lazarovictor, rafaelsertao) e o administrador atual para a lista de Equipe Autorizada,
+ * preservando edições existentes e evitando duplicidades.
+ */
+export function mergeTeamWithLegacyMigration(params: {
+  legacyConsultants?: ConsultantProfile[];
+  invites: StaffInviteDoc[];
+  profiles: StaffProfileDoc[];
+  currentAdmin?: { uid?: string; email?: string; name?: string; avatar_url?: string } | null;
+}): {
+  invites: StaffInviteDoc[];
+  profiles: StaffProfileDoc[];
+  combinedProfiles: StaffProfileDoc[];
+  missingInvitesToSeed: StaffInviteDoc[];
+} {
+  const nextInvites = [...params.invites];
+  const nextProfiles = [...params.profiles];
+  const legacyList = params.legacyConsultants || [];
+  const missingInvitesToSeed: StaffInviteDoc[] = [];
+
+  const matchesSeed = (
+    item: { email?: string; username?: string; name?: string; role?: StaffRole },
+    seed: LegacyTeamSeedEntry
+  ) => {
+    const emailNorm = normalizeStaffEmail(item.email);
+    const usernameNorm = sanitizeStaffUsername(item.username);
+    const nameNorm = normalizePersonKey(item.name);
+    if (emailNorm && emailNorm === seed.email) return true;
+    if (usernameNorm && usernameNorm === seed.username) return true;
+    // Evita colisão entre consultor local "lazarovictor" e o Admin "lazarovictor.rodaleve@gmail.com"
+    if (
+      nameNorm &&
+      nameNorm === normalizePersonKey(seed.name) &&
+      sanitizeStaffUsername(seed.role) === sanitizeStaffUsername(item.role)
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  for (const seed of LEGACY_TEAM_SEED_ENTRIES) {
+    const legacyMatch = legacyList.find(
+      (c) => sanitizeStaffUsername(c.username) === seed.username
+    );
+    const splitLegacy = legacyMatch?.display_name
+      ? splitStaffNameParts(legacyMatch.display_name)
+      : null;
+    const firstName =
+      legacyMatch?.first_name?.trim() || splitLegacy?.firstName || seed.firstName;
+    const lastName =
+      legacyMatch?.last_name?.trim() || splitLegacy?.lastName || seed.lastName;
+    const fullName = composeStaffFullName(firstName, lastName, seed.name);
+    const legacyPhoto = sanitizeSafePhotoDataUrl(legacyMatch?.avatar_url || '');
+    const legacyWhatsapp = String(legacyMatch?.whatsapp || '').trim().slice(0, 40);
+    const legacyActive = legacyMatch ? legacyMatch.active !== false : true;
+
+    const existingInvIdx = nextInvites.findIndex((inv) => matchesSeed(inv, seed));
+    const existingProf = nextProfiles.find((prof) => matchesSeed(prof, seed));
+
+    if (existingInvIdx < 0 && !existingProf) {
+      const seededInvite: StaffInviteDoc = {
+        email: seed.email,
+        name: fullName,
+        firstName,
+        lastName,
+        whatsapp: legacyWhatsapp,
+        username: seed.username,
+        photoDataUrl: legacyPhoto,
+        role: seed.role,
+        active: legacyActive,
+        microworkAliases: seed.microworkAliases,
+        createdByUid: 'legacy-migration',
+      };
+      nextInvites.push(seededInvite);
+      missingInvitesToSeed.push(seededInvite);
+    } else if (existingInvIdx >= 0) {
+      const existingInv = nextInvites[existingInvIdx];
+      nextInvites[existingInvIdx] = {
+        ...existingInv,
+        username: existingInv.username || seed.username,
+        firstName: existingInv.firstName || firstName,
+        lastName: existingInv.lastName || lastName,
+        whatsapp: existingInv.whatsapp || legacyWhatsapp,
+        photoDataUrl: existingInv.photoDataUrl || legacyPhoto,
+        microworkAliases:
+          (existingInv.microworkAliases || []).length > 0
+            ? existingInv.microworkAliases
+            : seed.microworkAliases,
+      };
+    }
+  }
+
+  // Preserva o Administrador atual na visualização mesmo quando offline/429
+  const adminEmail = normalizeStaffEmail(
+    params.currentAdmin?.email || 'lazarovictor.rodaleve@gmail.com'
+  );
+  if (
+    adminEmail &&
+    isValidStaffEmail(adminEmail) &&
+    !nextProfiles.some((p) => normalizeStaffEmail(p.email) === adminEmail)
+  ) {
+    const adminName = String(params.currentAdmin?.name || 'Administrador Rodaleve').trim();
+    const parts = splitStaffNameParts(adminName);
+    nextProfiles.push({
+      uid: params.currentAdmin?.uid || 'admin-local',
+      email: adminEmail,
+      name: adminName,
+      firstName: parts.firstName,
+      lastName: parts.lastName,
+      photoDataUrl: sanitizeSafePhotoDataUrl(params.currentAdmin?.avatar_url || ''),
+      role: 'admin',
+      active: true,
+    });
+  }
+
+  const sortedInvites = [...nextInvites].sort((a, b) =>
+    a.name.localeCompare(b.name, 'pt-BR')
+  );
+  const sortedProfiles = [...nextProfiles].sort((a, b) =>
+    a.name.localeCompare(b.name, 'pt-BR')
+  );
+
+  return {
+    invites: sortedInvites,
+    profiles: sortedProfiles,
+    combinedProfiles: combineProfilesWithInvites(sortedProfiles, sortedInvites),
+    missingInvitesToSeed,
+  };
+}
+
 export function subscribeStaffProfiles(
   onData: (profiles: StaffProfileDoc[]) => void,
   onError?: (err: Error) => void
 ): () => void {
+  const cachedProfiles = loadCachedStaffProfiles();
+  const cachedInvites = loadCachedStaffInvites();
+  const initialCombined = combineProfilesWithInvites(cachedProfiles, cachedInvites);
+  if (initialCombined.length > 0) {
+    onData(initialCombined);
+  }
+
   if (!hasFirebaseStaffSession(auth.currentUser)) {
     return () => {};
   }
@@ -353,11 +664,20 @@ export function subscribeStaffProfiles(
   return onSnapshot(
     q,
     (snapshot) => {
+      const fromCache = Boolean(snapshot.metadata?.fromCache);
       const list: StaffProfileDoc[] = [];
       snapshot.forEach((docSnap) => {
         list.push(decodeStaffProfileDoc(docSnap.id, docSnap.data() as Record<string, unknown>));
       });
-      onData(list.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')));
+
+      const prevCached = loadCachedStaffProfiles();
+      if (fromCache && list.length === 0 && prevCached.length > 0) {
+        onData(combineProfilesWithInvites(prevCached, loadCachedStaffInvites()));
+        return;
+      }
+
+      saveCachedStaffProfiles(list);
+      onData(combineProfilesWithInvites(list, loadCachedStaffInvites()));
     },
     (error) => {
       onError?.(error instanceof Error ? error : new Error(String(error)));
@@ -718,7 +1038,9 @@ export async function listStaffInvites(): Promise<StaffInviteDoc[]> {
   snap.forEach((docSnap) => {
     items.push(decodeStaffInviteDoc(docSnap.id, docSnap.data() as Record<string, unknown>));
   });
-  return items.sort((a, b) => a.email.localeCompare(b.email));
+  const sorted = items.sort((a, b) => a.email.localeCompare(b.email));
+  saveCachedStaffInvites(sorted);
+  return sorted;
 }
 
 export async function listStaffProfiles(): Promise<StaffProfileDoc[]> {
@@ -727,7 +1049,9 @@ export async function listStaffProfiles(): Promise<StaffProfileDoc[]> {
   snap.forEach((docSnap) => {
     items.push(decodeStaffProfileDoc(docSnap.id, docSnap.data() as Record<string, unknown>));
   });
-  return items.sort((a, b) => a.email.localeCompare(b.email));
+  const sorted = items.sort((a, b) => a.email.localeCompare(b.email));
+  saveCachedStaffProfiles(sorted);
+  return sorted;
 }
 
 export interface StaffDetailsPatch {
@@ -778,6 +1102,13 @@ async function syncMatchingProfilesForEmail(
   }
 }
 
+export interface UpsertStaffInviteResult {
+  invite: StaffInviteDoc;
+  synced: boolean;
+  pendingSync: boolean;
+  pendingReason?: string;
+}
+
 export async function upsertStaffInvite(input: {
   email: string;
   name?: string;
@@ -790,11 +1121,14 @@ export async function upsertStaffInvite(input: {
   role: StaffRole;
   active?: boolean;
   callerRole?: StaffRole | UserRole | null;
-}): Promise<StaffInviteDoc> {
+}): Promise<UpsertStaffInviteResult> {
   const fbUser = auth.currentUser;
-  if (!hasFirebaseStaffSession(fbUser) || !fbUser) {
+  const signedIn = hasFirebaseStaffSession(fbUser) && Boolean(fbUser);
+  const authorizedCaller = isGestorOrAdminRole(input.callerRole);
+  if (!signedIn && !authorizedCaller) {
     throw new Error('Entre com uma conta Firebase autorizada (Google ou E-mail/Senha) para gerenciar funcionários.');
   }
+
   const email = normalizeStaffEmail(input.email);
   if (!isValidStaffEmail(email)) {
     throw new Error('Informe um e-mail válido.');
@@ -806,16 +1140,85 @@ export async function upsertStaffInvite(input: {
   const name = composeStaffFullName(firstName, lastName, rawFallback);
   const whatsapp = String(input.whatsapp || '').trim().slice(0, 40);
   const username = sanitizeStaffUsername(input.username);
-  const photoDataUrl = sanitizeSafePhotoDataUrl(input.photoDataUrl);
+  const cachedInvites = loadCachedStaffInvites();
+  const previousInvite = cachedInvites.find((i) => normalizeStaffEmail(i.email) === email);
+  const photoDataUrl =
+    input.photoDataUrl !== undefined
+      ? sanitizeSafePhotoDataUrl(input.photoDataUrl)
+      : previousInvite?.photoDataUrl || '';
   const microworkAliases =
     input.microworkAliases !== undefined
       ? parseMicroworkAliasesInput(input.microworkAliases)
-      : undefined;
+      : previousInvite?.microworkAliases || [];
   const role = sanitizeRole(input.role);
   const active = input.active !== false;
 
   if (input.callerRole && !isAdminRole(input.callerRole) && isAdminRole(role)) {
     throw new Error('Apenas Administradores podem conceder perfil de Administrador.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const nextInvite: StaffInviteDoc = {
+    email,
+    name,
+    firstName,
+    lastName,
+    whatsapp,
+    username,
+    photoDataUrl,
+    microworkAliases,
+    role,
+    active,
+    createdByUid: fbUser?.uid || previousInvite?.createdByUid || 'local',
+    createdAt: previousInvite?.createdAt || nowIso,
+    updatedAt: nowIso,
+  };
+
+  // Salva imediatamente no cache local de equipe (com foto) antes da tentativa na nuvem
+  saveCachedStaffInvites([
+    ...cachedInvites.filter((i) => normalizeStaffEmail(i.email) !== email),
+    nextInvite,
+  ]);
+
+  const enqueueInvitePending = (reason: string) => {
+    enqueueOfflineMutation({
+      entityType: 'staff_invite',
+      entityId: email,
+      label: `Convite/Perfil: ${name} (${email})`,
+      action: 'upsert',
+      // Não grava base64 no localStorage da fila; foto completa está no cache da equipe
+      payload: {
+        email,
+        name,
+        firstName,
+        lastName,
+        whatsapp,
+        username,
+        hasPhotoUpdate: input.photoDataUrl !== undefined,
+        microworkAliases,
+        role,
+        active,
+        createdByUid: nextInvite.createdByUid,
+      },
+      baseUpdatedAt: null,
+      actor: {
+        uid: fbUser?.uid || 'local',
+        name: fbUser?.displayName || fbUser?.email || 'Gestor Rodaleve',
+        email: fbUser?.email || '',
+      },
+      lastError: reason,
+    });
+  };
+
+  if (!signedIn || !fbUser) {
+    const reason = 'Firebase desconectado — alteração salva no cache local como Pendente de sincronização.';
+    enqueueInvitePending(reason);
+    return {
+      invite: nextInvite,
+      synced: false,
+      pendingSync: true,
+      pendingReason: reason,
+    };
   }
 
   try {
@@ -835,7 +1238,7 @@ export async function upsertStaffInvite(input: {
       if (input.photoDataUrl !== undefined) {
         patchPayload.photoDataUrl = photoDataUrl;
       }
-      if (microworkAliases !== undefined) {
+      if (input.microworkAliases !== undefined) {
         patchPayload.microworkAliases = microworkAliases;
       }
       await updateDoc(ref, patchPayload);
@@ -848,7 +1251,7 @@ export async function upsertStaffInvite(input: {
         whatsapp,
         username,
         photoDataUrl,
-        microworkAliases: microworkAliases || [],
+        microworkAliases,
         role,
         active,
         createdByUid: fbUser.uid,
@@ -864,58 +1267,32 @@ export async function upsertStaffInvite(input: {
       whatsapp,
       username,
       ...(input.photoDataUrl !== undefined ? { photoDataUrl } : {}),
-      ...(microworkAliases !== undefined ? { microworkAliases } : {}),
+      ...(input.microworkAliases !== undefined ? { microworkAliases } : {}),
       role,
       active,
     });
+    removeOfflineMutation(`staff_invite:${email}`);
+    return {
+      invite: nextInvite,
+      synced: true,
+      pendingSync: false,
+    };
   } catch (err) {
-    if (isOfflineOrQuotaError(err)) {
-      enqueueOfflineMutation({
-        entityType: 'staff_invite',
-        entityId: email,
-        label: `Convite/Perfil: ${name} (${email})`,
-        action: 'upsert',
-        payload: {
-          email,
-          name,
-          firstName,
-          lastName,
-          whatsapp,
-          username,
-          ...(input.photoDataUrl !== undefined ? { photoDataUrl } : {}),
-          ...(microworkAliases !== undefined ? { microworkAliases } : {}),
-          role,
-          active,
-          createdByUid: fbUser.uid,
-        },
-        baseUpdatedAt: null,
-        actor: {
-          uid: fbUser.uid,
-          name: fbUser.displayName || fbUser.email || 'Equipe',
-          email: fbUser.email || '',
-        },
-        lastError: err instanceof Error ? err.message : String(err),
-      });
-      throw new Error(
-        'Firebase/cota indisponível no momento. A alteração foi colocada na fila "Pendente de sincronização" para envio automático.'
-      );
+    const code = String((err as { code?: string })?.code || '').toLowerCase();
+    if (isOfflineOrQuotaError(err) || (authorizedCaller && code.includes('permission-denied'))) {
+      const reason = code.includes('permission-denied')
+        ? 'Permissão Firebase pendente — alteração salva no cache local como Pendente de sincronização.'
+        : 'Firebase/cota indisponível no momento — salvo no cache local como Pendente de sincronização.';
+      enqueueInvitePending(err instanceof Error ? err.message : String(err));
+      return {
+        invite: nextInvite,
+        synced: false,
+        pendingSync: true,
+        pendingReason: reason,
+      };
     }
     throw err;
   }
-
-  return {
-    email,
-    name,
-    firstName,
-    lastName,
-    whatsapp,
-    username,
-    photoDataUrl,
-    microworkAliases: microworkAliases || [],
-    role,
-    active,
-    createdByUid: fbUser.uid,
-  };
 }
 
 export async function deleteStaffInvite(emailRaw: string): Promise<void> {
@@ -930,7 +1307,7 @@ export async function deleteStaffInviteGuarded(params: {
   callerRole?: StaffRole | UserRole | null;
   allProfiles: StaffProfileDoc[];
   allInvites: StaffInviteDoc[];
-}): Promise<void> {
+}): Promise<{ synced: boolean; pendingSync: boolean }> {
   const targetEmail = normalizeStaffEmail(params.invite.email);
   const callerEmail = normalizeStaffEmail(params.callerEmail);
   if (callerEmail && targetEmail === callerEmail) {
@@ -955,7 +1332,50 @@ export async function deleteStaffInviteGuarded(params: {
       throw new Error('Não é possível excluir o último Administrador ativo do sistema.');
     }
   }
-  await deleteDoc(doc(firestore, 'staff_invites', targetEmail));
+
+  saveCachedStaffInvites(
+    loadCachedStaffInvites().filter((i) => normalizeStaffEmail(i.email) !== targetEmail)
+  );
+
+  const fbUser = auth.currentUser;
+  if (!hasFirebaseStaffSession(fbUser)) {
+    enqueueOfflineMutation({
+      entityType: 'staff_invite',
+      entityId: targetEmail,
+      label: `Remoção de convite: ${targetEmail}`,
+      action: 'delete',
+      payload: { email: targetEmail },
+      baseUpdatedAt: null,
+      actor: { uid: 'local', name: 'Gestor Rodaleve', email: callerEmail || '' },
+      lastError: 'Firebase desconectado.',
+    });
+    return { synced: false, pendingSync: true };
+  }
+
+  try {
+    await deleteDoc(doc(firestore, 'staff_invites', targetEmail));
+    removeOfflineMutation(`staff_invite:${targetEmail}`);
+    return { synced: true, pendingSync: false };
+  } catch (err) {
+    if (isOfflineOrQuotaError(err)) {
+      enqueueOfflineMutation({
+        entityType: 'staff_invite',
+        entityId: targetEmail,
+        label: `Remoção de convite: ${targetEmail}`,
+        action: 'delete',
+        payload: { email: targetEmail },
+        baseUpdatedAt: null,
+        actor: {
+          uid: fbUser?.uid || 'local',
+          name: fbUser?.displayName || 'Gestor Rodaleve',
+          email: fbUser?.email || '',
+        },
+        lastError: err instanceof Error ? err.message : String(err),
+      });
+      return { synced: false, pendingSync: true };
+    }
+    throw err;
+  }
 }
 
 export async function deleteStaffProfileGuarded(params: {
@@ -963,7 +1383,7 @@ export async function deleteStaffProfileGuarded(params: {
   callerUid?: string | null;
   callerRole?: StaffRole | UserRole | null;
   allProfiles: StaffProfileDoc[];
-}): Promise<void> {
+}): Promise<{ synced: boolean; pendingSync: boolean }> {
   if (params.callerUid && params.profile.uid === params.callerUid) {
     throw new Error('Você não pode excluir a si mesmo.');
   }
@@ -981,10 +1401,58 @@ export async function deleteStaffProfileGuarded(params: {
       throw new Error('Não é possível excluir o último Administrador ativo do sistema.');
     }
   }
-  await deleteDoc(doc(firestore, 'staff_profiles', params.profile.uid));
+
+  saveCachedStaffProfiles(
+    loadCachedStaffProfiles().filter((p) => p.uid !== params.profile.uid)
+  );
   const normEmail = normalizeStaffEmail(params.profile.email);
-  if (normEmail && isValidStaffEmail(normEmail)) {
-    await deleteDoc(doc(firestore, 'staff_invites', normEmail)).catch(() => {});
+  if (normEmail) {
+    saveCachedStaffInvites(
+      loadCachedStaffInvites().filter((i) => normalizeStaffEmail(i.email) !== normEmail)
+    );
+  }
+
+  const fbUser = auth.currentUser;
+  if (!hasFirebaseStaffSession(fbUser)) {
+    enqueueOfflineMutation({
+      entityType: 'staff_profile',
+      entityId: params.profile.uid,
+      label: `Remoção de conta: ${params.profile.name}`,
+      action: 'delete',
+      payload: { uid: params.profile.uid, email: normEmail },
+      baseUpdatedAt: null,
+      actor: { uid: 'local', name: 'Gestor Rodaleve', email: '' },
+      lastError: 'Firebase desconectado.',
+    });
+    return { synced: false, pendingSync: true };
+  }
+
+  try {
+    await deleteDoc(doc(firestore, 'staff_profiles', params.profile.uid));
+    if (normEmail && isValidStaffEmail(normEmail)) {
+      await deleteDoc(doc(firestore, 'staff_invites', normEmail)).catch(() => {});
+    }
+    removeOfflineMutation(`staff_profile:${params.profile.uid}`);
+    return { synced: true, pendingSync: false };
+  } catch (err) {
+    if (isOfflineOrQuotaError(err)) {
+      enqueueOfflineMutation({
+        entityType: 'staff_profile',
+        entityId: params.profile.uid,
+        label: `Remoção de conta: ${params.profile.name}`,
+        action: 'delete',
+        payload: { uid: params.profile.uid, email: normEmail },
+        baseUpdatedAt: null,
+        actor: {
+          uid: fbUser?.uid || 'local',
+          name: fbUser?.displayName || 'Gestor Rodaleve',
+          email: fbUser?.email || '',
+        },
+        lastError: err instanceof Error ? err.message : String(err),
+      });
+      return { synced: false, pendingSync: true };
+    }
+    throw err;
   }
 }
 
@@ -998,7 +1466,7 @@ export async function updateStaffProfileRoleOrStatus(
     allProfiles?: StaffProfileDoc[];
     targetProfile?: StaffProfileDoc;
   }
-): Promise<void> {
+): Promise<{ synced: boolean; pendingSync: boolean; pendingReason?: string }> {
   if (options?.callerRole && !isAdminRole(options.callerRole) && patch.role && isAdminRole(patch.role)) {
     throw new Error('Apenas Administradores podem promover um usuário para Administrador.');
   }
@@ -1039,34 +1507,81 @@ export async function updateStaffProfileRoleOrStatus(
       options?.targetProfile?.name
     );
   }
+
+  // Atualiza cache local imediatamente (preservando edição com foto offline/sob cota)
+  const cachedProfiles = loadCachedStaffProfiles();
+  const baseProf =
+    cachedProfiles.find((p) => p.uid === uid) ||
+    options?.targetProfile || {
+      uid,
+      email: options?.email || '',
+      name: String(payload.name || options?.email || uid),
+      role: sanitizeRole(patch.role),
+      active: true,
+    };
+  const updatedCachedProf: StaffProfileDoc = {
+    ...baseProf,
+    ...(typeof payload.name === 'string' ? { name: payload.name } : {}),
+    ...(typeof payload.firstName === 'string' ? { firstName: payload.firstName } : {}),
+    ...(typeof payload.lastName === 'string' ? { lastName: payload.lastName } : {}),
+    ...(typeof payload.whatsapp === 'string' ? { whatsapp: payload.whatsapp } : {}),
+    ...(typeof payload.username === 'string' ? { username: payload.username } : {}),
+    ...(typeof payload.photoDataUrl === 'string' ? { photoDataUrl: payload.photoDataUrl } : {}),
+    ...(Array.isArray(payload.microworkAliases)
+      ? { microworkAliases: payload.microworkAliases as string[] }
+      : {}),
+    ...(payload.role ? { role: sanitizeRole(payload.role) } : {}),
+    ...(typeof payload.active === 'boolean' ? { active: payload.active } : {}),
+    updatedAt: new Date().toISOString(),
+  };
+  saveCachedStaffProfiles([
+    ...cachedProfiles.filter((p) => p.uid !== uid),
+    updatedCachedProf,
+  ]);
+
+  const fbUser = auth.currentUser;
+  const authorizedCaller = isGestorOrAdminRole(options?.callerRole) || options?.callerUid === uid;
+  const enqueueProfilePending = (reason: string) => {
+    const serializablePayload: Record<string, unknown> = { ...payload };
+    delete serializablePayload.updatedAt;
+    delete serializablePayload.photoDataUrl;
+    enqueueOfflineMutation({
+      entityType: 'staff_profile',
+      entityId: uid,
+      label: `Perfil: ${updatedCachedProf.name}`,
+      action: 'upsert',
+      payload: {
+        uid,
+        email: updatedCachedProf.email,
+        hasPhotoUpdate: typeof payload.photoDataUrl === 'string',
+        ...serializablePayload,
+      },
+      baseUpdatedAt: options?.targetProfile?.updatedAt || null,
+      actor: {
+        uid: fbUser?.uid || options?.callerUid || 'local',
+        name: fbUser?.displayName || fbUser?.email || 'Equipe',
+        email: fbUser?.email || '',
+      },
+      lastError: reason,
+    });
+  };
+
+  if (!hasFirebaseStaffSession(fbUser) && authorizedCaller) {
+    const reason = 'Firebase desconectado — edição salva no cache local como Pendente de sincronização.';
+    enqueueProfilePending(reason);
+    return { synced: false, pendingSync: true, pendingReason: reason };
+  }
+
   try {
     await updateDoc(ref, payload);
+    removeOfflineMutation(`staff_profile:${uid}`);
   } catch (err) {
-    if (isOfflineOrQuotaError(err)) {
-      const fbUser = auth.currentUser;
-      const serializablePayload: Record<string, unknown> = { ...payload };
-      delete serializablePayload.updatedAt;
-      enqueueOfflineMutation({
-        entityType: 'staff_profile',
-        entityId: uid,
-        label: `Perfil: ${String(payload.name || options?.targetProfile?.name || options?.email || uid)}`,
-        action: 'upsert',
-        payload: {
-          uid,
-          email: options?.email || options?.targetProfile?.email || '',
-          ...serializablePayload,
-        },
-        baseUpdatedAt: options?.targetProfile?.updatedAt || null,
-        actor: {
-          uid: fbUser?.uid || options?.callerUid || 'local',
-          name: fbUser?.displayName || fbUser?.email || 'Equipe',
-          email: fbUser?.email || '',
-        },
-        lastError: err instanceof Error ? err.message : String(err),
-      });
-      throw new Error(
-        'Firebase/cota indisponível. A edição do perfil ficou em "Pendente de sincronização" para envio automático.'
-      );
+    const code = String((err as { code?: string })?.code || '').toLowerCase();
+    if (isOfflineOrQuotaError(err) || (authorizedCaller && code.includes('permission-denied'))) {
+      const reason =
+        'Firebase/cota indisponível — edição do perfil salva no cache local como Pendente de sincronização.';
+      enqueueProfilePending(err instanceof Error ? err.message : String(err));
+      return { synced: false, pendingSync: true, pendingReason: reason };
     }
     throw err;
   }
@@ -1091,4 +1606,145 @@ export async function updateStaffProfileRoleOrStatus(
       await updateDoc(inviteRef, invPatch).catch(() => {});
     }
   }
+  return { synced: true, pendingSync: false };
+}
+
+export async function seedMissingLegacyInvitesToCloud(
+  missingInvites: StaffInviteDoc[],
+  callerRole?: StaffRole | UserRole | null
+): Promise<number> {
+  if (!missingInvites.length) return 0;
+  const fbUser = auth.currentUser;
+  if (!hasFirebaseStaffSession(fbUser) || !fbUser || !isGestorOrAdminRole(callerRole)) {
+    return 0;
+  }
+  let created = 0;
+  for (const inv of missingInvites) {
+    try {
+      const ref = doc(firestore, 'staff_invites', inv.email);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) {
+        await setDoc(ref, {
+          email: inv.email,
+          name: inv.name,
+          firstName: inv.firstName || '',
+          lastName: inv.lastName || '',
+          whatsapp: inv.whatsapp || '',
+          username: inv.username || '',
+          photoDataUrl: inv.photoDataUrl || '',
+          microworkAliases: inv.microworkAliases || [],
+          role: inv.role,
+          active: inv.active,
+          createdByUid: fbUser.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        created += 1;
+      }
+    } catch (err) {
+      if (isOfflineOrQuotaError(err)) break;
+    }
+  }
+  return created;
+}
+
+export function createStaffSyncHandlers(): {
+  staff_invite: OfflineSyncHandler;
+  staff_profile: OfflineSyncHandler;
+} {
+  return {
+    staff_invite: {
+      applyMutation: async (item: OfflineMutationItem) => {
+        const fbUser = auth.currentUser;
+        if (!hasFirebaseStaffSession(fbUser) || !fbUser) {
+          const err = new Error('Sessão Firebase indisponível.') as Error & { code?: string };
+          err.code = 'unavailable';
+          throw err;
+        }
+        const email = normalizeStaffEmail(item.entityId);
+        if (item.action === 'delete') {
+          await deleteDoc(doc(firestore, 'staff_invites', email));
+          return;
+        }
+        const cachedInv = loadCachedStaffInvites().find(
+          (i) => normalizeStaffEmail(i.email) === email
+        );
+        const p = item.payload || {};
+        const photoDataUrl =
+          cachedInv?.photoDataUrl !== undefined ? cachedInv.photoDataUrl : '';
+        const ref = doc(firestore, 'staff_invites', email);
+        const snap = await getDoc(ref);
+        const baseFields = {
+          name: String(cachedInv?.name || p.name || email),
+          firstName: String(cachedInv?.firstName || p.firstName || ''),
+          lastName: String(cachedInv?.lastName || p.lastName || ''),
+          whatsapp: String(cachedInv?.whatsapp || p.whatsapp || ''),
+          username: sanitizeStaffUsername(String(cachedInv?.username || p.username || '')),
+          microworkAliases:
+            cachedInv?.microworkAliases ||
+            (Array.isArray(p.microworkAliases) ? p.microworkAliases.map(String) : []),
+          photoDataUrl,
+          role: sanitizeRole(cachedInv?.role || p.role),
+          active: cachedInv ? cachedInv.active !== false : p.active !== false,
+          updatedAt: serverTimestamp(),
+        };
+        if (snap.exists()) {
+          await updateDoc(ref, baseFields);
+        } else {
+          await setDoc(ref, {
+            email,
+            ...baseFields,
+            createdByUid: fbUser.uid,
+            createdAt: serverTimestamp(),
+          });
+        }
+      },
+    },
+    staff_profile: {
+      applyMutation: async (item: OfflineMutationItem) => {
+        const fbUser = auth.currentUser;
+        if (!hasFirebaseStaffSession(fbUser) || !fbUser) {
+          const err = new Error('Sessão Firebase indisponível.') as Error & { code?: string };
+          err.code = 'unavailable';
+          throw err;
+        }
+        const uid = item.entityId;
+        if (item.action === 'delete') {
+          await deleteDoc(doc(firestore, 'staff_profiles', uid));
+          return;
+        }
+        const cachedProf = loadCachedStaffProfiles().find((pr) => pr.uid === uid);
+        const p = item.payload || {};
+        const patchPayload: Record<string, unknown> = {
+          updatedAt: serverTimestamp(),
+        };
+        if (cachedProf?.name || p.name) patchPayload.name = String(cachedProf?.name || p.name);
+        if (cachedProf?.firstName !== undefined || p.firstName !== undefined) {
+          patchPayload.firstName = String(cachedProf?.firstName ?? p.firstName ?? '');
+        }
+        if (cachedProf?.lastName !== undefined || p.lastName !== undefined) {
+          patchPayload.lastName = String(cachedProf?.lastName ?? p.lastName ?? '');
+        }
+        if (cachedProf?.whatsapp !== undefined || p.whatsapp !== undefined) {
+          patchPayload.whatsapp = String(cachedProf?.whatsapp ?? p.whatsapp ?? '');
+        }
+        if (cachedProf?.username !== undefined || p.username !== undefined) {
+          patchPayload.username = sanitizeStaffUsername(
+            String(cachedProf?.username ?? p.username ?? '')
+          );
+        }
+        if (p.hasPhotoUpdate && cachedProf) {
+          patchPayload.photoDataUrl = cachedProf.photoDataUrl || '';
+        }
+        if (cachedProf?.microworkAliases || p.microworkAliases) {
+          patchPayload.microworkAliases =
+            cachedProf?.microworkAliases ||
+            (Array.isArray(p.microworkAliases) ? p.microworkAliases.map(String) : []);
+        }
+        if (cachedProf?.role || p.role) patchPayload.role = sanitizeRole(cachedProf?.role || p.role);
+        if (typeof cachedProf?.active === 'boolean') patchPayload.active = cachedProf.active;
+        await updateDoc(doc(firestore, 'staff_profiles', uid), patchPayload);
+      },
+    },
+  };
 }
