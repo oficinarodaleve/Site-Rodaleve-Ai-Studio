@@ -37,6 +37,15 @@ import {
   loadDataSourcesConfig,
   subscribeDataSourcesConfig,
 } from "../../utils/dataSourcesConfig";
+import { HistoryWindowBanner } from "../internal/HistoryWindowBanner";
+import { subscribeHistoryAccessRequests } from "../../lib/historyAccessRequests";
+import {
+  filterRowsByHistoryWindow,
+  findCoveringApprovedHistoryRequest,
+  getRollingSixMonthWindowSaoPaulo,
+  isRangeBeforeHistoryWindow,
+  type HistoryAccessRequestDoc,
+} from "../../utils/historyWindow";
 
 export interface RelatorioPageProps {
   logoUrl?: string;
@@ -276,6 +285,7 @@ export function RelatorioPage({
     createEmptyTabImportState("relatorio")
   );
   const [importHydrated, setImportHydrated] = useState(false);
+  const [historyRequests, setHistoryRequests] = useState<HistoryAccessRequestDoc[]>([]);
   const [filters, setFilters] = useState<RelatorioFilters>(() => createDefaultRelatorioFilters());
   const [draftFilters, setDraftFilters] = useState<RelatorioFilters>(() => createDefaultRelatorioFilters());
   const [apiReportData, setApiReportData] = useState<RelatorioPayload>(() =>
@@ -424,17 +434,12 @@ export function RelatorioPage({
     }
   }, []);
 
-  const buildFiltersForImportedRows = useCallback((rows: TabImportState["rows"]): RelatorioFilters => {
-    const bounds = getImportedRelatorioDateBounds(rows);
-    return {
-      mes: "ALL",
-      dataInicial: bounds.minDate,
-      dataFinal: bounds.maxDate,
-      consultor: "TODOS",
-      tecnico: "TODOS",
-      tipoOs: "TODOS",
-    };
-  }, []);
+  const sixMonthWindow = useMemo(() => getRollingSixMonthWindowSaoPaulo(), []);
+
+  const buildFiltersForImportedRows = useCallback(
+    (_rows: TabImportState["rows"]): RelatorioFilters => createDefaultRelatorioFilters(),
+    []
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -495,6 +500,22 @@ export function RelatorioPage({
   const authUserRole = effectiveAuthUser?.role;
 
   useEffect(() => {
+    if (!firebaseSignedIn) {
+      setHistoryRequests([]);
+      return;
+    }
+    return subscribeHistoryAccessRequests({
+      tabKey: "relatorio",
+      isGestorOrAdmin: canManageImport,
+      currentUid: auth.currentUser?.uid || authUserId,
+      onUpdate: (list) => {
+        if (!mountedRef.current) return;
+        setHistoryRequests(list);
+      },
+    });
+  }, [authUserId, canManageImport, firebaseSignedIn]);
+
+  useEffect(() => {
     let cancelled = false;
 
     const loadCloudRelatorio = async () => {
@@ -508,7 +529,9 @@ export function RelatorioPage({
       }
       if (cancelled) return;
       try {
-        const loaded = await loadSharedTabImportState("relatorio");
+        const loaded = await loadSharedTabImportState("relatorio", {
+          windowMinDate: sixMonthWindow.minDate,
+        });
         if (cancelled) return;
         setImportState(loaded);
         setImportHydrated(true);
@@ -521,14 +544,18 @@ export function RelatorioPage({
 
     void loadCloudRelatorio();
 
-    const unsubRemoteImport = subscribeSharedTabImport("relatorio", (remote) => {
-      if (cancelled) return;
-      setImportState(remote);
-      setImportHydrated(true);
-      if (dataSourceRef.current === "import") {
-        setSyncNotice(null);
-      }
-    });
+    const unsubRemoteImport = subscribeSharedTabImport(
+      "relatorio",
+      (remote) => {
+        if (cancelled) return;
+        setImportState(remote);
+        setImportHydrated(true);
+        if (dataSourceRef.current === "import") {
+          setSyncNotice(null);
+        }
+      },
+      { windowMinDate: sixMonthWindow.minDate }
+    );
 
     return () => {
       cancelled = true;
@@ -541,10 +568,11 @@ export function RelatorioPage({
     authUserRole,
     canManageImport,
     firebaseSignedIn,
+    sixMonthWindow.minDate,
   ]);
 
   const handleImportStateChange = useCallback(
-    (next: TabImportState, meta: { action: "import" | "clear" }) => {
+    (next: TabImportState, _meta: { action: "import" | "clear" }) => {
       setDataSource("import");
       dataSourceRef.current = "import";
       setImportState(next);
@@ -559,14 +587,73 @@ export function RelatorioPage({
     []
   );
 
+  const isBlockedOlderRange =
+    dataSource === "import" &&
+    isRangeBeforeHistoryWindow(filters.dataInicial, filters.dataFinal, sixMonthWindow.minDate);
+
+  const coveringApprovedRelatorio = useMemo(
+    () =>
+      isBlockedOlderRange
+        ? findCoveringApprovedHistoryRequest(
+            historyRequests,
+            "relatorio",
+            filters.dataInicial,
+            filters.dataFinal,
+            auth.currentUser?.uid || authUserId,
+            canManageImport
+          )
+        : null,
+    [
+      authUserId,
+      canManageImport,
+      filters.dataFinal,
+      filters.dataInicial,
+      historyRequests,
+      isBlockedOlderRange,
+    ]
+  );
+
+  useEffect(() => {
+    if (!coveringApprovedRelatorio || !firebaseSignedIn) return;
+    let cancelled = false;
+    void loadSharedTabImportState("relatorio", {
+      windowMinDate: coveringApprovedRelatorio.periodStart,
+      windowMaxDate: coveringApprovedRelatorio.periodEnd,
+    }).then((loaded) => {
+      if (cancelled || loaded.rows.length === 0) return;
+      setImportState(loaded);
+      setImportHydrated(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [coveringApprovedRelatorio, firebaseSignedIn]);
+
   const reportData = useMemo(() => {
     if (dataSource === "import") {
-      return adaptImportedRowsToRelatorioPayload(importState.rows, filters, {
+      if (isBlockedOlderRange && !coveringApprovedRelatorio) {
+        return createEmptyRelatorioPayload(filters);
+      }
+      const { visibleRows } = filterRowsByHistoryWindow(importState.rows, "relatorio", {
+        minDate: sixMonthWindow.minDate,
+        approvedStart: coveringApprovedRelatorio?.periodStart,
+        approvedEnd: coveringApprovedRelatorio?.periodEnd,
+      });
+      return adaptImportedRowsToRelatorioPayload(visibleRows, filters, {
         lastImportedAt: importState.lastImportedAt,
       });
     }
     return apiReportData;
-  }, [apiReportData, dataSource, filters, importState.lastImportedAt, importState.rows]);
+  }, [
+    apiReportData,
+    coveringApprovedRelatorio,
+    dataSource,
+    filters,
+    importState.lastImportedAt,
+    importState.rows,
+    isBlockedOlderRange,
+    sixMonthWindow.minDate,
+  ]);
 
   const applyFiltersAndSync = (nextFilters: RelatorioFilters) => {
     setFilters(nextFilters);
@@ -581,69 +668,52 @@ export function RelatorioPage({
 
   const handleMonthChange = (nextMes: string) => {
     if (nextMes === "ALL") {
-      const next =
-        dataSourceRef.current === "import" && importState.rows.length > 0
-          ? {
-              ...draftFiltersRef.current,
-              mes: "ALL",
-              ...(() => {
-                const b = getImportedRelatorioDateBounds(importState.rows);
-                return { dataInicial: b.minDate, dataFinal: b.maxDate };
-              })(),
-            }
-          : { ...draftFiltersRef.current, mes: "ALL" };
-      setDraftFilters(next);
+      const next: RelatorioFilters = {
+        ...draftFiltersRef.current,
+        mes: "ALL",
+        dataInicial: sixMonthWindow.minDate,
+        dataFinal: sixMonthWindow.maxDate,
+      };
+      applyFiltersAndSync(next);
       return;
     }
     const { dataInicial, dataFinal } = getMonthRangeBahia(nextMes);
-    setDraftFilters((prev) => ({
-      ...prev,
+    applyFiltersAndSync({
+      ...draftFiltersRef.current,
       mes: nextMes,
       dataInicial,
       dataFinal,
-    }));
+    });
   };
 
   const handleDataInicialChange = (nextStart: string) => {
     if (!isValidIsoDateString(nextStart)) return;
-    setDraftFilters((prev) => ({
+    const prev = draftFiltersRef.current;
+    applyFiltersAndSync({
       ...prev,
       mes: "ALL",
       dataInicial: nextStart,
       dataFinal: nextStart > prev.dataFinal ? nextStart : prev.dataFinal,
-    }));
+    });
   };
 
   const handleDataFinalChange = (nextEnd: string) => {
     if (!isValidIsoDateString(nextEnd)) return;
-    setDraftFilters((prev) => ({
+    const prev = draftFiltersRef.current;
+    applyFiltersAndSync({
       ...prev,
       mes: "ALL",
       dataInicial: nextEnd < prev.dataInicial ? nextEnd : prev.dataInicial,
       dataFinal: nextEnd,
-    }));
-  };
-
-  const handleApplyFiltersSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    applyFiltersAndSync(draftFiltersRef.current);
+    });
   };
 
   const handleResetFilters = () => {
-    const defaults =
-      dataSourceRef.current === "import" && importState.rows.length > 0
-        ? buildFiltersForImportedRows(importState.rows)
-        : createDefaultRelatorioFilters();
+    const defaults = createDefaultRelatorioFilters();
     applyFiltersAndSync(defaults);
   };
 
-  const defaultFilters = useMemo(
-    () =>
-      dataSource === "import" && importState.rows.length > 0
-        ? buildFiltersForImportedRows(importState.rows)
-        : createDefaultRelatorioFilters(),
-    [buildFiltersForImportedRows, dataSource, importState.rows]
-  );
+  const defaultFilters = useMemo(() => createDefaultRelatorioFilters(), []);
   const hasCustomFilters =
     draftFilters.mes !== defaultFilters.mes ||
     draftFilters.dataInicial !== defaultFilters.dataInicial ||
@@ -651,14 +721,6 @@ export function RelatorioPage({
     draftFilters.consultor !== "TODOS" ||
     draftFilters.tecnico !== "TODOS" ||
     draftFilters.tipoOs !== "TODOS";
-
-  const hasPendingFilterChanges =
-    draftFilters.mes !== filters.mes ||
-    draftFilters.dataInicial !== filters.dataInicial ||
-    draftFilters.dataFinal !== filters.dataFinal ||
-    draftFilters.consultor !== filters.consultor ||
-    draftFilters.tecnico !== filters.tecnico ||
-    draftFilters.tipoOs !== filters.tipoOs;
 
   const handleAtualizarDados = () => {
     if (syncInFlightRef.current || isSyncing) return;
@@ -952,7 +1014,9 @@ export function RelatorioPage({
           canManageImport={canManageImport}
           firebaseAuthenticated={firebaseSignedIn}
           onGoogleLoginSuccess={() => {
-            void loadSharedTabImportState("relatorio").then((loaded) => {
+            void loadSharedTabImportState("relatorio", {
+              windowMinDate: sixMonthWindow.minDate,
+            }).then((loaded) => {
               if (!mountedRef.current) return;
               setImportState(loaded);
               setImportHydrated(true);
@@ -971,146 +1035,181 @@ export function RelatorioPage({
           onStateChange={handleImportStateChange}
         />
 
-        {/* Barra de Filtros */}
-        <section className="bg-white border border-slate-200 rounded-lg p-4">
-          <form onSubmit={handleApplyFiltersSubmit} className="space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 items-end">
-              <div className="flex flex-col gap-1">
-                <label htmlFor="relatorio-mes" className="text-[11px] font-semibold text-slate-500">
-                  MÊS
-                </label>
-                <select
-                  id="relatorio-mes"
-                  value={draftFilters.mes}
-                  onChange={(e) => handleMonthChange(e.target.value)}
-                  className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:outline-none focus:border-slate-400"
-                >
-                  {monthOptions.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <label htmlFor="relatorio-inicio" className="text-[11px] font-semibold text-slate-500">
-                  DATA INICIAL
-                </label>
-                <input
-                  id="relatorio-inicio"
-                  type="date"
-                  value={draftFilters.dataInicial}
-                  onChange={(e) => handleDataInicialChange(e.target.value)}
-                  className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 tabular-nums focus:outline-none focus:border-slate-400"
-                />
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <label htmlFor="relatorio-fim" className="text-[11px] font-semibold text-slate-500">
-                  DATA FINAL
-                </label>
-                <input
-                  id="relatorio-fim"
-                  type="date"
-                  value={draftFilters.dataFinal}
-                  onChange={(e) => handleDataFinalChange(e.target.value)}
-                  className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 tabular-nums focus:outline-none focus:border-slate-400"
-                />
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <label htmlFor="relatorio-consultor" className="text-[11px] font-semibold text-slate-500">
-                  CONSULTOR
-                </label>
-                <select
-                  id="relatorio-consultor"
-                  value={draftFilters.consultor}
-                  onChange={(e) =>
-                    setDraftFilters((prev) => ({ ...prev, consultor: e.target.value }))
-                  }
-                  className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:outline-none focus:border-slate-400"
-                >
-                  <option value="TODOS">Todos</option>
-                  {filterOptions.consultores.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <label htmlFor="relatorio-tecnico" className="text-[11px] font-semibold text-slate-500">
-                  TÉCNICO
-                </label>
-                <select
-                  id="relatorio-tecnico"
-                  value={draftFilters.tecnico}
-                  onChange={(e) =>
-                    setDraftFilters((prev) => ({ ...prev, tecnico: e.target.value }))
-                  }
-                  className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:outline-none focus:border-slate-400"
-                >
-                  <option value="TODOS">Todos</option>
-                  {filterOptions.tecnicos
-                    .filter((t) => (dataSource === "import" ? true : isAllowedTecnico(t)))
-                    .map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                </select>
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <div className="flex items-center justify-between">
-                  <label htmlFor="relatorio-tipo-os" className="text-[11px] font-semibold text-slate-500">
-                    TIPO DE O.S.
-                  </label>
-                  {hasCustomFilters && (
-                    <button
-                      type="button"
-                      onClick={handleResetFilters}
-                      className="text-[11px] font-medium text-[#C8102E] hover:underline cursor-pointer"
-                    >
-                      Restaurar
-                    </button>
-                  )}
-                </div>
-                <select
-                  id="relatorio-tipo-os"
-                  value={draftFilters.tipoOs}
-                  onChange={(e) =>
-                    setDraftFilters((prev) => ({ ...prev, tipoOs: e.target.value }))
-                  }
-                  className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:outline-none focus:border-slate-400"
-                >
-                  <option value="TODOS">Todos</option>
-                  {filterOptions.tiposOs.map((tp) => (
-                    <option key={tp} value={tp}>
-                      {tp}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="submit"
-                  disabled={isSyncing}
-                  className={`h-9 w-full rounded-md px-3 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
-                    hasPendingFilterChanges
-                      ? "bg-[#C8102E] hover:bg-[#A50D25] text-white"
-                      : "bg-slate-900 hover:bg-slate-800 text-white"
-                  }`}
-                >
-                  {isSyncing ? "Consultando..." : "Aplicar filtros"}
-                </button>
-              </div>
+        {/* Barra de Filtros (aplicação automática, sem botão Filtrar) */}
+        <section className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="relatorio-mes" className="text-[11px] font-semibold text-slate-500">
+                MÊS
+              </label>
+              <select
+                id="relatorio-mes"
+                value={draftFilters.mes}
+                onChange={(e) => handleMonthChange(e.target.value)}
+                className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:outline-none focus:border-slate-400"
+              >
+                {monthOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
             </div>
-          </form>
+
+            <div className="flex flex-col gap-1">
+              <label htmlFor="relatorio-inicio" className="text-[11px] font-semibold text-slate-500">
+                DATA INICIAL
+              </label>
+              <input
+                id="relatorio-inicio"
+                type="date"
+                value={draftFilters.dataInicial}
+                onChange={(e) => handleDataInicialChange(e.target.value)}
+                className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 tabular-nums focus:outline-none focus:border-slate-400"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label htmlFor="relatorio-fim" className="text-[11px] font-semibold text-slate-500">
+                DATA FINAL
+              </label>
+              <input
+                id="relatorio-fim"
+                type="date"
+                value={draftFilters.dataFinal}
+                onChange={(e) => handleDataFinalChange(e.target.value)}
+                className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 tabular-nums focus:outline-none focus:border-slate-400"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label htmlFor="relatorio-consultor" className="text-[11px] font-semibold text-slate-500">
+                CONSULTOR
+              </label>
+              <select
+                id="relatorio-consultor"
+                value={draftFilters.consultor}
+                onChange={(e) =>
+                  applyFiltersAndSync({
+                    ...draftFiltersRef.current,
+                    consultor: e.target.value,
+                  })
+                }
+                className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:outline-none focus:border-slate-400"
+              >
+                <option value="TODOS">Todos</option>
+                {filterOptions.consultores.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label htmlFor="relatorio-tecnico" className="text-[11px] font-semibold text-slate-500">
+                TÉCNICO
+              </label>
+              <select
+                id="relatorio-tecnico"
+                value={draftFilters.tecnico}
+                onChange={(e) =>
+                  applyFiltersAndSync({
+                    ...draftFiltersRef.current,
+                    tecnico: e.target.value,
+                  })
+                }
+                className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:outline-none focus:border-slate-400"
+              >
+                <option value="TODOS">Todos</option>
+                {filterOptions.tecnicos
+                  .filter((t) => (dataSource === "import" ? true : isAllowedTecnico(t)))
+                  .map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <div className="flex items-center justify-between">
+                <label htmlFor="relatorio-tipo-os" className="text-[11px] font-semibold text-slate-500">
+                  TIPO DE O.S.
+                </label>
+                {hasCustomFilters && (
+                  <button
+                    type="button"
+                    onClick={handleResetFilters}
+                    className="text-[11px] font-medium text-[#C8102E] hover:underline cursor-pointer"
+                  >
+                    Restaurar
+                  </button>
+                )}
+              </div>
+              <select
+                id="relatorio-tipo-os"
+                value={draftFilters.tipoOs}
+                onChange={(e) =>
+                  applyFiltersAndSync({
+                    ...draftFiltersRef.current,
+                    tipoOs: e.target.value,
+                  })
+                }
+                className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:outline-none focus:border-slate-400"
+              >
+                <option value="TODOS">Todos</option>
+                {filterOptions.tiposOs.map((tp) => (
+                  <option key={tp} value={tp}>
+                    {tp}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          {isSyncing && dataSource === "api" && (
+            <p className="text-[11px] font-medium text-slate-500">
+              Consultando API MicroWork...
+            </p>
+          )}
         </section>
+
+        {dataSource === "import" && (
+          <HistoryWindowBanner
+            tabKey="relatorio"
+            tabLabel="Relatórios"
+            dateBasisLabel="Conclusão"
+            windowMinDate={sixMonthWindow.minDate}
+            windowMaxDate={sixMonthWindow.maxDate}
+            requestedStart={isBlockedOlderRange ? filters.dataInicial : null}
+            requestedEnd={isBlockedOlderRange ? filters.dataFinal : null}
+            isBlockedOlderRequest={isBlockedOlderRange}
+            isGestorOrAdmin={canManageImport}
+            currentUser={
+              effectiveAuthUser
+                ? {
+                    uid: auth.currentUser?.uid || String(effectiveAuthUser.id),
+                    name: effectiveAuthUser.name,
+                    email: effectiveAuthUser.email,
+                    role: effectiveAuthUser.role,
+                  }
+                : undefined
+            }
+            requests={historyRequests}
+            variant="slate"
+            onResetToSixMonths={handleResetFilters}
+            onApprovedRangeSelected={(start, end) => {
+              void loadSharedTabImportState("relatorio", {
+                windowMinDate: start,
+                windowMaxDate: end,
+              }).then((loaded) => {
+                if (!mountedRef.current) return;
+                setImportState(loaded);
+                setImportHydrated(true);
+              });
+            }}
+          />
+        )}
 
         {dataSource === "api" && syncNotice && (
           <section

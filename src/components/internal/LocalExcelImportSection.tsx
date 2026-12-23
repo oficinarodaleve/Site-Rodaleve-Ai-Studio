@@ -556,21 +556,34 @@ export function LocalExcelImportSection({
       });
 
       try {
-        // Garante que estamos mesclando contra a base atual do Firebase antes de subir arquivo parcial
+        // Garante que estamos mesclando contra a BASE COMPLETA (desde 2023) do Firebase antes de subir arquivo parcial
         let baseState = state;
-        if (!hydrated || state.cloudSyncStatus === 'error' || state.cloudSyncStatus === 'pending') {
+        if (
+          !hydrated ||
+          state.loadedWindowOnly ||
+          state.isStaleCache ||
+          state.cloudSyncStatus === 'error' ||
+          state.cloudSyncStatus === 'pending'
+        ) {
           setProgress({
             phase: 'reading',
             percent: 8,
             processed: 0,
             total: 1,
-            message: 'Sincronizando base atual da nuvem antes de mesclar...',
+            message: 'Sincronizando histórico completo da nuvem antes de mesclar...',
           });
-          const latestRemote = await loadSharedTabImportState(tabKey, { skipLocalCache: false });
-          if (latestRemote.cloudSyncStatus === 'error' || latestRemote.cloudSyncStatus === 'pending') {
+          const latestRemote = await loadSharedTabImportState(tabKey, {
+            skipLocalCache: false,
+            fullHistory: true,
+          });
+          if (
+            latestRemote.cloudSyncStatus === 'error' ||
+            latestRemote.cloudSyncStatus === 'pending' ||
+            latestRemote.isStaleCache
+          ) {
             setFeedback({
               kind: latestRemote.cloudSyncStatus === 'pending' ? 'warning' : 'error',
-              message: `Não foi possível ler a base atual do Firebase antes da mesclagem (${latestRemote.cloudSyncError || 'erro de rede'}). Tente novamente para não perder histórico.`,
+              message: `Não foi possível confirmar o histórico completo do Firebase antes da mesclagem (${latestRemote.cloudSyncError || 'cota/rede'}). Nenhum dado salvo foi alterado — tente novamente quando a cota liberar.`,
             });
             setImporting(false);
             setProgress(null);
@@ -633,6 +646,8 @@ export function LocalExcelImportSection({
           baselineCoveredThrough: baseState.baselineCoveredThrough,
           coveredRanges: baseState.coveredRanges,
           importHistory: baseState.importHistory,
+          loadedWindowOnly: false,
+          loadedWindowMinDate: null,
         };
 
         const fileSummary = computeImportedSummary(parsed.rows, parsed.rows.length, tabKey);
@@ -845,6 +860,18 @@ export function LocalExcelImportSection({
         <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
           <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-500" />
           Sincronizando...
+        </span>
+      );
+    }
+
+    if (state.isStaleCache && state.rows.length > 0) {
+      return (
+        <span
+          title={state.staleCacheReason || state.cloudSyncError || 'Exibindo última cópia em cache local.'}
+          className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+        >
+          <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+          Cópia em cache local
         </span>
       );
     }
@@ -1365,26 +1392,80 @@ export function LocalExcelImportSection({
         </div>
       )}
 
-      {/* Erro de leitura inicial da nuvem com botão Tentar novamente */}
-      {hydrated && !importing && (state.cloudSyncStatus === 'error' || state.cloudSyncStatus === 'pending') && state.cloudSyncError && !feedback && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-xs text-red-900"
-        >
-          <div className="flex items-start gap-2">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-            <span>{state.cloudSyncError}</span>
-          </div>
-          <button
-            type="button"
-            disabled={retryingRead}
-            onClick={() => void handleRetryReadCloud()}
-            className="cursor-pointer rounded-md bg-red-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-800 disabled:opacity-60"
+      {/* Aviso de cópia em cache local (ex.: cota 429 / rede) sem limpar dados já exibidos */}
+      {hydrated &&
+        !importing &&
+        (state.isStaleCache ||
+          ((state.cloudSyncStatus === 'error' || state.cloudSyncStatus === 'pending') &&
+            (state.rows.length > 0 || (state.cloudMetaStats?.totalRows ?? 0) > 0))) && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950"
           >
-            {retryingRead ? 'Tentando...' : 'Tentar novamente'}
-          </button>
-        </div>
-      )}
+            <div className="flex items-start gap-2 max-w-2xl">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <div>
+                <p className="font-bold">
+                  {state.rows.length > 0
+                    ? 'Exibindo a última cópia sincronizada localmente (sem apagar os dados da tela).'
+                    : `Base na nuvem existe (${(state.cloudMetaStats?.totalRows ?? 0).toLocaleString('pt-BR')} linha(s)), mas a leitura foi limitada temporariamente.`}
+                </p>
+                <p className="mt-0.5 text-[11px] text-amber-900">
+                  {state.staleCacheReason || state.cloudSyncError || 'Sincronização temporariamente indisponível.'}
+                  {(state.lastSuccessfulSyncAt || state.updatedAt || state.lastImportedAt) && (
+                    <>
+                      {' '}
+                      Última sincronização:{' '}
+                      <strong>
+                        {formatLastImportDateTime(
+                          state.lastSuccessfulSyncAt || state.updatedAt || state.lastImportedAt
+                        )}
+                      </strong>
+                      .
+                    </>
+                  )}{' '}
+                  Sem novas tentativas automáticas para poupar a cota.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={retryingRead || !isFbConnected}
+              onClick={() => void handleRetryReadCloud()}
+              className="cursor-pointer rounded-md bg-amber-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-800 disabled:opacity-60"
+            >
+              {retryingRead ? 'Sincronizando...' : 'Tentar sincronizar agora'}
+            </button>
+          </div>
+        )}
+
+      {/* Erro de leitura inicial da nuvem quando não há dados nem metadados em cache */}
+      {hydrated &&
+        !importing &&
+        !state.isStaleCache &&
+        state.rows.length === 0 &&
+        !(state.cloudMetaStats && state.cloudMetaStats.totalRows > 0) &&
+        (state.cloudSyncStatus === 'error' || state.cloudSyncStatus === 'pending') &&
+        state.cloudSyncError &&
+        !feedback && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-xs text-red-900"
+          >
+            <div className="flex items-start gap-2">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+              <span>{state.cloudSyncError}</span>
+            </div>
+            <button
+              type="button"
+              disabled={retryingRead}
+              onClick={() => void handleRetryReadCloud()}
+              className="cursor-pointer rounded-md bg-red-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-800 disabled:opacity-60"
+            >
+              {retryingRead ? 'Tentando...' : 'Tentar novamente'}
+            </button>
+          </div>
+        )}
 
       {/* Feedback de importação / erro */}
       {feedback && (
@@ -1494,25 +1575,44 @@ export function LocalExcelImportSection({
           Sincronizando dados compartilhados do Firebase...
         </div>
       ) : state.rows.length === 0 ? (
-        <div
-          className={`rounded-lg border border-dashed px-4 py-8 text-center ${
-            variant === 'glass'
-              ? 'border-border bg-surface/40'
-              : 'border-slate-200 bg-slate-50/50'
-          }`}
-        >
-          <FileSpreadsheet className={`mx-auto h-8 w-8 opacity-40 ${labelTextClass}`} />
-          <p className={`mt-2 text-xs font-semibold ${valueTextClass}`}>
-            {isFbConnected
-              ? `Nenhuma planilha importada na aba ${tabName} ainda.`
-              : 'Conecte com o Google para carregar e importar dados compartilhados.'}
-          </p>
-          <p className={`mt-1 text-[11px] ${labelTextClass}`}>
-            {isFbConnected
-              ? 'Clique em "Importar Excel/CSV" para enviar o histórico ao Firebase e compartilhar com toda a equipe.'
-              : 'Sessões somente por senha não acessam nem gravam na nuvem compartilhada.'}
-          </p>
-        </div>
+        state.cloudMetaStats && state.cloudMetaStats.totalRows > 0 ? (
+          <div
+            className={`rounded-lg border border-dashed px-4 py-8 text-center ${
+              variant === 'glass'
+                ? 'border-amber-300/70 bg-amber-50/40'
+                : 'border-amber-300 bg-amber-50/50'
+            }`}
+          >
+            <AlertTriangle className="mx-auto h-8 w-8 text-amber-600" />
+            <p className={`mt-2 text-xs font-semibold ${valueTextClass}`}>
+              A aba {tabName} possui{' '}
+              {state.cloudMetaStats.totalRows.toLocaleString('pt-BR')} linha(s) salvas na nuvem, mas ainda não foi possível baixar a lista neste navegador.
+            </p>
+            <p className={`mt-1 text-[11px] ${labelTextClass}`}>
+              {state.staleCacheReason || state.cloudSyncError || 'Aguarde alguns instantes e clique em "Tentar sincronizar agora".'}
+            </p>
+          </div>
+        ) : (
+          <div
+            className={`rounded-lg border border-dashed px-4 py-8 text-center ${
+              variant === 'glass'
+                ? 'border-border bg-surface/40'
+                : 'border-slate-200 bg-slate-50/50'
+            }`}
+          >
+            <FileSpreadsheet className={`mx-auto h-8 w-8 opacity-40 ${labelTextClass}`} />
+            <p className={`mt-2 text-xs font-semibold ${valueTextClass}`}>
+              {isFbConnected
+                ? `Nenhuma planilha importada na aba ${tabName} ainda.`
+                : 'Conecte com o Google para carregar e importar dados compartilhados.'}
+            </p>
+            <p className={`mt-1 text-[11px] ${labelTextClass}`}>
+              {isFbConnected
+                ? 'Clique em "Importar Excel/CSV" para enviar o histórico ao Firebase e compartilhar com toda a equipe.'
+                : 'Sessões somente por senha não acessam nem gravam na nuvem compartilhada.'}
+            </p>
+          </div>
+        )
       ) : (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2.5">

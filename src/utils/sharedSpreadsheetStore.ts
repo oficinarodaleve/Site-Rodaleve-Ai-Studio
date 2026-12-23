@@ -54,12 +54,19 @@ import {
   type ImportCoverageRange,
   type ImportHistoryEntry,
 } from './importCoverage.ts';
+import {
+  computeChunkDateBounds,
+  doesChunkOverlapDateRange,
+  getRollingSixMonthWindowSaoPaulo,
+  type ChunkDateBounds,
+} from './historyWindow.ts';
 
 /**
  * Formato compacto v2 ajustado para evitar estourar cota/tempo do Firestore (HTTP 504 / 429):
  * - Chunks menores (~180 KB UTF-8 ou 1.200 linhas) para commit rápido e seguro
  * - Batches unitários e sequenciais (1 op por commit, <= 280 KB) com pacing entre lotes
  * - Diff por hash de conteúdo (`contentHash`): nunca reescreve chunks idênticos aos já salvos na nuvem
+ * - `chunkDateBounds` por chunk: carrega apenas a janela de 6 meses sem baixar todo o histórico desde 2023
  */
 export const CHUNK_FORMAT_VERSION = 2;
 export const MAX_CHUNK_ROWS = 1200;
@@ -71,6 +78,24 @@ export const BATCH_TIMEOUT_MS = 45_000;
 export const READ_TIMEOUT_MS = 20_000;
 export const MAX_BATCH_RETRIES = 4;
 export const INTER_BATCH_PACING_MS = 180;
+export const QUOTA_COOLDOWN_MS = 10 * 60_000;
+
+function sanitizeChunkDateBounds(raw: unknown): ChunkDateBounds[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: ChunkDateBounds[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') {
+      out.push({ min: '', max: '' });
+      continue;
+    }
+    const obj = item as Record<string, unknown>;
+    out.push({
+      min: typeof obj.min === 'string' ? obj.min.trim().slice(0, 10) : '',
+      max: typeof obj.max === 'string' ? obj.max.trim().slice(0, 10) : '',
+    });
+  }
+  return out;
+}
 
 export interface SharedImportUserContext {
   uid?: string | null;
@@ -94,6 +119,7 @@ export interface SharedImportMeta {
   chunkCount: number;
   chunkRowCounts?: number[];
   chunkHashes?: string[];
+  chunkDateBounds?: ChunkDateBounds[];
   statusCounts?: Record<string, number>;
   lastReport?: ImportReportStats | null;
   baselineCoveredThrough?: string | null;
@@ -127,6 +153,7 @@ export interface SaveSharedImportResult {
   baselineCoveredThrough?: string | null;
   coveredRanges?: ImportCoverageRange[];
   importHistory?: ImportHistoryEntry[];
+  chunkDateBounds?: ChunkDateBounds[];
 }
 
 export interface MigrationReport {
@@ -877,8 +904,8 @@ async function commitSingleBatchWithRetry(
     } catch (err) {
       lastErr = err;
       const errCode = extractFirestoreErrorCode(err);
-      const effectiveMaxRetries =
-        errCode === 'resource-exhausted' ? Math.min(maxRetries, 2) : maxRetries;
+      // Cota esgotada (429 / resource-exhausted): não insistir em loop de retry
+      const effectiveMaxRetries = errCode === 'resource-exhausted' ? 0 : maxRetries;
       const canRetry = attempt < effectiveMaxRetries && isRetryableFirestoreError(err);
       if (!canRetry) break;
       const backoffMs = computeRetryBackoffMs(attempt, errCode);
@@ -1005,13 +1032,18 @@ export function computeDirtyChunkIndexes(
  * Carrega os dados de importação de uma aba a partir do Firestore (fonte única da verdade),
  * sempre com timeout explícito para nunca travar em "Sincronizando..." infinito.
  */
+export interface LoadSharedTabImportOptions {
+  skipLocalCache?: boolean;
+  onProgress?: (progress: SpreadsheetParseProgress) => void;
+  timeoutMs?: number;
+  windowMinDate?: string;
+  windowMaxDate?: string;
+  fullHistory?: boolean;
+}
+
 export async function loadSharedTabImportState(
   tabKey: LocalImportTabKey,
-  options?: {
-    skipLocalCache?: boolean;
-    onProgress?: (progress: SpreadsheetParseProgress) => void;
-    timeoutMs?: number;
-  }
+  options?: LoadSharedTabImportOptions
 ): Promise<TabImportState> {
   if (!isFirebaseAuthConnected()) {
     return {
@@ -1023,6 +1055,12 @@ export async function loadSharedTabImportState(
   }
 
   const readTimeout = options?.timeoutMs ?? READ_TIMEOUT_MS;
+  const effectiveWindowMin = options?.fullHistory
+    ? undefined
+    : options?.windowMinDate || getRollingSixMonthWindowSaoPaulo().minDate;
+  const effectiveWindowMax = options?.fullHistory
+    ? undefined
+    : options?.windowMaxDate || undefined;
 
   let lastKnownMetaStats: TabImportState['cloudMetaStats'] = null;
   try {
@@ -1039,16 +1077,21 @@ export async function loadSharedTabImportState(
         cloudSyncStatus: 'synced',
         cloudSyncError: null,
         cloudMetaStats: null,
+        isStaleCache: false,
+        staleCacheReason: null,
+        lastSuccessfulSyncAt: new Date().toISOString(),
       };
     }
 
     const metaData = metaSnap.data();
     const totalRows = Number(metaData.totalRows || 0);
+    const chunkCount = Number(metaData.chunkCount || 0);
     const remoteUpdatedIso = toIsoTimestamp(metaData.updatedAt, '') || '';
     const lastImportedIso = toIsoTimestamp(metaData.lastImportedAt, null);
     const remoteChunkHashes = Array.isArray(metaData.chunkHashes)
       ? metaData.chunkHashes.map((h: unknown) => String(h))
       : undefined;
+    const remoteChunkDateBounds = sanitizeChunkDateBounds(metaData.chunkDateBounds);
     const lastReport =
       metaData.lastReport && typeof metaData.lastReport === 'object'
         ? (metaData.lastReport as ImportReportStats)
@@ -1061,6 +1104,7 @@ export async function loadSharedTabImportState(
     const persistedBaseline = effectiveBaseline ?? '';
     const remoteCoveredRanges = sanitizeCoveredRangesList(metaData.coveredRanges);
     const remoteImportHistory = sanitizeImportHistoryList(metaData.importHistory);
+    const syncIsoNow = new Date().toISOString();
 
     lastKnownMetaStats = {
       totalRows,
@@ -1087,10 +1131,13 @@ export async function loadSharedTabImportState(
         baselineCoveredThrough: persistedBaseline,
         coveredRanges: remoteCoveredRanges,
         importHistory: remoteImportHistory,
+        isStaleCache: false,
+        staleCacheReason: null,
+        lastSuccessfulSyncAt: syncIsoNow,
       };
     }
 
-    // Usa IndexedDB apenas como acelerador se o carimbo de atualização (ou chunkHashes) e total coincidirem com a nuvem
+    // Usa IndexedDB como acelerador se metadados coincidirem E o cache cobrir o período pedido
     if (!options?.skipLocalCache) {
       const local = await loadTabImportState(tabKey);
       const updatedMatch = Boolean(remoteUpdatedIso && local.updatedAt === remoteUpdatedIso);
@@ -1101,8 +1148,19 @@ export async function loadSharedTabImportState(
           local.chunkHashes.length === remoteChunkHashes.length &&
           local.chunkHashes.every((h, idx) => h === remoteChunkHashes[idx])
       );
+      const localCoversWindow = options?.fullHistory
+        ? !local.loadedWindowOnly && local.rows.length === totalRows
+        : !local.loadedWindowOnly
+          ? local.rows.length === totalRows
+          : Boolean(
+              effectiveWindowMin &&
+                local.loadedWindowMinDate &&
+                local.loadedWindowMinDate <= effectiveWindowMin &&
+                !effectiveWindowMax
+            );
       if (
-        local.rows.length === totalRows &&
+        local.rows.length > 0 &&
+        localCoversWindow &&
         local.cloudSyncStatus === 'synced' &&
         (updatedMatch || hashesMatch)
       ) {
@@ -1125,49 +1183,105 @@ export async function loadSharedTabImportState(
             typeof metaData.fileName === 'string' ? metaData.fileName : local.lastFileName,
           lastReport: lastReport ?? local.lastReport,
           chunkHashes: remoteChunkHashes ?? local.chunkHashes,
+          chunkDateBounds: remoteChunkDateBounds ?? local.chunkDateBounds,
           baselineCoveredThrough: persistedBaseline,
           coveredRanges: remoteCoveredRanges,
           importHistory: remoteImportHistory,
+          cloudMetaStats: lastKnownMetaStats,
           cloudSyncStatus: 'synced',
           cloudSyncError: null,
+          isStaleCache: false,
+          staleCacheReason: null,
+          lastSuccessfulSyncAt: local.lastSuccessfulSyncAt || remoteUpdatedIso || syncIsoNow,
         };
       }
     }
+
+    const canSelectChunksByWindow = Boolean(
+      !options?.fullHistory &&
+        effectiveWindowMin &&
+        remoteChunkDateBounds &&
+        chunkCount > 0 &&
+        remoteChunkDateBounds.length === chunkCount
+    );
+
+    const targetChunkIndexes = canSelectChunksByWindow
+      ? remoteChunkDateBounds!
+          .map((bounds, idx) =>
+            doesChunkOverlapDateRange(bounds, effectiveWindowMin!, effectiveWindowMax)
+              ? idx
+              : -1
+          )
+          .filter((idx) => idx >= 0)
+      : [];
+
+    const usePartialWindowDownload =
+      canSelectChunksByWindow && targetChunkIndexes.length < chunkCount;
 
     options?.onProgress?.({
       phase: 'reading',
       percent: 15,
       processed: 0,
       total: totalRows,
-      message: `Baixando ${totalRows.toLocaleString('pt-BR')} registros da nuvem...`,
+      message: usePartialWindowDownload
+        ? `Baixando ${targetChunkIndexes.length} lote(s) recente(s) da nuvem...`
+        : `Baixando ${totalRows.toLocaleString('pt-BR')} registros da nuvem...`,
     });
 
     const columns = getColumnsForTab(tabKey);
-    const chunksQuery = query(
-      collection(firestore, 'internal_imports', tabKey, 'chunks'),
-      orderBy('chunkIndex', 'asc')
-    );
-    const chunksSnap = await withTimeout(
-      getDocs(chunksQuery),
-      Math.max(readTimeout, 45_000),
-      `download dos lotes (${tabKey})`
-    );
-
     const remoteRows: ImportedSpreadsheetRow[] = [];
-    chunksSnap.forEach((chunkDoc) => {
-      const cdata = chunkDoc.data() as Record<string, unknown>;
-      const hydratedChunk = hydrateChunkFromFirestore(cdata, tabKey, columns, remoteRows.length);
-      for (const item of hydratedChunk) {
-        remoteRows.push(item);
+
+    if (usePartialWindowDownload) {
+      if (targetChunkIndexes.length > 0) {
+        const chunkSnaps = await withTimeout(
+          Promise.all(
+            targetChunkIndexes.map((idx) =>
+              getDoc(doc(firestore, 'internal_imports', tabKey, 'chunks', getChunkDocId(idx)))
+            )
+          ),
+          Math.max(readTimeout, 45_000),
+          `download parcial dos lotes (${tabKey})`
+        );
+        for (const chunkDoc of chunkSnaps) {
+          if (!chunkDoc.exists()) continue;
+          const cdata = chunkDoc.data() as Record<string, unknown>;
+          const hydratedChunk = hydrateChunkFromFirestore(
+            cdata,
+            tabKey,
+            columns,
+            remoteRows.length
+          );
+          for (const item of hydratedChunk) {
+            remoteRows.push(item);
+          }
+        }
       }
-    });
+    } else {
+      const chunksQuery = query(
+        collection(firestore, 'internal_imports', tabKey, 'chunks'),
+        orderBy('chunkIndex', 'asc')
+      );
+      const chunksSnap = await withTimeout(
+        getDocs(chunksQuery),
+        Math.max(readTimeout, 45_000),
+        `download dos lotes (${tabKey})`
+      );
+
+      chunksSnap.forEach((chunkDoc) => {
+        const cdata = chunkDoc.data() as Record<string, unknown>;
+        const hydratedChunk = hydrateChunkFromFirestore(cdata, tabKey, columns, remoteRows.length);
+        for (const item of hydratedChunk) {
+          remoteRows.push(item);
+        }
+      });
+    }
 
     const remoteState: TabImportState = {
       tabKey,
       rows: remoteRows,
       lastImportedAt: lastImportedIso,
       lastFileName: typeof metaData.fileName === 'string' ? metaData.fileName : null,
-      updatedAt: remoteUpdatedIso || new Date().toISOString(),
+      updatedAt: remoteUpdatedIso || syncIsoNow,
       importedByUid: typeof metaData.importedByUid === 'string' ? metaData.importedByUid : null,
       importedByName: typeof metaData.importedByName === 'string' ? metaData.importedByName : null,
       importedByEmail:
@@ -1176,14 +1290,22 @@ export async function loadSharedTabImportState(
       cloudSyncError: null,
       lastReport,
       chunkHashes: remoteChunkHashes,
+      chunkDateBounds: remoteChunkDateBounds,
       baselineCoveredThrough: persistedBaseline,
       coveredRanges: remoteCoveredRanges,
       importHistory: remoteImportHistory,
       cloudMetaStats: lastKnownMetaStats,
+      isStaleCache: false,
+      staleCacheReason: null,
+      lastSuccessfulSyncAt: syncIsoNow,
+      loadedWindowOnly: usePartialWindowDownload,
+      loadedWindowMinDate: usePartialWindowDownload ? effectiveWindowMin || null : null,
     };
 
-    // Atualiza cache local apenas como espelho validado da nuvem
-    void saveTabImportState(tabKey, remoteState).catch(() => {});
+    // Atualiza cache local apenas como espelho validado da nuvem (não substitui base completa sem necessidade se só pediu subjanela menor para consulta aprovada)
+    if (!effectiveWindowMax) {
+      void saveTabImportState(tabKey, remoteState).catch(() => {});
+    }
 
     options?.onProgress?.({
       phase: 'done',
@@ -1203,6 +1325,23 @@ export async function loadSharedTabImportState(
       httpStatus: details.httpStatus,
       message: details.message,
     });
+
+    // NUNCA limpa a tela em erro de cota (429) ou rede: preserva a última cópia válida do cache local
+    const cached = await loadTabImportState(tabKey).catch(() => createEmptyTabImportState(tabKey));
+    if (cached.rows && cached.rows.length > 0) {
+      return {
+        ...cached,
+        cloudMetaStats: lastKnownMetaStats || cached.cloudMetaStats || null,
+        cloudSyncStatus:
+          details.isOffline || details.code === 'resource-exhausted' ? 'pending' : 'error',
+        cloudSyncError: details.message,
+        isStaleCache: true,
+        staleCacheReason: details.message,
+        lastSuccessfulSyncAt:
+          cached.lastSuccessfulSyncAt || cached.updatedAt || cached.lastImportedAt || null,
+      };
+    }
+
     return {
       ...createEmptyTabImportState(tabKey),
       lastFileName: lastKnownMetaStats?.fileName || null,
@@ -1210,8 +1349,11 @@ export async function loadSharedTabImportState(
       updatedAt: lastKnownMetaStats?.updatedAt || null,
       importedByName: lastKnownMetaStats?.importedByName || null,
       cloudMetaStats: lastKnownMetaStats,
-      cloudSyncStatus: details.isOffline ? 'pending' : 'error',
+      cloudSyncStatus:
+        details.isOffline || details.code === 'resource-exhausted' ? 'pending' : 'error',
       cloudSyncError: details.message,
+      isStaleCache: Boolean(lastKnownMetaStats && lastKnownMetaStats.totalRows > 0),
+      staleCacheReason: details.message,
     };
   }
 }
@@ -1344,6 +1486,16 @@ export async function saveSharedTabImportState(
       }
     }
 
+    // Proteção absoluta do histórico desde 2023: nunca permite que uma visão parcial de 6 meses sobrescreva a base completa
+    if (state.loadedWindowOnly && prevTotalRows > state.rows.length) {
+      return {
+        ok: false,
+        cloudSync: 'error',
+        error:
+          'Proteção de histórico: esta tela está com apenas a janela de 6 meses carregada. Recarregue o histórico completo antes de importar para nunca apagar registros anteriores (desde 2023).',
+      };
+    }
+
     const effectiveBaseline = resolveEffectiveBaselineDate(prevBaseline) ?? DEFAULT_BASELINE_COVERED_THROUGH;
     const nextBaseline =
       prevBaseline === '' || prevBaseline === null ? '' : effectiveBaseline;
@@ -1391,6 +1543,9 @@ export async function saveSharedTabImportState(
     });
 
     const newChunkCount = packed.chunks.length;
+    const chunkDateBounds: ChunkDateBounds[] = packed.chunks.map((c) =>
+      computeChunkDateBounds(state.rows.slice(c.startRowIndex, c.endRowIndex), tabKey)
+    );
     const rawDirtyChunkIndexes = packed.dirtyChunkIndexes;
     const hashFilteredDirtyIndexes = filterDirtyChunksByHash(
       packed.chunks,
@@ -1581,10 +1736,14 @@ export async function saveSharedTabImportState(
         confirmedSet.add(ci);
       }
       const details = formatFirestoreErrorDetails(batchResult.error, 'gravação');
-      const backoffMs = computeRetryBackoffMs(attemptCount - 1, details.code);
-      const nextRetryIso = isRetryableFirestoreError(batchResult.error)
-        ? new Date(Date.now() + backoffMs).toISOString()
-        : null;
+      const isQuota = details.code === 'resource-exhausted';
+      const backoffMs = isQuota
+        ? QUOTA_COOLDOWN_MS
+        : computeRetryBackoffMs(attemptCount - 1, details.code);
+      const nextRetryIso =
+        isQuota || isRetryableFirestoreError(batchResult.error)
+          ? new Date(Date.now() + backoffMs).toISOString()
+          : null;
       const errorMsg = `Falha no lote ${batchResult.failedBatchNumber}/${batchResult.totalBatches} (${confirmedSet.size}/${totalChunksToSend} chunks confirmados). ${details.message}`;
 
       await savePendingUploadQueue({
@@ -1644,6 +1803,7 @@ export async function saveSharedTabImportState(
       chunkCount: newChunkCount,
       chunkRowCounts: packed.chunkRowCounts,
       chunkHashes: packed.chunkHashes,
+      chunkDateBounds,
       statusCounts,
       baselineCoveredThrough: nextBaseline,
       coveredRanges: nextCoveredRanges,
@@ -1739,10 +1899,16 @@ export async function saveSharedTabImportState(
       cloudSyncError: null,
       lastReport,
       chunkHashes: packed.chunkHashes,
+      chunkDateBounds,
       baselineCoveredThrough: nextBaseline,
       coveredRanges: nextCoveredRanges,
       importHistory: nextImportHistory,
       cloudMetaStats: confirmedMetaStats,
+      isStaleCache: false,
+      staleCacheReason: null,
+      lastSuccessfulSyncAt: confirmedUpdatedAt,
+      loadedWindowOnly: false,
+      loadedWindowMinDate: null,
     };
 
     await clearPendingUploadQueue(tabKey).catch(() => {});
@@ -1776,13 +1942,18 @@ export async function saveSharedTabImportState(
       baselineCoveredThrough: nextBaseline,
       coveredRanges: nextCoveredRanges,
       importHistory: nextImportHistory,
+      chunkDateBounds,
     };
   } catch (err) {
     const details = formatFirestoreErrorDetails(err, 'gravação');
-    const backoffMs = computeRetryBackoffMs(attemptCount - 1, details.code);
-    const nextRetryIso = isRetryableFirestoreError(err)
-      ? new Date(Date.now() + backoffMs).toISOString()
-      : null;
+    const isQuota = details.code === 'resource-exhausted';
+    const backoffMs = isQuota
+      ? QUOTA_COOLDOWN_MS
+      : computeRetryBackoffMs(attemptCount - 1, details.code);
+    const nextRetryIso =
+      isQuota || isRetryableFirestoreError(err)
+        ? new Date(Date.now() + backoffMs).toISOString()
+        : null;
 
     await savePendingUploadQueue({
       ...queueDraft,
@@ -2042,7 +2213,8 @@ export async function clearSharedTabImportState(
  */
 export function subscribeSharedTabImport(
   tabKey: LocalImportTabKey,
-  onRemoteChange: (updatedState: TabImportState) => void
+  onRemoteChange: (updatedState: TabImportState) => void,
+  options?: Pick<LoadSharedTabImportOptions, 'windowMinDate' | 'windowMaxDate' | 'fullHistory'>
 ): () => void {
   if (!isFirebaseAuthConnected()) {
     return () => {};
@@ -2051,11 +2223,15 @@ export function subscribeSharedTabImport(
   try {
     const metaRef = doc(firestore, 'internal_imports', tabKey);
     let lastKnownUpdated = '';
+    let quotaBlockedUntil = 0;
 
     const unsub = onSnapshot(
       metaRef,
       async (snap) => {
         if (!snap.exists()) return;
+        if (Date.now() < quotaBlockedUntil) {
+          return;
+        }
         const data = snap.data();
         const updatedIso = toIsoTimestamp(data.updatedAt, '') || '';
         if (updatedIso && updatedIso === lastKnownUpdated) {
@@ -2069,11 +2245,26 @@ export function subscribeSharedTabImport(
           return;
         }
 
-        const refreshed = await loadSharedTabImportState(tabKey, { skipLocalCache: false });
+        const refreshed = await loadSharedTabImportState(tabKey, {
+          skipLocalCache: false,
+          windowMinDate: options?.windowMinDate,
+          windowMaxDate: options?.windowMaxDate,
+          fullHistory: options?.fullHistory,
+        });
+        if (
+          refreshed.isStaleCache &&
+          refreshed.cloudSyncError &&
+          /cota|quota|429|resource-exhausted/i.test(refreshed.cloudSyncError)
+        ) {
+          quotaBlockedUntil = Date.now() + QUOTA_COOLDOWN_MS;
+        }
         onRemoteChange(refreshed);
       },
       (err) => {
         const details = formatFirestoreErrorDetails(err, 'leitura');
+        if (details.code === 'resource-exhausted') {
+          quotaBlockedUntil = Date.now() + QUOTA_COOLDOWN_MS;
+        }
         console.warn('[sharedSpreadsheetStore] Snapshot listener error:', {
           tabKey,
           code: details.code,

@@ -77,6 +77,18 @@ export interface TabImportState {
     importedByEmail?: string;
     dateBasis: 'emissao' | 'conclusao';
   }>;
+  /** Limites de data por chunk para evitar baixar o histórico inteiro quando não necessário. */
+  chunkDateBounds?: Array<{ min: string; max: string }>;
+  /** True quando os dados exibidos vieram da última cópia em cache local após erro/cota no Firestore. */
+  isStaleCache?: boolean;
+  /** Motivo legível da exibição de cópia em cache local (ex.: cota 429). */
+  staleCacheReason?: string | null;
+  /** Data/hora ISO da última sincronização confirmada com o Firestore. */
+  lastSuccessfulSyncAt?: string | null;
+  /** True quando apenas uma janela parcial (ex.: últimos 6 meses) foi carregada da nuvem. */
+  loadedWindowOnly?: boolean;
+  /** Menor data ISO carregada quando `loadedWindowOnly === true`. */
+  loadedWindowMinDate?: string | null;
 }
 
 export interface ImportSummaryStats {

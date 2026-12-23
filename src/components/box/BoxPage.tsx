@@ -55,6 +55,15 @@ import {
   loadDataSourcesConfig,
   subscribeDataSourcesConfig,
 } from "../../utils/dataSourcesConfig";
+import { HistoryWindowBanner } from "../internal/HistoryWindowBanner";
+import { subscribeHistoryAccessRequests } from "../../lib/historyAccessRequests";
+import {
+  filterRowsByHistoryWindow,
+  findCoveringApprovedHistoryRequest,
+  getRollingSixMonthWindowSaoPaulo,
+  isDateBeforeHistoryWindow,
+  type HistoryAccessRequestDoc,
+} from "../../utils/historyWindow";
 
 export type { OrdemServico, StatusOS };
 
@@ -491,6 +500,7 @@ export function BoxPage({
   );
   const [importHydrated, setImportHydrated] = useState(false);
   const [dateFilterMode, setDateFilterMode] = useState<"all" | "single">("single");
+  const [historyRequests, setHistoryRequests] = useState<HistoryAccessRequestDoc[]>([]);
   const [ordens, setOrdens] = useState<OrdemServico[]>([]);
   const [consultoresCatalog, setConsultoresCatalog] = useState<BoxConsultorItem[]>(() =>
     getFallbackConsultoresList()
@@ -930,6 +940,24 @@ export function BoxPage({
   const authUserEmail = effectiveAuthUser?.email;
   const authUserRole = effectiveAuthUser?.role;
 
+  const sixMonthWindow = useMemo(() => getRollingSixMonthWindowSaoPaulo(), [todayIso]);
+
+  useEffect(() => {
+    if (!firebaseSignedIn) {
+      setHistoryRequests([]);
+      return;
+    }
+    return subscribeHistoryAccessRequests({
+      tabKey: "box",
+      isGestorOrAdmin: canManageImport,
+      currentUid: auth.currentUser?.uid || authUserId,
+      onUpdate: (list) => {
+        if (!mountedRef.current) return;
+        setHistoryRequests(list);
+      },
+    });
+  }, [authUserId, canManageImport, firebaseSignedIn]);
+
   useEffect(() => {
     let cancelled = false;
 
@@ -944,7 +972,9 @@ export function BoxPage({
       }
       if (cancelled) return;
       try {
-        const loaded = await loadSharedTabImportState("box");
+        const loaded = await loadSharedTabImportState("box", {
+          windowMinDate: sixMonthWindow.minDate,
+        });
         if (cancelled) return;
         setImportState(loaded);
         setImportHydrated(true);
@@ -974,35 +1004,47 @@ export function BoxPage({
 
     void loadCloudBox();
 
-    const unsubRemoteImport = subscribeSharedTabImport("box", (remote) => {
-      if (cancelled) return;
-      setImportState(remote);
-      setImportHydrated(true);
-      if (dataSourceRef.current === "import") {
-        setSyncNotice(null);
-      }
-      if (remote.rows.length > 0 && remote.lastImportedAt) {
-        const dt = new Date(remote.lastImportedAt);
-        if (!Number.isNaN(dt.getTime())) {
-          setUltimaAtualizacao(
-            dt.toLocaleString("pt-BR", {
-              day: "2-digit",
-              month: "2-digit",
-              year: "numeric",
-              hour: "2-digit",
-              minute: "2-digit",
-              timeZone: BOX_TIMEZONE,
-            })
-          );
+    const unsubRemoteImport = subscribeSharedTabImport(
+      "box",
+      (remote) => {
+        if (cancelled) return;
+        setImportState(remote);
+        setImportHydrated(true);
+        if (dataSourceRef.current === "import") {
+          setSyncNotice(null);
         }
-      }
-    });
+        if (remote.rows.length > 0 && remote.lastImportedAt) {
+          const dt = new Date(remote.lastImportedAt);
+          if (!Number.isNaN(dt.getTime())) {
+            setUltimaAtualizacao(
+              dt.toLocaleString("pt-BR", {
+                day: "2-digit",
+                month: "2-digit",
+                year: "numeric",
+                hour: "2-digit",
+                minute: "2-digit",
+                timeZone: BOX_TIMEZONE,
+              })
+            );
+          }
+        }
+      },
+      { windowMinDate: sixMonthWindow.minDate }
+    );
 
     return () => {
       cancelled = true;
       unsubRemoteImport();
     };
-  }, [authUserEmail, authUserId, authUserName, authUserRole, canManageImport, firebaseSignedIn]);
+  }, [
+    authUserEmail,
+    authUserId,
+    authUserName,
+    authUserRole,
+    canManageImport,
+    firebaseSignedIn,
+    sixMonthWindow.minDate,
+  ]);
 
   const handleImportStateChange = useCallback(
     (next: TabImportState, meta: { action: "import" | "clear" }) => {
@@ -1046,10 +1088,55 @@ export function BoxPage({
     [cancelRetrySleep, clearScheduledAutoSync]
   );
 
+  const isBlockedOlderDate =
+    dataSource === "import" &&
+    dateFilterMode === "single" &&
+    isDateBeforeHistoryWindow(selectedDate, sixMonthWindow.minDate);
+
+  const coveringApprovedBox = useMemo(
+    () =>
+      isBlockedOlderDate
+        ? findCoveringApprovedHistoryRequest(
+            historyRequests,
+            "box",
+            selectedDate,
+            selectedDate,
+            auth.currentUser?.uid || authUserId,
+            canManageImport
+          )
+        : null,
+    [authUserId, canManageImport, historyRequests, isBlockedOlderDate, selectedDate]
+  );
+
+  // Quando uma solicitação for aprovada, busca sob demanda o trecho liberado no Firestore
+  useEffect(() => {
+    if (!coveringApprovedBox || !firebaseSignedIn) return;
+    let cancelled = false;
+    void loadSharedTabImportState("box", {
+      windowMinDate: coveringApprovedBox.periodStart,
+      windowMaxDate: coveringApprovedBox.periodEnd,
+    }).then((loaded) => {
+      if (cancelled || loaded.rows.length === 0) return;
+      setImportState(loaded);
+      setImportHydrated(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [coveringApprovedBox, firebaseSignedIn]);
+
   const ordensComStatusDinamico = useMemo(() => {
     const refNowMs = dynamicClockBucket * 30_000 + 15_000;
     if (dataSource === "import") {
-      return adaptImportedRowsToBoxOrders(importState.rows, {
+      if (isBlockedOlderDate && !coveringApprovedBox) {
+        return [];
+      }
+      const { visibleRows } = filterRowsByHistoryWindow(importState.rows, "box", {
+        minDate: sixMonthWindow.minDate,
+        approvedStart: coveringApprovedBox?.periodStart,
+        approvedEnd: coveringApprovedBox?.periodEnd,
+      });
+      return adaptImportedRowsToBoxOrders(visibleRows, {
         todayIso,
         nowMs: refNowMs,
       });
@@ -1057,7 +1144,17 @@ export function BoxPage({
     return ordens.map((item) =>
       computeDynamicBoxStatus(item, todayIso, selectedDate, refNowMs)
     );
-  }, [dataSource, importState.rows, ordens, todayIso, selectedDate, dynamicClockBucket]);
+  }, [
+    coveringApprovedBox,
+    dataSource,
+    dynamicClockBucket,
+    importState.rows,
+    isBlockedOlderDate,
+    ordens,
+    selectedDate,
+    sixMonthWindow.minDate,
+    todayIso,
+  ]);
 
   const consultoresComContagem = useMemo(() => {
     const counts = new Map<string, number>();
@@ -1709,7 +1806,9 @@ export function BoxPage({
           canManageImport={canManageImport}
           firebaseAuthenticated={firebaseSignedIn}
           onGoogleLoginSuccess={() => {
-            void loadSharedTabImportState("box").then((loaded) => {
+            void loadSharedTabImportState("box", {
+              windowMinDate: sixMonthWindow.minDate,
+            }).then((loaded) => {
               if (!mountedRef.current) return;
               setImportState(loaded);
               setImportHydrated(true);
@@ -1727,6 +1826,43 @@ export function BoxPage({
           }
           onStateChange={handleImportStateChange}
         />
+
+        {dataSource === "import" && (
+          <HistoryWindowBanner
+            tabKey="box"
+            tabLabel="Box"
+            dateBasisLabel="Emissão"
+            windowMinDate={sixMonthWindow.minDate}
+            windowMaxDate={sixMonthWindow.maxDate}
+            requestedStart={isBlockedOlderDate ? selectedDate : null}
+            requestedEnd={isBlockedOlderDate ? selectedDate : null}
+            isBlockedOlderRequest={isBlockedOlderDate}
+            isGestorOrAdmin={canManageImport}
+            currentUser={
+              effectiveAuthUser
+                ? {
+                    uid: auth.currentUser?.uid || String(effectiveAuthUser.id),
+                    name: effectiveAuthUser.name,
+                    email: effectiveAuthUser.email,
+                    role: effectiveAuthUser.role,
+                  }
+                : undefined
+            }
+            requests={historyRequests}
+            variant="slate"
+            onResetToSixMonths={handleResetToToday}
+            onApprovedRangeSelected={(start, end) => {
+              void loadSharedTabImportState("box", {
+                windowMinDate: start,
+                windowMaxDate: end,
+              }).then((loaded) => {
+                if (!mountedRef.current) return;
+                setImportState(loaded);
+                setImportHydrated(true);
+              });
+            }}
+          />
+        )}
 
         {/* Barra de 6 Indicadores (KPIs) calculados sobre as O.S. filtradas */}
         <section className="bg-white border border-slate-200 rounded-lg px-5 py-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
@@ -2022,13 +2158,13 @@ export function BoxPage({
                 type="button"
                 onClick={handleShowAllDates}
                 disabled={dateFilterMode === "all"}
-                className={`h-9 px-3 rounded-md border text-xs font-semibold transition cursor-pointer ${
+                className={`h-9 px-3 rounded-md border text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                   dateFilterMode === "all"
                     ? "border-slate-800 bg-slate-800 text-white cursor-default"
                     : "border-slate-300 bg-white hover:bg-slate-50 text-slate-700"
                 }`}
               >
-                Todas
+                Últimos 6 meses
               </button>
             )}
             <button
@@ -2129,7 +2265,7 @@ export function BoxPage({
               <h2 className="text-sm font-bold text-slate-900">Ordens de serviço</h2>
               <span className="text-[11px] font-medium text-slate-500 bg-slate-100 border border-slate-200 rounded px-2 py-0.5 tabular-nums">
                 {dataSource === "import" && dateFilterMode === "all"
-                  ? "Todas as datas"
+                  ? "Últimos 6 meses"
                   : formatIsoDateToBR(selectedDate)}
               </span>
               {dataSource === "import" && (

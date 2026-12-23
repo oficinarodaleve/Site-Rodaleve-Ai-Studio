@@ -297,6 +297,17 @@
           "items": { "type": "string" },
           "description": "Deterministic content hashes per chunk to skip unchanged rewrites and validate local cache."
         },
+        "chunkDateBounds": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "min": { "type": "string", "maxLength": 20 },
+              "max": { "type": "string", "maxLength": 20 }
+            }
+          },
+          "description": "Per-chunk ISO date bounds (min/max) to selectively download only the rolling 6-month window."
+        },
         "statusCounts": {
           "type": "object",
           "description": "Pre-aggregated count per status string."
@@ -592,6 +603,47 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "HistoryAccessRequestDoc": {
+      "title": "HistoryAccessRequestDoc",
+      "description": "Temporary access request for viewing records older than the rolling 6-month window.",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tabKey": { "type": "string", "enum": ["box", "relatorio", "seguradoras"] },
+        "periodStart": { "type": "string", "maxLength": 20 },
+        "periodEnd": { "type": "string", "maxLength": 20 },
+        "requesterUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "requesterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "requesterEmail": { "type": "string", "format": "email", "maxLength": 180 },
+        "requesterRole": { "type": "string", "enum": ["superadmin", "admin", "gestor", "consultant"] },
+        "reason": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["pending", "approved", "denied"] },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 120 },
+        "reviewedByEmail": { "type": "string", "maxLength": 180 },
+        "reviewedAt": { "type": "string", "maxLength": 40 },
+        "expiresAt": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "requestId",
+        "tabKey",
+        "periodStart",
+        "periodEnd",
+        "requesterUid",
+        "requesterName",
+        "requesterEmail",
+        "requesterRole",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -642,6 +694,10 @@
     "/internal_config/{configId}": {
       "schema": { "$ref": "#/entities/InternalConfigDoc" },
       "description": "Shared internal configuration for staff (e.g. data source selection)."
+    },
+    "/history_access_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/HistoryAccessRequestDoc" },
+      "description": "Requests to temporarily unlock records older than 6 rolling months, approved or denied by Gestor/Admin."
     },
     "/test/connection": {
       "schema": { "$ref": "#/entities/ConnectionCheckDoc" },

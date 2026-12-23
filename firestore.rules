@@ -195,7 +195,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'tabKey', 'lastImportedAt', 'importedByUid', 'importedByName', 'importedByEmail',
           'fileName', 'totalRows', 'distinctOsCount', 'totalServico', 'totalMercadoria',
-          'valorTotal', 'chunkCount', 'chunkRowCounts', 'chunkHashes', 'statusCounts', 'lastReport',
+          'valorTotal', 'chunkCount', 'chunkRowCounts', 'chunkHashes', 'chunkDateBounds', 'statusCounts', 'lastReport',
           'baselineCoveredThrough', 'coveredRanges', 'importHistory', 'updatedAt'
         ])
         && data.tabKey in ['box', 'relatorio', 'seguradoras']
@@ -213,6 +213,7 @@ service cloud.firestore {
         && data.chunkCount is number && data.chunkCount >= 0 && data.chunkCount <= 5000
         && (!('chunkRowCounts' in data) || (data.chunkRowCounts is list && data.chunkRowCounts.size() <= 5000))
         && (!('chunkHashes' in data) || (data.chunkHashes is list && data.chunkHashes.size() <= 5000))
+        && (!('chunkDateBounds' in data) || (data.chunkDateBounds is list && data.chunkDateBounds.size() <= 5000))
         && (!('statusCounts' in data) || data.statusCounts is map)
         && (!('lastReport' in data) || data.lastReport is map)
         && (!('baselineCoveredThrough' in data) || data.baselineCoveredThrough == null || (data.baselineCoveredThrough is string && data.baselineCoveredThrough.size() <= 20))
@@ -326,6 +327,37 @@ service cloud.firestore {
         && data.seguradoras in ['import', 'api']
         && (!('updatedByUid' in data) || (data.updatedByUid is string && data.updatedByUid.size() <= 128))
         && (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() <= 120))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidHistoryAccessRequest(data, requestId) {
+      return data.keys().hasAll([
+          'requestId', 'tabKey', 'periodStart', 'periodEnd',
+          'requesterUid', 'requesterName', 'requesterEmail', 'requesterRole',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'requestId', 'tabKey', 'periodStart', 'periodEnd',
+          'requesterUid', 'requesterName', 'requesterEmail', 'requesterRole',
+          'reason', 'status', 'reviewedByUid', 'reviewedByName', 'reviewedByEmail',
+          'reviewedAt', 'expiresAt', 'createdAt', 'updatedAt'
+        ])
+        && data.requestId is string && data.requestId == requestId && isValidId(data.requestId)
+        && data.tabKey in ['box', 'relatorio', 'seguradoras']
+        && data.periodStart is string && data.periodStart.size() >= 8 && data.periodStart.size() <= 20
+        && data.periodEnd is string && data.periodEnd.size() >= 8 && data.periodEnd.size() <= 20
+        && data.requesterUid is string && data.requesterUid.size() >= 1 && data.requesterUid.size() <= 128
+        && data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 120
+        && data.requesterEmail is string && data.requesterEmail.size() >= 3 && data.requesterEmail.size() <= 180
+        && data.requesterRole in ['superadmin', 'admin', 'gestor', 'consultant']
+        && (!('reason' in data) || (data.reason is string && data.reason.size() <= 400))
+        && data.status in ['pending', 'approved', 'denied']
+        && (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128))
+        && (!('reviewedByName' in data) || (data.reviewedByName is string && data.reviewedByName.size() <= 120))
+        && (!('reviewedByEmail' in data) || (data.reviewedByEmail is string && data.reviewedByEmail.size() <= 180))
+        && (!('reviewedAt' in data) || (data.reviewedAt is string && data.reviewedAt.size() <= 40))
+        && (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() <= 40))
+        && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
@@ -684,6 +716,39 @@ service cloud.firestore {
         && isValidInternalConfig(incoming(), configId)
         && incoming().updatedAt == request.time;
       allow delete: if isAdmin() && isValidId(configId);
+    }
+
+    match /history_access_requests/{requestId} {
+      allow get: if isValidId(requestId)
+        && isAuthorizedStaff()
+        && (isGestorOrAdmin() || existing().requesterUid == request.auth.uid);
+      allow list: if isGestorOrAdmin()
+        || (isAuthorizedStaff() && resource.data.requesterUid == request.auth.uid);
+      allow create: if isValidId(requestId)
+        && isAuthorizedStaff()
+        && isValidHistoryAccessRequest(incoming(), requestId)
+        && incoming().requesterUid == request.auth.uid
+        && incoming().status == 'pending'
+        && !('reviewedByUid' in incoming())
+        && !('expiresAt' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId)
+        && isGestorOrAdmin()
+        && isValidHistoryAccessRequest(incoming(), requestId)
+        && incoming().requestId == existing().requestId
+        && incoming().requesterUid == existing().requesterUid
+        && incoming().tabKey == existing().tabKey
+        && incoming().periodStart == existing().periodStart
+        && incoming().periodEnd == existing().periodEnd
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().status in ['approved', 'denied', 'pending']
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'reviewedByUid', 'reviewedByName', 'reviewedByEmail',
+          'reviewedAt', 'expiresAt', 'updatedAt'
+        ]);
+      allow delete: if isValidId(requestId) && isGestorOrAdmin();
     }
 
     match /test/connection {

@@ -66,6 +66,15 @@ import {
   loadDataSourcesConfig,
   subscribeDataSourcesConfig,
 } from '../../utils/dataSourcesConfig';
+import { HistoryWindowBanner } from '../internal/HistoryWindowBanner';
+import { subscribeHistoryAccessRequests } from '../../lib/historyAccessRequests';
+import {
+  filterRowsByHistoryWindow,
+  findCoveringApprovedHistoryRequest,
+  getRollingSixMonthWindowSaoPaulo,
+  isRangeBeforeHistoryWindow,
+  type HistoryAccessRequestDoc,
+} from '../../utils/historyWindow';
 import {
   canUseFirestoreClientSync,
   deleteInsurerFromFirestore,
@@ -312,6 +321,7 @@ export function TabSeguradoras({
     createEmptyTabImportState('seguradoras')
   );
   const [importHydrated, setImportHydrated] = useState<boolean>(false);
+  const [historyRequests, setHistoryRequests] = useState<HistoryAccessRequestDoc[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [syncing, setSyncing] = useState<boolean>(false);
   const [syncingMicroWork, setSyncingMicroWork] = useState<boolean>(false);
@@ -640,10 +650,29 @@ export function TabSeguradoras({
     }
   }, [effectiveCloudConfig, fetchServerState, onToast]);
 
+  const sixMonthWindow = useMemo(() => getRollingSixMonthWindowSaoPaulo(), []);
+
+  useEffect(() => {
+    if (!firebaseSignedIn) {
+      setHistoryRequests([]);
+      return;
+    }
+    return subscribeHistoryAccessRequests({
+      tabKey: 'seguradoras',
+      isGestorOrAdmin: isAdmin || isGestor,
+      currentUid: auth.currentUser?.uid || String(user.id),
+      onUpdate: (list) => {
+        setHistoryRequests(list);
+      },
+    });
+  }, [firebaseSignedIn, isAdmin, isGestor, user.id]);
+
   // Hidratação compartilhada da planilha Excel/CSV (Firestore) + migração automática ao logar com Google
   const reloadSharedImport = useCallback(() => {
     setLoading(true);
-    loadSharedTabImportState('seguradoras')
+    loadSharedTabImportState('seguradoras', {
+      windowMinDate: sixMonthWindow.minDate,
+    })
       .then((loaded) => {
         setImportState(loaded);
         setImportHydrated(true);
@@ -653,7 +682,7 @@ export function TabSeguradoras({
         setImportHydrated(true);
         setLoading(false);
       });
-  }, []);
+  }, [sixMonthWindow.minDate]);
 
   useEffect(() => {
     let cancelled = false;
@@ -693,7 +722,9 @@ export function TabSeguradoras({
       }
       if (cancelled) return;
       try {
-        const loaded = await loadSharedTabImportState('seguradoras');
+        const loaded = await loadSharedTabImportState('seguradoras', {
+          windowMinDate: sixMonthWindow.minDate,
+        });
         if (cancelled) return;
         setImportState(loaded);
       } finally {
@@ -706,11 +737,15 @@ export function TabSeguradoras({
 
     void init();
 
-    const unsubRemote = subscribeSharedTabImport('seguradoras', (remote) => {
-      if (cancelled) return;
-      setImportState(remote);
-      setImportHydrated(true);
-    });
+    const unsubRemote = subscribeSharedTabImport(
+      'seguradoras',
+      (remote) => {
+        if (cancelled) return;
+        setImportState(remote);
+        setImportHydrated(true);
+      },
+      { windowMinDate: sixMonthWindow.minDate }
+    );
 
     const unsubChecklists = firebaseSignedIn
       ? subscribeSeguradoraChecklists(
@@ -978,13 +1013,75 @@ export function TabSeguradoras({
     [effectiveCloudConfig, firebaseSignedIn, lastSyncError, online, outbox.length]
   );
 
-  const importedOrders = useMemo(
+  const requestedSegStart = filterOpenedDate || filterDateFrom || sixMonthWindow.minDate;
+  const requestedSegEnd = filterOpenedDate || filterDateTo || sixMonthWindow.maxDate;
+  const isBlockedOlderSeg =
+    dataSource === 'import' &&
+    isRangeBeforeHistoryWindow(
+      filterOpenedDate || filterDateFrom,
+      filterOpenedDate || filterDateTo,
+      sixMonthWindow.minDate
+    );
+
+  const coveringApprovedSeg = useMemo(
     () =>
-      adaptImportedRowsToInsurerOrders(importState.rows, {
-        lastImportedAt: importState.lastImportedAt,
-      }),
-    [importState.lastImportedAt, importState.rows]
+      isBlockedOlderSeg
+        ? findCoveringApprovedHistoryRequest(
+            historyRequests,
+            'seguradoras',
+            requestedSegStart,
+            requestedSegEnd,
+            auth.currentUser?.uid || String(user.id),
+            isAdmin || isGestor
+          )
+        : null,
+    [
+      historyRequests,
+      isAdmin,
+      isBlockedOlderSeg,
+      isGestor,
+      requestedSegEnd,
+      requestedSegStart,
+      user.id,
+    ]
   );
+
+  useEffect(() => {
+    if (!coveringApprovedSeg || !firebaseSignedIn) return;
+    let cancelled = false;
+    void loadSharedTabImportState('seguradoras', {
+      windowMinDate: coveringApprovedSeg.periodStart,
+      windowMaxDate: coveringApprovedSeg.periodEnd,
+    }).then((loaded) => {
+      if (cancelled || loaded.rows.length === 0) return;
+      setImportState(loaded);
+      setImportHydrated(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [coveringApprovedSeg, firebaseSignedIn]);
+
+  const importedOrders = useMemo(() => {
+    if (isBlockedOlderSeg && !coveringApprovedSeg) {
+      return [];
+    }
+    const { visibleRows } = filterRowsByHistoryWindow(importState.rows, 'seguradoras', {
+      minDate: sixMonthWindow.minDate,
+      approvedStart: coveringApprovedSeg?.periodStart,
+      approvedEnd: coveringApprovedSeg?.periodEnd,
+    });
+    return adaptImportedRowsToInsurerOrders(visibleRows, {
+      lastImportedAt: importState.lastImportedAt,
+    });
+  }, [
+    coveringApprovedSeg?.periodEnd,
+    coveringApprovedSeg?.periodStart,
+    importState.lastImportedAt,
+    importState.rows,
+    isBlockedOlderSeg,
+    sixMonthWindow.minDate,
+  ]);
 
   const baseOrdersForSource = dataSource === 'import' ? importedOrders : orders;
 
@@ -2883,6 +2980,43 @@ export function TabSeguradoras({
         onStateChange={handleImportStateChange}
       />
 
+      {dataSource === 'import' && (
+        <HistoryWindowBanner
+          tabKey="seguradoras"
+          tabLabel="Seguradoras"
+          dateBasisLabel="Emissão"
+          windowMinDate={sixMonthWindow.minDate}
+          windowMaxDate={sixMonthWindow.maxDate}
+          requestedStart={isBlockedOlderSeg ? requestedSegStart : null}
+          requestedEnd={isBlockedOlderSeg ? requestedSegEnd : null}
+          isBlockedOlderRequest={isBlockedOlderSeg}
+          isGestorOrAdmin={isAdmin || isGestor}
+          currentUser={{
+            uid: auth.currentUser?.uid || String(user.id),
+            name: user.name,
+            email: user.email,
+            role: user.role,
+          }}
+          requests={historyRequests}
+          variant="glass"
+          onResetToSixMonths={() => {
+            const defaultRange = getCurrentMonthRangeSaoPaulo();
+            setFilterOpenedDate('');
+            setFilterDateFrom(defaultRange.dateFrom);
+            setFilterDateTo(defaultRange.dateTo);
+          }}
+          onApprovedRangeSelected={(start, end) => {
+            void loadSharedTabImportState('seguradoras', {
+              windowMinDate: start,
+              windowMaxDate: end,
+            }).then((loaded) => {
+              setImportState(loaded);
+              setImportHydrated(true);
+            });
+          }}
+        />
+      )}
+
       {/* 5 Cards de Resumo KPI (tabular-nums) */}
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-5">
         <div className="glass-card rounded-2xl border p-4">
@@ -3132,7 +3266,7 @@ export function TabSeguradoras({
                 ? ` · Período: ${filterDateFrom ? formatDatePtBr(filterDateFrom) : 'início'} a ${filterDateTo ? formatDatePtBr(filterDateTo) : 'hoje'}`
                 : filterOpenedDate
                   ? ` · Emissão: ${formatDatePtBr(filterOpenedDate)}`
-                  : ' · Todo o período'}
+                  : ' · Últimos 6 meses'}
               {hiddenCompletedCount > 0
                 ? ` (${hiddenCompletedCount} concluída(s) oculta(s))`
                 : ''}
@@ -3154,13 +3288,13 @@ export function TabSeguradoras({
                 <button
                   type="button"
                   onClick={() => {
-                    setFilterDateFrom('');
-                    setFilterDateTo('');
+                    setFilterDateFrom(sixMonthWindow.minDate);
+                    setFilterDateTo(sixMonthWindow.maxDate);
                     setFilterOpenedDate('');
                   }}
                   className="cursor-pointer font-semibold text-ink-muted hover:text-ink hover:underline"
                 >
-                  Ver todo o período
+                  Últimos 6 meses
                 </button>
               )}
               <button
