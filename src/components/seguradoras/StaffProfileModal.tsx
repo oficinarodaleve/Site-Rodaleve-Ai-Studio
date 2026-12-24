@@ -26,6 +26,7 @@ import { auth } from '../../lib/firebase';
 import {
   compressStaffPhotoFile,
   hasFirebaseStaffSession,
+  normalizeDualStaffEmails,
   updateStaffProfileRoleOrStatus,
 } from '../../lib/staffProfiles';
 import {
@@ -813,6 +814,34 @@ export function StaffProfileModal({
                 className="w-full rounded-xl border border-border bg-white/90 px-3 py-2 text-sm text-ink outline-none focus:border-brand"
               />
             </div>
+
+            {(() => {
+              const dual = normalizeDualStaffEmails({
+                email: user.email,
+                professionalEmail: user.professionalEmail,
+                secondaryEmail: user.secondaryEmail,
+              });
+              return (
+                <div className="grid grid-cols-1 gap-2 rounded-xl border border-border/70 bg-surface/60 p-3 text-xs sm:grid-cols-2">
+                  <div>
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                      E-mail profissional / Microwork
+                    </p>
+                    <p className="mt-0.5 truncate font-mono text-ink">
+                      {dual.professionalEmail || 'Não informado'}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                      2º E-mail (Gmail / pessoal)
+                    </p>
+                    <p className="mt-0.5 truncate font-mono text-ink">
+                      {dual.secondaryEmail || 'Não informado'}
+                    </p>
+                  </div>
+                </div>
+              );
+            })()}
 
             {profileError && (
               <div className="rounded-xl border border-brand/30 bg-brand-soft px-3.5 py-2 text-xs font-semibold text-brand-text">

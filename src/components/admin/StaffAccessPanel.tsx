@@ -26,6 +26,9 @@ import {
   createStaffSyncHandlers,
   deleteStaffInviteGuarded,
   deleteStaffProfileGuarded,
+  doesStaffItemHaveEmail,
+  filterCanonicalStaffInvites,
+  getAllStaffEmails,
   hasFirebaseStaffSession,
   isAdminRole,
   isBootstrappedAdminEmail,
@@ -35,6 +38,7 @@ import {
   loadCachedStaffInvites,
   loadCachedStaffProfiles,
   mergeTeamWithLegacyMigration,
+  normalizeDualStaffEmails,
   normalizeStaffEmail,
   resolveCurrentFirebaseStaffProfile,
   sanitizeStaffUsername,
@@ -45,6 +49,7 @@ import {
   splitStaffNameParts,
   updateStaffProfileRoleOrStatus,
   upsertStaffInvite,
+  validateAndCheckStaffEmailConflict,
 } from '../../lib/staffProfiles';
 import {
   flushOfflineMutations,
@@ -71,6 +76,8 @@ type EditableEntry =
   | {
       kind: 'invite';
       email: string;
+      professionalEmail: string;
+      secondaryEmail: string;
       firstName: string;
       lastName: string;
       whatsapp: string;
@@ -85,6 +92,8 @@ type EditableEntry =
       kind: 'profile';
       uid: string;
       email: string;
+      professionalEmail: string;
+      secondaryEmail: string;
       firstName: string;
       lastName: string;
       whatsapp: string;
@@ -159,8 +168,9 @@ export function StaffAccessPanel({
   const [invites, setInvites] = useState<StaffInviteDoc[]>(initialMerged.invites);
   const [profiles, setProfiles] = useState<StaffProfileDoc[]>(initialMerged.profiles);
 
-  // Novo cadastro completo
-  const [newEmail, setNewEmail] = useState('');
+  // Novo cadastro completo (2 e-mails: profissional/Microwork e Gmail/pessoal)
+  const [newProfessionalEmail, setNewProfessionalEmail] = useState('');
+  const [newSecondaryEmail, setNewSecondaryEmail] = useState('');
   const [newFirstName, setNewFirstName] = useState('');
   const [newLastName, setNewLastName] = useState('');
   const [newWhatsapp, setNewWhatsapp] = useState('');
@@ -173,6 +183,7 @@ export function StaffAccessPanel({
 
   // Modal de edição
   const [editing, setEditing] = useState<EditableEntry | null>(null);
+  const [editErrorMsg, setEditErrorMsg] = useState<string | null>(null);
   const editPhotoInputRef = useRef<HTMLInputElement | null>(null);
 
   // Modal de exclusão com confirmação forte
@@ -190,16 +201,21 @@ export function StaffAccessPanel({
   const callerCanManageTeam = Boolean(isGestorOrAdminRole(effectiveCallerRole));
   const canUsePanel = fbSignedIn || callerCanManageTeam;
 
+  const canonicalInvites = useMemo(
+    () => filterCanonicalStaffInvites(invites),
+    [invites]
+  );
+
   const activeAdminEmails = useMemo(() => {
     const set = new Set<string>();
     for (const p of profiles) {
       if (p.active && isAdminRole(p.role)) set.add(normalizeStaffEmail(p.email));
     }
-    for (const inv of invites) {
+    for (const inv of canonicalInvites) {
       if (inv.active && isAdminRole(inv.role)) set.add(normalizeStaffEmail(inv.email));
     }
     return set;
-  }, [invites, profiles]);
+  }, [canonicalInvites, profiles]);
 
   useEffect(() => {
     saveCachedStaffInvites(initialMerged.invites);
@@ -351,12 +367,30 @@ export function StaffAccessPanel({
 
   const handleAddInvite = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSaving(true);
     setErrorMsg(null);
+    const emailCheck = validateAndCheckStaffEmailConflict({
+      professionalEmail: newProfessionalEmail,
+      secondaryEmail: newSecondaryEmail,
+      profiles,
+      invites: canonicalInvites,
+    });
+    if (!emailCheck.ok) {
+      const msg = emailCheck.message || 'E-mail inválido ou já cadastrado em outro perfil.';
+      setErrorMsg(msg);
+      onToast('error', msg);
+      return;
+    }
+    const dual = normalizeDualStaffEmails({
+      professionalEmail: newProfessionalEmail,
+      secondaryEmail: newSecondaryEmail,
+    });
+    setSaving(true);
     try {
-      const fullName = composeStaffFullName(newFirstName, newLastName, newEmail.split('@')[0]);
+      const fullName = composeStaffFullName(newFirstName, newLastName, dual.email.split('@')[0]);
       const result = await upsertStaffInvite({
-        email: newEmail,
+        email: dual.email,
+        professionalEmail: dual.professionalEmail,
+        secondaryEmail: dual.secondaryEmail,
         name: fullName,
         firstName: newFirstName,
         lastName: newLastName,
@@ -367,8 +401,11 @@ export function StaffAccessPanel({
         role: newRole,
         active: newActive,
         callerRole: effectiveCallerRole,
+        allProfiles: profiles,
+        allInvites: canonicalInvites,
       });
-      setNewEmail('');
+      setNewProfessionalEmail('');
+      setNewSecondaryEmail('');
       setNewFirstName('');
       setNewLastName('');
       setNewWhatsapp('');
@@ -382,7 +419,7 @@ export function StaffAccessPanel({
         await refreshLists();
         onToast(
           'success',
-          'Usuário salvo na nuvem! Ele já pode entrar com Google ou criar a própria senha no 1º acesso.'
+          'Usuário salvo na nuvem! Ele já pode entrar com Google ou criar a própria senha no 1º acesso com qualquer um dos e-mails vinculados.'
         );
       } else {
         onToast(
@@ -402,20 +439,49 @@ export function StaffAccessPanel({
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing) return;
+    setEditErrorMsg(null);
     const trimmedFirst = editing.firstName.trim();
     if (!trimmedFirst) {
+      setEditErrorMsg('Informe o nome.');
       onToast('error', 'Informe o nome.');
       return;
     }
 
+    const excludeEmails =
+      editing.kind === 'invite'
+        ? getAllStaffEmails(editing.invite)
+        : getAllStaffEmails(editing.profile);
+    const emailCheck = validateAndCheckStaffEmailConflict({
+      professionalEmail: editing.professionalEmail,
+      secondaryEmail: editing.secondaryEmail,
+      profiles,
+      invites: canonicalInvites,
+      excludeUid: editing.kind === 'profile' ? editing.uid : undefined,
+      excludeEmails,
+    });
+    if (!emailCheck.ok) {
+      const msg = emailCheck.message || 'E-mail inválido ou já vinculado a outro perfil.';
+      setEditErrorMsg(msg);
+      onToast('error', msg);
+      return;
+    }
+
+    const dual = normalizeDualStaffEmails({
+      professionalEmail: editing.professionalEmail,
+      secondaryEmail: editing.secondaryEmail,
+    });
+
     setSaving(true);
     try {
-      const fullName = composeStaffFullName(trimmedFirst, editing.lastName, editing.email.split('@')[0]);
+      const fullName = composeStaffFullName(trimmedFirst, editing.lastName, dual.email.split('@')[0]);
       let synced = false;
       let pendingReason: string | undefined;
       if (editing.kind === 'invite') {
         const res = await upsertStaffInvite({
-          email: editing.email,
+          email: dual.email,
+          professionalEmail: dual.professionalEmail,
+          secondaryEmail: dual.secondaryEmail,
+          previousCanonicalEmail: editing.invite.email,
           name: fullName,
           firstName: trimmedFirst,
           lastName: editing.lastName.trim(),
@@ -426,6 +492,8 @@ export function StaffAccessPanel({
           role: editing.role,
           active: editing.active,
           callerRole: effectiveCallerRole,
+          allProfiles: profiles,
+          allInvites: canonicalInvites,
         });
         synced = res.synced;
         pendingReason = res.pendingReason;
@@ -440,11 +508,17 @@ export function StaffAccessPanel({
             username: sanitizeStaffUsername(editing.username),
             microworkAliases: parseMicroworkAliasesInput(editing.microworkAliasesText),
             photoDataUrl: editing.photoDataUrl,
+            ...(callerCanManageTeam
+              ? {
+                  professionalEmail: dual.professionalEmail,
+                  secondaryEmail: dual.secondaryEmail,
+                }
+              : {}),
             role: editing.role,
             active: editing.active,
           },
           {
-            email: editing.email,
+            email: dual.email,
             callerUid,
             callerRole: effectiveCallerRole,
             allProfiles: profiles,
@@ -455,10 +529,11 @@ export function StaffAccessPanel({
         pendingReason = res.pendingReason;
       }
       setEditing(null);
+      setEditErrorMsg(null);
       applyLocalCachedTeamState();
       if (synced) {
         await refreshLists();
-        onToast('success', 'Perfil atualizado e compartilhado na nuvem.');
+        onToast('success', 'Perfil e e-mails atualizados e compartilhados na nuvem.');
       } else {
         onToast(
           'success',
@@ -466,7 +541,9 @@ export function StaffAccessPanel({
         );
       }
     } catch (err) {
-      onToast('error', err instanceof Error ? err.message : 'Erro ao salvar perfil.');
+      const msg = err instanceof Error ? err.message : 'Erro ao salvar perfil.';
+      setEditErrorMsg(msg);
+      onToast('error', msg);
     } finally {
       setSaving(false);
     }
@@ -483,17 +560,28 @@ export function StaffAccessPanel({
       if (isLastAdmin) {
         throw new Error('Não é possível desativar o último Administrador ativo.');
       }
-      const res = await upsertStaffInvite({
+      const dual = normalizeDualStaffEmails({
         email: invite.email,
+        professionalEmail: invite.professionalEmail,
+        secondaryEmail: invite.secondaryEmail,
+      });
+      const res = await upsertStaffInvite({
+        email: dual.email,
+        professionalEmail: dual.professionalEmail,
+        secondaryEmail: dual.secondaryEmail,
+        previousCanonicalEmail: invite.email,
         name: invite.name,
         firstName: invite.firstName,
         lastName: invite.lastName,
         whatsapp: invite.whatsapp,
         username: invite.username,
         photoDataUrl: invite.photoDataUrl,
+        microworkAliases: invite.microworkAliases,
         role: invite.role,
         active: !invite.active,
         callerRole: effectiveCallerRole,
+        allProfiles: profiles,
+        allInvites: canonicalInvites,
       });
       applyLocalCachedTeamState();
       if (res.synced) {
@@ -761,14 +849,25 @@ export function StaffAccessPanel({
                 </div>
                 <div className="md:col-span-3">
                   <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
-                    E-mail *
+                    E-mail profissional / Microwork
                   </label>
                   <input
                     type="email"
-                    required
-                    value={newEmail}
-                    onChange={(e) => setNewEmail(e.target.value)}
-                    placeholder="nome@rodaleve.com.br"
+                    value={newProfessionalEmail}
+                    onChange={(e) => setNewProfessionalEmail(e.target.value)}
+                    placeholder="nome@empresa.com.br"
+                    className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                    2º E-mail (Gmail / pessoal)
+                  </label>
+                  <input
+                    type="email"
+                    value={newSecondaryEmail}
+                    onChange={(e) => setNewSecondaryEmail(e.target.value)}
+                    placeholder="usuario@gmail.com"
                     className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
                   />
                 </div>
@@ -864,19 +963,24 @@ export function StaffAccessPanel({
             <div className="rounded-xl border border-border bg-surface/60 p-3.5">
               <div className="mb-2.5 flex items-center justify-between">
                 <h4 className="text-xs font-bold text-ink">
-                  Pré-Autorizações (/staff_invites) · {invites.length}
+                  Pré-Autorizações (/staff_invites) · {canonicalInvites.length}
                 </h4>
               </div>
-              {invites.length === 0 ? (
+              {canonicalInvites.length === 0 ? (
                 <p className="text-xs text-ink-muted">
                   Nenhum convite pendente. Use o formulário acima para autorizar um novo membro.
                 </p>
               ) : (
                 <div className="space-y-2">
-                  {invites.map((inv) => {
+                  {canonicalInvites.map((inv) => {
+                    const invDual = normalizeDualStaffEmails({
+                      email: inv.email,
+                      professionalEmail: inv.professionalEmail,
+                      secondaryEmail: inv.secondaryEmail,
+                    });
                     const invEmailNorm = normalizeStaffEmail(inv.email);
-                    const isSelf = Boolean(callerEmailNorm && invEmailNorm === callerEmailNorm);
-                    const isBootstrapped = isBootstrappedAdminEmail(inv.email);
+                    const isSelf = Boolean(callerEmailNorm && doesStaffItemHaveEmail(inv, callerEmailNorm));
+                    const isBootstrapped = getAllStaffEmails(inv).some(isBootstrappedAdminEmail);
                     const rowIsAdmin = isAdminRole(inv.role);
                     const isLastAdmin =
                       inv.active && rowIsAdmin && activeAdminEmails.size <= 1 && activeAdminEmails.has(invEmailNorm);
@@ -922,7 +1026,20 @@ export function StaffAccessPanel({
                                 </span>
                               )}
                             </div>
-                            <p className="truncate font-mono text-[11px] text-ink-muted">{inv.email}</p>
+                            <div className="mt-0.5 space-y-0.5 text-[11px] text-ink-muted">
+                              <p className="truncate">
+                                <span className="font-semibold text-ink/80">Profissional/Microwork:</span>{' '}
+                                <span className="font-mono">
+                                  {invDual.professionalEmail || 'Não informado'}
+                                </span>
+                              </p>
+                              <p className="truncate">
+                                <span className="font-semibold text-ink/80">Gmail/pessoal:</span>{' '}
+                                <span className="font-mono">
+                                  {invDual.secondaryEmail || 'Não informado'}
+                                </span>
+                              </p>
+                            </div>
                             {inv.whatsapp && (
                               <p className="inline-flex items-center gap-1 text-[10px] text-ink-muted">
                                 <Phone className="h-2.5 w-2.5" /> {inv.whatsapp}
@@ -954,12 +1071,15 @@ export function StaffAccessPanel({
                             <button
                               type="button"
                               disabled={saving}
-                              title="Editar perfil"
+                              title="Editar perfil e e-mails"
                               aria-label={`Editar ${inv.email}`}
-                              onClick={() =>
+                              onClick={() => {
+                                setEditErrorMsg(null);
                                 setEditing({
                                   kind: 'invite',
                                   email: inv.email,
+                                  professionalEmail: invDual.professionalEmail,
+                                  secondaryEmail: invDual.secondaryEmail,
                                   firstName: inv.firstName || split.firstName,
                                   lastName: inv.lastName || split.lastName,
                                   whatsapp: inv.whatsapp || '',
@@ -969,8 +1089,8 @@ export function StaffAccessPanel({
                                   role: inv.role,
                                   active: inv.active,
                                   invite: inv,
-                                })
-                              }
+                                });
+                              }}
                               className="cursor-pointer rounded-lg border border-border p-1 text-ink-muted hover:border-brand hover:text-ink"
                             >
                               <Pencil className="h-3.5 w-3.5" />
@@ -981,7 +1101,11 @@ export function StaffAccessPanel({
                             disabled={saving || sendingResetFor === inv.email}
                             title="Enviar link seguro de redefinição de senha"
                             aria-label={`Enviar redefinição de senha para ${inv.email}`}
-                            onClick={() => void handleSendPasswordReset(inv.email)}
+                            onClick={() =>
+                              void handleSendPasswordReset(
+                                invDual.professionalEmail || invDual.secondaryEmail || inv.email
+                              )
+                            }
                             className="cursor-pointer rounded-lg border border-border p-1 text-ink-muted hover:border-brand hover:text-ink disabled:opacity-50"
                           >
                             <Mail className="h-3.5 w-3.5" />
@@ -1030,8 +1154,13 @@ export function StaffAccessPanel({
               ) : (
                 <div className="space-y-2">
                   {profiles.map((prof) => {
+                    const profDual = normalizeDualStaffEmails({
+                      email: prof.email,
+                      professionalEmail: prof.professionalEmail,
+                      secondaryEmail: prof.secondaryEmail,
+                    });
                     const isSelf = Boolean(callerUid && prof.uid === callerUid);
-                    const isBootstrapped = isBootstrappedAdminEmail(prof.email);
+                    const isBootstrapped = getAllStaffEmails(prof).some(isBootstrappedAdminEmail);
                     const rowIsAdmin = isAdminRole(prof.role);
                     const isLastAdmin =
                       prof.active &&
@@ -1087,7 +1216,20 @@ export function StaffAccessPanel({
                                 </span>
                               )}
                             </div>
-                            <p className="truncate font-mono text-[11px] text-ink-muted">{prof.email}</p>
+                            <div className="mt-0.5 space-y-0.5 text-[11px] text-ink-muted">
+                              <p className="truncate">
+                                <span className="font-semibold text-ink/80">Profissional/Microwork:</span>{' '}
+                                <span className="font-mono">
+                                  {profDual.professionalEmail || 'Não informado'}
+                                </span>
+                              </p>
+                              <p className="truncate">
+                                <span className="font-semibold text-ink/80">Gmail/pessoal:</span>{' '}
+                                <span className="font-mono">
+                                  {profDual.secondaryEmail || 'Não informado'}
+                                </span>
+                              </p>
+                            </div>
                             {prof.whatsapp && (
                               <p className="inline-flex items-center gap-1 text-[10px] text-ink-muted">
                                 <Phone className="h-2.5 w-2.5" /> {prof.whatsapp}
@@ -1119,13 +1261,16 @@ export function StaffAccessPanel({
                             <button
                               type="button"
                               disabled={saving}
-                              title="Editar perfil e foto"
+                              title="Editar perfil, e-mails e foto"
                               aria-label={`Editar ${prof.email}`}
-                              onClick={() =>
+                              onClick={() => {
+                                setEditErrorMsg(null);
                                 setEditing({
                                   kind: 'profile',
                                   uid: prof.uid,
                                   email: prof.email,
+                                  professionalEmail: profDual.professionalEmail,
+                                  secondaryEmail: profDual.secondaryEmail,
                                   firstName: prof.firstName || split.firstName,
                                   lastName: prof.lastName || split.lastName,
                                   whatsapp: prof.whatsapp || '',
@@ -1135,20 +1280,24 @@ export function StaffAccessPanel({
                                   role: prof.role,
                                   active: prof.active,
                                   profile: prof,
-                                })
-                              }
+                                });
+                              }}
                               className="cursor-pointer rounded-lg border border-border p-1 text-ink-muted hover:border-brand hover:text-ink"
                             >
                               <Pencil className="h-3.5 w-3.5" />
                             </button>
                           )}
-                          {prof.email && (
+                          {(profDual.professionalEmail || profDual.secondaryEmail || prof.email) && (
                             <button
                               type="button"
                               disabled={saving || sendingResetFor === prof.email}
                               title="Enviar link seguro de redefinição de senha"
                               aria-label={`Enviar redefinição de senha para ${prof.email}`}
-                              onClick={() => void handleSendPasswordReset(prof.email)}
+                              onClick={() =>
+                                void handleSendPasswordReset(
+                                  profDual.professionalEmail || profDual.secondaryEmail || prof.email
+                                )
+                              }
                               className="cursor-pointer rounded-lg border border-border p-1 text-ink-muted hover:border-brand hover:text-ink disabled:opacity-50"
                             >
                               <Mail className="h-3.5 w-3.5" />
@@ -1198,17 +1347,31 @@ export function StaffAccessPanel({
           >
             <div className="flex items-center justify-between border-b border-border/70 pb-3">
               <div>
-                <h4 className="font-display text-sm font-bold text-ink">Editar Perfil</h4>
-                <p className="font-mono text-[11px] text-ink-muted">{editing.email}</p>
+                <h4 className="font-display text-sm font-bold text-ink">Editar Perfil &amp; E-mails</h4>
+                <p className="text-[11px] text-ink-muted">
+                  Vincule até dois e-mails ao mesmo perfil (login por qualquer um deles).
+                </p>
               </div>
               <button
                 type="button"
-                onClick={() => setEditing(null)}
+                onClick={() => {
+                  setEditErrorMsg(null);
+                  setEditing(null);
+                }}
                 className="cursor-pointer rounded-lg p-1 text-ink-muted hover:bg-surface-neutral hover:text-ink"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
+
+            {editErrorMsg && (
+              <div
+                role="alert"
+                className="rounded-xl border border-brand/40 bg-brand-soft px-3 py-2 text-xs font-semibold text-brand-text"
+              >
+                {editErrorMsg}
+              </div>
+            )}
 
             <div className="flex items-center gap-4 rounded-xl border border-border bg-surface/60 p-3">
               {editing.photoDataUrl ? (
@@ -1262,6 +1425,44 @@ export function StaffAccessPanel({
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="sm:col-span-2 grid grid-cols-1 gap-3 rounded-xl border border-border/80 bg-surface/50 p-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                    E-mail profissional / Microwork
+                  </label>
+                  <input
+                    type="email"
+                    disabled={!callerCanManageTeam}
+                    value={editing.professionalEmail}
+                    onChange={(e) => {
+                      setEditErrorMsg(null);
+                      setEditing((prev) =>
+                        prev ? { ...prev, professionalEmail: e.target.value } : prev
+                      );
+                    }}
+                    placeholder="nome@empresa.com.br"
+                    className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none disabled:opacity-60"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                    2º E-mail (Gmail / pessoal)
+                  </label>
+                  <input
+                    type="email"
+                    disabled={!callerCanManageTeam}
+                    value={editing.secondaryEmail}
+                    onChange={(e) => {
+                      setEditErrorMsg(null);
+                      setEditing((prev) =>
+                        prev ? { ...prev, secondaryEmail: e.target.value } : prev
+                      );
+                    }}
+                    placeholder="usuario@gmail.com"
+                    className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none disabled:opacity-60"
+                  />
+                </div>
+              </div>
               <div>
                 <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
                   Nome *
@@ -1383,7 +1584,10 @@ export function StaffAccessPanel({
             <div className="flex justify-end gap-2 border-t border-border/70 pt-3">
               <button
                 type="button"
-                onClick={() => setEditing(null)}
+                onClick={() => {
+                  setEditErrorMsg(null);
+                  setEditing(null);
+                }}
                 className="cursor-pointer rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink-muted hover:text-ink"
               >
                 Cancelar

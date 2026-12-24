@@ -296,6 +296,93 @@ export const SEEDED_INSURER_BINDINGS: ReadonlyArray<{
     tradeNames: ['Pro Motos'],
     cnpjs: [],
   },
+  {
+    bindingId: 'protecar',
+    insurerId: 'protecar',
+    insurerName: 'Protecar',
+    aliases: [
+      'AAPVC PROTEÇÃO VEÍCULAR',
+      'AAPVC PROTECAO VEICULAR',
+      'AAPVC',
+      'PROTECAR PROTECAO VEICULAR',
+      'PROTECAR',
+    ],
+    legalNames: ['AAPVC PROTEÇÃO VEÍCULAR', 'AAPVC PROTECAO VEICULAR'],
+    tradeNames: ['Protecar', 'Protecar Proteção Veicular'],
+    cnpjs: [],
+  },
+  {
+    bindingId: 'protege-mais-auto-clube',
+    insurerId: 'protege-mais-auto-clube',
+    insurerName: 'Protege Mais Auto Clube',
+    aliases: [
+      'PROTEGE MAIS AUTO CLUBE BENEFICIOS',
+      'PROTEGE MAIS AUTO CLUBE E BENEFICIOS',
+      'PROTEGE MAIS AUTO CLUBE',
+      'PROTEGE+ AUTO CLUBE',
+    ],
+    legalNames: ['PROTEGE MAIS AUTO CLUBE BENEFICIOS'],
+    tradeNames: ['Protege Mais Auto Clube', 'Protege+ Auto Clube'],
+    cnpjs: [],
+  },
+  {
+    bindingId: 'protemax',
+    insurerId: 'protemax',
+    insurerName: 'Protemax Clube de Benefícios',
+    aliases: [
+      'ASSOCI DE BENEFI AUTOMOTIVOS PROTEMAX',
+      'ASSOCIACAO DE BENEFICIOS AUTOMOTIVOS PROTEMAX',
+      'PROTEMAX CLUBE DE BENEFICIOS',
+      'PROTEMAX',
+    ],
+    legalNames: ['ASSOCI DE BENEFI AUTOMOTIVOS PROTEMAX'],
+    tradeNames: ['Protemax Clube de Benefícios', 'Protemax'],
+    cnpjs: [],
+  },
+  {
+    bindingId: 'alamo-beneficios',
+    insurerId: 'alamo-beneficios',
+    insurerName: 'Álamo Benefícios',
+    aliases: [
+      'ALAMO ASSOCIACAO DE ASSISTENCIA E BENEFICIOS',
+      'ALAMO BENEFICIOS',
+      'ALAMO',
+    ],
+    legalNames: ['ALAMO ASSOCIACAO DE ASSISTENCIA E BENEFICIOS'],
+    tradeNames: ['Álamo Benefícios', 'Álamo'],
+    cnpjs: [],
+  },
+  {
+    bindingId: 'sompo-seguros',
+    insurerId: 'sompo-seguros',
+    insurerName: 'Sompo Seguros',
+    aliases: [
+      'SOMPO SEGUROS S.A',
+      'SOMPO SEGUROS S.A.',
+      'SOMPO SEGUROS S/A',
+      'SOMPO SEGUROS SA',
+      'SOMPO SEGUROS',
+      'SOMPO',
+    ],
+    legalNames: ['SOMPO SEGUROS S.A', 'SOMPO SEGUROS S.A.', 'SOMPO SEGUROS SA'],
+    tradeNames: ['Sompo Seguros', 'Sompo'],
+    cnpjs: [],
+  },
+  {
+    bindingId: 'tottal-motos',
+    insurerId: 'tottal-motos',
+    insurerName: 'Tottal Motos Proteção Veicular',
+    aliases: [
+      'TOTTALMOTOS ASSOCIACAO DE BENEFICIOS MUTUOS',
+      'TOTTAL MOTOS ASSOCIACAO DE BENEFICIOS MUTUOS',
+      'TOTTAL MOTOS PROTECAO VEICULAR',
+      'TOTTALMOTOS',
+      'TOTTAL MOTOS',
+    ],
+    legalNames: ['TOTTALMOTOS ASSOCIACAO DE BENEFICIOS MUTUOS'],
+    tradeNames: ['Tottal Motos Proteção Veicular', 'Tottal Motos'],
+    cnpjs: [],
+  },
 ];
 
 export function buildSeededBindingsList(): InsurerBindingDoc[] {
@@ -343,7 +430,15 @@ export function mergeBindingsWithSeeds(
         cnpjs: dedupeCnpjs([...(remote.cnpjs || [])]),
       });
     } else {
-      map.set(remote.bindingId, remote);
+      // Seed remoto/cache antigo nunca descarta novos aliases adicionados no seed atual
+      map.set(remote.bindingId, {
+        ...existing,
+        ...remote,
+        aliases: dedupeStrings([...(existing.aliases || []), ...(remote.aliases || [])], normalizeBindingText),
+        legalNames: dedupeStrings([...(existing.legalNames || []), ...(remote.legalNames || [])], normalizeBindingText),
+        tradeNames: dedupeStrings([...(existing.tradeNames || []), ...(remote.tradeNames || [])], normalizeBindingText),
+        cnpjs: dedupeCnpjs([...(remote.cnpjs || [])]),
+      });
     }
   }
   return Array.from(map.values()).sort((a, b) =>
@@ -455,6 +550,18 @@ export interface UnlinkedMicroworkNameSummary {
   orderCount: number;
   rowCount: number;
   sampleCnpj?: string;
+  pendingReason?: string;
+}
+
+export function getUnlinkedMicroworkPendingNote(rawName: string): string | undefined {
+  const norm = normalizeBindingText(rawName);
+  if (norm === 'NAO INFORMADA' || norm === 'NAO INFORMADO') {
+    return 'Pendente — ausência de seguradora/associação na O.S. Corrija na origem (Microwork); não criar cadastro nem vincular a Outras Seguradoras.';
+  }
+  if (norm === 'COOPERATIVA DE CONSUMO DOS TRANSPORTADORES') {
+    return 'Pendente — nome truncado/ambíguo e CNPJ não disponível na tela/arquivo de importação. Aguarda CNPJ ou razão social completa.';
+  }
+  return undefined;
 }
 
 export function findUnlinkedMicroworkNames(
@@ -506,6 +613,7 @@ export function findUnlinkedMicroworkNames(
       orderCount: data.osSet.size || data.rowCount,
       rowCount: data.rowCount,
       sampleCnpj: data.sampleCnpj,
+      pendingReason: getUnlinkedMicroworkPendingNote(data.rawName),
     }))
     .sort((a, b) => b.orderCount - a.orderCount || a.rawName.localeCompare(b.rawName, 'pt-BR'));
 }

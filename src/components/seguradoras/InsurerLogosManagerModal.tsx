@@ -28,6 +28,7 @@ import {
   saveSeguradoraLogo,
   type LogosCloudStatus,
 } from '../../lib/seguradorasLogosSync';
+import { isSeededOfficialLogoRecord } from '../../lib/officialInsurerLogosSeed';
 import { listOfflineMutations } from '../../lib/offlineMutationQueue';
 import {
   findUnlinkedMicroworkNames,
@@ -635,30 +636,41 @@ export function InsurerLogosManagerModal({
             const isGeneric =
               normalizeInsurerNameKey(item.name) === 'outras seguradoras';
 
+            const isOfficialSeed = isSeededOfficialLogoRecord(logo);
             const statusBadge = logo?.pendingSync
               ? {
                   label: 'Pendente de sincronização',
                   cls: 'border-amber-300 bg-amber-500/15 text-amber-800 dark:text-amber-200',
                 }
-              : logo && !cloudUnavailable && logo.cacheSource !== 'local'
+              : isOfficialSeed
                 ? {
-                    label: 'Logo na nuvem',
+                    label: 'Logo oficial (padrão)',
                     cls: 'border-emerald-300 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
                   }
-                : logo
+                : logo && !cloudUnavailable && logo.cacheSource !== 'local'
                   ? {
-                      label: 'Logo em cache local',
-                      cls: 'border-sky-300 bg-sky-500/10 text-sky-700 dark:text-sky-300',
+                      label: 'Logo na nuvem',
+                      cls: 'border-emerald-300 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
                     }
-                  : cloudUnavailable
+                  : logo
                     ? {
-                        label: 'Nuvem indisponível',
-                        cls: 'border-amber-300/70 bg-amber-500/10 text-amber-800 dark:text-amber-200',
+                        label: 'Logo em cache local',
+                        cls: 'border-sky-300 bg-sky-500/10 text-sky-700 dark:text-sky-300',
                       }
-                    : {
-                        label: 'Sem logo',
-                        cls: 'border-border bg-surface-neutral text-ink-muted',
-                      };
+                    : item.id === 'protemax'
+                      ? {
+                          label: 'Logo oficial pendente',
+                          cls: 'border-amber-300 bg-amber-500/10 text-amber-800 dark:text-amber-200',
+                        }
+                      : cloudUnavailable
+                        ? {
+                            label: 'Nuvem indisponível',
+                            cls: 'border-amber-300/70 bg-amber-500/10 text-amber-800 dark:text-amber-200',
+                          }
+                        : {
+                            label: 'Sem logo',
+                            cls: 'border-border bg-surface-neutral text-ink-muted',
+                          };
 
             return (
               <div
@@ -757,8 +769,15 @@ export function InsurerLogosManagerModal({
                         <p className="font-bold text-slate-900 break-words">{entry.rawName}</p>
                         <p className="text-[11px] text-slate-600 tabular-nums">
                           {entry.orderCount} O.S. ({entry.rowCount} linha{entry.rowCount > 1 ? 's' : ''})
-                          {entry.sampleCnpj ? ` • CNPJ: ${formatCnpj(entry.sampleCnpj)}` : ''}
+                          {entry.sampleCnpj
+                            ? ` • CNPJ: ${formatCnpj(entry.sampleCnpj)}`
+                            : ' • CNPJ não disponível na tela/arquivo'}
                         </p>
+                        {entry.pendingReason && (
+                          <p className="mt-1 text-[11px] font-medium text-amber-800">
+                            {entry.pendingReason}
+                          </p>
+                        )}
                       </div>
                       {linkingRawName === entry.rawName ? (
                         <div className="flex flex-wrap items-center gap-1.5">

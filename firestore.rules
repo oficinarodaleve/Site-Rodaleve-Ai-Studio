@@ -60,6 +60,10 @@ service cloud.firestore {
       return id is string && id.size() >= 3 && id.size() <= 180 && id.matches('^[^/\\s@]+@[^/\\s@]+\\.[^/\\s@]+$');
     }
 
+    function isValidOptionalEmail(val) {
+      return val is string && val.size() <= 180 && (val == '' || isValidEmailDocId(val));
+    }
+
     function staffProfilePath() {
       return /databases/$(database)/documents/staff_profiles/$(request.auth.uid);
     }
@@ -443,9 +447,11 @@ service cloud.firestore {
 
     function isValidStaffProfile(data, uid) {
       return data.keys().hasAll(['uid', 'email', 'name', 'role', 'active', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'professionalEmail', 'secondaryEmail', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'createdAt', 'updatedAt'])
         && data.uid is string && data.uid == uid && isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && (!('professionalEmail' in data) || isValidOptionalEmail(data.professionalEmail))
+        && (!('secondaryEmail' in data) || isValidOptionalEmail(data.secondaryEmail))
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && (!('firstName' in data) || (data.firstName is string && data.firstName.size() <= 80))
         && (!('lastName' in data) || (data.lastName is string && data.lastName.size() <= 80))
@@ -463,8 +469,12 @@ service cloud.firestore {
 
     function isValidStaffInvite(data, emailId) {
       return data.keys().hasAll(['email', 'name', 'role', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['email', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'professionalEmail', 'secondaryEmail', 'primaryEmail', 'isAliasInvite', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'createdByUid', 'createdAt', 'updatedAt'])
         && data.email is string && data.email == emailId && isValidEmailDocId(data.email)
+        && (!('professionalEmail' in data) || isValidOptionalEmail(data.professionalEmail))
+        && (!('secondaryEmail' in data) || isValidOptionalEmail(data.secondaryEmail))
+        && (!('primaryEmail' in data) || isValidOptionalEmail(data.primaryEmail))
+        && (!('isAliasInvite' in data) || data.isAliasInvite is bool)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && (!('firstName' in data) || (data.firstName is string && data.firstName.size() <= 80))
         && (!('lastName' in data) || (data.lastName is string && data.lastName.size() <= 80))
@@ -617,13 +627,13 @@ service cloud.firestore {
         && (
           (
             isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'professionalEmail', 'secondaryEmail', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'updatedAt'])
           ) ||
           (
             isGestorOrAdmin()
             && !(existing().role in ['admin', 'superadmin'])
             && incoming().role in ['gestor', 'consultant']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'professionalEmail', 'secondaryEmail', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'updatedAt'])
           ) ||
           (
             isOwner(uid)
@@ -670,13 +680,13 @@ service cloud.firestore {
         && (
           (
             isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['professionalEmail', 'secondaryEmail', 'primaryEmail', 'isAliasInvite', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'updatedAt'])
           ) ||
           (
             isGestorOrAdmin()
             && !(existing().role in ['admin', 'superadmin'])
             && incoming().role in ['gestor', 'consultant']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['professionalEmail', 'secondaryEmail', 'primaryEmail', 'isAliasInvite', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'updatedAt'])
           ) ||
           (
             isAuthenticatedUser()

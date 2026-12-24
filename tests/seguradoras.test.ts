@@ -455,13 +455,13 @@ test('6) Fila offline (outbox), validação SSRF e badge de status na nuvem', ()
   assert.equal(pendingOutbox.label, 'Sincronização Pendente (2)');
 });
 
-test('7) Catálogo pré-cadastrado contém as 20 Associações (incl. Pro Motos) e 14 Seguradoras (total 34)', () => {
+test('7) Catálogo pré-cadastrado contém as 24 Associações e 15 Seguradoras (total 39)', () => {
   const associacoes = DEFAULT_INSURERS_SEED.filter((i) => i.entity_type === 'Associação');
   const seguradoras = DEFAULT_INSURERS_SEED.filter((i) => i.entity_type === 'Seguradora');
 
-  assert.equal(associacoes.length, 20);
-  assert.equal(seguradoras.length, 14);
-  assert.equal(DEFAULT_INSURERS_SEED.length, 34);
+  assert.equal(associacoes.length, 24);
+  assert.equal(seguradoras.length, 15);
+  assert.equal(DEFAULT_INSURERS_SEED.length, 39);
 
   const expectedAssociacoes = [
     'Zeus Proteção Veicular',
@@ -484,6 +484,10 @@ test('7) Catálogo pré-cadastrado contém as 20 Associações (incl. Pro Motos)
     'Prime Proteção Veicular',
     'Segurauto',
     'Pro Motos',
+    'Protege Mais Auto Clube',
+    'Protemax Clube de Benefícios',
+    'Álamo Benefícios',
+    'Tottal Motos Proteção Veicular',
   ];
   for (const name of expectedAssociacoes) {
     assert.ok(
@@ -508,6 +512,7 @@ test('7) Catálogo pré-cadastrado contém as 20 Associações (incl. Pro Motos)
     'HDI Seguros',
     'Liberty / Yelum',
     'Zurich',
+    'Sompo Seguros',
   ];
   for (const name of expectedSeguradoras) {
     assert.ok(

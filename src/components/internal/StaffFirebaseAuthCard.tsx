@@ -117,6 +117,8 @@ export function StaffFirebaseAuthCard({
     let nextUser: AdminUser = {
       id: currentUser?.id || 0,
       email: staffProfile.email,
+      professionalEmail: staffProfile.professionalEmail || '',
+      secondaryEmail: staffProfile.secondaryEmail || '',
       name: staffProfile.name || firebaseAccount.displayName || staffProfile.email,
       role: staffProfile.role,
       avatar_url: firebaseAccount.photoURL || currentUser?.avatar_url || '',

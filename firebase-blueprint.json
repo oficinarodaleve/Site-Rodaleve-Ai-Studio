@@ -447,6 +447,8 @@
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "professionalEmail": { "type": "string", "maxLength": 180, "description": "Optional professional/Microwork email linked to this same profile." },
+        "secondaryEmail": { "type": "string", "maxLength": 180, "description": "Optional secondary Gmail/personal email linked to this same profile." },
         "name": { "type": "string", "maxLength": 120 },
         "firstName": { "type": "string", "maxLength": 80 },
         "lastName": { "type": "string", "maxLength": 80 },
@@ -469,6 +471,10 @@
       "type": "object",
       "properties": {
         "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "professionalEmail": { "type": "string", "maxLength": 180, "description": "Optional professional/Microwork email linked to this same member." },
+        "secondaryEmail": { "type": "string", "maxLength": 180, "description": "Optional secondary Gmail/personal email linked to this same member." },
+        "primaryEmail": { "type": "string", "maxLength": 180, "description": "Canonical invite email ID when this doc acts as a mirror alias for O(1) login lookup." },
+        "isAliasInvite": { "type": "boolean", "description": "True when this invite doc mirrors a secondary email of an existing canonical member." },
         "name": { "type": "string", "maxLength": 120 },
         "firstName": { "type": "string", "maxLength": 80 },
         "lastName": { "type": "string", "maxLength": 80 },

@@ -154,6 +154,11 @@ export const DEFAULT_INSURERS_SEED: ReadonlyArray<{
   { id: 'hdi-seguros', name: 'HDI Seguros', entity_type: 'Seguradora', sort_order: 32 },
   { id: 'liberty-yelum', name: 'Liberty / Yelum', entity_type: 'Seguradora', sort_order: 33 },
   { id: 'zurich', name: 'Zurich', entity_type: 'Seguradora', sort_order: 34 },
+  { id: 'protege-mais-auto-clube', name: 'Protege Mais Auto Clube', entity_type: 'Associação', sort_order: 35 },
+  { id: 'protemax', name: 'Protemax Clube de Benefícios', entity_type: 'Associação', sort_order: 36 },
+  { id: 'alamo-beneficios', name: 'Álamo Benefícios', entity_type: 'Associação', sort_order: 37 },
+  { id: 'tottal-motos', name: 'Tottal Motos Proteção Veicular', entity_type: 'Associação', sort_order: 38 },
+  { id: 'sompo-seguros', name: 'Sompo Seguros', entity_type: 'Seguradora', sort_order: 39 },
 ];
 
 export function normalizeInsurerNameKey(raw: string): string {
@@ -177,8 +182,15 @@ export function inferEntityTypeFromName(name: string): InsurerEntityType {
   if (ASSOCIATION_SEED_KEY_SET.has(key)) return 'Associação';
   if (
     key.includes('associacao') ||
+    key.includes('associ ') ||
     key.includes('protecao veicular') ||
     key.includes('protecar') ||
+    key.includes('aapvc') ||
+    key.includes('protege mais') ||
+    key.includes('protemax') ||
+    key.includes('alamo') ||
+    key.includes('tottalmotos') ||
+    key.includes('tottal motos') ||
     key.includes('forca car') ||
     key.includes('bem car') ||
     key.includes('auto 7') ||

@@ -51,7 +51,9 @@ import type {
   UserRole,
 } from '../types.ts';
 import { normalizeInsurerNameKey } from '../utils/seguradoras.ts';
+import { mergeSeededOfficialLogos } from './officialInsurerLogosSeed.ts';
 
+export { mergeSeededOfficialLogos } from './officialInsurerLogosSeed.ts';
 export type { LogosCloudStatus, LogosSyncStateMeta };
 
 const LOGOS_COLLECTION = 'seguradoras_logos';
@@ -278,7 +280,7 @@ export async function loadAllSeguradoraLogos(): Promise<Record<string, Segurador
   const cached = await loadCachedInsurerLogos();
   const fbUser = auth.currentUser;
   if (!hasFirebaseStaffSession(fbUser)) {
-    return cached;
+    return mergeSeededOfficialLogos(cached);
   }
   try {
     const snap = await withTimeout(
@@ -292,11 +294,12 @@ export async function loadAllSeguradoraLogos(): Promise<Record<string, Segurador
         map[docSnap.id] = decoded;
       }
     });
-    return await mergeRemoteLogosWithCache(map, {
+    const merged = await mergeRemoteLogosWithCache(map, {
       isAuthoritativeCloudSnapshot: !snap.metadata?.fromCache,
     });
+    return mergeSeededOfficialLogos(merged);
   } catch {
-    return cached;
+    return mergeSeededOfficialLogos(cached);
   }
 }
 
@@ -312,8 +315,8 @@ export function subscribeSeguradoraLogos(
   onStatus?.({ status: signedIn ? 'loading' : 'offline' });
 
   void loadCachedInsurerLogos().then((cached) => {
-    if (!cancelled && Object.keys(cached).length > 0) {
-      onData(cached);
+    if (!cancelled) {
+      onData(mergeSeededOfficialLogos(cached));
     }
   });
 
@@ -341,7 +344,7 @@ export function subscribeSeguradoraLogos(
         isAuthoritativeCloudSnapshot: !fromCache,
       }).then((merged) => {
         if (cancelled) return;
-        onData(merged);
+        onData(mergeSeededOfficialLogos(merged));
         if (fromCache && snapshot.empty) {
           onStatus?.({ status: 'offline' });
         } else {
@@ -371,7 +374,7 @@ export function subscribeSeguradoraLogos(
       // Nunca apaga o cache local quando a nuvem falha por cota/offline
       void loadCachedInsurerLogos().then((cached) => {
         if (!cancelled) {
-          onData(cached);
+          onData(mergeSeededOfficialLogos(cached));
         }
       });
 
@@ -447,7 +450,7 @@ export const INSURER_MATCH_ALIASES: Readonly<Record<string, readonly string[]>> 
   'zeus-protecao-veicular': ['zeus protecao veicular', 'zeus protecao', 'zeus pv', 'zeus'],
   'br-motos': ['br motos', 'brmotos', 'br moto', 'brmoto'],
   'ative-motos': ['ative motos', 'ativemotos', 'ative moto', 'ativa motos', 'ative'],
-  'protecar': ['protecar', 'prote car', 'protecar protecao veicular', 'protecar brasil'],
+  'protecar': ['protecar', 'prote car', 'protecar protecao veicular', 'protecar brasil', 'aapvc protecao veicular', 'aapvc'],
   'forca-car': ['forca car', 'forcacar', 'forca car protecao veicular'],
   'atlas': ['atlas', 'atlas protecao', 'atlas protecao veicular', 'atlas seguros', 'atlas beneficios'],
   'bem-car': ['bem car', 'bemcar', 'bem car protecao veicular', 'bem protege'],
@@ -464,7 +467,11 @@ export const INSURER_MATCH_ALIASES: Readonly<Record<string, readonly string[]>> 
   'prime-protecao-veicular': ['prime protecao veicular', 'prime protecao', 'prime pv', 'prime beneficios'],
   'segurauto': ['segurauto', 'segur auto', 'segurauto protecao veicular'],
   'pro-motos': ['pro motos', 'promotos', 'pro moto', 'promoto', 'pro motos protecao veicular'],
-  // 14 Seguradoras
+  'protege-mais-auto-clube': ['protege mais auto clube beneficios', 'protege mais auto clube e beneficios', 'protege mais auto clube', 'protege auto clube'],
+  'protemax': ['associ de benefi automotivos protemax', 'associacao de beneficios automotivos protemax', 'protemax clube de beneficios', 'protemax'],
+  'alamo-beneficios': ['alamo associacao de assistencia e beneficios', 'alamo beneficios', 'alamo'],
+  'tottal-motos': ['tottalmotos associacao de beneficios mutuos', 'tottal motos associacao de beneficios mutuos', 'tottal motos protecao veicular', 'tottalmotos', 'tottal motos'],
+  // 15 Seguradoras
   'ituran': ['ituran', 'ituran com seguro', 'ituran sistemas', 'ituran monitoramento'],
   'youse': ['youse', 'youse seguros', 'caixa seguradora', 'youse caixa'],
   'outras-seguradoras': ['outras seguradoras', 'outra seguradora', 'outras', 'diversas'],
@@ -479,6 +486,7 @@ export const INSURER_MATCH_ALIASES: Readonly<Record<string, readonly string[]>> 
   'hdi-seguros': ['hdi seguros', 'hdi seguradora', 'hdi global', 'hdi'],
   'liberty-yelum': ['liberty yelum', 'liberty', 'yelum', 'liberty seguros', 'yelum seguros', 'yelum seguradora', 'liberty seguradora'],
   'zurich': ['zurich', 'zurich seguros', 'zurich minas brasil', 'zurich seguradora', 'zurich santander'],
+  'sompo-seguros': ['sompo seguros s a', 'sompo seguros sa', 'sompo seguros', 'sompo'],
 };
 
 const ALIAS_LOOKUP_ENTRIES: ReadonlyArray<{
@@ -618,7 +626,7 @@ export function findLogoForInsurerName(
   return null;
 }
 
-const KNOWN_LIGHT_LOGO_IDS = new Set(['atlas', 'lion-protecao-veicular']);
+const KNOWN_LIGHT_LOGO_IDS = new Set(['atlas', 'lion-protecao-veicular', 'protege-mais-auto-clube']);
 const darkBackdropCache = new Map<string, boolean>();
 
 export function hintLogoNeedsDarkBackdrop(insurerName?: string): boolean {
@@ -699,7 +707,7 @@ export function detectLogoNeedsDarkBackdropAsync(
         // Logos com fundo transparente e traço majoritariamente branco/claro exigem fundo escuro
         const needsDark =
           (transparentRatio >= 0.12 && (avgLum >= 195 || brightRatio >= 0.62)) ||
-          (fallback && transparentRatio >= 0.08 && avgLum >= 160);
+          (fallback && transparentRatio >= 0.08 && (avgLum >= 120 || brightRatio >= 0.15));
 
         darkBackdropCache.set(cacheKey, needsDark);
         resolve(needsDark);

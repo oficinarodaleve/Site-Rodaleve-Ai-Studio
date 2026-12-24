@@ -28,6 +28,7 @@ import {
   detectLogoNeedsDarkBackdropAsync,
   findLogoForInsurerName,
   hintLogoNeedsDarkBackdrop,
+  mergeSeededOfficialLogos,
   type LogosCloudStatus,
 } from '../../lib/seguradorasLogosSync';
 import {
@@ -176,7 +177,7 @@ export function ReleaseTermModal({
   rodaleveLogoUrl,
   insurers,
   bindings = [],
-  logosById,
+  logosById: rawLogosById,
   logosCloudStatus = 'cloud',
   actor,
   consultantProfile,
@@ -184,6 +185,10 @@ export function ReleaseTermModal({
   onBindingSaved,
   onToast,
 }: ReleaseTermModalProps) {
+  const logosById = useMemo(
+    () => mergeSeededOfficialLogos(rawLogosById),
+    [rawLogosById]
+  );
   const [claimNumber, setClaimNumber] = useState('');
   const [partyType, setPartyType] = useState<ReleaseTermPartyType>('Associado');
   const [hasDeductible, setHasDeductible] = useState(false);

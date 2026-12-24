@@ -50,6 +50,8 @@ export type StaffRole = 'superadmin' | 'admin' | 'gestor' | 'consultant';
 export interface StaffProfileDoc {
   uid: string;
   email: string;
+  professionalEmail?: string;
+  secondaryEmail?: string;
   name: string;
   firstName?: string;
   lastName?: string;
@@ -67,6 +69,10 @@ export interface StaffProfileDoc {
 
 export interface StaffInviteDoc {
   email: string;
+  professionalEmail?: string;
+  secondaryEmail?: string;
+  primaryEmail?: string;
+  isAliasInvite?: boolean;
   name: string;
   firstName?: string;
   lastName?: string;
@@ -90,6 +96,257 @@ export function normalizeStaffEmail(email?: string | null): string {
 export function isValidStaffEmail(email?: string | null): boolean {
   const norm = normalizeStaffEmail(email);
   return Boolean(norm && norm.length <= 180 && /^[^/\s@]+@[^/\s@]+\.[^/\s@]+$/.test(norm));
+}
+
+export function isGmailAddress(email?: string | null): boolean {
+  const norm = normalizeStaffEmail(email);
+  return norm.endsWith('@gmail.com') || norm.endsWith('@googlemail.com');
+}
+
+export function normalizeDualStaffEmails(input: {
+  email?: string | null;
+  professionalEmail?: string | null;
+  secondaryEmail?: string | null;
+}): {
+  email: string;
+  professionalEmail: string;
+  secondaryEmail: string;
+} {
+  const hasExplicitProf = input.professionalEmail !== undefined && input.professionalEmail !== null;
+  const hasExplicitSec = input.secondaryEmail !== undefined && input.secondaryEmail !== null;
+  const legacyEmail = normalizeStaffEmail(input.email);
+
+  let professionalEmail = hasExplicitProf ? normalizeStaffEmail(input.professionalEmail) : '';
+  let secondaryEmail = hasExplicitSec ? normalizeStaffEmail(input.secondaryEmail) : '';
+
+  if (!hasExplicitProf && !hasExplicitSec && legacyEmail) {
+    if (isGmailAddress(legacyEmail)) {
+      secondaryEmail = legacyEmail;
+    } else {
+      professionalEmail = legacyEmail;
+    }
+  } else if (legacyEmail) {
+    // Se apenas um dos campos veio preenchido explicitamente vazio no carregamento antigo,
+    // preserva o e-mail legado no slot compatível sem inventar endereço.
+    if (!professionalEmail && !secondaryEmail) {
+      if (isGmailAddress(legacyEmail)) {
+        secondaryEmail = legacyEmail;
+      } else {
+        professionalEmail = legacyEmail;
+      }
+    }
+  }
+
+  // Evita repetir o mesmo e-mail nos dois slots
+  if (professionalEmail && secondaryEmail && professionalEmail === secondaryEmail) {
+    secondaryEmail = '';
+  }
+
+  const canonical = professionalEmail || secondaryEmail || legacyEmail;
+  return {
+    email: canonical,
+    professionalEmail,
+    secondaryEmail,
+  };
+}
+
+export function getAllStaffEmails(item: {
+  email?: string | null;
+  professionalEmail?: string | null;
+  secondaryEmail?: string | null;
+}): string[] {
+  return Array.from(
+    new Set(
+      [
+        normalizeStaffEmail(item.email),
+        normalizeStaffEmail(item.professionalEmail),
+        normalizeStaffEmail(item.secondaryEmail),
+      ].filter(Boolean)
+    )
+  );
+}
+
+export function doesStaffItemHaveEmail(
+  item: {
+    email?: string | null;
+    professionalEmail?: string | null;
+    secondaryEmail?: string | null;
+  },
+  emailRaw?: string | null
+): boolean {
+  const target = normalizeStaffEmail(emailRaw);
+  if (!target) return false;
+  return getAllStaffEmails(item).includes(target);
+}
+
+export function isAliasStaffInvite(invite: {
+  email?: string | null;
+  primaryEmail?: string | null;
+  isAliasInvite?: boolean;
+}): boolean {
+  if (invite.isAliasInvite !== true) return false;
+  const primary = normalizeStaffEmail(invite.primaryEmail);
+  const current = normalizeStaffEmail(invite.email);
+  return Boolean(primary && current && primary !== current);
+}
+
+export function filterCanonicalStaffInvites(invites: StaffInviteDoc[]): StaffInviteDoc[] {
+  const byEmail = new Map<string, StaffInviteDoc>();
+  const aliases: StaffInviteDoc[] = [];
+
+  for (const inv of invites) {
+    const emailNorm = normalizeStaffEmail(inv.email);
+    if (!emailNorm) continue;
+    if (isAliasStaffInvite(inv)) {
+      aliases.push(inv);
+    } else {
+      byEmail.set(emailNorm, inv);
+    }
+  }
+
+  // Garante que se um alias apontar para um convite canônico já existente,
+  // os 2 e-mails fiquem visíveis no registro canônico sem duplicar card.
+  for (const alias of aliases) {
+    const primaryKey = normalizeStaffEmail(alias.primaryEmail);
+    const canonical = byEmail.get(primaryKey);
+    if (canonical) {
+      const mergedEmails = normalizeDualStaffEmails({
+        email: canonical.email,
+        professionalEmail:
+          canonical.professionalEmail || alias.professionalEmail || (isGmailAddress(canonical.email) ? '' : canonical.email),
+        secondaryEmail:
+          canonical.secondaryEmail || alias.secondaryEmail || (isGmailAddress(alias.email) ? alias.email : ''),
+      });
+      byEmail.set(primaryKey, {
+        ...canonical,
+        professionalEmail: mergedEmails.professionalEmail,
+        secondaryEmail: mergedEmails.secondaryEmail,
+        photoDataUrl: sanitizeSafePhotoDataUrl(canonical.photoDataUrl) || sanitizeSafePhotoDataUrl(alias.photoDataUrl),
+        linkedUids: mergeLimitedUnique(canonical.linkedUids || [], alias.linkedUids || []),
+        authProviders: mergeLimitedUnique(canonical.authProviders || [], alias.authProviders || []),
+        microworkAliases:
+          (canonical.microworkAliases || []).length > 0
+            ? canonical.microworkAliases
+            : alias.microworkAliases || [],
+      });
+    } else {
+      // Alias órfão (ex.: cache parcial de consultor que logou com 2º e-mail): promove para exibição única
+      const dual = normalizeDualStaffEmails({
+        email: primaryKey || alias.email,
+        professionalEmail: alias.professionalEmail,
+        secondaryEmail: alias.secondaryEmail,
+      });
+      const fallbackKey = dual.email || normalizeStaffEmail(alias.email);
+      if (!byEmail.has(fallbackKey)) {
+        byEmail.set(fallbackKey, {
+          ...alias,
+          email: fallbackKey,
+          professionalEmail: dual.professionalEmail,
+          secondaryEmail: dual.secondaryEmail,
+          isAliasInvite: false,
+          primaryEmail: '',
+        });
+      }
+    }
+  }
+
+  return Array.from(byEmail.values());
+}
+
+export interface StaffEmailConflictResult {
+  ok: boolean;
+  field?: 'professionalEmail' | 'secondaryEmail' | 'both';
+  conflictingEmail?: string;
+  conflictingName?: string;
+  message?: string;
+}
+
+export function validateAndCheckStaffEmailConflict(params: {
+  professionalEmail?: string | null;
+  secondaryEmail?: string | null;
+  profiles: StaffProfileDoc[];
+  invites: StaffInviteDoc[];
+  excludeUid?: string | null;
+  excludeEmails?: Array<string | null | undefined>;
+}): StaffEmailConflictResult {
+  const profRaw = normalizeStaffEmail(params.professionalEmail);
+  const secRaw = normalizeStaffEmail(params.secondaryEmail);
+
+  if (!profRaw && !secRaw) {
+    return {
+      ok: false,
+      field: 'both',
+      message: 'Informe pelo menos um e-mail válido (profissional/Microwork ou Gmail/pessoal).',
+    };
+  }
+  if (profRaw && !isValidStaffEmail(profRaw)) {
+    return {
+      ok: false,
+      field: 'professionalEmail',
+      conflictingEmail: profRaw,
+      message: 'O e-mail profissional/Microwork informado não possui um formato válido.',
+    };
+  }
+  if (secRaw && !isValidStaffEmail(secRaw)) {
+    return {
+      ok: false,
+      field: 'secondaryEmail',
+      conflictingEmail: secRaw,
+      message: 'O segundo e-mail (Gmail/pessoal) informado não possui um formato válido.',
+    };
+  }
+  if (profRaw && secRaw && profRaw === secRaw) {
+    return {
+      ok: false,
+      field: 'secondaryEmail',
+      conflictingEmail: secRaw,
+      message: 'Os dois e-mails não podem ser iguais. Informe um e-mail Gmail/pessoal diferente ou deixe o segundo campo vazio.',
+    };
+  }
+
+  const excludedEmails = new Set(
+    (params.excludeEmails || []).map((e) => normalizeStaffEmail(e)).filter(Boolean)
+  );
+  const excludeUid = String(params.excludeUid || '').trim();
+
+  const candidates: Array<{ field: 'professionalEmail' | 'secondaryEmail'; email: string }> = [];
+  if (profRaw) candidates.push({ field: 'professionalEmail', email: profRaw });
+  if (secRaw) candidates.push({ field: 'secondaryEmail', email: secRaw });
+
+  for (const prof of params.profiles) {
+    if (excludeUid && prof.uid === excludeUid) continue;
+    const profEmails = getAllStaffEmails(prof);
+    if (profEmails.some((e) => excludedEmails.has(e))) continue;
+    for (const c of candidates) {
+      if (profEmails.includes(c.email)) {
+        return {
+          ok: false,
+          field: c.field,
+          conflictingEmail: c.email,
+          conflictingName: prof.name || prof.email,
+          message: `O e-mail "${c.email}" já está vinculado a outro usuário (${prof.name || prof.email}). Não é permitido duplicar e-mail entre perfis diferentes.`,
+        };
+      }
+    }
+  }
+
+  for (const inv of filterCanonicalStaffInvites(params.invites)) {
+    const invEmails = getAllStaffEmails(inv);
+    if (invEmails.some((e) => excludedEmails.has(e))) continue;
+    for (const c of candidates) {
+      if (invEmails.includes(c.email)) {
+        return {
+          ok: false,
+          field: c.field,
+          conflictingEmail: c.email,
+          conflictingName: inv.name || inv.email,
+          message: `O e-mail "${c.email}" já está cadastrado em outro perfil (${inv.name || inv.email}). Não é permitido duplicar e-mail entre perfis diferentes.`,
+        };
+      }
+    }
+  }
+
+  return { ok: true };
 }
 
 export function hasFirebaseStaffSession(user: FirebaseUser | null | undefined = auth.currentUser): boolean {
@@ -258,7 +515,13 @@ export function compressStaffPhotoFile(file: File): Promise<
 }
 
 function decodeStaffProfileDoc(uidFallback: string, d: Record<string, unknown>): StaffProfileDoc {
-  const email = normalizeStaffEmail(typeof d.email === 'string' ? d.email : '');
+  const rawEmail = normalizeStaffEmail(typeof d.email === 'string' ? d.email : '');
+  const dual = normalizeDualStaffEmails({
+    email: rawEmail,
+    professionalEmail: typeof d.professionalEmail === 'string' ? d.professionalEmail : undefined,
+    secondaryEmail: typeof d.secondaryEmail === 'string' ? d.secondaryEmail : undefined,
+  });
+  const email = rawEmail || dual.email;
   const rawName = String(d.name || email.split('@')[0] || 'Funcionário').trim().slice(0, 120);
   const split = splitStaffNameParts(rawName);
   const firstName = typeof d.firstName === 'string' && d.firstName.trim() ? d.firstName.trim().slice(0, 80) : split.firstName;
@@ -266,6 +529,8 @@ function decodeStaffProfileDoc(uidFallback: string, d: Record<string, unknown>):
   return {
     uid: String(d.uid || uidFallback),
     email,
+    professionalEmail: dual.professionalEmail,
+    secondaryEmail: dual.secondaryEmail,
     name: composeStaffFullName(firstName, lastName, rawName),
     firstName,
     lastName,
@@ -283,13 +548,24 @@ function decodeStaffProfileDoc(uidFallback: string, d: Record<string, unknown>):
 }
 
 function decodeStaffInviteDoc(emailFallback: string, d: Record<string, unknown>): StaffInviteDoc {
-  const email = normalizeStaffEmail(typeof d.email === 'string' ? d.email : emailFallback);
-  const rawName = String(d.name || email.split('@')[0] || 'Funcionário').trim().slice(0, 120);
+  const rawEmail = normalizeStaffEmail(typeof d.email === 'string' ? d.email : emailFallback);
+  const primaryEmail = normalizeStaffEmail(typeof d.primaryEmail === 'string' ? d.primaryEmail : '');
+  const isAliasInvite = d.isAliasInvite === true && Boolean(primaryEmail && primaryEmail !== rawEmail);
+  const dual = normalizeDualStaffEmails({
+    email: isAliasInvite ? primaryEmail : rawEmail,
+    professionalEmail: typeof d.professionalEmail === 'string' ? d.professionalEmail : undefined,
+    secondaryEmail: typeof d.secondaryEmail === 'string' ? d.secondaryEmail : undefined,
+  });
+  const rawName = String(d.name || rawEmail.split('@')[0] || 'Funcionário').trim().slice(0, 120);
   const split = splitStaffNameParts(rawName);
   const firstName = typeof d.firstName === 'string' && d.firstName.trim() ? d.firstName.trim().slice(0, 80) : split.firstName;
   const lastName = typeof d.lastName === 'string' ? d.lastName.trim().slice(0, 80) : split.lastName;
   return {
-    email,
+    email: rawEmail,
+    professionalEmail: dual.professionalEmail,
+    secondaryEmail: dual.secondaryEmail,
+    ...(primaryEmail ? { primaryEmail } : {}),
+    ...(isAliasInvite ? { isAliasInvite: true } : {}),
     name: composeStaffFullName(firstName, lastName, rawName),
     firstName,
     lastName,
@@ -453,7 +729,7 @@ export function findMatchingStaffProfile(
   }
   const emailNorm = normalizeStaffEmail(ref.email);
   if (emailNorm) {
-    const byEmail = profiles.find((p) => normalizeStaffEmail(p.email) === emailNorm);
+    const byEmail = profiles.find((p) => doesStaffItemHaveEmail(p, emailNorm));
     if (byEmail) return byEmail;
   }
   const usernameNorm = sanitizeStaffUsername(ref.username);
@@ -461,7 +737,7 @@ export function findMatchingStaffProfile(
     const byUsername = profiles.find(
       (p) =>
         sanitizeStaffUsername(p.username) === usernameNorm ||
-        sanitizeStaffUsername(p.email.split('@')[0]) === usernameNorm ||
+        getAllStaffEmails(p).some((em) => sanitizeStaffUsername(em.split('@')[0]) === usernameNorm) ||
         (p.microworkAliases || []).some((a) => sanitizeStaffUsername(a) === usernameNorm)
     );
     if (byUsername) return byUsername;
@@ -495,7 +771,7 @@ export function findMatchingStaffProfile(
 
 /**
  * Converte convites (/staff_invites) em perfis virtuais quando o membro ainda não vinculou UID,
- * garantindo que foto, nome, aliases e cache local persistente fiquem disponíveis no Termo de Liberação.
+ * deduplicando aliases de 2º e-mail para que cada pessoa apareça em UM único card/perfil.
  */
 export function combineProfilesWithInvites(
   profiles: StaffProfileDoc[],
@@ -523,26 +799,93 @@ export function combineProfilesWithInvites(
     return hit?.photoDataUrl || '';
   };
 
-  const byEmail = new Map<string, StaffProfileDoc>();
+  const results: StaffProfileDoc[] = [];
+  const emailToIndex = new Map<string, number>();
+
+  const registerEmails = (idx: number, item: { email?: string; professionalEmail?: string; secondaryEmail?: string }) => {
+    for (const em of getAllStaffEmails(item)) {
+      emailToIndex.set(em, idx);
+    }
+  };
+
   for (const p of profiles) {
-    const key = normalizeStaffEmail(p.email) || p.uid;
-    if (key) {
-      byEmail.set(key, {
-        ...p,
-        photoDataUrl: resolvePhoto(p),
+    const dual = normalizeDualStaffEmails({
+      email: p.email,
+      professionalEmail: p.professionalEmail,
+      secondaryEmail: p.secondaryEmail,
+    });
+    const normalizedProf: StaffProfileDoc = {
+      ...p,
+      email: p.email || dual.email,
+      professionalEmail: dual.professionalEmail,
+      secondaryEmail: dual.secondaryEmail,
+      photoDataUrl: resolvePhoto(p),
+    };
+    const existingIdx = getAllStaffEmails(normalizedProf)
+      .map((em) => emailToIndex.get(em))
+      .find((idx): idx is number => idx !== undefined);
+    if (existingIdx !== undefined) {
+      const prev = results[existingIdx];
+      const mergedDual = normalizeDualStaffEmails({
+        email: prev.email || normalizedProf.email,
+        professionalEmail: prev.professionalEmail || normalizedProf.professionalEmail,
+        secondaryEmail: prev.secondaryEmail || normalizedProf.secondaryEmail,
       });
+      const merged: StaffProfileDoc = {
+        ...prev,
+        professionalEmail: mergedDual.professionalEmail,
+        secondaryEmail: mergedDual.secondaryEmail,
+        photoDataUrl: sanitizeSafePhotoDataUrl(prev.photoDataUrl) || normalizedProf.photoDataUrl || '',
+        whatsapp: prev.whatsapp || normalizedProf.whatsapp || '',
+        username: prev.username || normalizedProf.username || '',
+        linkedUids: mergeLimitedUnique(prev.linkedUids || [], normalizedProf.linkedUids || []),
+        authProviders: mergeLimitedUnique(prev.authProviders || [], normalizedProf.authProviders || []),
+        microworkAliases:
+          (prev.microworkAliases || []).length > 0
+            ? prev.microworkAliases
+            : normalizedProf.microworkAliases || [],
+      };
+      results[existingIdx] = merged;
+      registerEmails(existingIdx, merged);
+    } else {
+      const idx = results.push(normalizedProf) - 1;
+      registerEmails(idx, normalizedProf);
     }
   }
 
-  for (const inv of invites) {
-    const key = normalizeStaffEmail(inv.email);
-    if (!key) continue;
-    const existing = byEmail.get(key);
+  for (const inv of filterCanonicalStaffInvites(invites)) {
+    const invDual = normalizeDualStaffEmails({
+      email: inv.email,
+      professionalEmail: inv.professionalEmail,
+      secondaryEmail: inv.secondaryEmail,
+    });
+    const invEmails = getAllStaffEmails({
+      email: inv.email,
+      professionalEmail: invDual.professionalEmail,
+      secondaryEmail: invDual.secondaryEmail,
+    });
     const invPhoto = resolvePhoto(inv);
-    if (!existing) {
-      byEmail.set(key, {
-        uid: `invite:${inv.username || key}`,
+    let existingIdx = invEmails
+      .map((em) => emailToIndex.get(em))
+      .find((idx): idx is number => idx !== undefined);
+
+    if (existingIdx === undefined && inv.username) {
+      const invUser = sanitizeStaffUsername(inv.username);
+      const foundByUser = results.findIndex(
+        (r) =>
+          invUser &&
+          sanitizeStaffUsername(r.username) === invUser &&
+          !(isAdminRole(r.role) && !isAdminRole(inv.role))
+      );
+      if (foundByUser >= 0) existingIdx = foundByUser;
+    }
+
+    if (existingIdx === undefined) {
+      const virtualProfile: StaffProfileDoc = {
+        uid: `invite:${inv.username || inv.email}`,
         email: inv.email,
+        professionalEmail: invDual.professionalEmail,
+        secondaryEmail: invDual.secondaryEmail,
         name: inv.name,
         firstName: inv.firstName,
         lastName: inv.lastName,
@@ -556,28 +899,42 @@ export function combineProfilesWithInvites(
         microworkAliases: inv.microworkAliases,
         createdAt: inv.createdAt,
         updatedAt: inv.updatedAt,
-      });
+      };
+      const idx = results.push(virtualProfile) - 1;
+      registerEmails(idx, virtualProfile);
     } else {
-      byEmail.set(key, {
+      const existing = results[existingIdx];
+      const mergedDual = normalizeDualStaffEmails({
+        email: existing.email || inv.email,
+        professionalEmail: existing.professionalEmail || invDual.professionalEmail,
+        secondaryEmail: existing.secondaryEmail || invDual.secondaryEmail,
+      });
+      const merged: StaffProfileDoc = {
         ...existing,
+        professionalEmail: mergedDual.professionalEmail,
+        secondaryEmail: mergedDual.secondaryEmail,
         photoDataUrl: sanitizeSafePhotoDataUrl(existing.photoDataUrl) || invPhoto || '',
         whatsapp: existing.whatsapp || inv.whatsapp || '',
         username: existing.username || inv.username || '',
+        linkedUids: mergeLimitedUnique(existing.linkedUids || [], inv.linkedUids || []),
+        authProviders: mergeLimitedUnique(existing.authProviders || [], inv.authProviders || []),
         microworkAliases:
           (existing.microworkAliases || []).length > 0
             ? existing.microworkAliases
             : inv.microworkAliases || [],
-      });
+      };
+      results[existingIdx] = merged;
+      registerEmails(existingIdx, merged);
     }
   }
 
-  return Array.from(byEmail.values()).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+  return results.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 }
 
 /**
  * Migra de forma idempotente os consultores/gestores locais (anacaroline, kailanealmeida,
  * lazarovictor, rafaelsertao) e o administrador atual para a lista de Equipe Autorizada,
- * preservando edições existentes e evitando duplicidades.
+ * preservando edições existentes, ambos os e-mails e evitando duplicidades.
  */
 export function mergeTeamWithLegacyMigration(params: {
   legacyConsultants?: ConsultantProfile[];
@@ -590,26 +947,54 @@ export function mergeTeamWithLegacyMigration(params: {
   combinedProfiles: StaffProfileDoc[];
   missingInvitesToSeed: StaffInviteDoc[];
 } {
-  const nextInvites = [...params.invites];
-  const nextProfiles = [...params.profiles];
+  const nextInvites: StaffInviteDoc[] = filterCanonicalStaffInvites([...params.invites]).map((inv) => {
+    const dual = normalizeDualStaffEmails({
+      email: inv.email,
+      professionalEmail: inv.professionalEmail,
+      secondaryEmail: inv.secondaryEmail,
+    });
+    return {
+      ...inv,
+      professionalEmail: dual.professionalEmail,
+      secondaryEmail: dual.secondaryEmail,
+    };
+  });
+  const nextProfiles: StaffProfileDoc[] = [...params.profiles].map((p) => {
+    const dual = normalizeDualStaffEmails({
+      email: p.email,
+      professionalEmail: p.professionalEmail,
+      secondaryEmail: p.secondaryEmail,
+    });
+    return {
+      ...p,
+      professionalEmail: dual.professionalEmail,
+      secondaryEmail: dual.secondaryEmail,
+    };
+  });
   const legacyList = params.legacyConsultants || [];
   const missingInvitesToSeed: StaffInviteDoc[] = [];
 
   const matchesSeed = (
-    item: { email?: string; username?: string; name?: string; role?: StaffRole },
+    item: {
+      email?: string;
+      professionalEmail?: string;
+      secondaryEmail?: string;
+      username?: string;
+      name?: string;
+      role?: StaffRole;
+    },
     seed: LegacyTeamSeedEntry
   ) => {
-    const emailNorm = normalizeStaffEmail(item.email);
+    if (doesStaffItemHaveEmail(item, seed.email)) return true;
     const usernameNorm = sanitizeStaffUsername(item.username);
-    const nameNorm = normalizePersonKey(item.name);
-    if (emailNorm && emailNorm === seed.email) return true;
     if (usernameNorm && usernameNorm === seed.username) return true;
-    // Evita colisão entre consultor local "lazarovictor" e o Admin "lazarovictor.rodaleve@gmail.com"
-    if (
-      nameNorm &&
-      nameNorm === normalizePersonKey(seed.name) &&
-      sanitizeStaffUsername(seed.role) === sanitizeStaffUsername(item.role)
-    ) {
+    const nameNorm = normalizePersonKey(item.name);
+    if (nameNorm && nameNorm === normalizePersonKey(seed.name)) {
+      // Evita colisão entre consultor local "lazarovictor" e o Admin "lazarovictor.rodaleve@gmail.com"
+      if (seed.username === 'lazarovictor' && isAdminRole(item.role)) {
+        return false;
+      }
+      // Para Rafael Sertão e demais membros, casa mesmo se o perfil foi ajustado para consultor/gestor
       return true;
     }
     return false;
@@ -635,8 +1020,11 @@ export function mergeTeamWithLegacyMigration(params: {
     const existingProf = nextProfiles.find((prof) => matchesSeed(prof, seed));
 
     if (existingInvIdx < 0 && !existingProf) {
+      const seedDual = normalizeDualStaffEmails({ email: seed.email });
       const seededInvite: StaffInviteDoc = {
         email: seed.email,
+        professionalEmail: seedDual.professionalEmail,
+        secondaryEmail: seedDual.secondaryEmail,
         name: fullName,
         firstName,
         lastName,
@@ -674,13 +1062,16 @@ export function mergeTeamWithLegacyMigration(params: {
   if (
     adminEmail &&
     isValidStaffEmail(adminEmail) &&
-    !nextProfiles.some((p) => normalizeStaffEmail(p.email) === adminEmail)
+    !nextProfiles.some((p) => doesStaffItemHaveEmail(p, adminEmail))
   ) {
     const adminName = String(params.currentAdmin?.name || 'Administrador Rodaleve').trim();
     const parts = splitStaffNameParts(adminName);
+    const adminDual = normalizeDualStaffEmails({ email: adminEmail });
     nextProfiles.push({
       uid: params.currentAdmin?.uid || 'admin-local',
       email: adminEmail,
+      professionalEmail: adminDual.professionalEmail,
+      secondaryEmail: adminDual.secondaryEmail,
       name: adminName,
       firstName: parts.firstName,
       lastName: parts.lastName,
@@ -979,6 +1370,28 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
     const inviteName = String(inviteData.name || profileData?.name || fallbackName)
       .trim()
       .slice(0, 120) || fallbackName;
+    const isAlias =
+      inviteData.isAliasInvite === true &&
+      typeof inviteData.primaryEmail === 'string' &&
+      normalizeStaffEmail(inviteData.primaryEmail) !== email;
+    const primaryInviteEmail = isAlias
+      ? normalizeStaffEmail(inviteData.primaryEmail as string)
+      : email;
+    const mergedEmails = normalizeDualStaffEmails({
+      email: primaryInviteEmail || String(profileData?.email || email),
+      professionalEmail:
+        (typeof inviteData.professionalEmail === 'string' && inviteData.professionalEmail.trim()
+          ? inviteData.professionalEmail
+          : typeof profileData?.professionalEmail === 'string'
+            ? profileData.professionalEmail
+            : undefined),
+      secondaryEmail:
+        (typeof inviteData.secondaryEmail === 'string' && inviteData.secondaryEmail.trim()
+          ? inviteData.secondaryEmail
+          : typeof profileData?.secondaryEmail === 'string'
+            ? profileData.secondaryEmail
+            : undefined),
+    });
     const mergedLinkedUids = mergeLimitedUnique(
       mergeLimitedUnique(toStringArray(inviteData.linkedUids), toStringArray(profileData?.linkedUids)),
       [uid]
@@ -997,11 +1410,14 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
       ...(Array.isArray(inviteData.microworkAliases) ? inviteData.microworkAliases.map(String) : []),
       ...(Array.isArray(profileData?.microworkAliases) ? profileData.microworkAliases.map(String) : []),
     ]);
+    const canonicalProfileEmail = mergedEmails.email || primaryInviteEmail || email;
 
     if (!profileExists) {
       await setDoc(profileRef, {
         uid,
-        email,
+        email: email,
+        professionalEmail: mergedEmails.professionalEmail,
+        secondaryEmail: mergedEmails.secondaryEmail,
         name: composeStaffFullName(mergedFirstName, mergedLastName, inviteName),
         firstName: mergedFirstName,
         lastName: mergedLastName,
@@ -1015,6 +1431,25 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
         microworkAliases: mergedAliases,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
+      }).catch(async () => {
+        // Compatibilidade caso regras publicadas ainda não incluam professionalEmail/secondaryEmail
+        await setDoc(profileRef, {
+          uid,
+          email: email,
+          name: composeStaffFullName(mergedFirstName, mergedLastName, inviteName),
+          firstName: mergedFirstName,
+          lastName: mergedLastName,
+          whatsapp: mergedWhatsapp,
+          username: mergedUsername,
+          photoDataUrl: mergedPhoto,
+          role: inviteRole,
+          active: true,
+          linkedUids: mergedLinkedUids,
+          authProviders: mergedProviders,
+          microworkAliases: mergedAliases,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
       });
     } else if (profileData) {
       const existingProfilePhoto = sanitizeSafePhotoDataUrl(profileData.photoDataUrl);
@@ -1047,7 +1482,7 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
     if (mergedPhoto) {
       saveStaffPhotoToCacheSync({
         uid,
-        email,
+        email: canonicalProfileEmail,
         username: mergedUsername,
         name: composeStaffFullName(mergedFirstName, mergedLastName, inviteName),
         microworkAliases: mergedAliases,
@@ -1069,7 +1504,9 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
 
     return {
       uid,
-      email,
+      email: String(profileData?.email || canonicalProfileEmail),
+      professionalEmail: mergedEmails.professionalEmail,
+      secondaryEmail: mergedEmails.secondaryEmail,
       name: composeStaffFullName(mergedFirstName, mergedLastName, inviteName),
       firstName: mergedFirstName,
       lastName: mergedLastName,
@@ -1235,8 +1672,103 @@ export interface StaffDetailsPatch {
   username?: string;
   photoDataUrl?: string;
   microworkAliases?: string[];
+  professionalEmail?: string;
+  secondaryEmail?: string;
   role?: StaffRole;
   active?: boolean;
+}
+
+async function syncAliasInviteMirrors(params: {
+  canonicalEmail: string;
+  professionalEmail: string;
+  secondaryEmail: string;
+  inviteFields: {
+    name: string;
+    firstName: string;
+    lastName: string;
+    whatsapp: string;
+    username: string;
+    photoDataUrl: string;
+    microworkAliases: string[];
+    role: StaffRole;
+    active: boolean;
+    linkedUids?: string[];
+    authProviders?: string[];
+    createdByUid: string;
+  };
+  previousEmails?: string[];
+  callerEmail?: string;
+}): Promise<void> {
+  const canonical = normalizeStaffEmail(params.canonicalEmail);
+  const allTargets = getAllStaffEmails({
+    email: canonical,
+    professionalEmail: params.professionalEmail,
+    secondaryEmail: params.secondaryEmail,
+  });
+  const aliasEmail = allTargets.find((em) => em !== canonical && isValidStaffEmail(em)) || '';
+  const callerEmailNorm = normalizeStaffEmail(params.callerEmail);
+
+  if (aliasEmail) {
+    const aliasRef = doc(firestore, 'staff_invites', aliasEmail);
+    const aliasSnap = await getDoc(aliasRef).catch(() => null);
+    if (aliasSnap?.exists()) {
+      await updateDoc(aliasRef, {
+        professionalEmail: params.professionalEmail,
+        secondaryEmail: params.secondaryEmail,
+        primaryEmail: canonical,
+        isAliasInvite: true,
+        name: params.inviteFields.name,
+        firstName: params.inviteFields.firstName,
+        lastName: params.inviteFields.lastName,
+        whatsapp: params.inviteFields.whatsapp,
+        username: params.inviteFields.username,
+        photoDataUrl: params.inviteFields.photoDataUrl,
+        microworkAliases: params.inviteFields.microworkAliases,
+        role: params.inviteFields.role,
+        active: params.inviteFields.active,
+        linkedUids: params.inviteFields.linkedUids || [],
+        authProviders: params.inviteFields.authProviders || [],
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(aliasRef, {
+        email: aliasEmail,
+        professionalEmail: params.professionalEmail,
+        secondaryEmail: params.secondaryEmail,
+        primaryEmail: canonical,
+        isAliasInvite: true,
+        name: params.inviteFields.name,
+        firstName: params.inviteFields.firstName,
+        lastName: params.inviteFields.lastName,
+        whatsapp: params.inviteFields.whatsapp,
+        username: params.inviteFields.username,
+        photoDataUrl: params.inviteFields.photoDataUrl,
+        microworkAliases: params.inviteFields.microworkAliases,
+        role: params.inviteFields.role,
+        active: params.inviteFields.active,
+        linkedUids: params.inviteFields.linkedUids || [],
+        authProviders: params.inviteFields.authProviders || [],
+        createdByUid: params.inviteFields.createdByUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  // Remove convites antigos (ex.: e-mail substituído/removido), exceto o próprio chamador ou admin de bootstrap
+  const prevSet = new Set((params.previousEmails || []).map(normalizeStaffEmail).filter(Boolean));
+  for (const oldEm of prevSet) {
+    if (
+      oldEm === canonical ||
+      oldEm === aliasEmail ||
+      oldEm === callerEmailNorm ||
+      isBootstrappedAdminEmail(oldEm) ||
+      !isValidStaffEmail(oldEm)
+    ) {
+      continue;
+    }
+    await deleteDoc(doc(firestore, 'staff_invites', oldEm)).catch(() => {});
+  }
 }
 
 async function syncMatchingProfilesForEmail(
@@ -1265,6 +1797,12 @@ async function syncMatchingProfilesForEmail(
       if (patch.microworkAliases !== undefined) {
         payload.microworkAliases = parseMicroworkAliasesInput(patch.microworkAliases);
       }
+      if (patch.professionalEmail !== undefined) {
+        payload.professionalEmail = normalizeStaffEmail(patch.professionalEmail);
+      }
+      if (patch.secondaryEmail !== undefined) {
+        payload.secondaryEmail = normalizeStaffEmail(patch.secondaryEmail);
+      }
       if (Object.keys(payload).length > 1) {
         updates.push(updateDoc(docSnap.ref, payload).catch(() => {}));
       }
@@ -1284,6 +1822,9 @@ export interface UpsertStaffInviteResult {
 
 export async function upsertStaffInvite(input: {
   email: string;
+  professionalEmail?: string;
+  secondaryEmail?: string;
+  previousCanonicalEmail?: string;
   name?: string;
   firstName?: string;
   lastName?: string;
@@ -1294,6 +1835,8 @@ export async function upsertStaffInvite(input: {
   role: StaffRole;
   active?: boolean;
   callerRole?: StaffRole | UserRole | null;
+  allProfiles?: StaffProfileDoc[];
+  allInvites?: StaffInviteDoc[];
 }): Promise<UpsertStaffInviteResult> {
   const fbUser = auth.currentUser;
   const signedIn = hasFirebaseStaffSession(fbUser) && Boolean(fbUser);
@@ -1302,10 +1845,41 @@ export async function upsertStaffInvite(input: {
     throw new Error('Entre com uma conta Firebase autorizada (Google ou E-mail/Senha) para gerenciar funcionários.');
   }
 
-  const email = normalizeStaffEmail(input.email);
-  if (!isValidStaffEmail(email)) {
-    throw new Error('Informe um e-mail válido.');
+  const cachedInvites = loadCachedStaffInvites();
+  const cachedProfiles = loadCachedStaffProfiles();
+  const prevKey = normalizeStaffEmail(input.previousCanonicalEmail || input.email);
+  const previousInvite = cachedInvites.find(
+    (i) => normalizeStaffEmail(i.email) === prevKey || doesStaffItemHaveEmail(i, prevKey)
+  );
+  const prevEmails = previousInvite
+    ? getAllStaffEmails(previousInvite)
+    : prevKey
+      ? [prevKey]
+      : [];
+
+  const dual = normalizeDualStaffEmails({
+    email: input.email,
+    professionalEmail: input.professionalEmail,
+    secondaryEmail: input.secondaryEmail,
+  });
+  if (!dual.email || !isValidStaffEmail(dual.email)) {
+    throw new Error('Informe pelo menos um e-mail válido.');
   }
+
+  if (input.professionalEmail !== undefined || input.secondaryEmail !== undefined) {
+    const check = validateAndCheckStaffEmailConflict({
+      professionalEmail: dual.professionalEmail,
+      secondaryEmail: dual.secondaryEmail,
+      profiles: input.allProfiles || cachedProfiles,
+      invites: input.allInvites || cachedInvites,
+      excludeEmails: prevEmails,
+    });
+    if (!check.ok) {
+      throw new Error(check.message || 'E-mail inválido ou duplicado.');
+    }
+  }
+
+  const email = dual.email;
   const rawFallback = String(input.name || email.split('@')[0]).trim().slice(0, 120);
   const split = splitStaffNameParts(rawFallback);
   const firstName = (input.firstName !== undefined ? input.firstName.trim() : split.firstName).slice(0, 80);
@@ -1313,8 +1887,6 @@ export async function upsertStaffInvite(input: {
   const name = composeStaffFullName(firstName, lastName, rawFallback);
   const whatsapp = String(input.whatsapp || '').trim().slice(0, 40);
   const username = sanitizeStaffUsername(input.username);
-  const cachedInvites = loadCachedStaffInvites();
-  const previousInvite = cachedInvites.find((i) => normalizeStaffEmail(i.email) === email);
   const photoDataUrl =
     input.photoDataUrl !== undefined
       ? sanitizeSafePhotoDataUrl(input.photoDataUrl)
@@ -1333,6 +1905,10 @@ export async function upsertStaffInvite(input: {
   const nowIso = new Date().toISOString();
   const nextInvite: StaffInviteDoc = {
     email,
+    professionalEmail: dual.professionalEmail,
+    secondaryEmail: dual.secondaryEmail,
+    isAliasInvite: false,
+    primaryEmail: '',
     name,
     firstName,
     lastName,
@@ -1342,6 +1918,8 @@ export async function upsertStaffInvite(input: {
     microworkAliases,
     role,
     active,
+    linkedUids: previousInvite?.linkedUids || [],
+    authProviders: previousInvite?.authProviders || [],
     createdByUid: fbUser?.uid || previousInvite?.createdByUid || 'local',
     createdAt: previousInvite?.createdAt || nowIso,
     updatedAt: nowIso,
@@ -1360,11 +1938,26 @@ export async function upsertStaffInvite(input: {
     });
   }
 
-  // Salva imediatamente no cache local de equipe (com foto) antes da tentativa na nuvem
-  saveCachedStaffInvites([
-    ...cachedInvites.filter((i) => normalizeStaffEmail(i.email) !== email),
-    nextInvite,
+  // Salva imediatamente no cache local de equipe (remove aliases obsoletos deste usuário)
+  const removeSet = new Set([
+    ...prevEmails,
+    ...getAllStaffEmails(nextInvite),
   ]);
+  const nextAliasEmail =
+    getAllStaffEmails(nextInvite).find((em) => em !== email) || '';
+  const nextCachedInvites = cachedInvites.filter(
+    (i) => !removeSet.has(normalizeStaffEmail(i.email)) && (!i.primaryEmail || !removeSet.has(normalizeStaffEmail(i.primaryEmail)))
+  );
+  nextCachedInvites.push(nextInvite);
+  if (nextAliasEmail) {
+    nextCachedInvites.push({
+      ...nextInvite,
+      email: nextAliasEmail,
+      primaryEmail: email,
+      isAliasInvite: true,
+    });
+  }
+  saveCachedStaffInvites(nextCachedInvites);
 
   const enqueueInvitePending = (reason: string) => {
     enqueueOfflineMutation({
@@ -1372,9 +1965,11 @@ export async function upsertStaffInvite(input: {
       entityId: email,
       label: `Convite/Perfil: ${name} (${email})`,
       action: 'upsert',
-      // Não grava base64 no localStorage da fila; foto completa está no cache da equipe
       payload: {
         email,
+        professionalEmail: dual.professionalEmail,
+        secondaryEmail: dual.secondaryEmail,
+        previousEmails: prevEmails,
         name,
         firstName,
         lastName,
@@ -1412,6 +2007,10 @@ export async function upsertStaffInvite(input: {
     const existing = await getDoc(ref);
     if (existing.exists()) {
       const patchPayload: Record<string, unknown> = {
+        professionalEmail: dual.professionalEmail,
+        secondaryEmail: dual.secondaryEmail,
+        primaryEmail: '',
+        isAliasInvite: false,
         name,
         firstName,
         lastName,
@@ -1431,6 +2030,10 @@ export async function upsertStaffInvite(input: {
     } else {
       await setDoc(ref, {
         email,
+        professionalEmail: dual.professionalEmail,
+        secondaryEmail: dual.secondaryEmail,
+        primaryEmail: '',
+        isAliasInvite: false,
         name,
         firstName,
         lastName,
@@ -1440,23 +2043,66 @@ export async function upsertStaffInvite(input: {
         microworkAliases,
         role,
         active,
+        linkedUids: previousInvite?.linkedUids || [],
+        authProviders: previousInvite?.authProviders || [],
         createdByUid: fbUser.uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     }
 
-    await syncMatchingProfilesForEmail(email, {
-      name,
-      firstName,
-      lastName,
-      whatsapp,
-      username,
-      ...(input.photoDataUrl !== undefined ? { photoDataUrl } : {}),
-      ...(input.microworkAliases !== undefined ? { microworkAliases } : {}),
-      role,
-      active,
+    await syncAliasInviteMirrors({
+      canonicalEmail: email,
+      professionalEmail: dual.professionalEmail,
+      secondaryEmail: dual.secondaryEmail,
+      inviteFields: {
+        name,
+        firstName,
+        lastName,
+        whatsapp,
+        username,
+        photoDataUrl,
+        microworkAliases,
+        role,
+        active,
+        linkedUids: previousInvite?.linkedUids || [],
+        authProviders: previousInvite?.authProviders || [],
+        createdByUid: fbUser.uid,
+      },
+      previousEmails: prevEmails,
+      callerEmail: fbUser.email || '',
     });
+
+    for (const prevEm of prevEmails) {
+      await syncMatchingProfilesForEmail(prevEm, {
+        name,
+        firstName,
+        lastName,
+        whatsapp,
+        username,
+        professionalEmail: dual.professionalEmail,
+        secondaryEmail: dual.secondaryEmail,
+        ...(input.photoDataUrl !== undefined ? { photoDataUrl } : {}),
+        ...(input.microworkAliases !== undefined ? { microworkAliases } : {}),
+        role,
+        active,
+      });
+    }
+    if (!prevEmails.includes(email)) {
+      await syncMatchingProfilesForEmail(email, {
+        name,
+        firstName,
+        lastName,
+        whatsapp,
+        username,
+        professionalEmail: dual.professionalEmail,
+        secondaryEmail: dual.secondaryEmail,
+        ...(input.photoDataUrl !== undefined ? { photoDataUrl } : {}),
+        ...(input.microworkAliases !== undefined ? { microworkAliases } : {}),
+        role,
+        active,
+      });
+    }
     removeOfflineMutation(`staff_invite:${email}`);
     return {
       invite: nextInvite,
@@ -1519,8 +2165,13 @@ export async function deleteStaffInviteGuarded(params: {
     }
   }
 
+  const targetEmails = getAllStaffEmails(params.invite);
   saveCachedStaffInvites(
-    loadCachedStaffInvites().filter((i) => normalizeStaffEmail(i.email) !== targetEmail)
+    loadCachedStaffInvites().filter(
+      (i) =>
+        !targetEmails.includes(normalizeStaffEmail(i.email)) &&
+        (!i.primaryEmail || !targetEmails.includes(normalizeStaffEmail(i.primaryEmail)))
+    )
   );
 
   const fbUser = auth.currentUser;
@@ -1530,7 +2181,7 @@ export async function deleteStaffInviteGuarded(params: {
       entityId: targetEmail,
       label: `Remoção de convite: ${targetEmail}`,
       action: 'delete',
-      payload: { email: targetEmail },
+      payload: { email: targetEmail, allEmails: targetEmails },
       baseUpdatedAt: null,
       actor: { uid: 'local', name: 'Gestor Rodaleve', email: callerEmail || '' },
       lastError: 'Firebase desconectado.',
@@ -1539,7 +2190,11 @@ export async function deleteStaffInviteGuarded(params: {
   }
 
   try {
-    await deleteDoc(doc(firestore, 'staff_invites', targetEmail));
+    for (const em of targetEmails) {
+      if (isValidStaffEmail(em) && em !== callerEmail && !isBootstrappedAdminEmail(em)) {
+        await deleteDoc(doc(firestore, 'staff_invites', em)).catch(() => {});
+      }
+    }
     removeOfflineMutation(`staff_invite:${targetEmail}`);
     return { synced: true, pendingSync: false };
   } catch (err) {
@@ -1549,7 +2204,7 @@ export async function deleteStaffInviteGuarded(params: {
         entityId: targetEmail,
         label: `Remoção de convite: ${targetEmail}`,
         action: 'delete',
-        payload: { email: targetEmail },
+        payload: { email: targetEmail, allEmails: targetEmails },
         baseUpdatedAt: null,
         actor: {
           uid: fbUser?.uid || 'local',
@@ -1592,9 +2247,14 @@ export async function deleteStaffProfileGuarded(params: {
     loadCachedStaffProfiles().filter((p) => p.uid !== params.profile.uid)
   );
   const normEmail = normalizeStaffEmail(params.profile.email);
-  if (normEmail) {
+  const targetEmails = getAllStaffEmails(params.profile);
+  if (targetEmails.length > 0) {
     saveCachedStaffInvites(
-      loadCachedStaffInvites().filter((i) => normalizeStaffEmail(i.email) !== normEmail)
+      loadCachedStaffInvites().filter(
+        (i) =>
+          !targetEmails.includes(normalizeStaffEmail(i.email)) &&
+          (!i.primaryEmail || !targetEmails.includes(normalizeStaffEmail(i.primaryEmail)))
+      )
     );
   }
 
@@ -1605,7 +2265,7 @@ export async function deleteStaffProfileGuarded(params: {
       entityId: params.profile.uid,
       label: `Remoção de conta: ${params.profile.name}`,
       action: 'delete',
-      payload: { uid: params.profile.uid, email: normEmail },
+      payload: { uid: params.profile.uid, email: normEmail, allEmails: targetEmails },
       baseUpdatedAt: null,
       actor: { uid: 'local', name: 'Gestor Rodaleve', email: '' },
       lastError: 'Firebase desconectado.',
@@ -1615,8 +2275,10 @@ export async function deleteStaffProfileGuarded(params: {
 
   try {
     await deleteDoc(doc(firestore, 'staff_profiles', params.profile.uid));
-    if (normEmail && isValidStaffEmail(normEmail)) {
-      await deleteDoc(doc(firestore, 'staff_invites', normEmail)).catch(() => {});
+    for (const em of targetEmails) {
+      if (isValidStaffEmail(em) && !isBootstrappedAdminEmail(em)) {
+        await deleteDoc(doc(firestore, 'staff_invites', em)).catch(() => {});
+      }
     }
     removeOfflineMutation(`staff_profile:${params.profile.uid}`);
     return { synced: true, pendingSync: false };
@@ -1627,7 +2289,7 @@ export async function deleteStaffProfileGuarded(params: {
         entityId: params.profile.uid,
         label: `Remoção de conta: ${params.profile.name}`,
         action: 'delete',
-        payload: { uid: params.profile.uid, email: normEmail },
+        payload: { uid: params.profile.uid, email: normEmail, allEmails: targetEmails },
         baseUpdatedAt: null,
         actor: {
           uid: fbUser?.uid || 'local',
@@ -1684,6 +2346,12 @@ export async function updateStaffProfileRoleOrStatus(
   if (patch.microworkAliases !== undefined) {
     payload.microworkAliases = parseMicroworkAliasesInput(patch.microworkAliases);
   }
+  if (patch.professionalEmail !== undefined) {
+    payload.professionalEmail = normalizeStaffEmail(patch.professionalEmail);
+  }
+  if (patch.secondaryEmail !== undefined) {
+    payload.secondaryEmail = normalizeStaffEmail(patch.secondaryEmail);
+  }
   if (typeof patch.name === 'string' && patch.name.trim()) {
     payload.name = patch.name.trim().slice(0, 120);
   } else if (patch.firstName !== undefined || patch.lastName !== undefined) {
@@ -1705,8 +2373,43 @@ export async function updateStaffProfileRoleOrStatus(
       role: sanitizeRole(patch.role),
       active: true,
     };
+  const prevEmails = getAllStaffEmails(baseProf);
+  const hasEmailEdit =
+    patch.professionalEmail !== undefined || patch.secondaryEmail !== undefined;
+  const dualEmails = hasEmailEdit
+    ? normalizeDualStaffEmails({
+        email: baseProf.email,
+        professionalEmail: patch.professionalEmail ?? baseProf.professionalEmail,
+        secondaryEmail: patch.secondaryEmail ?? baseProf.secondaryEmail,
+      })
+    : normalizeDualStaffEmails({
+        email: baseProf.email,
+        professionalEmail: baseProf.professionalEmail,
+        secondaryEmail: baseProf.secondaryEmail,
+      });
+
+  if (hasEmailEdit) {
+    const check = validateAndCheckStaffEmailConflict({
+      professionalEmail: dualEmails.professionalEmail,
+      secondaryEmail: dualEmails.secondaryEmail,
+      profiles: options?.allProfiles || cachedProfiles,
+      invites: loadCachedStaffInvites(),
+      excludeUid: uid,
+      excludeEmails: prevEmails,
+    });
+    if (!check.ok) {
+      throw new Error(check.message || 'E-mail inválido ou já vinculado a outro usuário.');
+    }
+    payload.professionalEmail = dualEmails.professionalEmail;
+    payload.secondaryEmail = dualEmails.secondaryEmail;
+    payload.email = dualEmails.email;
+  }
+
   const updatedCachedProf: StaffProfileDoc = {
     ...baseProf,
+    email: typeof payload.email === 'string' ? payload.email : baseProf.email,
+    professionalEmail: dualEmails.professionalEmail,
+    secondaryEmail: dualEmails.secondaryEmail,
     ...(typeof payload.name === 'string' ? { name: payload.name } : {}),
     ...(typeof payload.firstName === 'string' ? { firstName: payload.firstName } : {}),
     ...(typeof payload.lastName === 'string' ? { lastName: payload.lastName } : {}),
@@ -1744,6 +2447,56 @@ export async function updateStaffProfileRoleOrStatus(
     updatedCachedProf,
   ]);
 
+  // Espelha imediatamente ambos os e-mails no cache local de /staff_invites
+  if (hasEmailEdit || patch.role || typeof patch.active === 'boolean' || payload.name) {
+    const cachedInvites = loadCachedStaffInvites();
+    const removeSet = new Set([...prevEmails, ...getAllStaffEmails(updatedCachedProf)]);
+    const prevCanon = cachedInvites.find(
+      (i) => !isAliasStaffInvite(i) && prevEmails.includes(normalizeStaffEmail(i.email))
+    );
+    const nextCanonEmail = normalizeStaffEmail(updatedCachedProf.email);
+    const nextAliasEmail =
+      getAllStaffEmails(updatedCachedProf).find((em) => em !== nextCanonEmail) || '';
+    const nextInvites = cachedInvites.filter(
+      (i) =>
+        !removeSet.has(normalizeStaffEmail(i.email)) &&
+        (!i.primaryEmail || !removeSet.has(normalizeStaffEmail(i.primaryEmail)))
+    );
+    if (nextCanonEmail) {
+      const baseInv: StaffInviteDoc = {
+        email: nextCanonEmail,
+        professionalEmail: updatedCachedProf.professionalEmail,
+        secondaryEmail: updatedCachedProf.secondaryEmail,
+        isAliasInvite: false,
+        primaryEmail: '',
+        name: updatedCachedProf.name,
+        firstName: updatedCachedProf.firstName || '',
+        lastName: updatedCachedProf.lastName || '',
+        whatsapp: updatedCachedProf.whatsapp || '',
+        username: updatedCachedProf.username || '',
+        photoDataUrl: updatedCachedProf.photoDataUrl || '',
+        microworkAliases: updatedCachedProf.microworkAliases || [],
+        role: updatedCachedProf.role,
+        active: updatedCachedProf.active !== false,
+        linkedUids: updatedCachedProf.linkedUids || [uid],
+        authProviders: updatedCachedProf.authProviders || [],
+        createdByUid: prevCanon?.createdByUid || auth.currentUser?.uid || 'local',
+        createdAt: prevCanon?.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      nextInvites.push(baseInv);
+      if (nextAliasEmail) {
+        nextInvites.push({
+          ...baseInv,
+          email: nextAliasEmail,
+          primaryEmail: nextCanonEmail,
+          isAliasInvite: true,
+        });
+      }
+      saveCachedStaffInvites(nextInvites);
+    }
+  }
+
   const fbUser = auth.currentUser;
   const authorizedCaller = isGestorOrAdminRole(options?.callerRole) || options?.callerUid === uid;
   const enqueueProfilePending = (reason: string) => {
@@ -1758,6 +2511,9 @@ export async function updateStaffProfileRoleOrStatus(
       payload: {
         uid,
         email: updatedCachedProf.email,
+        professionalEmail: updatedCachedProf.professionalEmail,
+        secondaryEmail: updatedCachedProf.secondaryEmail,
+        previousEmails: prevEmails,
         hasPhotoUpdate: typeof payload.photoDataUrl === 'string',
         ...serializablePayload,
       },
@@ -1788,6 +2544,8 @@ export async function updateStaffProfileRoleOrStatus(
           {
             uid,
             email: normalizeStaffEmail(updatedCachedProf.email),
+            professionalEmail: updatedCachedProf.professionalEmail || '',
+            secondaryEmail: updatedCachedProf.secondaryEmail || '',
             name: updatedCachedProf.name,
             firstName: updatedCachedProf.firstName || '',
             lastName: updatedCachedProf.lastName || '',
@@ -1830,12 +2588,16 @@ export async function updateStaffProfileRoleOrStatus(
     throw err;
   }
 
-  const normEmail = normalizeStaffEmail(options?.email);
-  if (normEmail && isValidStaffEmail(normEmail)) {
-    const inviteRef = doc(firestore, 'staff_invites', normEmail);
+  const canonicalEmail = normalizeStaffEmail(updatedCachedProf.email || options?.email);
+  if (canonicalEmail && isValidStaffEmail(canonicalEmail)) {
+    const inviteRef = doc(firestore, 'staff_invites', canonicalEmail);
     const inviteSnap = await getDoc(inviteRef).catch(() => null);
     if (inviteSnap?.exists()) {
-      const invPatch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+      const invPatch: Record<string, unknown> = {
+        updatedAt: serverTimestamp(),
+        isAliasInvite: false,
+        primaryEmail: '',
+      };
       if (patch.role) invPatch.role = sanitizeRole(patch.role);
       if (typeof patch.active === 'boolean') invPatch.active = patch.active;
       if (typeof payload.name === 'string') invPatch.name = payload.name;
@@ -1847,7 +2609,57 @@ export async function updateStaffProfileRoleOrStatus(
       if (patch.microworkAliases !== undefined) {
         invPatch.microworkAliases = parseMicroworkAliasesInput(patch.microworkAliases);
       }
+      if (hasEmailEdit) {
+        invPatch.professionalEmail = updatedCachedProf.professionalEmail || '';
+        invPatch.secondaryEmail = updatedCachedProf.secondaryEmail || '';
+      }
       await updateDoc(inviteRef, invPatch).catch(() => {});
+    } else if (hasEmailEdit && fbUser) {
+      await setDoc(inviteRef, {
+        email: canonicalEmail,
+        professionalEmail: updatedCachedProf.professionalEmail || '',
+        secondaryEmail: updatedCachedProf.secondaryEmail || '',
+        primaryEmail: '',
+        isAliasInvite: false,
+        name: updatedCachedProf.name,
+        firstName: updatedCachedProf.firstName || '',
+        lastName: updatedCachedProf.lastName || '',
+        whatsapp: updatedCachedProf.whatsapp || '',
+        username: updatedCachedProf.username || '',
+        photoDataUrl: updatedCachedProf.photoDataUrl || '',
+        microworkAliases: updatedCachedProf.microworkAliases || [],
+        role: updatedCachedProf.role,
+        active: updatedCachedProf.active !== false,
+        linkedUids: updatedCachedProf.linkedUids || [uid],
+        authProviders: updatedCachedProf.authProviders || [],
+        createdByUid: fbUser.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
+
+    if (hasEmailEdit && fbUser) {
+      await syncAliasInviteMirrors({
+        canonicalEmail,
+        professionalEmail: updatedCachedProf.professionalEmail || '',
+        secondaryEmail: updatedCachedProf.secondaryEmail || '',
+        inviteFields: {
+          name: updatedCachedProf.name,
+          firstName: updatedCachedProf.firstName || '',
+          lastName: updatedCachedProf.lastName || '',
+          whatsapp: updatedCachedProf.whatsapp || '',
+          username: updatedCachedProf.username || '',
+          photoDataUrl: updatedCachedProf.photoDataUrl || '',
+          microworkAliases: updatedCachedProf.microworkAliases || [],
+          role: updatedCachedProf.role,
+          active: updatedCachedProf.active !== false,
+          linkedUids: updatedCachedProf.linkedUids || [uid],
+          authProviders: updatedCachedProf.authProviders || [],
+          createdByUid: fbUser.uid,
+        },
+        previousEmails: prevEmails,
+        callerEmail: fbUser.email || '',
+      }).catch(() => {});
     }
   }
   return { synced: true, pendingSync: false };
@@ -1865,11 +2677,20 @@ export async function seedMissingLegacyInvitesToCloud(
   let created = 0;
   for (const inv of missingInvites) {
     try {
+      const dual = normalizeDualStaffEmails({
+        email: inv.email,
+        professionalEmail: inv.professionalEmail,
+        secondaryEmail: inv.secondaryEmail,
+      });
       const ref = doc(firestore, 'staff_invites', inv.email);
       const snap = await getDoc(ref);
       if (!snap.exists()) {
         await setDoc(ref, {
           email: inv.email,
+          professionalEmail: dual.professionalEmail,
+          secondaryEmail: dual.secondaryEmail,
+          primaryEmail: '',
+          isAliasInvite: false,
           name: inv.name,
           firstName: inv.firstName || '',
           lastName: inv.lastName || '',
@@ -1906,19 +2727,37 @@ export function createStaffSyncHandlers(): {
           throw err;
         }
         const email = normalizeStaffEmail(item.entityId);
+        const p = item.payload || {};
         if (item.action === 'delete') {
-          await deleteDoc(doc(firestore, 'staff_invites', email));
+          const allEmails = Array.isArray(p.allEmails)
+            ? p.allEmails.map((x) => normalizeStaffEmail(String(x))).filter(Boolean)
+            : [email];
+          for (const em of allEmails) {
+            if (isValidStaffEmail(em) && !isBootstrappedAdminEmail(em)) {
+              await deleteDoc(doc(firestore, 'staff_invites', em)).catch(() => {});
+            }
+          }
           return;
         }
         const cachedInv = loadCachedStaffInvites().find(
-          (i) => normalizeStaffEmail(i.email) === email
+          (i) => !isAliasStaffInvite(i) && normalizeStaffEmail(i.email) === email
         );
-        const p = item.payload || {};
+        const dual = normalizeDualStaffEmails({
+          email,
+          professionalEmail:
+            cachedInv?.professionalEmail ?? (typeof p.professionalEmail === 'string' ? p.professionalEmail : undefined),
+          secondaryEmail:
+            cachedInv?.secondaryEmail ?? (typeof p.secondaryEmail === 'string' ? p.secondaryEmail : undefined),
+        });
         const photoDataUrl =
           cachedInv?.photoDataUrl !== undefined ? cachedInv.photoDataUrl : '';
         const ref = doc(firestore, 'staff_invites', email);
         const snap = await getDoc(ref);
         const baseFields = {
+          professionalEmail: dual.professionalEmail,
+          secondaryEmail: dual.secondaryEmail,
+          primaryEmail: '',
+          isAliasInvite: false,
           name: String(cachedInv?.name || p.name || email),
           firstName: String(cachedInv?.firstName || p.firstName || ''),
           lastName: String(cachedInv?.lastName || p.lastName || ''),
@@ -1942,6 +2781,27 @@ export function createStaffSyncHandlers(): {
             createdAt: serverTimestamp(),
           });
         }
+        await syncAliasInviteMirrors({
+          canonicalEmail: email,
+          professionalEmail: dual.professionalEmail,
+          secondaryEmail: dual.secondaryEmail,
+          inviteFields: {
+            name: baseFields.name,
+            firstName: baseFields.firstName,
+            lastName: baseFields.lastName,
+            whatsapp: baseFields.whatsapp,
+            username: baseFields.username,
+            photoDataUrl: baseFields.photoDataUrl,
+            microworkAliases: baseFields.microworkAliases,
+            role: baseFields.role,
+            active: baseFields.active,
+            linkedUids: cachedInv?.linkedUids || [],
+            authProviders: cachedInv?.authProviders || [],
+            createdByUid: fbUser.uid,
+          },
+          previousEmails: Array.isArray(p.previousEmails) ? p.previousEmails.map(String) : [],
+          callerEmail: fbUser.email || '',
+        }).catch(() => {});
       },
     },
     staff_profile: {
@@ -1953,15 +2813,36 @@ export function createStaffSyncHandlers(): {
           throw err;
         }
         const uid = item.entityId;
+        const p = item.payload || {};
         if (item.action === 'delete') {
           await deleteDoc(doc(firestore, 'staff_profiles', uid));
+          const allEmails = Array.isArray(p.allEmails)
+            ? p.allEmails.map((x) => normalizeStaffEmail(String(x))).filter(Boolean)
+            : [];
+          for (const em of allEmails) {
+            if (isValidStaffEmail(em) && !isBootstrappedAdminEmail(em)) {
+              await deleteDoc(doc(firestore, 'staff_invites', em)).catch(() => {});
+            }
+          }
           return;
         }
         const cachedProf = loadCachedStaffProfiles().find((pr) => pr.uid === uid);
-        const p = item.payload || {};
         const patchPayload: Record<string, unknown> = {
           updatedAt: serverTimestamp(),
         };
+        if (cachedProf?.email || p.email) {
+          patchPayload.email = normalizeStaffEmail(String(cachedProf?.email || p.email));
+        }
+        if (cachedProf?.professionalEmail !== undefined || p.professionalEmail !== undefined) {
+          patchPayload.professionalEmail = normalizeStaffEmail(
+            String(cachedProf?.professionalEmail ?? p.professionalEmail ?? '')
+          );
+        }
+        if (cachedProf?.secondaryEmail !== undefined || p.secondaryEmail !== undefined) {
+          patchPayload.secondaryEmail = normalizeStaffEmail(
+            String(cachedProf?.secondaryEmail ?? p.secondaryEmail ?? '')
+          );
+        }
         if (cachedProf?.name || p.name) patchPayload.name = String(cachedProf?.name || p.name);
         if (cachedProf?.firstName !== undefined || p.firstName !== undefined) {
           patchPayload.firstName = String(cachedProf?.firstName ?? p.firstName ?? '');
@@ -1988,6 +2869,32 @@ export function createStaffSyncHandlers(): {
         if (cachedProf?.role || p.role) patchPayload.role = sanitizeRole(cachedProf?.role || p.role);
         if (typeof cachedProf?.active === 'boolean') patchPayload.active = cachedProf.active;
         await updateDoc(doc(firestore, 'staff_profiles', uid), patchPayload);
+        if (
+          typeof patchPayload.email === 'string' &&
+          (patchPayload.professionalEmail !== undefined || patchPayload.secondaryEmail !== undefined)
+        ) {
+          await syncAliasInviteMirrors({
+            canonicalEmail: patchPayload.email,
+            professionalEmail: String(patchPayload.professionalEmail || ''),
+            secondaryEmail: String(patchPayload.secondaryEmail || ''),
+            inviteFields: {
+              name: String(patchPayload.name || cachedProf?.name || patchPayload.email),
+              firstName: String(patchPayload.firstName || cachedProf?.firstName || ''),
+              lastName: String(patchPayload.lastName || cachedProf?.lastName || ''),
+              whatsapp: String(patchPayload.whatsapp || cachedProf?.whatsapp || ''),
+              username: String(patchPayload.username || cachedProf?.username || ''),
+              photoDataUrl: String(cachedProf?.photoDataUrl || ''),
+              microworkAliases: cachedProf?.microworkAliases || [],
+              role: sanitizeRole(cachedProf?.role || p.role),
+              active: cachedProf ? cachedProf.active !== false : true,
+              linkedUids: cachedProf?.linkedUids || [uid],
+              authProviders: cachedProf?.authProviders || [],
+              createdByUid: fbUser.uid,
+            },
+            previousEmails: Array.isArray(p.previousEmails) ? p.previousEmails.map(String) : [],
+            callerEmail: fbUser.email || '',
+          }).catch(() => {});
+        }
       },
     },
   };

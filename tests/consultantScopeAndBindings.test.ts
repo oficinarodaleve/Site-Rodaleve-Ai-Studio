@@ -130,7 +130,7 @@ test('insurer bindings seed mappings, CNPJ matching, and WhatsApp helper', async
     getReportLabelForTab,
   } = await import('../src/lib/internalHistorySettings.ts');
 
-  assert.equal(SEEDED_INSURER_BINDINGS.length, 17);
+  assert.equal(SEEDED_INSURER_BINDINGS.length, 23);
   for (const seed of SEEDED_INSURER_BINDINGS) {
     assert.deepEqual(seed.cnpjs, [], `Seed ${seed.insurerId} must not invent CNPJs`);
   }

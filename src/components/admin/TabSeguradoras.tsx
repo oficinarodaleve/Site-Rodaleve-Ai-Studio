@@ -937,16 +937,22 @@ export function TabSeguradoras({
             const prevAliases = Array.isArray(user.microworkAliases)
               ? user.microworkAliases
               : [];
+            const nextProfEmail = myMatch.professionalEmail || '';
+            const nextSecEmail = myMatch.secondaryEmail || '';
             if (
               nextName !== user.name ||
               nextAvatar !== user.avatar_url ||
-              nextAliases.join('|') !== prevAliases.join('|')
+              nextAliases.join('|') !== prevAliases.join('|') ||
+              nextProfEmail !== (user.professionalEmail || '') ||
+              nextSecEmail !== (user.secondaryEmail || '')
             ) {
               onUserUpdated({
                 ...user,
                 name: nextName,
                 avatar_url: nextAvatar,
                 microworkAliases: nextAliases,
+                professionalEmail: nextProfEmail,
+                secondaryEmail: nextSecEmail,
               });
             }
           }

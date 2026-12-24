@@ -583,6 +583,8 @@ export type UserRole = 'superadmin' | 'admin' | 'gestor' | 'consultant';
 export interface AdminUser {
   id: number;
   email: string;
+  professionalEmail?: string;
+  secondaryEmail?: string;
   name: string;
   role: UserRole | string;
   username?: string;

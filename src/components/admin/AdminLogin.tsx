@@ -448,6 +448,8 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
     const fallbackFbUser: AdminUser = {
       id: 0,
       email: staffProfile.email,
+      professionalEmail: staffProfile.professionalEmail || '',
+      secondaryEmail: staffProfile.secondaryEmail || '',
       name: staffProfile.name || currentFb.displayName || staffProfile.email,
       role: staffProfile.role,
       avatar_url: currentFb.photoURL || '',
