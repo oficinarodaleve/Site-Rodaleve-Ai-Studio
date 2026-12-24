@@ -28,7 +28,7 @@ import {
   saveSeguradoraLogo,
   type LogosCloudStatus,
 } from '../../lib/seguradorasLogosSync';
-import { isSeededOfficialLogoRecord } from '../../lib/officialInsurerLogosSeed';
+import { isSeededOfficialLogoRecord, mergeSeededOfficialLogos } from '../../lib/officialInsurerLogosSeed';
 import { listOfflineMutations } from '../../lib/offlineMutationQueue';
 import {
   findUnlinkedMicroworkNames,
@@ -66,11 +66,13 @@ function LogoPreviewThumb({
   logo,
   name,
   isGeneric,
+  isPendingOfficial,
   cloudUnavailable,
 }: {
   logo: SeguradoraLogoRecord | null;
   name: string;
   isGeneric: boolean;
+  isPendingOfficial?: boolean;
   cloudUnavailable: boolean;
 }) {
   const [darkBg, setDarkBg] = useState(() =>
@@ -110,9 +112,11 @@ function LogoPreviewThumb({
         <span className="px-2 text-center text-[11px] font-medium text-slate-400">
           {isGeneric
             ? 'Opção genérica (logo opcional)'
-            : cloudUnavailable
-              ? 'Sem logo no cache local (nuvem indisponível)'
-              : 'Sem logo'}
+            : isPendingOfficial
+              ? 'Logo oficial pendente'
+              : cloudUnavailable
+                ? 'Sem logo no cache local (nuvem indisponível)'
+                : 'Sem logo'}
         </span>
       )}
     </div>
@@ -159,6 +163,11 @@ export function InsurerLogosManagerModal({
   } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const effectiveLogosById = useMemo(
+    () => mergeSeededOfficialLogos(logosById),
+    [logosById]
+  );
+
   const catalogItems = useMemo(() => {
     const byKey = new Map<
       string,
@@ -199,7 +208,7 @@ export function InsurerLogosManagerModal({
     }
 
     // Preserva visibilidade de qualquer logo já salva na nuvem mesmo se o nome mudou
-    for (const logoRec of Object.values(logosById)) {
+    for (const logoRec of Object.values(effectiveLogosById)) {
       const key = normalizeInsurerNameKey(logoRec.insurer_name);
       if (!key || byKey.has(key)) continue;
       const canonical = resolveCanonicalInsurerId(logoRec.insurer_name);
@@ -224,7 +233,7 @@ export function InsurerLogosManagerModal({
       }
       return a.sort_order - b.sort_order || a.name.localeCompare(b.name, 'pt-BR');
     });
-  }, [insurers, logosById]);
+  }, [insurers, effectiveLogosById]);
 
   const counts = useMemo(() => {
     let assoc = 0;
@@ -233,10 +242,10 @@ export function InsurerLogosManagerModal({
     for (const item of catalogItems) {
       if (item.entity_type === 'Associação') assoc += 1;
       else seg += 1;
-      if (findLogoForInsurerName(logosById, item.name)) withLogo += 1;
+      if (findLogoForInsurerName(effectiveLogosById, item.name)) withLogo += 1;
     }
     return { assoc, seg, total: catalogItems.length, withLogo };
-  }, [catalogItems, logosById]);
+  }, [catalogItems, effectiveLogosById]);
 
   const visibleItems = useMemo(() => {
     if (filterType === 'ALL') return catalogItems;
@@ -631,10 +640,12 @@ export function InsurerLogosManagerModal({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {visibleItems.map((item) => {
-            const logo = findLogoForInsurerName(logosById, item.name);
+            const logo = findLogoForInsurerName(effectiveLogosById, item.name);
             const isBusy = busyKey === item.name;
             const isGeneric =
               normalizeInsurerNameKey(item.name) === 'outras seguradoras';
+            const isPendingOfficial =
+              item.id === 'protemax' || item.id === 'sompo-seguros';
 
             const isOfficialSeed = isSeededOfficialLogoRecord(logo);
             const statusBadge = logo?.pendingSync
@@ -657,7 +668,7 @@ export function InsurerLogosManagerModal({
                         label: 'Logo em cache local',
                         cls: 'border-sky-300 bg-sky-500/10 text-sky-700 dark:text-sky-300',
                       }
-                    : item.id === 'protemax'
+                    : isPendingOfficial
                       ? {
                           label: 'Logo oficial pendente',
                           cls: 'border-amber-300 bg-amber-500/10 text-amber-800 dark:text-amber-200',
@@ -709,6 +720,7 @@ export function InsurerLogosManagerModal({
                     logo={logo}
                     name={item.name}
                     isGeneric={isGeneric}
+                    isPendingOfficial={isPendingOfficial}
                     cloudUnavailable={cloudUnavailable}
                   />
                 </div>

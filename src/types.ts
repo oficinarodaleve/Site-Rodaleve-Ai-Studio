@@ -587,6 +587,8 @@ export interface AdminUser {
   secondaryEmail?: string;
   name: string;
   role: UserRole | string;
+  jobTitle?: string;
+  department?: string;
   username?: string;
   first_name?: string;
   last_name?: string;
@@ -603,6 +605,8 @@ export interface ConsultantProfile {
   last_name?: string;
   whatsapp?: string;
   avatar_url?: string;
+  jobTitle?: string;
+  department?: string;
   microworkAliases?: string[];
   role?: 'consultant' | 'gestor';
   active: boolean;

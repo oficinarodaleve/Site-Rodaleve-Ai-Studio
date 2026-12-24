@@ -1,5 +1,6 @@
 import type { SeguradoraLogoRecord } from '../types.ts';
 import { normalizeInsurerNameKey } from '../utils/seguradoras.ts';
+import { mergeSeededOfficialLogos } from './officialInsurerLogosSeed.ts';
 
 export type LogosCloudStatus =
   | 'idle'
@@ -402,7 +403,7 @@ export async function loadCachedInsurerLogos(options?: {
 }): Promise<Record<string, SeguradoraLogoRecord>> {
   const raw = await readAllRawCachedMap();
   if (options?.includePendingDeletes) {
-    return raw;
+    return mergeSeededOfficialLogos(raw);
   }
   const visible: Record<string, SeguradoraLogoRecord> = {};
   for (const [id, rec] of Object.entries(raw)) {
@@ -410,7 +411,7 @@ export async function loadCachedInsurerLogos(options?: {
     if (!rec.data_url || !rec.data_url.startsWith('data:image/')) continue;
     visible[id] = rec;
   }
-  return visible;
+  return mergeSeededOfficialLogos(visible);
 }
 
 /**
@@ -434,7 +435,7 @@ export function loadCachedInsurerLogosSync(): Record<string, SeguradoraLogoRecor
       result[id] = rec;
     }
   }
-  return result;
+  return mergeSeededOfficialLogos(result);
 }
 
 export async function loadCachedInsurerLogoById(

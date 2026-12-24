@@ -58,6 +58,8 @@ export interface StaffProfileDoc {
   whatsapp?: string;
   username?: string;
   photoDataUrl?: string;
+  jobTitle?: string;
+  department?: string;
   role: StaffRole;
   active: boolean;
   linkedUids?: string[];
@@ -79,6 +81,8 @@ export interface StaffInviteDoc {
   whatsapp?: string;
   username?: string;
   photoDataUrl?: string;
+  jobTitle?: string;
+  department?: string;
   role: StaffRole;
   active: boolean;
   linkedUids?: string[];
@@ -526,6 +530,20 @@ function decodeStaffProfileDoc(uidFallback: string, d: Record<string, unknown>):
   const split = splitStaffNameParts(rawName);
   const firstName = typeof d.firstName === 'string' && d.firstName.trim() ? d.firstName.trim().slice(0, 80) : split.firstName;
   const lastName = typeof d.lastName === 'string' ? d.lastName.trim().slice(0, 80) : split.lastName;
+  const jobTitle =
+    typeof d.jobTitle === 'string'
+      ? d.jobTitle.trim().slice(0, 80)
+      : typeof d.cargo === 'string'
+        ? d.cargo.trim().slice(0, 80)
+        : '';
+  const department =
+    typeof d.department === 'string'
+      ? d.department.trim().slice(0, 80)
+      : typeof d.area === 'string'
+        ? d.area.trim().slice(0, 80)
+        : typeof d.setor === 'string'
+          ? d.setor.trim().slice(0, 80)
+          : '';
   return {
     uid: String(d.uid || uidFallback),
     email,
@@ -537,6 +555,8 @@ function decodeStaffProfileDoc(uidFallback: string, d: Record<string, unknown>):
     whatsapp: typeof d.whatsapp === 'string' ? d.whatsapp.trim().slice(0, 40) : '',
     username: typeof d.username === 'string' ? sanitizeStaffUsername(d.username) : '',
     photoDataUrl: sanitizeSafePhotoDataUrl(d.photoDataUrl),
+    jobTitle,
+    department,
     role: sanitizeRole(d.role),
     active: d.active === true,
     linkedUids: toStringArray(d.linkedUids),
@@ -560,6 +580,20 @@ function decodeStaffInviteDoc(emailFallback: string, d: Record<string, unknown>)
   const split = splitStaffNameParts(rawName);
   const firstName = typeof d.firstName === 'string' && d.firstName.trim() ? d.firstName.trim().slice(0, 80) : split.firstName;
   const lastName = typeof d.lastName === 'string' ? d.lastName.trim().slice(0, 80) : split.lastName;
+  const jobTitle =
+    typeof d.jobTitle === 'string'
+      ? d.jobTitle.trim().slice(0, 80)
+      : typeof d.cargo === 'string'
+        ? d.cargo.trim().slice(0, 80)
+        : '';
+  const department =
+    typeof d.department === 'string'
+      ? d.department.trim().slice(0, 80)
+      : typeof d.area === 'string'
+        ? d.area.trim().slice(0, 80)
+        : typeof d.setor === 'string'
+          ? d.setor.trim().slice(0, 80)
+          : '';
   return {
     email: rawEmail,
     professionalEmail: dual.professionalEmail,
@@ -572,6 +606,8 @@ function decodeStaffInviteDoc(emailFallback: string, d: Record<string, unknown>)
     whatsapp: typeof d.whatsapp === 'string' ? d.whatsapp.trim().slice(0, 40) : '',
     username: typeof d.username === 'string' ? sanitizeStaffUsername(d.username) : '',
     photoDataUrl: sanitizeSafePhotoDataUrl(d.photoDataUrl),
+    jobTitle,
+    department,
     role: sanitizeRole(d.role),
     active: d.active === true,
     linkedUids: toStringArray(d.linkedUids),
