@@ -74,8 +74,13 @@ import {
   formatTmoHours,
   getLaborBadgeText,
   isFreeLaborRevision,
+  isPartPricePending,
   stripOptionalTag,
 } from '../utils/pricing';
+import {
+  computeSummaryForModelVariant,
+  getClientVariantsForModel,
+} from '../utils/modelVariants';
 import {
   formatKmPT,
   getTargetKmForRevision,
@@ -381,6 +386,7 @@ export function PublicPage({
   const [isModelPickerOpen, setIsModelPickerOpen] = useState(false);
   const modelPickerRef = useRef<HTMLDivElement | null>(null);
   const [expandedCardDetailsIds, setExpandedCardDetailsIds] = useState<Record<number, boolean>>({});
+  const [selectedVariantByModelId, setSelectedVariantByModelId] = useState<Record<number, string>>({});
   const toggleCardDetails = useCallback((modelId: number) => {
     setExpandedCardDetailsIds((prev) => ({ ...prev, [modelId]: !prev[modelId] }));
   }, []);
@@ -1637,21 +1643,41 @@ export function PublicPage({
           pendingModelImageById[model.id] ??
           vbConfig.imageOverrides?.[`model_${model.id}`] ??
           model.image_url;
-        const summary = computeModelRevision(
-          model.id,
-          selectedRevision,
-          data.revision_parts || [],
-          partsMap,
-          model.labor_price,
-          {
-            oilLiters: model.oil_liters,
-            oilSaleMode: model.oil_sale_mode,
-            tmoHours: tmoMap[`${model.id}_${selectedRevision}`] ?? null,
-          }
-        );
+        const baseTmo = tmoMap[`${model.id}_${selectedRevision}`] ?? null;
+        const variantsGroup = getClientVariantsForModel(model.name);
+        const activeVariantPdf = variantsGroup
+          ? selectedVariantByModelId[model.id] || variantsGroup.primary_modelo_pdf
+          : null;
+        const selectedVariant =
+          variantsGroup && activeVariantPdf && activeVariantPdf !== variantsGroup.primary_modelo_pdf
+            ? variantsGroup.variants.find((v) => v.modelo_pdf === activeVariantPdf) || null
+            : null;
+        const summary = selectedVariant
+          ? computeSummaryForModelVariant(
+              model,
+              selectedRevision,
+              selectedVariant,
+              data.revision_parts || [],
+              partsMap,
+              baseTmo
+            )
+          : computeModelRevision(
+              model.id,
+              selectedRevision,
+              data.revision_parts || [],
+              partsMap,
+              model.labor_price,
+              {
+                oilLiters: model.oil_liters,
+                oilSaleMode: model.oil_sale_mode,
+                tmoHours: baseTmo,
+              }
+            );
         return {
           model: { ...model, image_url: effectiveImage },
           summary,
+          variantsGroup,
+          activeVariantPdf,
           isVisuallyHidden: hiddenSet.has(model.id),
         };
       })
@@ -1662,10 +1688,17 @@ export function PublicPage({
         }
         if (!q) return true;
         if ((model.name || '').toLowerCase().includes(q)) return true;
-        return summary.items.some(
-          ({ part }) =>
-            (part.description || '').toLowerCase().includes(q) ||
-            (part.code || '').toLowerCase().includes(q)
+        return (
+          summary.items.some(
+            ({ part }) =>
+              (part.description || '').toLowerCase().includes(q) ||
+              (part.code || '').toLowerCase().includes(q)
+          ) ||
+          summary.kitItems.some(
+            ({ part }) =>
+              (part.description || '').toLowerCase().includes(q) ||
+              (part.code || '').toLowerCase().includes(q)
+          )
         );
       });
   }, [
@@ -1674,6 +1707,7 @@ export function PublicPage({
     vbConfig.imageOverrides,
     pendingModelImageById,
     selectedRevision,
+    selectedVariantByModelId,
     data.revision_parts,
     data.revision_tmo,
     partsMap,
@@ -3184,7 +3218,8 @@ export function PublicPage({
                       }}
                       className="no-scrollbar flex flex-row items-stretch overflow-x-auto snap-x snap-mandatory scroll-smooth focus:outline-none"
                     >
-                      {visibleModels.map(({ model, summary, isVisuallyHidden }, slideIdx) => {
+                      {visibleModels.map(
+                        ({ model, summary, variantsGroup, activeVariantPdf, isVisuallyHidden }, slideIdx) => {
                         const categoryLabel = segmentNameMap[model.segment_slug] || 'Street';
                         const revTitleUpper = `${dict.totalOfPrefix} ${revisionLabel.toUpperCase()}`;
                         const mandatoryItems = summary.items.filter(({ part }) => !part.is_optional);
@@ -3429,16 +3464,55 @@ export function PublicPage({
                                       </div>
                                       <div className="shrink-0 text-right">
                                         <p className="font-display text-xl font-extrabold text-brand-text tabular-nums sm:text-2xl">
-                                          {formatBRL(activeTotal)}
+                                          {activeTotal > 0
+                                            ? formatBRL(activeTotal)
+                                            : summary.hasPendingPrices
+                                              ? 'Preço pendente'
+                                              : formatBRL(activeTotal)}
                                         </p>
                                         <p className="text-[11px] font-semibold text-ink/75 tabular-nums">
                                           {activeItemsCount}{' '}
                                           {activeItemsCount === 1
                                             ? dict.itemSingular
                                             : dict.itemPlural}
+                                          {summary.hasPendingPrices
+                                            ? ` · + ${summary.pendingPriceCount} pend.`
+                                            : ''}
                                         </p>
                                       </div>
                                     </div>
+
+                                    {variantsGroup && variantsGroup.variants.length > 1 && (
+                                      <div
+                                        data-html2canvas-ignore="true"
+                                        className="mt-2 flex flex-wrap items-center gap-1.5"
+                                      >
+                                        {variantsGroup.variants.map((variant) => {
+                                          const isActiveVariant =
+                                            (activeVariantPdf || variantsGroup.primary_modelo_pdf) ===
+                                            variant.modelo_pdf;
+                                          return (
+                                            <button
+                                              key={variant.modelo_pdf}
+                                              type="button"
+                                              onClick={() =>
+                                                setSelectedVariantByModelId((prev) => ({
+                                                  ...prev,
+                                                  [model.id]: variant.modelo_pdf,
+                                                }))
+                                              }
+                                              className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                                                isActiveVariant
+                                                  ? 'border-brand bg-brand-soft text-brand-text'
+                                                  : 'border-border bg-surface text-ink-muted hover:border-ink/40 hover:text-ink'
+                                              }`}
+                                            >
+                                              {variant.modelo_pdf}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
 
                                     <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                                       <span
@@ -3464,7 +3538,7 @@ export function PublicPage({
                                         </span>
                                       )}
 
-                                      {summary.items.length > 0 && (
+                                      {(summary.items.length > 0 || summary.kitItems.length > 0) && (
                                         <button
                                           type="button"
                                           data-html2canvas-ignore="true"
@@ -3529,12 +3603,24 @@ export function PublicPage({
                                     className="max-h-[260px] flex-1 overflow-y-auto px-5"
                                   >
                                     {summary.items.length === 0 &&
+                                    summary.kitItems.length === 0 &&
                                     (isFreeLabor || summary.laborCost <= 0) ? (
                                       <p className="py-8 text-center text-xs text-ink-muted">
-                                        {dict.noPartsLinked}
+                                        {summary.tmoHours !== null && summary.tmoHours > 0
+                                          ? `Revisão de verificação/inspeção conforme manual Honda (sem troca obrigatória de peças nesta etapa · TMO: ${formatTmoHours(summary.tmoHours)}).`
+                                          : dict.noPartsLinked}
                                       </p>
                                     ) : (
                                       <>
+                                        {mandatoryItems.length === 0 &&
+                                          summary.kitItems.length === 0 &&
+                                          summary.tmoHours !== null &&
+                                          summary.tmoHours > 0 && (
+                                            <div className="mt-2.5 mb-1 rounded-lg border border-border bg-surface/75 px-3 py-2 text-[11px] text-ink-muted">
+                                              Revisão de verificação/inspeção conforme manual Honda (TMO:{' '}
+                                              {formatTmoHours(summary.tmoHours)}).
+                                            </div>
+                                          )}
                                         {optionalItems.length > 0 &&
                                           (mandatoryItems.length > 0 ||
                                             (!isFreeLabor && summary.laborCost > 0)) && (
@@ -3547,10 +3633,13 @@ export function PublicPage({
 
                                         <div className="divide-y divide-border">
                                           {mandatoryItems.map(
-                                            ({ revisionPart, part, lineTotal, oilMeta }) => {
+                                            ({ revisionPart, part, lineTotal, pendingPrice, oilMeta }) => {
                                               const translatedDesc = translatePartDescription(
                                                 part.description,
                                                 language
+                                              );
+                                              const isPending = Boolean(
+                                                pendingPrice || isPartPricePending(part)
                                               );
                                               const oilCodeSubtext = oilMeta?.isEngineOil
                                                 ? oilMeta.saleMode === 'closed_bottle_1l'
@@ -3582,9 +3671,15 @@ export function PublicPage({
                                                       {oilCodeSubtext}
                                                     </p>
                                                   </div>
-                                                  <span className="shrink-0 text-xs font-bold text-ink tabular-nums sm:text-[13px]">
-                                                    {formatBRL(lineTotal)}
-                                                  </span>
+                                                  {isPending ? (
+                                                    <span className="shrink-0 rounded border border-amber-300 bg-amber-100/80 px-1.5 py-0.5 text-[11px] font-bold text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
+                                                      Preço pendente
+                                                    </span>
+                                                  ) : (
+                                                    <span className="shrink-0 text-xs font-bold text-ink tabular-nums sm:text-[13px]">
+                                                      {formatBRL(lineTotal)}
+                                                    </span>
+                                                  )}
                                                 </div>
                                               );
                                             }
@@ -3696,6 +3791,42 @@ export function PublicPage({
                                             </div>
                                           </div>
                                         )}
+                                        {summary.kitItems && summary.kitItems.length > 0 && (
+                                          <div className="my-2 rounded-xl border border-border bg-surface/80 p-3">
+                                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                              <span className="text-[10px] font-bold uppercase tracking-wider text-brand-text">
+                                                Opção alternativa com Kit de Revisão Honda
+                                              </span>
+                                              <span className="text-[10px] font-medium text-ink-muted">
+                                                Não somado às peças avulsas
+                                              </span>
+                                            </div>
+                                            <div className="mt-1.5 divide-y divide-border/70">
+                                              {summary.kitItems.map(
+                                                ({ revisionPart, part, lineTotal, pendingPrice }) => (
+                                                  <div
+                                                    key={`kit-${revisionPart.id}-${part.code}`}
+                                                    className="flex items-start justify-between gap-3 py-1.5"
+                                                  >
+                                                    <div className="min-w-0">
+                                                      <p className="text-xs font-semibold text-ink">
+                                                        {part.description}
+                                                      </p>
+                                                      <p className="part-code-mono text-[11px] text-ink-muted">
+                                                        {dict.codePrefix} {part.code}
+                                                      </p>
+                                                    </div>
+                                                    <span className="shrink-0 text-xs font-bold text-ink tabular-nums">
+                                                      {pendingPrice
+                                                        ? 'Preço pendente'
+                                                        : formatBRL(lineTotal)}
+                                                    </span>
+                                                  </div>
+                                                )
+                                              )}
+                                            </div>
+                                          </div>
+                                        )}
                                       </>
                                     )}
                                   </div>
@@ -3722,10 +3853,17 @@ export function PublicPage({
                                         <p className="text-[11px] text-on-brand/90 tabular-nums">
                                           {dict.withoutOptionals}:{' '}
                                           {formatBRL(summary.totalWithoutOptionals)}
+                                          {summary.hasPendingPrices
+                                            ? ` (+ ${summary.pendingPriceCount} pend.)`
+                                            : ''}
                                         </p>
                                       </div>
                                       <p className="font-display text-lg font-extrabold tracking-tight tabular-nums sm:text-xl">
-                                        {formatBRL(activeTotal)}
+                                        {activeTotal > 0
+                                          ? formatBRL(activeTotal)
+                                          : summary.hasPendingPrices
+                                            ? 'Sob consulta'
+                                            : formatBRL(activeTotal)}
                                       </p>
                                     </div>
 

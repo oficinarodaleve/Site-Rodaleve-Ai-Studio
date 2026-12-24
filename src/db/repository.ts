@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { asc, count, eq, sql } from 'drizzle-orm';
+import { and, asc, count, eq, sql } from 'drizzle-orm';
 import {
   INITIAL_FAQS,
   INITIAL_MODELS,
@@ -9,10 +9,13 @@ import {
   INITIAL_REVISION_TABS,
   INITIAL_SEGMENTS,
   INITIAL_SEO_SETTINGS,
+  SEED_IMAGES,
   buildRevisionPartsForProfile,
+  getCsvModelEntryByName,
   getDefaultTmoByModelName,
   getOfficialRevisionPartsByModelName,
   normalizeCanonicalPartCode,
+  normalizeModelCatalogKey,
 } from '../server/seedData.ts';
 import { normalizeCalculatorSettings } from '../utils/revisionCalculator.ts';
 import {
@@ -72,161 +75,406 @@ let seededDone = false;
 async function runCatalogAndTmoBackfillIfNeeded(): Promise<void> {
   const settingsRows = await db.select().from(siteSettings);
   const settingsMap = new Map(settingsRows.map((row) => [row.key, row.value]));
-  const needsCatalog = settingsMap.get('catalog_honda_2026_04_seeded') !== '1';
-  const needsTmo = settingsMap.get('tmo_honda_2026_04_seeded') !== '1';
-  if (!needsCatalog && !needsTmo) return;
+  const needsCsvFinalCatalog =
+    settingsMap.get('catalog_honda_csv_final_2026_v1') !== '1';
+  if (!needsCsvFinalCatalog) return;
 
   const nowIso = new Date().toISOString();
-  const allModels = await db.select().from(models).orderBy(asc(models.id));
 
-  if (needsCatalog) {
-    // 1. Inserir novas peças e kits oficiais sem sobrescrever nada já salvo
-    for (const batch of chunkArray(INITIAL_PARTS, 200)) {
-      await db
-        .insert(parts)
-        .values(
-          batch.map((p) => ({
-            code: p.code,
-            description: p.description,
-            unit: p.unit,
-            defaultQty: p.default_qty,
-            price: p.price,
-            mode: p.mode,
-            isOptional: p.is_optional,
-            descricaoRecomendacao: p.descricao_recomendacao || '',
-            microworkPrice: p.microwork_price,
-            manualFallbackPrice: p.price > 0 ? p.price : null,
-            manualFallbackUpdatedAt: p.price > 0 ? nowIso : null,
-            syncStatus: p.sync_status,
-            updatedAt: nowIso,
-          }))
-        )
-        .onConflictDoNothing();
+  // 1. Reconciliar peças oficiais sem duplicar códigos canônicos nem sobrescrever preços já sincronizados ao vivo
+  const existingPartRows = await db.select().from(parts);
+  const existingByCanon = new Map<string, (typeof existingPartRows)[number]>();
+  for (const row of existingPartRows) {
+    const canon = normalizeCanonicalPartCode(row.code);
+    if (canon && !existingByCanon.has(canon)) {
+      existingByCanon.set(canon, row);
     }
-
-    const allParts = await db.select({ code: parts.code }).from(parts);
-    const canonicalToActualCode = new Map<string, string>();
-    for (const row of allParts) {
-      const canonical = normalizeCanonicalPartCode(row.code);
-      if (canonical && !canonicalToActualCode.has(canonical)) {
-        canonicalToActualCode.set(canonical, row.code);
-      }
-    }
-
-    const existingRevParts = await db
-      .select({
-        modelId: revisionParts.modelId,
-        revisionNumber: revisionParts.revisionNumber,
-        partCode: revisionParts.partCode,
-      })
-      .from(revisionParts);
-
-    const existingByModelRev = new Map<string, Set<string>>();
-    for (const row of existingRevParts) {
-      const mapKey = `${row.modelId}:${row.revisionNumber}`;
-      let set = existingByModelRev.get(mapKey);
-      if (!set) {
-        set = new Set<string>();
-        existingByModelRev.set(mapKey, set);
-      }
-      set.add(normalizeCanonicalPartCode(row.partCode));
-    }
-
-    const revRowsToInsert: Array<{
-      modelId: number;
-      revisionNumber: number;
-      partCode: string;
-      quantity: number;
-    }> = [];
-
-    for (const model of allModels) {
-      for (let rev = 1; rev <= 7; rev++) {
-        const officialItems = getOfficialRevisionPartsByModelName(model.name, rev);
-        if (officialItems.length === 0) continue;
-
-        const mapKey = `${model.id}:${rev}`;
-        let existingSet = existingByModelRev.get(mapKey);
-        if (!existingSet) {
-          existingSet = new Set<string>();
-          existingByModelRev.set(mapKey, existingSet);
-        }
-
-        for (const item of officialItems) {
-          const canonical = normalizeCanonicalPartCode(item.part_code);
-          if (!canonical || existingSet.has(canonical)) continue;
-          // Evita duplicar arruela de dreno em PCX/ADV caso já exista 90401KRMR20
-          if (canonical === '90401KWPF00' && existingSet.has('90401KRMR20')) continue;
-          const actualCode = canonicalToActualCode.get(canonical);
-          if (!actualCode) continue;
-
-          revRowsToInsert.push({
-            modelId: model.id,
-            revisionNumber: rev,
-            partCode: actualCode,
-            quantity: item.quantity,
-          });
-          existingSet.add(canonical);
-        }
-      }
-    }
-
-    for (const batch of chunkArray(revRowsToInsert, 400)) {
-      await db.insert(revisionParts).values(batch);
-    }
-
-    await db
-      .insert(siteSettings)
-      .values({ key: 'catalog_honda_2026_04_seeded', value: '1' })
-      .onConflictDoUpdate({
-        target: siteSettings.key,
-        set: { value: '1' },
-      });
   }
 
-  if (needsTmo) {
-    const existingTmoRows = await db
-      .select({
-        modelId: revisionTmo.modelId,
-        revisionNumber: revisionTmo.revisionNumber,
-      })
-      .from(revisionTmo);
-    const existingTmoKeys = new Set(
-      existingTmoRows.map((row) => `${row.modelId}:${row.revisionNumber}`)
-    );
+  const missingSeedParts = INITIAL_PARTS.filter(
+    (p) => !existingByCanon.has(normalizeCanonicalPartCode(p.code))
+  );
 
-    const tmoRowsToInsert: Array<{
-      modelId: number;
-      revisionNumber: number;
-      tmoHours: number;
-    }> = [];
+  for (const batch of chunkArray(missingSeedParts, 200)) {
+    await db
+      .insert(parts)
+      .values(
+        batch.map((p) => ({
+          code: p.code,
+          description: p.description,
+          unit: p.unit,
+          defaultQty: p.default_qty,
+          price: p.price,
+          mode: p.mode,
+          isOptional: p.is_optional,
+          descricaoRecomendacao: p.descricao_recomendacao || '',
+          microworkPrice: p.microwork_price,
+          manualFallbackPrice: p.price > 0 ? p.price : null,
+          manualFallbackUpdatedAt: p.price > 0 ? nowIso : null,
+          syncStatus: p.sync_status,
+          updatedAt: nowIso,
+        }))
+      )
+      .onConflictDoNothing();
+  }
 
-    for (const model of allModels) {
-      const defaults = getDefaultTmoByModelName(model.name);
-      if (!defaults || defaults.length === 0) continue;
-      for (let rev = 1; rev <= 7; rev++) {
-        const hours = defaults[rev - 1];
-        if (hours == null || !Number.isFinite(hours)) continue;
-        if (existingTmoKeys.has(`${model.id}:${rev}`)) continue;
-        tmoRowsToInsert.push({
+  for (const seedPart of INITIAL_PARTS) {
+    const canon = normalizeCanonicalPartCode(seedPart.code);
+    const existing = existingByCanon.get(canon);
+    if (!existing) continue;
+
+    const existingPrice = Number(existing.price) || 0;
+    const syncText = String(existing.syncStatus || '');
+    const isManualOverride =
+      existing.mode === 'manual' || syncText.startsWith('Manual');
+    const hasLiveErpSync = syncText.includes('Atualizado MicroWork');
+
+    if (seedPart.price_pending) {
+      if (existingPrice <= 0) {
+        await db
+          .update(parts)
+          .set({
+            description: seedPart.description,
+            unit: seedPart.unit,
+            microworkPrice: null,
+            syncStatus: seedPart.sync_status,
+            updatedAt: nowIso,
+          })
+          .where(eq(parts.code, existing.code));
+      }
+      continue;
+    }
+
+    if (
+      seedPart.price > 0 &&
+      (existingPrice <= 0 || (!isManualOverride && !hasLiveErpSync))
+    ) {
+      await db
+        .update(parts)
+        .set({
+          description: seedPart.description,
+          unit: seedPart.unit,
+          defaultQty: seedPart.default_qty,
+          price: seedPart.price,
+          microworkPrice: seedPart.microwork_price,
+          manualFallbackPrice: seedPart.price,
+          manualFallbackUpdatedAt: nowIso,
+          syncStatus: seedPart.sync_status,
+          updatedAt: nowIso,
+        })
+        .where(eq(parts.code, existing.code));
+    }
+  }
+
+  const allPartsAfter = await db.select({ code: parts.code }).from(parts);
+  const canonicalToActualCode = new Map<string, string>();
+  for (const row of allPartsAfter) {
+    const canonical = normalizeCanonicalPartCode(row.code);
+    if (canonical && !canonicalToActualCode.has(canonical)) {
+      canonicalToActualCode.set(canonical, row.code);
+    }
+  }
+
+  // 2. Garantir modelos faltantes + completar FORZA 350 sem duplicar equivalências nem apagar fotos personalizadas
+  let allModels = await db.select().from(models).orderBy(asc(models.id));
+  const modelByCatalogKey = new Map<string, (typeof allModels)[number]>();
+  const modelByExactName = new Map<string, (typeof allModels)[number]>();
+  for (const row of allModels) {
+    modelByExactName.set(row.name.trim().toLowerCase(), row);
+    const key = normalizeModelCatalogKey(row.name);
+    if (key && !modelByCatalogKey.has(key)) {
+      modelByCatalogKey.set(key, row);
+    }
+  }
+
+  const newlyInsertedModelKeys = new Set<string>();
+  const genericSeedImgRegex = /^\/src\/assets\/images\/moto_/i;
+
+  for (const seedModel of INITIAL_MODELS) {
+    const catalogKey = normalizeModelCatalogKey(seedModel.name);
+    const existing =
+      (catalogKey ? modelByCatalogKey.get(catalogKey) : undefined) ||
+      modelByExactName.get(seedModel.name.trim().toLowerCase());
+
+    if (!existing) {
+      const [inserted] = await db
+        .insert(models)
+        .values({
+          name: seedModel.name,
+          segmentSlug: seedModel.segment_slug,
+          imageUrl: seedModel.image_url,
+          hidden: seedModel.hidden,
+          sortOrder: seedModel.sort_order,
+          oilLiters: seedModel.oil_liters ?? null,
+          oilSaleMode: seedModel.oil_sale_mode ?? 'exact',
+        })
+        .returning();
+      if (inserted) {
+        allModels.push(inserted);
+        modelByExactName.set(inserted.name.trim().toLowerCase(), inserted);
+        if (catalogKey) {
+          modelByCatalogKey.set(catalogKey, inserted);
+          newlyInsertedModelKeys.add(catalogKey);
+        }
+      }
+      continue;
+    }
+
+    const patch: Partial<typeof models.$inferInsert> = {};
+    if (
+      seedModel.image_url.startsWith('/images/motos/') &&
+      (!existing.imageUrl || genericSeedImgRegex.test(existing.imageUrl.trim()))
+    ) {
+      patch.imageUrl = seedModel.image_url;
+    }
+    if (existing.oilLiters === null && seedModel.oil_liters != null) {
+      patch.oilLiters = seedModel.oil_liters;
+    }
+    if (!existing.oilSaleMode && seedModel.oil_sale_mode) {
+      patch.oilSaleMode = seedModel.oil_sale_mode;
+    }
+    if (catalogKey === 'forza350' && existing.hidden === 1) {
+      patch.hidden = 0;
+    }
+    if (Object.keys(patch).length > 0) {
+      await db.update(models).set(patch).where(eq(models.id, existing.id));
+      Object.assign(existing, patch);
+    }
+  }
+
+  // 3. Reconciliar peças das revisões 1 a 7 (individuais + kits + óleo HOP) sem duplicar nem apagar opcionais
+  const existingRevParts = await db.select().from(revisionParts);
+  const rowsByModelRev = new Map<string, Array<(typeof existingRevParts)[number]>>();
+  for (const row of existingRevParts) {
+    const mapKey = `${row.modelId}:${row.revisionNumber}`;
+    let list = rowsByModelRev.get(mapKey);
+    if (!list) {
+      list = [];
+      rowsByModelRev.set(mapKey, list);
+    }
+    list.push(row);
+  }
+
+  const revRowsToInsert: Array<{
+    modelId: number;
+    revisionNumber: number;
+    partCode: string;
+    quantity: number;
+  }> = [];
+
+  const largeDisplacement350PlusKeys = new Set([
+    'forza350',
+    'cb500x',
+    'cbhornet500',
+    'nx500',
+    'cb650r',
+    'cbr650r',
+    'cbhornet750',
+    'nc750x',
+    'nc750xdct',
+    'xl750transalp',
+    'xadv',
+    'cb1000r',
+    'cbr1000rrr',
+    'crf1100africatwin',
+    'crf1100africatwindct',
+    'gl1800goldwing',
+  ]);
+  const spuriousLegacyOilRev246Codes = new Set([
+    '08233M99200',
+    '082332MB024',
+    '082342MAK1LD1',
+    '90401KRMR20',
+    '15410MFJD01',
+  ]);
+
+  const supersededMap: Array<{ legacyCanon: string; officialCanon: string }> = [
+    { legacyCanon: '90401KRMR20', officialCanon: '9410912000' },
+    { legacyCanon: '90401KRMR20', officialCanon: '90401KWPF00' },
+    { legacyCanon: '15410MFJD01', officialCanon: '15410MFJD02' },
+    { legacyCanon: '15412MGSD21', officialCanon: '15412MGSD01' },
+  ];
+
+  for (const model of allModels) {
+    const catalogKey = normalizeModelCatalogKey(model.name);
+    const seedModel =
+      INITIAL_MODELS.find(
+        (m) =>
+          (catalogKey && normalizeModelCatalogKey(m.name) === catalogKey) ||
+          m.name.trim().toLowerCase() === model.name.trim().toLowerCase()
+      ) ?? null;
+    const isLarge350Plus = Boolean(catalogKey && largeDisplacement350PlusKeys.has(catalogKey));
+    const isNewlyAddedOrIncomplete =
+      Boolean(catalogKey && newlyInsertedModelKeys.has(catalogKey)) ||
+      catalogKey === 'forza350';
+
+    for (let rev = 1; rev <= 7; rev++) {
+      const mapKey = `${model.id}:${rev}`;
+      const currentRows = rowsByModelRev.get(mapKey) ?? [];
+      const currentCanonSet = new Set(
+        currentRows.map((r) => normalizeCanonicalPartCode(r.partCode))
+      );
+
+      const officialItems = getOfficialRevisionPartsByModelName(model.name, rev);
+      const officialCanonSet = new Set(
+        officialItems.map((item) => normalizeCanonicalPartCode(item.part_code))
+      );
+
+      // Remove troca de óleo/arruela/filtro legada apenas nas revisões pares (2, 4, 6) de 350cc+ onde o manual Honda não prevê troca
+      if (isLarge350Plus && (rev === 2 || rev === 4 || rev === 6)) {
+        for (const row of currentRows) {
+          const canon = normalizeCanonicalPartCode(row.partCode);
+          if (spuriousLegacyOilRev246Codes.has(canon) && !officialCanonSet.has(canon)) {
+            await db.delete(revisionParts).where(eq(revisionParts.id, row.id));
+            currentCanonSet.delete(canon);
+          }
+        }
+      }
+
+      // Substitui códigos genéricos antigos pelo código exato oficial desta revisão quando presente no CSV
+      for (const pair of supersededMap) {
+        if (
+          officialCanonSet.has(pair.officialCanon) &&
+          currentCanonSet.has(pair.legacyCanon) &&
+          !currentCanonSet.has(pair.officialCanon)
+        ) {
+          for (const row of currentRows) {
+            if (normalizeCanonicalPartCode(row.partCode) === pair.legacyCanon) {
+              await db.delete(revisionParts).where(eq(revisionParts.id, row.id));
+              currentCanonSet.delete(pair.legacyCanon);
+            }
+          }
+        }
+      }
+
+      // Insere ou atualiza quantidade de todas as peças e kits oficiais do CSV
+      for (const item of officialItems) {
+        const canonical = normalizeCanonicalPartCode(item.part_code);
+        if (!canonical) continue;
+        const actualCode = canonicalToActualCode.get(canonical);
+        if (!actualCode) continue;
+
+        const existingRow = currentRows.find(
+          (r) => normalizeCanonicalPartCode(r.partCode) === canonical && currentCanonSet.has(canonical)
+        );
+        if (existingRow) {
+          if (Math.abs(Number(existingRow.quantity) - Number(item.quantity)) > 0.0001) {
+            await db
+              .update(revisionParts)
+              .set({ quantity: item.quantity })
+              .where(eq(revisionParts.id, existingRow.id));
+          }
+          continue;
+        }
+
+        revRowsToInsert.push({
+          modelId: model.id,
+          revisionNumber: rev,
+          partCode: actualCode,
+          quantity: item.quantity,
+        });
+        currentCanonSet.add(canonical);
+      }
+
+      // Completa óleo genuíno HOP e opcionais de oficina para os 6 modelos novos/incompletos (ou revisões sem óleo)
+      if (seedModel) {
+        const profileItems = buildRevisionPartsForProfile(seedModel.profile, rev);
+        for (const profItem of profileItems) {
+          const canon = normalizeCanonicalPartCode(profItem.part_code);
+          if (!canon || currentCanonSet.has(canon)) continue;
+          const actualCode = canonicalToActualCode.get(canon);
+          if (!actualCode) continue;
+          const seedPartDef = INITIAL_PARTS.find(
+            (sp) => normalizeCanonicalPartCode(sp.code) === canon
+          );
+          const isOilOrWorkshop =
+            Boolean(seedPartDef?.is_optional) ||
+            Boolean(seedPartDef?.description.toLowerCase().includes('óleo')) ||
+            canon === '1000000';
+          if (isNewlyAddedOrIncomplete || isOilOrWorkshop) {
+            revRowsToInsert.push({
+              modelId: model.id,
+              revisionNumber: rev,
+              partCode: actualCode,
+              quantity: profItem.quantity,
+            });
+            currentCanonSet.add(canon);
+          }
+        }
+      }
+    }
+  }
+
+  for (const batch of chunkArray(revRowsToInsert, 400)) {
+    await db.insert(revisionParts).values(batch);
+  }
+
+  // 4. Atualizar TMO de 1ª a 7ª revisão para os 27 modelos oficiais conforme CSV
+  const csvModelsWithTmo = allModels.filter((m) => getCsvModelEntryByName(m.name) !== null);
+  for (const model of csvModelsWithTmo) {
+    const defaults = getDefaultTmoByModelName(model.name);
+    if (!defaults || defaults.length === 0) continue;
+    for (let rev = 1; rev <= 7; rev++) {
+      const hours = defaults[rev - 1];
+      if (hours == null || !Number.isFinite(hours)) continue;
+      await db
+        .insert(revisionTmo)
+        .values({
           modelId: model.id,
           revisionNumber: rev,
           tmoHours: hours,
+        })
+        .onConflictDoUpdate({
+          target: [revisionTmo.modelId, revisionTmo.revisionNumber],
+          set: { tmoHours: hours },
         });
-      }
     }
-
-    for (const batch of chunkArray(tmoRowsToInsert, 400)) {
-      await db.insert(revisionTmo).values(batch).onConflictDoNothing();
-    }
-
-    await db
-      .insert(siteSettings)
-      .values({ key: 'tmo_honda_2026_04_seeded', value: '1' })
-      .onConflictDoUpdate({
-        target: siteSettings.key,
-        set: { value: '1' },
-      });
   }
+
+  // Garante TMO para modelos fora do CSV que possuam template padrão
+  const existingTmoRows = await db
+    .select({
+      modelId: revisionTmo.modelId,
+      revisionNumber: revisionTmo.revisionNumber,
+    })
+    .from(revisionTmo);
+  const existingTmoKeys = new Set(
+    existingTmoRows.map((row) => `${row.modelId}:${row.revisionNumber}`)
+  );
+  const missingTmoRows: Array<{
+    modelId: number;
+    revisionNumber: number;
+    tmoHours: number;
+  }> = [];
+  for (const model of allModels) {
+    const defaults = getDefaultTmoByModelName(model.name);
+    if (!defaults || defaults.length === 0) continue;
+    for (let rev = 1; rev <= 7; rev++) {
+      const hours = defaults[rev - 1];
+      if (hours == null || !Number.isFinite(hours)) continue;
+      if (existingTmoKeys.has(`${model.id}:${rev}`)) continue;
+      missingTmoRows.push({
+        modelId: model.id,
+        revisionNumber: rev,
+        tmoHours: hours,
+      });
+    }
+  }
+  for (const batch of chunkArray(missingTmoRows, 400)) {
+    await db.insert(revisionTmo).values(batch).onConflictDoNothing();
+  }
+
+  await db
+    .insert(siteSettings)
+    .values([
+      { key: 'catalog_honda_2026_04_seeded', value: '1' },
+      { key: 'tmo_honda_2026_04_seeded', value: '1' },
+      { key: 'catalog_honda_csv_final_2026_v1', value: '1' },
+    ])
+    .onConflictDoUpdate({
+      target: siteSettings.key,
+      set: { value: '1' },
+    });
 }
 
 async function backfillPartsContingencyFallbackIfNeeded(): Promise<void> {
@@ -503,32 +751,80 @@ async function runInitialSeedIfEmpty(): Promise<void> {
             imageUrl: m.image_url,
             hidden: m.hidden,
             sortOrder: m.sort_order,
+            oilLiters: m.oil_liters ?? null,
+            oilSaleMode: m.oil_sale_mode ?? 'exact',
           }))
         )
         .returning({ id: models.id });
 
+      const seedPartCodeMap = new Map(
+        INITIAL_PARTS.map((p) => [normalizeCanonicalPartCode(p.code), p.code])
+      );
       const revRows: Array<{
         modelId: number;
         revisionNumber: number;
         partCode: string;
         quantity: number;
       }> = [];
+      const tmoRows: Array<{
+        modelId: number;
+        revisionNumber: number;
+        tmoHours: number;
+      }> = [];
+
       insertedModels.forEach((row, idx) => {
-        const profile = INITIAL_MODELS[idx].profile;
+        const seedModel = INITIAL_MODELS[idx];
+        const tmos = getDefaultTmoByModelName(seedModel.name);
         for (let rev = 1; rev <= 7; rev++) {
-          const items = buildRevisionPartsForProfile(profile, rev);
-          for (const item of items) {
+          const officialItems = getOfficialRevisionPartsByModelName(seedModel.name, rev);
+          const profileItems = buildRevisionPartsForProfile(seedModel.profile, rev);
+          const chosen = officialItems.length > 0 ? [...officialItems] : [...profileItems];
+          if (officialItems.length > 0) {
+            for (const profItem of profileItems) {
+              const canon = normalizeCanonicalPartCode(profItem.part_code);
+              if (
+                !chosen.some((existing) => normalizeCanonicalPartCode(existing.part_code) === canon)
+              ) {
+                const matched = INITIAL_PARTS.find(
+                  (p) => normalizeCanonicalPartCode(p.code) === canon
+                );
+                if (
+                  matched &&
+                  (matched.is_optional || matched.description.toLowerCase().includes('óleo'))
+                ) {
+                  chosen.push(profItem);
+                }
+              }
+            }
+          }
+
+          const seenCanon = new Set<string>();
+          for (const item of chosen) {
+            const canon = normalizeCanonicalPartCode(item.part_code);
+            if (!canon || seenCanon.has(canon)) continue;
+            seenCanon.add(canon);
             revRows.push({
               modelId: row.id,
               revisionNumber: rev,
-              partCode: item.part_code,
+              partCode: seedPartCodeMap.get(canon) || item.part_code,
               quantity: item.quantity,
+            });
+          }
+
+          if (tmos && typeof tmos[rev - 1] === 'number') {
+            tmoRows.push({
+              modelId: row.id,
+              revisionNumber: rev,
+              tmoHours: tmos[rev - 1],
             });
           }
         }
       });
       for (const batch of chunkArray(revRows, 400)) {
         await tx.insert(revisionParts).values(batch);
+      }
+      for (const batch of chunkArray(tmoRows, 400)) {
+        await tx.insert(revisionTmo).values(batch).onConflictDoNothing();
       }
 
       await tx.insert(faqs).values(

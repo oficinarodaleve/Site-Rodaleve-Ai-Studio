@@ -22,6 +22,8 @@ import {
   formatBRL,
   formatLitersPT,
   formatTmoHours,
+  isKitPart,
+  isPartPricePending,
   mergeCopiedRevisionParts,
   normalizeRevisionPartCodeKey,
   normalizeTmoHours,
@@ -679,9 +681,21 @@ export function TabRevisions({
 
           let totalWithOptionals = 0;
           let totalWithoutOptionals = 0;
+          let draftIndividualCount = 0;
+          let draftKitCount = 0;
+          let draftPendingCount = 0;
           for (const item of items) {
             const p = partsMap[item.part_code];
             if (!p) continue;
+            if (isKitPart(p)) {
+              draftKitCount += 1;
+              continue;
+            }
+            draftIndividualCount += 1;
+            if (isPartPricePending(p)) {
+              if (!p.is_optional) draftPendingCount += 1;
+              continue;
+            }
             const { lineTotal: line } = calculateOilItemLine(
               p,
               item.quantity,
@@ -704,7 +718,11 @@ export function TabRevisions({
               tmoHours: savedTmo,
             }
           );
-          const displayCount = isExpanded ? items.length : savedSummary.items.length;
+          const displayCount = isExpanded ? draftIndividualCount : savedSummary.items.length;
+          const displayKitCount = isExpanded ? draftKitCount : savedSummary.kitItems.length;
+          const displayPendingCount = isExpanded
+            ? draftPendingCount
+            : savedSummary.pendingPriceCount;
           const displayTotal = isExpanded
             ? totalWithOptionals
             : savedSummary.totalWithOptionals;
@@ -727,9 +745,9 @@ export function TabRevisions({
                 <div>
                   <p className="text-sm font-bold text-ink">{model.name}</p>
                   <p className="mt-0.5 text-xs text-ink-muted tabular-nums">
-                    {model.hidden && displayCount === 0
+                    {model.hidden && displayCount === 0 && displayKitCount === 0
                       ? `0 peças · R$ 0,00${displayTmo !== null && displayTmo > 0 ? ` · TMO: ${formatTmoHours(displayTmo)}` : ''} · oculto no site`
-                      : `${displayCount} ${displayCount === 1 ? 'peça' : 'peças'} · ${formatBRL(displayTotal)}${displayTmo !== null && displayTmo > 0 ? ` · TMO: ${formatTmoHours(displayTmo)}` : ''}${model.hidden ? ' · oculto no site' : ''}`}
+                      : `${displayCount} ${displayCount === 1 ? 'peça' : 'peças'}${displayKitCount > 0 ? ` + ${displayKitCount} kit` : ''} · ${formatBRL(displayTotal)}${displayPendingCount > 0 ? ` (+ ${displayPendingCount} pend.)` : ''}${displayTmo !== null && displayTmo > 0 ? ` · TMO: ${formatTmoHours(displayTmo)}` : ''}${model.hidden ? ' · oculto no site' : ''}`}
                   </p>
                 </div>
                 <ChevronDown
@@ -840,6 +858,8 @@ export function TabRevisions({
                         })
                         .map(({ item, origIdx }) => {
                           const part = partsMap[item.part_code];
+                          const isKit = isKitPart(part);
+                          const isPending = isPartPricePending(part);
                           const itemKey = normalizeRevisionPartCodeKey(item.part_code);
                           const isHighlighted =
                             highlightedPart?.modelId === model.id &&
@@ -859,22 +879,40 @@ export function TabRevisions({
                               className={`flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 transition-colors ${
                                 isHighlighted
                                   ? 'bg-brand-soft/80 ring-1 ring-inset ring-brand/45'
-                                  : ''
+                                  : isKit
+                                    ? 'bg-surface/75'
+                                    : ''
                               }`}
                             >
                               <div className="min-w-0 flex-1">
-                                <p className="text-xs font-semibold text-ink">
-                                  {part?.description || item.part_code}
-                                  {part?.is_optional &&
-                                    !(part.description || '').toLowerCase().includes('[opcional]') && (
-                                      <span className="ml-1.5 text-[11px] font-normal text-ink-muted">
-                                        (opcional)
-                                      </span>
-                                    )}
-                                </p>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <p className="text-xs font-semibold text-ink">
+                                    {part?.description || item.part_code}
+                                    {part?.is_optional &&
+                                      !(part.description || '').toLowerCase().includes('[opcional]') && (
+                                        <span className="ml-1.5 text-[11px] font-normal text-ink-muted">
+                                          (opcional)
+                                        </span>
+                                      )}
+                                  </p>
+                                  {isKit && (
+                                    <span className="rounded border border-border bg-surface-neutral px-1.5 py-0.5 text-[10px] font-bold text-ink-muted">
+                                      Kit Revisão · não somado
+                                    </span>
+                                  )}
+                                  {isPending && (
+                                    <span className="rounded border border-amber-300 bg-amber-100/80 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
+                                      Preço pendente
+                                    </span>
+                                  )}
+                                </div>
                                 <p className="font-mono text-[11px] text-ink-muted">
                                   {item.part_code} · Unitário:{' '}
-                                  {part ? formatBRL(part.price) : 'R$ 0,00'}
+                                  {isPending
+                                    ? 'Preço pendente'
+                                    : part
+                                      ? formatBRL(part.price)
+                                      : 'R$ 0,00'}
                                   {part?.unit === 'ML' ? ' / 100ml' : ''}
                                   {oilMeta?.isEngineOil &&
                                     oilMeta.saleMode === 'closed_bottle_1l' &&
@@ -907,8 +945,12 @@ export function TabRevisions({
                                   </span>
                                 </div>
 
-                                <span className="w-24 text-right text-xs font-bold text-ink tabular-nums">
-                                  {formatBRL(lineTotal)}
+                                <span
+                                  className={`w-24 text-right text-xs font-bold tabular-nums ${
+                                    isPending ? 'text-amber-700 dark:text-amber-300' : 'text-ink'
+                                  }`}
+                                >
+                                  {isPending ? 'Pendente' : formatBRL(lineTotal)}
                                 </span>
 
                                 <button
@@ -987,9 +1029,11 @@ export function TabRevisions({
                       <div className="text-right text-xs tabular-nums">
                         <p className="font-bold text-ink">
                           Total: {formatBRL(totalWithOptionals)}
+                          {draftPendingCount > 0 ? ` (+ ${draftPendingCount} pend.)` : ''}
                         </p>
                         <p className="text-[11px] text-ink-muted">
                           Sem opcionais: {formatBRL(totalWithoutOptionals)}
+                          {draftKitCount > 0 ? ' · Kits à parte' : ''}
                         </p>
                       </div>
 

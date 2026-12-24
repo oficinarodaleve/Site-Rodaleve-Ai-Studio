@@ -36,6 +36,7 @@ import {
   formatBRL,
   formatTmoHours,
   isFreeLaborRevision,
+  isPartPricePending,
 } from '../utils/pricing';
 import {
   DEFAULT_CALCULATOR_SETTINGS,
@@ -82,6 +83,7 @@ interface RevisionCalculatorSectionProps {
 
 const EMPTY_COMPUTED_SUMMARY: ComputedRevisionSummary = {
   items: [],
+  kitItems: [],
   partsTotalWithOptionals: 0,
   partsTotalWithoutOptionals: 0,
   laborCost: 0,
@@ -89,6 +91,9 @@ const EMPTY_COMPUTED_SUMMARY: ComputedRevisionSummary = {
   tmoHours: null,
   totalWithOptionals: 0,
   totalWithoutOptionals: 0,
+  hasPendingPrices: false,
+  pendingPriceCount: 0,
+  pendingPriceCodes: [],
   oilSurplusNotice: null,
 };
 
@@ -1410,11 +1415,19 @@ export function RevisionCalculatorSection({
                       </p>
                       <div className="mt-1.5 flex flex-wrap items-baseline gap-2.5">
                         <span className="font-display text-2xl font-extrabold text-ink tabular-nums">
-                          {formatBRL(modelEstimate.totalWithOptionals)}
+                          {modelEstimate.totalWithOptionals > 0
+                            ? formatBRL(modelEstimate.totalWithOptionals)
+                            : modelEstimate.hasPendingPrices
+                              ? 'Preço pendente'
+                              : formatBRL(modelEstimate.totalWithOptionals)}
                         </span>
                         <span className="text-sm font-normal text-gray-600 dark:text-gray-300 tabular-nums">
                           ({modelEstimate.items.length}{' '}
-                          {modelEstimate.items.length === 1 ? 'item' : 'itens'} ·{' '}
+                          {modelEstimate.items.length === 1 ? 'item' : 'itens'}
+                          {modelEstimate.hasPendingPrices
+                            ? ` · + ${modelEstimate.pendingPriceCount} pend.`
+                            : ''}{' '}
+                          ·{' '}
                           {isFreeLaborRevision(targetRevisionNumber)
                             ? laborTexts.freeBadge
                             : `${laborTexts.laborItemLabel}: ${formatBRL(modelEstimate.laborCost)}`}
@@ -1452,8 +1465,9 @@ export function RevisionCalculatorSection({
 
                   {sortedPreviewItems.length > 0 && (
                     <ul className="divide-y divide-border/70 border-t border-border pt-2">
-                      {sortedPreviewItems.slice(0, 5).map(({ revisionPart, part, lineTotal }) => {
+                      {sortedPreviewItems.slice(0, 5).map(({ revisionPart, part, lineTotal, pendingPrice }) => {
                         const desc = translatePartDescription(part.description, language);
+                        const isPending = Boolean(pendingPrice || isPartPricePending(part));
                         return (
                           <li
                             key={`${revisionPart.id}-${part.code}`}
@@ -1465,8 +1479,12 @@ export function RevisionCalculatorSection({
                                 ? ' [Opcional]'
                                 : ''}
                             </span>
-                            <span className="shrink-0 font-semibold text-ink tabular-nums">
-                              {formatBRL(lineTotal)}
+                            <span
+                              className={`shrink-0 font-semibold tabular-nums ${
+                                isPending ? 'text-amber-700 dark:text-amber-300' : 'text-ink'
+                              }`}
+                            >
+                              {isPending ? 'Preço pendente' : formatBRL(lineTotal)}
                             </span>
                           </li>
                         );
@@ -1477,6 +1495,20 @@ export function RevisionCalculatorSection({
                         </li>
                       )}
                     </ul>
+                  )}
+
+                  {modelEstimate.kitItems && modelEstimate.kitItems.length > 0 && (
+                    <div className="rounded-lg border border-border bg-card/80 px-3 py-2 text-xs text-ink-muted">
+                      <span className="font-bold text-ink">
+                        Opção alternativa com Kit de Revisão fechado (não somado acima):{' '}
+                      </span>
+                      {modelEstimate.kitItems
+                        .map(
+                          (kit) =>
+                            `${kit.part.description} (${kit.part.code}): ${kit.pendingPrice ? 'Preço pendente' : formatBRL(kit.lineTotal)}`
+                        )
+                        .join(' · ')}
+                    </div>
                   )}
                 </div>
               ) : (

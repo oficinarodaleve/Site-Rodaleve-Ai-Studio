@@ -10,6 +10,7 @@ import {
   formatPartQuantity,
   formatTmoHours,
   isFreeLaborRevision,
+  isPartPricePending,
 } from './pricing';
 import { formatKmPT } from './revisionCalculator';
 
@@ -109,7 +110,7 @@ export function buildWhatsAppScheduleMessage({
 
   if (activeItems.length > 0) {
     lines.push('*Resumo estimado das peças:*');
-    for (const { revisionPart, part, lineTotal, oilMeta } of activeItems) {
+    for (const { revisionPart, part, lineTotal, pendingPrice, oilMeta } of activeItems) {
       let qtySuffix = '';
       if (oilMeta?.isEngineOil) {
         if (oilMeta.saleMode === 'closed_bottle_1l') {
@@ -128,14 +129,26 @@ export function buildWhatsAppScheduleMessage({
       const rawDescription = (part.description || '').trim();
       const alreadyTaggedOptional = /\[opcional\]|\[optional\]/i.test(rawDescription);
       const optTag = part.is_optional && !alreadyTaggedOptional ? ' [Opcional]' : '';
+      const isPending = Boolean(pendingPrice || isPartPricePending(part));
 
-      lines.push(`• ${rawDescription}${optTag}${qtySuffix}: ${formatBRL(lineTotal)}`);
+      lines.push(
+        `• ${rawDescription}${optTag}${qtySuffix}: ${isPending ? 'Preço pendente' : formatBRL(lineTotal)}`
+      );
     }
     lines.push('');
   } else if (calculatorContext && !calculatorContext.hasCatalogEstimate) {
     lines.push(
       '_Solicito orçamento personalizado de peças e mão de obra para esta revisão._'
     );
+    lines.push('');
+  }
+
+  if (summary.kitItems && summary.kitItems.length > 0) {
+    lines.push('*Opção alternativa com Kit de Revisão fechado (não somado acima):*');
+    for (const kit of summary.kitItems) {
+      const priceLabel = kit.pendingPrice ? 'Preço pendente' : formatBRL(kit.lineTotal);
+      lines.push(`• ${kit.part.description} (${kit.part.code}): ${priceLabel}`);
+    }
     lines.push('');
   }
 
@@ -157,7 +170,11 @@ export function buildWhatsAppScheduleMessage({
   }
 
   if (estimatedTotal > 0) {
-    lines.push(`*Valor total estimado:* ${formatBRL(estimatedTotal)}`);
+    lines.push(
+      `*Valor total estimado:* ${formatBRL(estimatedTotal)}${summary.hasPendingPrices ? ' + itens com preço pendente' : ''}`
+    );
+  } else if (summary.hasPendingPrices) {
+    lines.push(`*Valor total estimado:* Sob consulta (itens com preço pendente)`);
   } else {
     lines.push(`*Valor total estimado:* Sob consulta`);
   }

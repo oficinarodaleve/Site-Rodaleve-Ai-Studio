@@ -452,8 +452,8 @@ export function resolveContingencyFallbackUpdate(
     manualFallbackPrice: null,
     manualFallbackUpdatedAt: part.manualFallbackUpdatedAt ?? null,
     syncStatus: reasonLabel
-      ? `${reasonLabel} · sem preço de contingência`
-      : 'Sem preço de contingência',
+      ? `Preço pendente · ${reasonLabel}`
+      : 'Preço pendente · aguardando MicroWork',
     usedContingency: false,
   };
 }

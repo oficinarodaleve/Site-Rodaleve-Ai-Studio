@@ -323,12 +323,43 @@ export function mergeCopiedRevisionParts<T extends { part_code: string; quantity
   return { merged, addedCount, skippedCodes };
 }
 
+export function isKitPart(part: Part | undefined | null): boolean {
+  if (!part) return false;
+  if (part.is_kit) return true;
+  if (String(part.unit || '').trim().toUpperCase() === 'KIT') return true;
+  const compactCode = normalizeRevisionPartCodeKey(part.code);
+  if (/^(?:0123|0904)[BD]K/.test(compactCode)) return true;
+  const desc = String(part.description || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+  return /^kit\s+(?:de\s+)?revisao\b/.test(desc);
+}
+
+export function isPartPricePending(part: Part | undefined | null): boolean {
+  if (!part) return false;
+  if (Number(part.price) > 0) return false;
+  if (part.price_pending) return true;
+  if (part.mode === 'auto' && part.microwork_price == null) {
+    return /pendente|aguardando|n[aã]o encontrado/i.test(part.sync_status || '');
+  }
+  return false;
+}
+
 export interface ComputedRevisionSummary {
   items: Array<{
     revisionPart: RevisionPart;
     part: Part;
     lineTotal: number;
+    pendingPrice?: boolean;
     oilMeta?: OilCalculationMeta;
+  }>;
+  kitItems: Array<{
+    revisionPart: RevisionPart;
+    part: Part;
+    lineTotal: number;
+    pendingPrice?: boolean;
   }>;
   partsTotalWithOptionals: number;
   partsTotalWithoutOptionals: number;
@@ -337,6 +368,9 @@ export interface ComputedRevisionSummary {
   tmoHours: number | null;
   totalWithOptionals: number;
   totalWithoutOptionals: number;
+  hasPendingPrices: boolean;
+  pendingPriceCount: number;
+  pendingPriceCodes: string[];
   oilSurplusNotice: {
     bottles: number;
     oilLiters: number;
@@ -366,18 +400,33 @@ export function computeModelRevision(
   let partsTotalWithOptionals = 0;
   let partsTotalWithoutOptionals = 0;
   const items: ComputedRevisionSummary['items'] = [];
+  const kitItems: ComputedRevisionSummary['kitItems'] = [];
+  const pendingPriceCodes: string[] = [];
   let oilSurplusNotice: ComputedRevisionSummary['oilSurplusNotice'] = null;
 
   for (const rp of matching) {
     const part = safePartsMap[rp.part_code];
     if (!part) continue;
-    const { lineTotal, oilMeta } = calculateOilItemLine(
-      part,
-      rp.quantity,
-      oilConfig?.oilLiters,
-      oilConfig?.oilSaleMode
-    );
-    items.push({ revisionPart: rp, part, lineTotal, oilMeta });
+
+    const pendingPrice = isPartPricePending(part);
+    if (isKitPart(part)) {
+      const kitTotal = pendingPrice ? 0 : computeLineTotal(part, rp.quantity);
+      kitItems.push({ revisionPart: rp, part, lineTotal: kitTotal, pendingPrice });
+      continue;
+    }
+
+    const { lineTotal, oilMeta } = pendingPrice
+      ? { lineTotal: 0, oilMeta: undefined }
+      : calculateOilItemLine(
+          part,
+          rp.quantity,
+          oilConfig?.oilLiters,
+          oilConfig?.oilSaleMode
+        );
+    items.push({ revisionPart: rp, part, lineTotal, pendingPrice, oilMeta });
+    if (pendingPrice && !part.is_optional) {
+      pendingPriceCodes.push(part.code);
+    }
     if (oilMeta && oilMeta.saleMode === 'closed_bottle_1l' && oilMeta.surplusMl > 0) {
       oilSurplusNotice = {
         bottles: oilMeta.bottles,
@@ -397,6 +446,12 @@ export function computeModelRevision(
     return comparePartNamesPT(a.part.code, b.part.code);
   });
 
+  kitItems.sort((a, b) => {
+    const byName = comparePartNamesPT(a.part.description, b.part.description);
+    if (byName !== 0) return byName;
+    return comparePartNamesPT(a.part.code, b.part.code);
+  });
+
   const normalizedLabor = normalizeLaborPrice(laborPrice);
   const freeLabor = isFreeLaborRevision(revisionNumber);
   const laborCost = !freeLabor && normalizedLabor !== null ? normalizedLabor : 0;
@@ -406,6 +461,7 @@ export function computeModelRevision(
 
   return {
     items,
+    kitItems,
     partsTotalWithOptionals: Number(partsTotalWithOptionals.toFixed(2)),
     partsTotalWithoutOptionals: Number(partsTotalWithoutOptionals.toFixed(2)),
     laborCost,
@@ -413,6 +469,9 @@ export function computeModelRevision(
     tmoHours,
     totalWithOptionals: Number((partsTotalWithOptionals + laborCost).toFixed(2)),
     totalWithoutOptionals: Number((partsTotalWithoutOptionals + laborCost).toFixed(2)),
+    hasPendingPrices: pendingPriceCodes.length > 0,
+    pendingPriceCount: pendingPriceCodes.length,
+    pendingPriceCodes,
     oilSurplusNotice,
   };
 }

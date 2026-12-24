@@ -2,7 +2,14 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { Part, PriceMode, PriceSyncLogResult, STANDARD_PART_UNITS } from '../../types';
 import { adminFetch } from '../../utils/adminAuth';
-import { comparePartCodes, comparePartNamesPT, formatBRL, formatDateTimeBR } from '../../utils/pricing';
+import {
+  comparePartCodes,
+  comparePartNamesPT,
+  formatBRL,
+  formatDateTimeBR,
+  isKitPart,
+  isPartPricePending,
+} from '../../utils/pricing';
 
 import { saveGestorDraftCache } from '../../utils/gestorBackup';
 import { isJsonResponse, markStaticHostMode } from '../../utils/staticFallback';
@@ -783,18 +790,25 @@ export function TabPricesParts({
                         }
                         className="w-full min-w-[200px] rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-ink focus:border-brand focus:outline-none disabled:opacity-80"
                       />
-                      <label className="mt-1.5 inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-ink-muted">
-                        <input
-                          type="checkbox"
-                          checked={row.is_optional}
-                          disabled={readOnly}
-                          onChange={(e) =>
-                            updateRow(row.original_code, { is_optional: e.target.checked })
-                          }
-                          className="h-3 w-3 rounded accent-brand"
-                        />
-                        <span>Opcional / Recomendado</span>
-                      </label>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-3">
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-ink-muted">
+                          <input
+                            type="checkbox"
+                            checked={row.is_optional}
+                            disabled={readOnly}
+                            onChange={(e) =>
+                              updateRow(row.original_code, { is_optional: e.target.checked })
+                            }
+                            className="h-3 w-3 rounded accent-brand"
+                          />
+                          <span>Opcional / Recomendado</span>
+                        </label>
+                        {isKitPart(row) && (
+                          <span className="rounded border border-border bg-surface-neutral px-1.5 py-0.5 text-[10px] font-bold text-ink-muted">
+                            Kit Revisão (alternativo)
+                          </span>
+                        )}
+                      </div>
                       {row.is_optional && (
                         <div className="mt-1.5">
                           <label className="block text-[10px] font-semibold text-ink-muted">
@@ -958,6 +972,16 @@ export function TabPricesParts({
                           </span>
                           <div className="text-[11px] leading-snug text-amber-900/90 dark:text-amber-200/90">
                             {row.sync_status}
+                          </div>
+                        </div>
+                      ) : isPartPricePending(row) ? (
+                        <div className="space-y-1">
+                          <span className="inline-flex items-center gap-1 rounded border border-amber-300 bg-amber-100/80 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200 whitespace-nowrap">
+                            <AlertTriangle className="h-3 w-3 shrink-0" />
+                            Preço pendente
+                          </span>
+                          <div className="text-[11px] leading-snug text-ink-muted">
+                            {row.sync_status || 'Aguardando preço MicroWork'}
                           </div>
                         </div>
                       ) : (

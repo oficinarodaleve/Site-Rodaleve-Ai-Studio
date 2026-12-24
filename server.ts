@@ -471,25 +471,42 @@ function formatModelRow(row: typeof models.$inferSelect) {
 }
 
 function formatPartRow(row: typeof parts.$inferSelect) {
+  const code = String(row.code || '');
+  const description = String(row.description || '');
+  const unit = (row.unit || 'UN').trim() || 'UN';
+  const price = Number(row.price);
+  const microworkPrice =
+    row.microworkPrice !== null && row.microworkPrice !== undefined
+      ? Number(row.microworkPrice)
+      : null;
+  const syncStatus = row.syncStatus || '';
+  const isKit =
+    unit.toUpperCase() === 'KIT' ||
+    /^(?:0123|0904)[BD]K/i.test(code.replace(/[-\s]+/g, '')) ||
+    /^kit\s+revis[aã]o\b/i.test(description);
+  const pricePending =
+    price <= 0 &&
+    microworkPrice === null &&
+    /pendente|aguardando|n[aã]o encontrado|zerado/i.test(syncStatus);
+
   return {
-    code: row.code,
-    description: row.description,
-    unit: (row.unit || 'UN').trim() || 'UN',
+    code,
+    description,
+    unit,
     default_qty: Number(row.defaultQty),
-    price: Number(row.price),
+    price,
     mode: row.mode === 'manual' ? 'manual' : 'auto',
     is_optional: Boolean(row.isOptional),
+    is_kit: isKit,
+    price_pending: pricePending,
     descricao_recomendacao: row.descricaoRecomendacao || '',
-    microwork_price:
-      row.microworkPrice !== null && row.microworkPrice !== undefined
-        ? Number(row.microworkPrice)
-        : null,
+    microwork_price: microworkPrice,
     manual_fallback_price:
       row.manualFallbackPrice !== null && row.manualFallbackPrice !== undefined
         ? Number(row.manualFallbackPrice)
         : null,
     manual_fallback_updated_at: row.manualFallbackUpdatedAt || null,
-    sync_status: row.syncStatus || '',
+    sync_status: syncStatus,
     updated_at: row.updatedAt || '',
   };
 }

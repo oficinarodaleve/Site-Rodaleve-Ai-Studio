@@ -321,35 +321,54 @@ export function normalizePublicBootstrapData(raw: unknown): PublicBootstrapData 
       visible: t.visible !== false,
       sort_order: Number(t.sort_order) || 0,
     })),
-    parts: asArray<Partial<Part>>(r.parts).map((p) => ({
-      code: String(p.code || ''),
-      description: String(p.description || ''),
-      unit: String(p.unit || 'UN'),
-      default_qty: Number.isFinite(Number(p.default_qty)) ? Number(p.default_qty) : 1,
-      price: Number.isFinite(Number(p.price)) ? Number(p.price) : 0,
-      mode: p.mode === 'manual' ? 'manual' : 'auto',
-      is_optional: Boolean(p.is_optional),
-      descricao_recomendacao:
-        typeof p.descricao_recomendacao === 'string' ? p.descricao_recomendacao : '',
-      microwork_price:
+    parts: asArray<Partial<Part>>(r.parts).map((p) => {
+      const code = String(p.code || '');
+      const desc = String(p.description || '');
+      const unit = String(p.unit || 'UN');
+      const price = Number.isFinite(Number(p.price)) ? Number(p.price) : 0;
+      const syncStatus = String(p.sync_status || '');
+      const microworkPrice =
         p.microwork_price !== null &&
         p.microwork_price !== undefined &&
         Number.isFinite(Number(p.microwork_price))
           ? Number(p.microwork_price)
-          : null,
-      manual_fallback_price:
-        p.manual_fallback_price !== null &&
-        p.manual_fallback_price !== undefined &&
-        Number.isFinite(Number(p.manual_fallback_price))
-          ? Number(p.manual_fallback_price)
-          : null,
-      manual_fallback_updated_at:
-        typeof p.manual_fallback_updated_at === 'string' && p.manual_fallback_updated_at.trim()
-          ? p.manual_fallback_updated_at
-          : null,
-      sync_status: String(p.sync_status || ''),
-      updated_at: String(p.updated_at || ''),
-    })),
+          : null;
+      const inferredKit =
+        Boolean(p.is_kit) ||
+        unit.toUpperCase() === 'KIT' ||
+        /^(?:0123|0904)[BD]K/i.test(code.replace(/[-\s]+/g, '')) ||
+        /^kit\s+revis[aã]o\b/i.test(desc);
+      const inferredPending =
+        price <= 0 &&
+        (Boolean(p.price_pending) ||
+          (microworkPrice === null && /pendente|aguardando|n[aã]o encontrado/i.test(syncStatus)));
+      return {
+        code,
+        description: desc,
+        unit,
+        default_qty: Number.isFinite(Number(p.default_qty)) ? Number(p.default_qty) : 1,
+        price,
+        mode: p.mode === 'manual' ? 'manual' : 'auto',
+        is_optional: Boolean(p.is_optional),
+        is_kit: inferredKit,
+        price_pending: inferredPending,
+        descricao_recomendacao:
+          typeof p.descricao_recomendacao === 'string' ? p.descricao_recomendacao : '',
+        microwork_price: microworkPrice,
+        manual_fallback_price:
+          p.manual_fallback_price !== null &&
+          p.manual_fallback_price !== undefined &&
+          Number.isFinite(Number(p.manual_fallback_price))
+            ? Number(p.manual_fallback_price)
+            : null,
+        manual_fallback_updated_at:
+          typeof p.manual_fallback_updated_at === 'string' && p.manual_fallback_updated_at.trim()
+            ? p.manual_fallback_updated_at
+            : null,
+        sync_status: syncStatus,
+        updated_at: String(p.updated_at || ''),
+      };
+    }),
     revision_parts: asArray<Partial<RevisionPart>>(r.revision_parts).map((rp) => ({
       id: Number(rp.id) || 0,
       model_id: Number(rp.model_id) || 0,

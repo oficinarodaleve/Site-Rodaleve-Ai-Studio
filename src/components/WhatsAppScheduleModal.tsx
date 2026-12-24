@@ -12,6 +12,7 @@ import {
   formatTmoHours,
   getLaborBadgeText,
   isFreeLaborRevision,
+  isPartPricePending,
   stripOptionalTag,
 } from '../utils/pricing';
 import { formatKmPT } from '../utils/revisionCalculator';
@@ -390,8 +391,9 @@ export function WhatsAppScheduleModal({
                 data-capture-scroll-list="true"
                 className="mt-3 max-h-40 space-y-1.5 overflow-y-auto pr-1 text-xs"
               >
-                {activeItems.map(({ revisionPart, part, lineTotal, oilMeta }) => {
+                {activeItems.map(({ revisionPart, part, lineTotal, pendingPrice, oilMeta }) => {
                   const translatedDesc = translatePartDescription(part.description, language);
+                  const isPending = Boolean(pendingPrice || isPartPricePending(part));
                   return (
                     <li
                       key={`${revisionPart.id}-${part.code}`}
@@ -416,13 +418,38 @@ export function WhatsAppScheduleModal({
                             </span>
                           )}
                       </span>
-                      <span className="shrink-0 font-semibold text-ink tabular-nums">
-                        {formatBRL(lineTotal)}
+                      <span
+                        className={`shrink-0 font-semibold tabular-nums ${
+                          isPending ? 'text-amber-700 dark:text-amber-300' : 'text-ink'
+                        }`}
+                      >
+                        {isPending ? 'Preço pendente' : formatBRL(lineTotal)}
                       </span>
                     </li>
                   );
                 })}
               </ul>
+            )}
+
+            {summary.kitItems && summary.kitItems.length > 0 && (
+              <div className="mt-2.5 rounded-lg border border-border bg-card px-2.5 py-2 text-[11px]">
+                <p className="font-bold text-ink">
+                  Opção alternativa: Kit de Revisão fechado (não somado acima)
+                </p>
+                {summary.kitItems.map((kit) => (
+                  <div
+                    key={`modal-kit-${kit.revisionPart.id}-${kit.part.code}`}
+                    className="mt-1 flex items-center justify-between gap-2 text-ink-muted"
+                  >
+                    <span className="truncate">
+                      {kit.part.description} ({kit.part.code})
+                    </span>
+                    <span className="shrink-0 font-bold text-ink tabular-nums">
+                      {kit.pendingPrice ? 'Preço pendente' : formatBRL(kit.lineTotal)}
+                    </span>
+                  </div>
+                ))}
+              </div>
             )}
 
             {summary.oilSurplusNotice && summary.oilSurplusNotice.surplusMl > 0 && (
@@ -457,9 +484,17 @@ export function WhatsAppScheduleModal({
                   {laborBadgeText}
                 </p>
               </div>
-              <p className="font-display text-2xl font-extrabold text-brand-text tabular-nums">
-                {estimatedTotal > 0 ? formatBRL(estimatedTotal) : 'Sob consulta'}
-              </p>
+              <div className="text-right">
+                <p className="font-display text-2xl font-extrabold text-brand-text tabular-nums">
+                  {estimatedTotal > 0 ? formatBRL(estimatedTotal) : 'Sob consulta'}
+                </p>
+                {summary.hasPendingPrices && (
+                  <p className="text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                    + {summary.pendingPriceCount}{' '}
+                    {summary.pendingPriceCount === 1 ? 'item com preço pendente' : 'itens com preço pendente'}
+                  </p>
+                )}
+              </div>
             </div>
           </div>
 

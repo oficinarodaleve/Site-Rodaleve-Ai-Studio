@@ -1,3 +1,9 @@
+import {
+  CSV_MODELS_CATALOG,
+  CSV_PARTS_CATALOG,
+  type CsvModelCatalogEntry,
+} from './csvCatalogData.ts';
+
 export const SEED_IMAGES = {
   cub: '/src/assets/images/moto_cub_street_1795147026311.jpg',
   scooter: '/src/assets/images/moto_scooter_pcx_1795147026469.jpg',
@@ -6,6 +12,12 @@ export const SEED_IMAGES = {
   trail: '/src/assets/images/moto_trail_adventure_1795147025806.jpg',
   touring: '/src/assets/images/moto_touring_africa_1795147026835.jpg',
   offroad: '/src/assets/images/moto_offroad_crf_1795147026744.jpg',
+  forza350: '/images/motos/forza-350.png',
+  cbr650r: '/images/motos/cbr-650r.png',
+  xadv: '/images/motos/x-adv.png',
+  cb1000r: '/images/motos/cb-1000r-black-edition.png',
+  cbr1000rrr: '/images/motos/cbr-1000-rr-r-fireblade-sp.png',
+  goldwing1800: '/images/motos/gl-1800-gold-wing.png',
   ogBanner: '/assets/aistudio/open-graph_0af5280d.webp',
 };
 
@@ -33,12 +45,22 @@ export interface SeedPartItem {
   price: number;
   mode: string;
   is_optional: number;
+  is_kit?: boolean;
+  price_pending?: boolean;
   descricao_recomendacao?: string;
   microwork_price: number | null;
   sync_status: string;
 }
 
-export const INITIAL_PARTS: SeedPartItem[] = [
+export function normalizeCanonicalPartCode(code: string): string {
+  return String(code || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[-\s]+/g, '');
+}
+
+// Insumos da concessionária, óleos genuínos HOP e códigos legados preservados para compatibilidade
+const WORKSHOP_AND_OIL_SEED_PARTS: SeedPartItem[] = [
   {
     code: '91302PA9003',
     description: 'Anel de Vedação',
@@ -59,28 +81,6 @@ export const INITIAL_PARTS: SeedPartItem[] = [
     mode: 'auto',
     is_optional: 0,
     microwork_price: 63.95,
-    sync_status: 'Sincronizado',
-  },
-  {
-    code: '90401KRMR20',
-    description: 'Arruela Plana 12mm',
-    unit: 'UN',
-    default_qty: 1,
-    price: 11.51,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: 11.51,
-    sync_status: 'Sincronizado',
-  },
-  {
-    code: '15412HM5A10',
-    description: 'Filtro de Óleo',
-    unit: 'UN',
-    default_qty: 1,
-    price: 126.70,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: 126.70,
     sync_status: 'Sincronizado',
   },
   {
@@ -165,28 +165,6 @@ export const INITIAL_PARTS: SeedPartItem[] = [
     sync_status: 'Sincronizado',
   },
   {
-    code: '17211KVSF00',
-    description: 'Elemento Filtro de Ar (CG 160 / NXR Bros 160)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 86.14,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: 86.14,
-    sync_status: 'Sincronizado',
-  },
-  {
-    code: '31916KRM841',
-    description: 'Vela de Ignição CPR8EA-9',
-    unit: 'UN',
-    default_qty: 1,
-    price: 50.91,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: 50.91,
-    sync_status: 'Sincronizado',
-  },
-  {
     code: '082332MB024',
     description: 'Óleo Scooter 1L',
     unit: 'UN',
@@ -197,548 +175,86 @@ export const INITIAL_PARTS: SeedPartItem[] = [
     microwork_price: 72.00,
     sync_status: 'Sincronizado',
   },
-  // Peças e Kits Oficiais Honda (Manual Abril/2026 - 1ª à 7ª Revisão)
-  {
-    code: '12365-K1M-T00',
-    description: 'Guarnição Tampa Válvula ADM (POP 110i)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '12375-K1M-T00',
-    description: 'Guarnição Tampa Válvula ESC (POP 110i)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '91356-KWV-000',
-    description: 'Anel de Vedação Válvula (POP 110i)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '91303-KRM-840',
-    description: 'Anel O-Ring Tampa Válvula',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '11394-K1M-T01',
-    description: 'Junta Tampa Direita Motor (POP 110i)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '15439-K09-C51',
-    description: 'Junta Rotor Filtro Centrífugo',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '17211-KWG-B00',
-    description: 'Elemento Filtro de Ar (POP 110i)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '0123BK62305',
-    description: 'Kit Revisão 3ª/5ª (POP 110i)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '12391-K1H-B51',
-    description: 'Guarnição Tampa Válvula (BIZ 125)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '11394-K1H-B51',
-    description: 'Junta Tampa Direita Centrífugo (BIZ 125)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '0123BK1H305',
-    description: 'Kit Revisão 3ª/5ª (BIZ 125)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '31917-KPH-901',
-    description: 'Vela de Ignição (BIZ 125)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '18291-GE2-920',
-    description: 'Junta Escape (BIZ 125)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '17220-K1H-B50',
-    description: 'Elemento Filtro de Ar (BIZ 125)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '90401-KWP-F00',
-    description: 'Arruela Dreno Óleo (Scooter)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '12391-K0L-D01',
-    description: 'Junta Tampa Cabeçote (ELITE 125)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '90543-MV9-670',
-    description: 'Coxim Tampa Cabeçote',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '31918-K0L-D01',
-    description: 'Vela de Ignição (ELITE 125)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '17210-K1J-D00',
-    description: 'Elemento Filtro de Ar (ELITE 125)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '23100-K0L-DK1',
-    description: 'Correia de Transmissão (ELITE 125)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '12391-K0R-V01',
-    description: 'Guarnição Tampa Válvula (PCX 160 / ADV 160)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '0904BK0R305',
-    description: 'Kit Revisão 3ª (PCX 160 / ADV 160)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '31917-K0R-V01',
-    description: 'Vela de Ignição (PCX 160 / ADV 160)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '11395-K1N-V01',
-    description: 'Junta Tampa Esquerda (PCX 160)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '11395-K1Z-J11',
-    description: 'Junta Tampa Esquerda (ADV 160)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '17210-K1Z-T00',
-    description: 'Elemento Filtro de Ar (PCX 160 / ADV 160)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '23100-K1Z-J11',
-    description: 'Correia de Transmissão (PCX 160 / ADV 160)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '0123BKRE305',
-    description: 'Kit Revisão 2ª/6ª (CG 160 / Bros 160 / XRE 190)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '0123DKRE305',
-    description: 'Kit Revisão 3ª/5ª (CG 160 / Bros 160 / XRE 190)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '12391-K1S-900',
-    description: 'Junta Tampa Cabeçote (CG 160 / Bros 160 / XRE 190)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '12395-KRE-G00',
-    description: 'Anel de Vedação (CG 160 / Bros 160 / XRE 190)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '91305-KRM-840',
-    description: 'Anel O-Ring (CG 160 / Bros 160 / XRE 190)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '15459-K70-630',
-    description: 'Junta Filtro Centrífugo (CG 160 / Bros 160 / XRE 190)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '11393-KVS-M21',
-    description: 'Junta Tampa Direita (CG 160 / Bros 160 / XRE 190)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '18291-MN5-650',
-    description: 'Junta Escape (CG 160)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '17211-K1S-900',
-    description: 'Elemento Filtro de Ar (XRE 190)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '91302-KPF-960',
-    description: 'Anel O-Ring Filtro de Óleo (300cc)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '0904BK2K305',
-    description: 'Kit Revisão 3ª/5ª (CB 300F Twister)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '16910-KVK-B22',
-    description: 'Filtro de Combustível (CB 300F Twister / Sahara 300)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '16910-KWT-305',
-    description: 'Filtro de Combustível (XR 300L Tornado)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '12391-K2K-D00',
-    description: 'Guarnição Tampa Cabeçote (300cc)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '17211-K2K-D00',
-    description: 'Elemento Filtro de Ar (CB 300F Twister / Sahara 300)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '17211-K3H-B00',
-    description: 'Elemento Filtro de Ar (XR 300L Tornado)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '15410-MFJ-D02',
-    description: 'Filtro de Óleo Cartucho (CB Hornet 500 / NX 500)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '17211-MKP-J00',
-    description: 'Elemento Filtro de Ar (Linha 500)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
-  {
-    code: '12391-MGZ-J00',
-    description: 'Junta Tampa Cabeçote (Linha 500)',
-    unit: 'UN',
-    default_qty: 1,
-    price: 0,
-    mode: 'auto',
-    is_optional: 0,
-    microwork_price: null,
-    sync_status: 'Aguardando sync',
-  },
 ];
 
-export const INITIAL_MODELS = [
-  { name: 'POP 110i', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.cub, hidden: 0, sort_order: 1, profile: 'cub800' },
-  { name: 'BIZ 125', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.cub, hidden: 0, sort_order: 2, profile: 'cub800' },
-  { name: 'ELITE 125', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.scooter, hidden: 0, sort_order: 3, profile: 'scooter' },
-  { name: 'CG 160', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.street, hidden: 0, sort_order: 4, profile: 'street1000' },
-  { name: 'PCX 160', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.scooter, hidden: 0, sort_order: 5, profile: 'scooter' },
-  { name: 'ADV 160', segment_slug: 'street_trail', image_url: SEED_IMAGES.trail, hidden: 0, sort_order: 6, profile: 'scooter' },
-  { name: 'NXR Bros 160', segment_slug: 'street_trail', image_url: SEED_IMAGES.trail, hidden: 0, sort_order: 7, profile: 'street1000' },
-  { name: 'XRE 190', segment_slug: 'street_trail', image_url: SEED_IMAGES.trail, hidden: 0, sort_order: 8, profile: 'trail190' },
-  { name: 'CB 300F Twister', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.naked, hidden: 0, sort_order: 9, profile: 'trail300' },
-  { name: 'Sahara 300', segment_slug: 'street_trail', image_url: SEED_IMAGES.trail, hidden: 0, sort_order: 10, profile: 'trail300' },
-  { name: 'XR 300L Tornado', segment_slug: 'street_trail', image_url: SEED_IMAGES.trail, hidden: 0, sort_order: 11, profile: 'trail300' },
-  { name: 'CB 500X', segment_slug: 'street_trail', image_url: SEED_IMAGES.touring, hidden: 0, sort_order: 12, profile: 'mid500' },
-  { name: 'CB Hornet 500', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.naked, hidden: 0, sort_order: 13, profile: 'mid500' },
-  { name: 'NX 500', segment_slug: 'street_trail', image_url: SEED_IMAGES.touring, hidden: 0, sort_order: 14, profile: 'mid500' },
-  { name: 'CB 650R', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.naked, hidden: 0, sort_order: 15, profile: 'sport650' },
-  { name: 'CB Hornet 750', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.naked, hidden: 0, sort_order: 16, profile: 'twin750' },
-  { name: 'NC 750X', segment_slug: 'street_trail', image_url: SEED_IMAGES.touring, hidden: 0, sort_order: 17, profile: 'twin750' },
-  { name: 'NC 750X DCT', segment_slug: 'street_trail', image_url: SEED_IMAGES.touring, hidden: 0, sort_order: 18, profile: 'twin750dct' },
-  { name: 'XL 750 Transalp', segment_slug: 'street_trail', image_url: SEED_IMAGES.touring, hidden: 0, sort_order: 19, profile: 'twin750' },
-  { name: 'CB Hornet 1000', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.naked, hidden: 0, sort_order: 20, profile: 'hornet1000' },
-  { name: 'CRF 1100 Africa Twin', segment_slug: 'street_trail', image_url: SEED_IMAGES.touring, hidden: 0, sort_order: 21, profile: 'africa' },
-  { name: 'CRF 1100 Africa Twin DCT', segment_slug: 'street_trail', image_url: SEED_IMAGES.touring, hidden: 0, sort_order: 22, profile: 'africadct' },
-  { name: 'CRF', segment_slug: 'off_road', image_url: SEED_IMAGES.offroad, hidden: 1, sort_order: 23, profile: 'offroad' },
-  { name: 'TRX', segment_slug: 'off_road', image_url: SEED_IMAGES.offroad, hidden: 1, sort_order: 24, profile: 'offroad' },
-] as const;
+function buildMergedInitialParts(): SeedPartItem[] {
+  const byCanonical = new Map<string, SeedPartItem>();
 
-export function normalizeCanonicalPartCode(code: string): string {
-  return String(code || '')
-    .trim()
-    .toUpperCase()
-    .replace(/[-\s]+/g, '');
+  for (const basePart of WORKSHOP_AND_OIL_SEED_PARTS) {
+    const canon = normalizeCanonicalPartCode(basePart.code);
+    if (canon) byCanonical.set(canon, basePart);
+  }
+
+  for (const csvPart of CSV_PARTS_CATALOG) {
+    const canon = normalizeCanonicalPartCode(csvPart.code);
+    if (!canon) continue;
+    byCanonical.set(canon, {
+      code: csvPart.code,
+      description: csvPart.description,
+      unit: csvPart.unit,
+      default_qty: csvPart.default_qty,
+      price: csvPart.price,
+      mode: csvPart.mode,
+      is_optional: csvPart.is_optional,
+      is_kit: csvPart.is_kit,
+      price_pending: csvPart.price_pending,
+      microwork_price: csvPart.microwork_price,
+      sync_status: csvPart.sync_status,
+    });
+  }
+
+  return Array.from(byCanonical.values());
 }
+
+export const INITIAL_PARTS: SeedPartItem[] = buildMergedInitialParts();
+
+export interface InitialSeedModel {
+  name: string;
+  segment_slug: string;
+  image_url: string;
+  hidden: number;
+  sort_order: number;
+  profile: string;
+  oil_liters?: number | null;
+  oil_sale_mode?: 'exact' | 'closed_bottle_1l';
+}
+
+export const INITIAL_MODELS: readonly InitialSeedModel[] = [
+  { name: 'POP 110i', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.cub, hidden: 0, sort_order: 1, profile: 'cub800', oil_liters: 0.8, oil_sale_mode: 'exact' },
+  { name: 'BIZ 125', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.cub, hidden: 0, sort_order: 2, profile: 'cub800', oil_liters: 0.8, oil_sale_mode: 'exact' },
+  { name: 'ELITE 125', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.scooter, hidden: 0, sort_order: 3, profile: 'scooter', oil_liters: 0.8, oil_sale_mode: 'closed_bottle_1l' },
+  { name: 'CG 160', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.street, hidden: 0, sort_order: 4, profile: 'street1000', oil_liters: 1.0, oil_sale_mode: 'exact' },
+  { name: 'PCX 160', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.scooter, hidden: 0, sort_order: 5, profile: 'scooter', oil_liters: 0.8, oil_sale_mode: 'closed_bottle_1l' },
+  { name: 'ADV 160', segment_slug: 'street_trail', image_url: SEED_IMAGES.trail, hidden: 0, sort_order: 6, profile: 'scooter', oil_liters: 0.8, oil_sale_mode: 'closed_bottle_1l' },
+  { name: 'NXR Bros 160', segment_slug: 'street_trail', image_url: SEED_IMAGES.trail, hidden: 0, sort_order: 7, profile: 'street1000', oil_liters: 1.0, oil_sale_mode: 'exact' },
+  { name: 'XRE 190', segment_slug: 'street_trail', image_url: SEED_IMAGES.trail, hidden: 0, sort_order: 8, profile: 'trail190', oil_liters: 1.0, oil_sale_mode: 'exact' },
+  { name: 'CB 300F Twister', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.naked, hidden: 0, sort_order: 9, profile: 'trail300', oil_liters: 1.5, oil_sale_mode: 'exact' },
+  { name: 'Sahara 300', segment_slug: 'street_trail', image_url: SEED_IMAGES.trail, hidden: 0, sort_order: 10, profile: 'trail300', oil_liters: 1.5, oil_sale_mode: 'exact' },
+  { name: 'XR 300L Tornado', segment_slug: 'street_trail', image_url: SEED_IMAGES.trail, hidden: 0, sort_order: 11, profile: 'trail300', oil_liters: 1.5, oil_sale_mode: 'exact' },
+  { name: 'FORZA 350', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.forza350, hidden: 0, sort_order: 12, profile: 'forza350', oil_liters: 1.5, oil_sale_mode: 'closed_bottle_1l' },
+  { name: 'CB 500X', segment_slug: 'street_trail', image_url: SEED_IMAGES.touring, hidden: 0, sort_order: 13, profile: 'mid500', oil_liters: 2.7, oil_sale_mode: 'exact' },
+  { name: 'CB Hornet 500', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.naked, hidden: 0, sort_order: 14, profile: 'mid500', oil_liters: 2.7, oil_sale_mode: 'exact' },
+  { name: 'NX 500', segment_slug: 'street_trail', image_url: SEED_IMAGES.touring, hidden: 0, sort_order: 15, profile: 'mid500', oil_liters: 2.7, oil_sale_mode: 'exact' },
+  { name: 'CB 650R', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.naked, hidden: 0, sort_order: 16, profile: 'sport650', oil_liters: 3.0, oil_sale_mode: 'exact' },
+  { name: 'CBR 650R', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.cbr650r, hidden: 0, sort_order: 17, profile: 'sport650', oil_liters: 3.0, oil_sale_mode: 'exact' },
+  { name: 'CB Hornet 750', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.naked, hidden: 0, sort_order: 18, profile: 'twin750', oil_liters: 3.4, oil_sale_mode: 'exact' },
+  { name: 'NC 750X', segment_slug: 'street_trail', image_url: SEED_IMAGES.touring, hidden: 0, sort_order: 19, profile: 'twin750', oil_liters: 3.4, oil_sale_mode: 'exact' },
+  { name: 'NC 750X DCT', segment_slug: 'street_trail', image_url: SEED_IMAGES.touring, hidden: 0, sort_order: 20, profile: 'twin750dct', oil_liters: 3.6, oil_sale_mode: 'exact' },
+  { name: 'XL 750 Transalp', segment_slug: 'street_trail', image_url: SEED_IMAGES.touring, hidden: 0, sort_order: 21, profile: 'twin750', oil_liters: 3.4, oil_sale_mode: 'exact' },
+  { name: 'X-ADV', segment_slug: 'street_trail', image_url: SEED_IMAGES.xadv, hidden: 0, sort_order: 22, profile: 'xadv', oil_liters: 3.6, oil_sale_mode: 'exact' },
+  { name: 'CB 1000R/Black Edition', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.cb1000r, hidden: 0, sort_order: 23, profile: 'cb1000r', oil_liters: 3.5, oil_sale_mode: 'exact' },
+  { name: 'CB Hornet 1000', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.naked, hidden: 0, sort_order: 24, profile: 'hornet1000', oil_liters: 3.5, oil_sale_mode: 'exact' },
+  { name: 'CRF 1100 Africa Twin', segment_slug: 'street_trail', image_url: SEED_IMAGES.touring, hidden: 0, sort_order: 25, profile: 'africa', oil_liters: 4.2, oil_sale_mode: 'exact' },
+  { name: 'CRF 1100 Africa Twin DCT', segment_slug: 'street_trail', image_url: SEED_IMAGES.touring, hidden: 0, sort_order: 26, profile: 'africadct', oil_liters: 4.2, oil_sale_mode: 'exact' },
+  { name: 'CBR 1000 RR-R Fireblade SP', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.cbr1000rrr, hidden: 0, sort_order: 27, profile: 'cbr1000rrr', oil_liters: 3.5, oil_sale_mode: 'exact' },
+  { name: 'GL 1800 Gold Wing', segment_slug: 'street_trail', image_url: SEED_IMAGES.goldwing1800, hidden: 0, sort_order: 28, profile: 'goldwing1800', oil_liters: 4.4, oil_sale_mode: 'exact' },
+  { name: 'CRF', segment_slug: 'off_road', image_url: SEED_IMAGES.offroad, hidden: 1, sort_order: 29, profile: 'offroad' },
+  { name: 'TRX', segment_slug: 'off_road', image_url: SEED_IMAGES.offroad, hidden: 1, sort_order: 30, profile: 'offroad' },
+];
+
+const CSV_BY_CATALOG_KEY = new Map<string, CsvModelCatalogEntry>(
+  CSV_MODELS_CATALOG.map((entry) => [entry.catalog_key, entry])
+);
 
 export function normalizeModelCatalogKey(modelName: string): string {
   const clean = String(modelName || '')
@@ -747,39 +263,71 @@ export function normalizeModelCatalogKey(modelName: string): string {
     .toLowerCase()
     .trim();
 
-  if (clean.includes('pop 110')) return 'pop110i';
-  if (clean.includes('biz 125')) return 'biz125';
-  if (clean.includes('elite 125')) return 'elite125';
-  if (clean.includes('pcx 160')) return 'pcx160';
-  if (clean.includes('adv 160')) return 'adv160';
+  if (!clean) return '';
+  if (clean.includes('pop 110') || clean.includes('pop110')) return 'pop110i';
+  if (clean.includes('biz 125') || clean.includes('biz125')) return 'biz125';
+  if (clean.includes('elite 125') || clean.includes('elite125')) return 'elite125';
+  if (clean.includes('pcx 160') || clean.includes('pcx160')) return 'pcx160';
+  if (clean.includes('x-adv') || clean.includes('x adv') || clean.includes('xadv')) return 'xadv';
+  if (clean.includes('adv 160') || clean.includes('adv160')) return 'adv160';
   if (clean.includes('bros 160') || clean.includes('nxr 160')) return 'nxrbros160';
-  if (clean.includes('cg 160')) return 'cg160';
-  if (clean.includes('xre 190')) return 'xre190';
+  if (clean.includes('cg 160') || clean.includes('cg160')) return 'cg160';
+  if (clean.includes('xre 190') || clean.includes('xre190')) return 'xre190';
   if (clean.includes('300f') || clean.includes('twister')) return 'cb300ftwister';
-  if (clean.includes('sahara 300')) return 'sahara300';
+  if (clean.includes('sahara 300') || clean.includes('sahara300')) return 'sahara300';
   if (clean.includes('tornado') || clean.includes('xr 300l')) return 'xr300ltornado';
-  if (clean.includes('cb 500x')) return 'cb500x';
-  if (clean.includes('hornet 500') || clean.includes('cb 500 hornet')) return 'cbhornet500';
-  if (clean.includes('nx 500')) return 'nx500';
+  if (clean.includes('forza 350') || clean.includes('forza350')) return 'forza350';
+  if (clean.includes('cb 500x') || clean.includes('cb500x')) return 'cb500x';
+  if (
+    clean.includes('hornet 500') ||
+    clean.includes('cb 500 hornet') ||
+    clean.includes('cb 500f') ||
+    clean.includes('cb500f')
+  ) {
+    return 'cbhornet500';
+  }
+  if (clean.includes('nx 500') || clean.includes('nx500')) return 'nx500';
+  if (clean.includes('cbr 650') || clean.includes('cbr650')) return 'cbr650r';
+  if (clean.includes('cb 650') || clean.includes('cb650')) return 'cb650r';
+  if (clean.includes('hornet 750') || clean.includes('cb 750') || clean.includes('cb750')) {
+    return 'cbhornet750';
+  }
+  if (clean.includes('nc 750x dct') || clean.includes('nc750x dct')) return 'nc750xdct';
+  if (clean.includes('nc 750x') || clean.includes('nc750x')) return 'nc750x';
+  if (clean.includes('transalp')) return 'xl750transalp';
+  if (
+    clean.includes('cbr 1000') ||
+    clean.includes('cbr1000') ||
+    clean.includes('fireblade')
+  ) {
+    return 'cbr1000rrr';
+  }
+  if (clean.includes('cb 1000r') || clean.includes('cb1000r') || clean.includes('black edition')) {
+    return 'cb1000r';
+  }
+  if (
+    (clean.includes('africa twin') || clean.includes('crf 1100') || clean.includes('crf1100')) &&
+    clean.includes('dct')
+  ) {
+    return 'crf1100africatwindct';
+  }
+  if (clean.includes('africa twin') || clean.includes('crf 1100') || clean.includes('crf1100')) {
+    return 'crf1100africatwin';
+  }
+  if (clean.includes('gold wing') || clean.includes('gl 1800') || clean.includes('gl1800')) {
+    return 'gl1800goldwing';
+  }
   return '';
 }
 
-export const DEFAULT_TMO_BY_MODEL_KEY: Record<string, number[]> = {
-  pop110i: [0.5, 0.8, 2.8, 0.7, 3.7, 0.6, 2.9],
-  biz125: [0.6, 2.0, 2.7, 1.8, 2.7, 1.5, 2.9],
-  elite125: [1.3, 2.9, 2.8, 3.3, 3.2, 2.3, 3.8],
-  pcx160: [0.2, 2.8, 3.4, 2.2, 3.4, 2.1, 3.5],
-  adv160: [0.4, 2.8, 3.8, 2.9, 3.8, 2.8, 3.9],
-  cg160: [0.4, 1.3, 1.8, 1.2, 1.8, 1.1, 2.0],
-  nxrbros160: [0.5, 2.3, 2.5, 2.3, 2.5, 1.9, 2.9],
-  xre190: [0.5, 2.3, 2.5, 2.3, 2.5, 1.9, 2.9],
-  cb300ftwister: [0.2, 0.3, 3.1, 0.4, 3.4, 0.3, 3.2],
-  sahara300: [0.4, 0.6, 3.6, 0.6, 3.9, 0.5, 3.7],
-  xr300ltornado: [0.4, 0.6, 3.2, 0.6, 3.5, 0.5, 3.3],
-  cb500x: [0.4, 0.2, 1.8, 1.0, 4.7, 0.7, 2.2],
-  cbhornet500: [0.3, 0.2, 1.5, 0.5, 3.8, 0.2, 1.6],
-  nx500: [0.3, 0.2, 1.7, 0.5, 4.2, 0.2, 1.8],
-};
+export function getCsvModelEntryByName(modelName: string): CsvModelCatalogEntry | null {
+  const key = normalizeModelCatalogKey(modelName);
+  return key ? CSV_BY_CATALOG_KEY.get(key) ?? null : null;
+}
+
+export const DEFAULT_TMO_BY_MODEL_KEY: Record<string, number[]> = Object.fromEntries(
+  CSV_MODELS_CATALOG.map((entry) => [entry.catalog_key, [...entry.tmo_by_revision]])
+);
 
 export function getDefaultTmoByModelName(modelName: string): number[] | null {
   const key = normalizeModelCatalogKey(modelName);
@@ -797,261 +345,21 @@ export function getDefaultTmoByModelName(modelName: string): number[] | null {
 export function getOfficialRevisionPartsByModelName(
   modelName: string,
   revisionNumber: number
-): Array<{ part_code: string; quantity: number }> {
-  const key = normalizeModelCatalogKey(modelName);
+): Array<{ part_code: string; quantity: number; is_kit?: boolean }> {
+  const entry = getCsvModelEntryByName(modelName);
+  if (!entry) return [];
   const rev = Math.min(7, Math.max(1, Math.round(revisionNumber)));
+  const revData = entry.revisions[rev];
+  if (!revData) return [];
 
-  switch (key) {
-    case 'pop110i': {
-      if (rev === 1) return [{ part_code: '90401KRMR20', quantity: 1 }];
-      if (rev === 2 || rev === 6) {
-        return [
-          { part_code: '90401KRMR20', quantity: 1 },
-          { part_code: '12365-K1M-T00', quantity: 1 },
-          { part_code: '12375-K1M-T00', quantity: 1 },
-          { part_code: '91356-KWV-000', quantity: 1 },
-          { part_code: '91303-KRM-840', quantity: 1 },
-        ];
-      }
-      if (rev === 3 || rev === 5) {
-        return [{ part_code: '0123BK62305', quantity: 1 }];
-      }
-      if (rev === 4) {
-        return [
-          { part_code: '90401KRMR20', quantity: 1 },
-          { part_code: '12365-K1M-T00', quantity: 1 },
-          { part_code: '12375-K1M-T00', quantity: 1 },
-          { part_code: '91356-KWV-000', quantity: 1 },
-          { part_code: '91303-KRM-840', quantity: 1 },
-          { part_code: '17211-KWG-B00', quantity: 1 },
-        ];
-      }
-      // rev 7
-      return [
-        { part_code: '90401KRMR20', quantity: 1 },
-        { part_code: '12365-K1M-T00', quantity: 1 },
-        { part_code: '12375-K1M-T00', quantity: 1 },
-        { part_code: '91356-KWV-000', quantity: 1 },
-        { part_code: '91303-KRM-840', quantity: 1 },
-        { part_code: '31916KRM841', quantity: 1 },
-        { part_code: '17211-KWG-B00', quantity: 1 },
-        { part_code: '11394-K1M-T01', quantity: 1 },
-        { part_code: '15439-K09-C51', quantity: 1 },
-      ];
-    }
-
-    case 'biz125': {
-      if (rev === 1) return [{ part_code: '90401KRMR20', quantity: 1 }];
-      if (rev === 2 || rev === 6) {
-        return [
-          { part_code: '90401KRMR20', quantity: 1 },
-          { part_code: '12391-K1H-B51', quantity: 1 },
-          { part_code: '91303-KRM-840', quantity: 1 },
-        ];
-      }
-      if (rev === 3 || rev === 5) {
-        return [
-          { part_code: '90401KRMR20', quantity: 1 },
-          { part_code: '0123BK1H305', quantity: 1 },
-        ];
-      }
-      if (rev === 4) {
-        return [
-          { part_code: '90401KRMR20', quantity: 1 },
-          { part_code: '12391-K1H-B51', quantity: 1 },
-          { part_code: '91303-KRM-840', quantity: 1 },
-          { part_code: '17220-K1H-B50', quantity: 1 },
-        ];
-      }
-      // rev 7
-      return [
-        { part_code: '90401KRMR20', quantity: 1 },
-        { part_code: '12391-K1H-B51', quantity: 1 },
-        { part_code: '91303-KRM-840', quantity: 1 },
-        { part_code: '31917-KPH-901', quantity: 1 },
-        { part_code: '17220-K1H-B50', quantity: 1 },
-        { part_code: '18291-GE2-920', quantity: 1 },
-        { part_code: '11394-K1H-B51', quantity: 1 },
-        { part_code: '15439-K09-C51', quantity: 1 },
-      ];
-    }
-
-    case 'elite125': {
-      if (rev === 1) return [{ part_code: '90401-KWP-F00', quantity: 1 }];
-      const baseElite = [
-        { part_code: '90401-KWP-F00', quantity: 1 },
-        { part_code: '12391-K0L-D01', quantity: 1 },
-        { part_code: '90543-MV9-670', quantity: 2 },
-      ];
-      if (rev === 2 || rev === 6) return baseElite;
-      if (rev === 3) return [...baseElite, { part_code: '31918-K0L-D01', quantity: 1 }];
-      if (rev === 4) return [...baseElite, { part_code: '17210-K1J-D00', quantity: 1 }];
-      if (rev === 5) {
-        return [
-          ...baseElite,
-          { part_code: '31918-K0L-D01', quantity: 1 },
-          { part_code: '23100-K0L-DK1', quantity: 1 },
-        ];
-      }
-      return [
-        ...baseElite,
-        { part_code: '31918-K0L-D01', quantity: 1 },
-        { part_code: '17210-K1J-D00', quantity: 1 },
-      ];
-    }
-
-    case 'pcx160':
-    case 'adv160': {
-      const leftCoverCode = key === 'pcx160' ? '11395-K1N-V01' : '11395-K1Z-J11';
-      if (rev === 1) return [{ part_code: '90401-KWP-F00', quantity: 1 }];
-      if (rev === 2 || rev === 6) {
-        return [
-          { part_code: '90401-KWP-F00', quantity: 1 },
-          { part_code: '12391-K0R-V01', quantity: 1 },
-        ];
-      }
-      if (rev === 3) {
-        return [
-          { part_code: '90401-KWP-F00', quantity: 1 },
-          { part_code: '0904BK0R305', quantity: 1 },
-        ];
-      }
-      if (rev === 4) {
-        return [
-          { part_code: '90401-KWP-F00', quantity: 1 },
-          { part_code: '12391-K0R-V01', quantity: 1 },
-          { part_code: '17210-K1Z-T00', quantity: 1 },
-        ];
-      }
-      if (rev === 5) {
-        return [
-          { part_code: '90401-KWP-F00', quantity: 1 },
-          { part_code: '12391-K0R-V01', quantity: 1 },
-          { part_code: '31917-K0R-V01', quantity: 1 },
-          { part_code: '23100-K1Z-J11', quantity: 1 },
-          { part_code: leftCoverCode, quantity: 1 },
-        ];
-      }
-      // rev 7
-      return [
-        { part_code: '90401-KWP-F00', quantity: 1 },
-        { part_code: '12391-K0R-V01', quantity: 1 },
-        { part_code: '31917-K0R-V01', quantity: 1 },
-        { part_code: '17210-K1Z-T00', quantity: 1 },
-        { part_code: leftCoverCode, quantity: 1 },
-      ];
-    }
-
-    case 'cg160':
-    case 'nxrbros160':
-    case 'xre190': {
-      const airFilter = key === 'xre190' ? '17211-K1S-900' : '17211KVSF00';
-      if (rev === 1) return [{ part_code: '90401KRMR20', quantity: 1 }];
-      if (rev === 2 || rev === 6) return [{ part_code: '0123BKRE305', quantity: 1 }];
-      if (rev === 3 || rev === 5) {
-        return key === 'cg160'
-          ? [
-              { part_code: '0123DKRE305', quantity: 1 },
-              { part_code: '18291-MN5-650', quantity: 1 },
-            ]
-          : [{ part_code: '0123DKRE305', quantity: 1 }];
-      }
-      if (rev === 4) {
-        return [
-          { part_code: '0123BKRE305', quantity: 1 },
-          { part_code: airFilter, quantity: 1 },
-        ];
-      }
-      // rev 7
-      const rev7 = [
-        { part_code: '90401KRMR20', quantity: 1 },
-        { part_code: '12391-K1S-900', quantity: 1 },
-        { part_code: '12395-KRE-G00', quantity: 1 },
-        { part_code: '91303-KRM-840', quantity: 1 },
-        { part_code: '91305-KRM-840', quantity: 1 },
-        { part_code: '31916KRM841', quantity: 1 },
-        { part_code: airFilter, quantity: 1 },
-        { part_code: '15459-K70-630', quantity: 1 },
-        { part_code: '11393-KVS-M21', quantity: 1 },
-      ];
-      if (key === 'cg160') rev7.push({ part_code: '18291-MN5-650', quantity: 1 });
-      return rev7;
-    }
-
-    case 'cb300ftwister':
-    case 'sahara300':
-    case 'xr300ltornado': {
-      const fuelFilter = key === 'xr300ltornado' ? '16910-KWT-305' : '16910-KVK-B22';
-      const airFilter = key === 'xr300ltornado' ? '17211-K3H-B00' : '17211-K2K-D00';
-      if (rev === 1) {
-        return [
-          { part_code: '15412HM5A10', quantity: 1 },
-          { part_code: '91302-KPF-960', quantity: 1 },
-          { part_code: '90401KRMR20', quantity: 1 },
-        ];
-      }
-      if (rev === 2 || rev === 6) return [{ part_code: '90401KRMR20', quantity: 1 }];
-      if (rev === 3 || rev === 5) {
-        if (key === 'cb300ftwister') return [{ part_code: '0904BK2K305', quantity: 1 }];
-        return [
-          { part_code: '15412HM5A10', quantity: 1 },
-          { part_code: '91302-KPF-960', quantity: 1 },
-          { part_code: '90401KRMR20', quantity: 1 },
-          { part_code: fuelFilter, quantity: 1 },
-          { part_code: '12391-K2K-D00', quantity: 1 },
-          { part_code: '90543-MV9-670', quantity: 2 },
-        ];
-      }
-      if (rev === 4) {
-        return [
-          { part_code: '90401KRMR20', quantity: 1 },
-          { part_code: airFilter, quantity: 1 },
-        ];
-      }
-      // rev 7
-      return [
-        { part_code: '15412HM5A10', quantity: 1 },
-        { part_code: '91302-KPF-960', quantity: 1 },
-        { part_code: '90401KRMR20', quantity: 1 },
-        { part_code: fuelFilter, quantity: 1 },
-        { part_code: '12391-K2K-D00', quantity: 1 },
-        { part_code: '90543-MV9-670', quantity: 2 },
-        { part_code: airFilter, quantity: 1 },
-      ];
-    }
-
-    case 'cb500x':
-    case 'cbhornet500':
-    case 'nx500': {
-      const oilFilter = key === 'cb500x' ? '15410MFJD01' : '15410-MFJ-D02';
-      if (rev === 1) {
-        return [
-          { part_code: oilFilter, quantity: 1 },
-          { part_code: '90401KRMR20', quantity: 1 },
-        ];
-      }
-      if (rev === 2 || rev === 6) return [];
-      if (rev === 3) return [{ part_code: '90401KRMR20', quantity: 1 }];
-      if (rev === 4) return [{ part_code: '17211-MKP-J00', quantity: 1 }];
-      if (rev === 5) {
-        return [
-          { part_code: oilFilter, quantity: 1 },
-          { part_code: '31916KRM841', quantity: 2 },
-          { part_code: '12391-MGZ-J00', quantity: 1 },
-          { part_code: '90543-MV9-670', quantity: 4 },
-          { part_code: '90401KRMR20', quantity: 1 },
-        ];
-      }
-      // rev 7
-      return [
-        { part_code: '17211-MKP-J00', quantity: 1 },
-        { part_code: '90401KRMR20', quantity: 1 },
-      ];
-    }
-
-    default:
-      return [];
+  const result: Array<{ part_code: string; quantity: number; is_kit?: boolean }> = [];
+  for (const item of revData.individual_parts) {
+    result.push({ part_code: item.part_code, quantity: item.quantity, is_kit: false });
   }
+  for (const kit of revData.kit_parts) {
+    result.push({ part_code: kit.part_code, quantity: kit.quantity, is_kit: true });
+  }
+  return result;
 }
 
 export interface UpcomingModelTemplate {
@@ -1075,17 +383,17 @@ export const UPCOMING_APRIL_2026_MODEL_TEMPLATES: UpcomingModelTemplate[] = [
     image_url: SEED_IMAGES.cub,
     oil_liters: 0.8,
     oil_sale_mode: 'FRACIONADO',
-    tmo_by_revision: [0.5, 0.8, 2.8, 0.7, 3.7, 0.6, 2.9],
+    tmo_by_revision: DEFAULT_TMO_BY_MODEL_KEY.pop110i || [0.5, 0.8, 2.8, 0.7, 3.7, 0.6, 2.9],
     notes: 'Manual Abril/2026 — base mecânica POP 110i ES',
   },
   {
     key: 'forza_350_2022_2024',
-    name: 'FORZA 350 (2022~2024)',
+    name: 'FORZA 350',
     segment_slug: 'cub_scooter',
-    image_url: SEED_IMAGES.scooter,
+    image_url: SEED_IMAGES.forza350,
     oil_liters: 1.5,
     oil_sale_mode: 'LITRO',
-    tmo_by_revision: [0.5, 1.5, 3.2, 2.0, 3.8, 1.5, 3.2],
+    tmo_by_revision: DEFAULT_TMO_BY_MODEL_KEY.forza350 || [0.4, 0.2, 2.8, 0.4, 5.3, 0.2, 3.0],
     notes: 'Manual Abril/2026 — Scooter média cilindrada',
   },
   {
@@ -1095,43 +403,64 @@ export const UPCOMING_APRIL_2026_MODEL_TEMPLATES: UpcomingModelTemplate[] = [
     image_url: SEED_IMAGES.naked,
     oil_liters: 2.7,
     oil_sale_mode: 'FRACIONADO',
-    tmo_by_revision: [0.3, 0.2, 1.5, 0.5, 3.8, 0.2, 1.6],
+    tmo_by_revision: DEFAULT_TMO_BY_MODEL_KEY.cbhornet500 || [0.3, 0.2, 1.5, 0.5, 3.8, 0.2, 1.6],
     notes: 'Manual Abril/2026 — Linha 500 Naked',
   },
   {
     key: 'cbr_650r_2020_2024',
-    name: 'CBR 650R (2020~2024)',
+    name: 'CBR 650R',
     segment_slug: 'cub_scooter',
-    image_url: SEED_IMAGES.naked,
+    image_url: SEED_IMAGES.cbr650r,
     oil_liters: 3.0,
     oil_sale_mode: 'FRACIONADO',
-    tmo_by_revision: [0.4, 0.4, 2.2, 0.8, 4.2, 0.4, 2.4],
+    tmo_by_revision: DEFAULT_TMO_BY_MODEL_KEY.cbr650r || [0.5, 0.1, 1.1, 0.6, 4.8, 0.5, 5.8],
     notes: 'Manual Abril/2026 — Sport 4 cilindros 650cc',
+  },
+  {
+    key: 'x_adv_2022_2026',
+    name: 'X-ADV',
+    segment_slug: 'street_trail',
+    image_url: SEED_IMAGES.xadv,
+    oil_liters: 3.6,
+    oil_sale_mode: 'FRACIONADO',
+    tmo_by_revision: DEFAULT_TMO_BY_MODEL_KEY.xadv || [0.7, 0.4, 3.7, 0.7, 4.6, 0.4, 4.0],
+    notes: 'Manual Abril/2026 — Scooter Adventure 750cc DCT',
+  },
+  {
+    key: 'cb_1000r_black_edition',
+    name: 'CB 1000R/Black Edition',
+    segment_slug: 'cub_scooter',
+    image_url: SEED_IMAGES.cb1000r,
+    oil_liters: 3.5,
+    oil_sale_mode: 'FRACIONADO',
+    tmo_by_revision: DEFAULT_TMO_BY_MODEL_KEY.cb1000r || [0.6, 0.5, 1.9, 0.7, 4.1, 0.4, 4.5],
+    notes: 'Manual Abril/2026 — Neo Sports Café 1000cc',
   },
   {
     key: 'cbr_1000_rr_r_fireblade_sp',
     name: 'CBR 1000 RR-R Fireblade SP',
     segment_slug: 'cub_scooter',
-    image_url: SEED_IMAGES.naked,
+    image_url: SEED_IMAGES.cbr1000rrr,
     oil_liters: 3.5,
     oil_sale_mode: 'FRACIONADO',
-    tmo_by_revision: [0.6, 0.6, 2.8, 1.2, 4.8, 0.6, 3.0],
+    tmo_by_revision: DEFAULT_TMO_BY_MODEL_KEY.cbr1000rrr || [1.0, 0.3, 1.8, 1.5, 9.5, 0.2, 3.1],
     notes: 'Manual Abril/2026 — Superbike 1000cc',
   },
   {
     key: 'gl1800da_gold_wing_2019_2025',
-    name: 'GL1800DA Gold Wing (2019~2025)',
+    name: 'GL 1800 Gold Wing',
     segment_slug: 'street_trail',
-    image_url: SEED_IMAGES.touring,
+    image_url: SEED_IMAGES.goldwing1800,
     oil_liters: 4.4,
     oil_sale_mode: 'FRACIONADO',
-    tmo_by_revision: [0.8, 0.8, 3.5, 1.6, 5.5, 0.8, 3.6],
+    tmo_by_revision: DEFAULT_TMO_BY_MODEL_KEY.gl1800goldwing || [0.8, 0.6, 4.5, 1.8, 10.2, 0.8, 6.8],
     notes: 'Manual Abril/2026 — Touring 1800cc DCT',
   },
 ];
 
 export function buildRevisionPartsForProfile(profile: string, revisionNumber: number): Array<{ part_code: string; quantity: number }> {
   const isEvenOrHigher = revisionNumber >= 2;
+  const isOilDrainRevLargeBike = revisionNumber === 1 || revisionNumber === 3 || revisionNumber === 5 || revisionNumber === 7;
   const items: Array<{ part_code: string; quantity: number }> = [];
 
   switch (profile) {
@@ -1144,8 +473,15 @@ export function buildRevisionPartsForProfile(profile: string, revisionNumber: nu
       break;
     case 'scooter':
       items.push({ part_code: '082332MB024', quantity: 1 });
-      items.push({ part_code: '90401KRMR20', quantity: 1 });
+      items.push({ part_code: '90401KWPF00', quantity: 1 });
       if (isEvenOrHigher) items.push({ part_code: '1000 000', quantity: 1 });
+      items.push({ part_code: '1000 040 100', quantity: 1 });
+      break;
+    case 'forza350':
+      if (isOilDrainRevLargeBike) {
+        items.push({ part_code: '082332MB024', quantity: 2 });
+        items.push({ part_code: '9410912000', quantity: 1 });
+      }
       items.push({ part_code: '1000 040 100', quantity: 1 });
       break;
     case 'street1000':
@@ -1173,35 +509,50 @@ export function buildRevisionPartsForProfile(profile: string, revisionNumber: nu
       items.push({ part_code: '1000 040 100', quantity: 1 });
       break;
     case 'mid500':
-      items.push({ part_code: '08233M99200', quantity: 2700 });
-      items.push({ part_code: '90401KRMR20', quantity: 1 });
-      items.push({ part_code: '15410MFJD01', quantity: 1 });
-      if (isEvenOrHigher) items.push({ part_code: '1000 000', quantity: 1 });
+      if (isOilDrainRevLargeBike) {
+        items.push({ part_code: '08233M99200', quantity: 2700 });
+        items.push({ part_code: '9410912000', quantity: 1 });
+        items.push({ part_code: '15410MFJD02', quantity: 1 });
+      }
       items.push({ part_code: '06155LUB015', quantity: 1 });
       items.push({ part_code: '1000 040 100', quantity: 1 });
       break;
     case 'sport650':
-      items.push({ part_code: '08233M99200', quantity: 3000 });
-      items.push({ part_code: '90401KRMR20', quantity: 1 });
-      items.push({ part_code: '15410MFJD01', quantity: 1 });
-      if (isEvenOrHigher) items.push({ part_code: '1000 000', quantity: 1 });
+      if (isOilDrainRevLargeBike) {
+        items.push({ part_code: '08233M99200', quantity: 3000 });
+        items.push({ part_code: '9410912000', quantity: 1 });
+        items.push({ part_code: '15410MFJD02', quantity: 1 });
+      }
       items.push({ part_code: '06155LUB015', quantity: 1 });
       items.push({ part_code: '1000 040 100', quantity: 1 });
       break;
     case 'twin750':
-      items.push({ part_code: '08233M99200', quantity: 3400 });
-      items.push({ part_code: '90401KRMR20', quantity: 1 });
-      items.push({ part_code: '15410MFJD01', quantity: 1 });
-      if (isEvenOrHigher) items.push({ part_code: '1000 000', quantity: 1 });
+      if (isOilDrainRevLargeBike) {
+        items.push({ part_code: '08233M99200', quantity: 3400 });
+        items.push({ part_code: '9410912000', quantity: 1 });
+        items.push({ part_code: '15410MFJD02', quantity: 1 });
+      }
       items.push({ part_code: '06155LUB015', quantity: 1 });
       items.push({ part_code: '1000 040 100', quantity: 1 });
       break;
     case 'twin750dct':
-      items.push({ part_code: '08233M99200', quantity: 3600 });
-      items.push({ part_code: '90401KRMR20', quantity: 1 });
-      items.push({ part_code: '15410MFJD01', quantity: 1 });
-      items.push({ part_code: '15412MGSD21', quantity: 1 });
-      if (isEvenOrHigher) items.push({ part_code: '1000 000', quantity: 1 });
+    case 'xadv':
+      if (isOilDrainRevLargeBike) {
+        items.push({ part_code: '08233M99200', quantity: 3600 });
+        items.push({ part_code: '9410912000', quantity: 1 });
+        items.push({ part_code: '15410MFJD02', quantity: 1 });
+        items.push({ part_code: '15412MGSD01', quantity: 1 });
+      }
+      items.push({ part_code: '06155LUB015', quantity: 1 });
+      items.push({ part_code: '1000 040 100', quantity: 1 });
+      break;
+    case 'cb1000r':
+    case 'cbr1000rrr':
+      if (isOilDrainRevLargeBike) {
+        items.push({ part_code: '08233M99200', quantity: 3500 });
+        items.push({ part_code: '9410912000', quantity: 1 });
+        items.push({ part_code: '15410MFJD02', quantity: 1 });
+      }
       items.push({ part_code: '06155LUB015', quantity: 1 });
       items.push({ part_code: '1000 040 100', quantity: 1 });
       break;
@@ -1214,20 +565,31 @@ export function buildRevisionPartsForProfile(profile: string, revisionNumber: nu
       items.push({ part_code: '1000 040 100', quantity: 1 });
       break;
     case 'africa':
-      items.push({ part_code: '082342MAK1LD1', quantity: 1 });
-      items.push({ part_code: '90401KRMR20', quantity: 2 });
-      items.push({ part_code: '15410MFJD01', quantity: 1 });
-      if (isEvenOrHigher) items.push({ part_code: '1000 000', quantity: 1 });
+      if (isOilDrainRevLargeBike) {
+        items.push({ part_code: '082342MAK1LD1', quantity: 1 });
+        items.push({ part_code: '9410912000', quantity: 2 });
+        items.push({ part_code: '15410MFJD02', quantity: 1 });
+      }
       items.push({ part_code: '06155LUB015', quantity: 1 });
       items.push({ part_code: '1000 040 100', quantity: 1 });
       break;
     case 'africadct':
-      items.push({ part_code: '082342MAK1LD1', quantity: 1 });
-      items.push({ part_code: '90401KRMR20', quantity: 2 });
-      items.push({ part_code: '15410MFJD01', quantity: 1 });
-      items.push({ part_code: '15412MGSD21', quantity: 1 });
-      if (isEvenOrHigher) items.push({ part_code: '1000 000', quantity: 1 });
+      if (isOilDrainRevLargeBike) {
+        items.push({ part_code: '082342MAK1LD1', quantity: 1 });
+        items.push({ part_code: '9410912000', quantity: 2 });
+        items.push({ part_code: '15410MFJD02', quantity: 1 });
+        items.push({ part_code: '15412MGSD01', quantity: 1 });
+      }
       items.push({ part_code: '06155LUB015', quantity: 1 });
+      items.push({ part_code: '1000 040 100', quantity: 1 });
+      break;
+    case 'goldwing1800':
+      if (isOilDrainRevLargeBike) {
+        items.push({ part_code: '08233M99200', quantity: 4400 });
+        items.push({ part_code: '9410912000', quantity: 2 });
+        items.push({ part_code: '15410MFJD02', quantity: 1 });
+        items.push({ part_code: '15412MGSD01', quantity: 1 });
+      }
       items.push({ part_code: '1000 040 100', quantity: 1 });
       break;
     case 'offroad':

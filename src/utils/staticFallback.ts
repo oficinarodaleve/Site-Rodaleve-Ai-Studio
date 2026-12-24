@@ -240,6 +240,8 @@ function buildEmbeddedSeedCatalog() {
     price: p.price,
     mode: p.mode === 'manual' ? 'manual' : 'auto',
     is_optional: Boolean(p.is_optional),
+    is_kit: Boolean(p.is_kit),
+    price_pending: Boolean(p.price_pending),
     descricao_recomendacao: p.descricao_recomendacao || '',
     microwork_price: p.microwork_price,
     sync_status: p.sync_status,
@@ -258,6 +260,8 @@ function buildEmbeddedSeedCatalog() {
     image_url: m.image_url,
     hidden: Boolean(m.hidden),
     sort_order: m.sort_order,
+    oil_liters: m.oil_liters ?? null,
+    oil_sale_mode: m.oil_sale_mode ?? 'exact',
   }));
 
   const revision_parts: RevisionPart[] = [];
@@ -275,9 +279,26 @@ function buildEmbeddedSeedCatalog() {
 
       // Mantém itens oficiais quando existirem + óleo/opcionais do perfil quando não duplicados
       const chosenRaw = officialItems.length > 0 ? [...officialItems] : [...profileItems];
+      const officialCanons = new Set(
+        officialItems.map((item) => normalizeCanonicalPartCode(item.part_code))
+      );
       if (officialItems.length > 0) {
         for (const profItem of profileItems) {
           const canon = normalizeCanonicalPartCode(profItem.part_code);
+          if (
+            (canon === '90401KRMR20' || canon === '9410912000' || canon === '90401KWPF00') &&
+            (officialCanons.has('9410912000') ||
+              officialCanons.has('90401KWPF00') ||
+              officialCanons.has('90401KRMR20'))
+          ) {
+            continue;
+          }
+          if (
+            (canon === '15410MFJD01' || canon === '15410MFJD02') &&
+            (officialCanons.has('15410MFJD02') || officialCanons.has('15410MFJD01'))
+          ) {
+            continue;
+          }
           const alreadyPresent = chosenRaw.some(
             (existing) => normalizeCanonicalPartCode(existing.part_code) === canon
           );
@@ -372,7 +393,10 @@ export function buildEmbeddedPublicBootstrapData(): PublicBootstrapData {
     last_price_sync: catalog.last_price_sync,
     visual_builder: catalog.visual_builder,
     calculator_settings: catalog.calculator_settings,
-    extra_config: readLocalExtraConfig(),
+    extra_config: {
+      ...(readLocalExtraConfig() || {}),
+      catalog_version: 'csv_final_2026_v1',
+    },
     panel_modules: {
       lock_enabled: true,
       box_title: 'Painel BOX',
@@ -382,18 +406,35 @@ export function buildEmbeddedPublicBootstrapData(): PublicBootstrapData {
 }
 
 /**
- * Tenta ler o cache salvo em localStorage; caso esteja vazio ou inválido,
- * gera os dados padrão embutidos e os grava em cache para abertura instantânea.
+ * Tenta ler o cache salvo em localStorage; caso esteja vazio, inválido ou em versão de catálogo anterior,
+ * gera os dados padrão embutidos atualizados preservando SEO/Visual Builder locais.
  */
 export function readCachedOrEmbeddedPublicBootstrap(): PublicBootstrapData {
+  const embedded = buildEmbeddedPublicBootstrapData();
   if (typeof window !== 'undefined') {
     try {
       const cached = window.localStorage?.getItem(BOOTSTRAP_CACHE_KEY);
       if (cached) {
         const parsed = JSON.parse(cached) as unknown;
         const normalized = normalizePublicBootstrapData(parsed);
-        if (normalized.models.length > 0 && normalized.revision_tabs.length > 0) {
+        const hasUpdatedCatalog =
+          normalized.extra_config?.catalog_version === 'csv_final_2026_v1' &&
+          normalized.models.length >= 25;
+        if (hasUpdatedCatalog && normalized.models.length > 0 && normalized.revision_tabs.length > 0) {
           return normalized;
+        }
+        if (normalized.models.length > 0) {
+          const upgraded: PublicBootstrapData = {
+            ...embedded,
+            seo: normalized.seo || embedded.seo,
+            visual_builder: normalized.visual_builder ?? embedded.visual_builder,
+          };
+          try {
+            window.localStorage?.setItem(BOOTSTRAP_CACHE_KEY, JSON.stringify(upgraded));
+          } catch {
+            // Ignora limite de quota
+          }
+          return upgraded;
         }
       }
     } catch {
@@ -401,7 +442,6 @@ export function readCachedOrEmbeddedPublicBootstrap(): PublicBootstrapData {
     }
   }
 
-  const embedded = buildEmbeddedPublicBootstrapData();
   if (typeof window !== 'undefined') {
     try {
       window.localStorage?.setItem(BOOTSTRAP_CACHE_KEY, JSON.stringify(embedded));
