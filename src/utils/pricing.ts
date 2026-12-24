@@ -378,6 +378,20 @@ export interface ComputedRevisionSummary {
   } | null;
 }
 
+export const NO_PARTS_INSPECTION_NOTICE =
+  'Nesta revisão não há troca de peças, apenas verificações. Se nas verificações for necessário completar óleo, líquido de arrefecimento ou outro fluido, esse complemento é cobrado à parte conforme a quantidade, com autorização do cliente.';
+
+export function formatKitAlternativeText(kitCode: string): string {
+  return `ou Kit Revisão código ${String(kitCode || '').trim()}, consultar valor`;
+}
+
+export function isInspectionOnlyRevision(
+  summary: Pick<ComputedRevisionSummary, 'items' | 'kitItems'>
+): boolean {
+  const hasMandatory = summary.items.some(({ part }) => !part.is_optional);
+  return !hasMandatory && summary.kitItems.length === 0;
+}
+
 export function computeModelRevision(
   modelId: number,
   revisionNumber: number,
@@ -403,6 +417,7 @@ export function computeModelRevision(
   const kitItems: ComputedRevisionSummary['kitItems'] = [];
   const pendingPriceCodes: string[] = [];
   let oilSurplusNotice: ComputedRevisionSummary['oilSurplusNotice'] = null;
+  let includedMandatoryOil = false;
 
   for (const rp of matching) {
     const part = safePartsMap[rp.part_code];
@@ -413,6 +428,13 @@ export function computeModelRevision(
       const kitTotal = pendingPrice ? 0 : computeLineTotal(part, rp.quantity);
       kitItems.push({ revisionPart: rp, part, lineTotal: kitTotal, pendingPrice });
       continue;
+    }
+
+    // Trava defensiva: nunca somar dois óleos de motor diferentes no total obrigatório
+    const isMandatoryEngineOil = !part.is_optional && isEngineOilPart(part);
+    if (isMandatoryEngineOil) {
+      if (includedMandatoryOil) continue;
+      includedMandatoryOil = true;
     }
 
     const { lineTotal, oilMeta } = pendingPrice

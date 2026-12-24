@@ -536,11 +536,24 @@ export function buildRevisionPartsForProfile(profile: string, revisionNumber: nu
       items.push({ part_code: '1000 040 100', quantity: 1 });
       break;
     case 'twin750dct':
+      if (isOilDrainRevLargeBike) {
+        items.push({ part_code: '08233M99200', quantity: 3600 });
+        items.push({ part_code: '9410912000', quantity: 1 });
+        items.push({ part_code: '15410MFJD02', quantity: 1 });
+      }
+      if (revisionNumber === 1 || revisionNumber === 5) {
+        items.push({ part_code: '15412MGSD21', quantity: 1 });
+      }
+      items.push({ part_code: '06155LUB015', quantity: 1 });
+      items.push({ part_code: '1000 040 100', quantity: 1 });
+      break;
     case 'xadv':
       if (isOilDrainRevLargeBike) {
         items.push({ part_code: '08233M99200', quantity: 3600 });
         items.push({ part_code: '9410912000', quantity: 1 });
         items.push({ part_code: '15410MFJD02', quantity: 1 });
+      }
+      if (revisionNumber === 1 || revisionNumber === 5) {
         items.push({ part_code: '15412MGSD01', quantity: 1 });
       }
       items.push({ part_code: '06155LUB015', quantity: 1 });
@@ -578,7 +591,9 @@ export function buildRevisionPartsForProfile(profile: string, revisionNumber: nu
         items.push({ part_code: '082342MAK1LD1', quantity: 1 });
         items.push({ part_code: '9410912000', quantity: 2 });
         items.push({ part_code: '15410MFJD02', quantity: 1 });
-        items.push({ part_code: '15412MGSD01', quantity: 1 });
+      }
+      if (revisionNumber === 1 || revisionNumber === 5) {
+        items.push({ part_code: '15412MGSD21', quantity: 1 });
       }
       items.push({ part_code: '06155LUB015', quantity: 1 });
       items.push({ part_code: '1000 040 100', quantity: 1 });
@@ -586,9 +601,11 @@ export function buildRevisionPartsForProfile(profile: string, revisionNumber: nu
     case 'goldwing1800':
       if (isOilDrainRevLargeBike) {
         items.push({ part_code: '08233M99200', quantity: 4400 });
-        items.push({ part_code: '9410912000', quantity: 2 });
+        items.push({ part_code: '9410912000', quantity: 3 });
         items.push({ part_code: '15410MFJD02', quantity: 1 });
-        items.push({ part_code: '15412MGSD01', quantity: 1 });
+      }
+      if (revisionNumber === 1 || revisionNumber === 5) {
+        items.push({ part_code: '15412MGSD21', quantity: 1 });
       }
       items.push({ part_code: '1000 040 100', quantity: 1 });
       break;

@@ -6,11 +6,14 @@ import {
   computeRevisionTotalWithSelectedOptionals,
   formatBRL,
   formatExactOilQuantity,
+  formatKitAlternativeText,
   formatLitersPT,
   formatPartQuantity,
   formatTmoHours,
   isFreeLaborRevision,
+  isInspectionOnlyRevision,
   isPartPricePending,
+  NO_PARTS_INSPECTION_NOTICE,
 } from './pricing';
 import { formatKmPT } from './revisionCalculator';
 
@@ -65,23 +68,28 @@ export function buildWhatsAppScheduleMessage({
     return hasExplicitSelection ? selectedOptionalSet.has(part.code) : includeOptionals;
   };
 
-  const activeItems = [...summary.items]
-    .filter(({ part }) => isPartIncluded(part))
-    .sort((a, b) => {
-      const byName = comparePartNamesPT(a.part.description, b.part.description);
-      if (byName !== 0) return byName;
-      return comparePartNamesPT(a.part.code, b.part.code);
-    });
+  const isInspectionOnly = isInspectionOnlyRevision(summary);
+  const activeItems = isInspectionOnly
+    ? []
+    : [...summary.items]
+        .filter(({ part }) => isPartIncluded(part))
+        .sort((a, b) => {
+          const byName = comparePartNamesPT(a.part.description, b.part.description);
+          if (byName !== 0) return byName;
+          return comparePartNamesPT(a.part.code, b.part.code);
+        });
 
-  const hasOptionals = summary.items.some(({ part }) => part.is_optional);
-  const anyOptionalIncluded = summary.items.some(
-    ({ part }) => part.is_optional && isPartIncluded(part)
-  );
-  const estimatedTotal = hasExplicitSelection
-    ? computeRevisionTotalWithSelectedOptionals(summary, selectedOptionalSet)
-    : includeOptionals
-      ? summary.totalWithOptionals
-      : summary.totalWithoutOptionals;
+  const hasOptionals = !isInspectionOnly && summary.items.some(({ part }) => part.is_optional);
+  const anyOptionalIncluded =
+    !isInspectionOnly &&
+    summary.items.some(({ part }) => part.is_optional && isPartIncluded(part));
+  const estimatedTotal = isInspectionOnly
+    ? summary.laborCost
+    : hasExplicitSelection
+      ? computeRevisionTotalWithSelectedOptionals(summary, selectedOptionalSet)
+      : includeOptionals
+        ? summary.totalWithOptionals
+        : summary.totalWithoutOptionals;
   const isFreeLabor = isFreeLaborRevision(revisionNumber);
 
   const lines: string[] = [
@@ -141,13 +149,14 @@ export function buildWhatsAppScheduleMessage({
       '_Solicito orçamento personalizado de peças e mão de obra para esta revisão._'
     );
     lines.push('');
+  } else if (isInspectionOnly) {
+    lines.push(NO_PARTS_INSPECTION_NOTICE);
+    lines.push('');
   }
 
   if (summary.kitItems && summary.kitItems.length > 0) {
-    lines.push('*Opção alternativa com Kit de Revisão fechado (não somado acima):*');
     for (const kit of summary.kitItems) {
-      const priceLabel = kit.pendingPrice ? 'Preço pendente' : formatBRL(kit.lineTotal);
-      lines.push(`• ${kit.part.description} (${kit.part.code}): ${priceLabel}`);
+      lines.push(`• ${formatKitAlternativeText(kit.part.code)}`);
     }
     lines.push('');
   }

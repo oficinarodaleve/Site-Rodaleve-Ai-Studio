@@ -1,6 +1,6 @@
 // Auto-generated lightweight client lookup for multi-year/version Honda model variants (no server imports)
 import { MotoModel, Part, RevisionPart } from "../types";
-import { ComputedRevisionSummary, computeModelRevision, isKitPart, normalizeRevisionPartCodeKey } from "./pricing";
+import { ComputedRevisionSummary, computeModelRevision, isEngineOilPart, isKitPart, normalizeRevisionPartCodeKey } from "./pricing";
 
 export interface ClientModelVariantRevision {
   individual_parts: Array<{ part_code: string; quantity: number }>;
@@ -2721,17 +2721,22 @@ export function computeSummaryForModelVariant(
     });
   }
 
+  let keptBaseOil = false;
   for (const rp of existingModelRevRows) {
     const p = partsMap[rp.part_code];
     if (!p) continue;
-    const isOilOrOpt =
+    const isRealOil = !p.is_optional && isEngineOilPart(p);
+    const isWorkshopOpt =
       Boolean(p.is_optional) ||
-      p.description.toLowerCase().includes("óleo") ||
-      p.description.toLowerCase().includes("oleo") ||
       normalizeRevisionPartCodeKey(p.code) === "1000000";
-    if (!isOilOrOpt && isKitPart(p)) continue;
+    if (!isRealOil && !isWorkshopOpt) continue;
+    if (isKitPart(p)) continue;
+    if (isRealOil) {
+      if (keptBaseOil) continue;
+      keptBaseOil = true;
+    }
     const canon = normalizeRevisionPartCodeKey(rp.part_code);
-    if (isOilOrOpt && !seenCanon.has(canon)) {
+    if (!seenCanon.has(canon)) {
       seenCanon.add(canon);
       syntheticRevParts.push(rp);
     }

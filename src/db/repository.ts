@@ -192,9 +192,12 @@ async function runCatalogAndTmoBackfillIfNeeded(): Promise<void> {
 
   for (const seedModel of INITIAL_MODELS) {
     const catalogKey = normalizeModelCatalogKey(seedModel.name);
+    const isHornet1000Seed =
+      seedModel.name.trim().toLowerCase() === 'cb hornet 1000';
     const existing =
       (catalogKey ? modelByCatalogKey.get(catalogKey) : undefined) ||
-      modelByExactName.get(seedModel.name.trim().toLowerCase());
+      modelByExactName.get(seedModel.name.trim().toLowerCase()) ||
+      (isHornet1000Seed ? modelByExactName.get('cb 1000 hornet') : undefined);
 
     if (!existing) {
       const [inserted] = await db
@@ -233,8 +236,16 @@ async function runCatalogAndTmoBackfillIfNeeded(): Promise<void> {
     if (!existing.oilSaleMode && seedModel.oil_sale_mode) {
       patch.oilSaleMode = seedModel.oil_sale_mode;
     }
-    if (catalogKey === 'forza350' && existing.hidden === 1) {
+    if (
+      (catalogKey === 'forza350' ||
+        catalogKey === 'cbr1000rrr' ||
+        catalogKey === 'gl1800goldwing') &&
+      existing.hidden === 1
+    ) {
       patch.hidden = 0;
+    }
+    if (catalogKey === 'gl1800goldwing' && existing.name !== 'GL 1800 Gold Wing') {
+      patch.name = 'GL 1800 Gold Wing';
     }
     if (Object.keys(patch).length > 0) {
       await db.update(models).set(patch).where(eq(models.id, existing.id));
@@ -292,7 +303,7 @@ async function runCatalogAndTmoBackfillIfNeeded(): Promise<void> {
     { legacyCanon: '90401KRMR20', officialCanon: '9410912000' },
     { legacyCanon: '90401KRMR20', officialCanon: '90401KWPF00' },
     { legacyCanon: '15410MFJD01', officialCanon: '15410MFJD02' },
-    { legacyCanon: '15412MGSD21', officialCanon: '15412MGSD01' },
+    { legacyCanon: '15412MGSD01', officialCanon: '15412MGSD21' },
   ];
 
   for (const model of allModels) {
@@ -376,12 +387,16 @@ async function runCatalogAndTmoBackfillIfNeeded(): Promise<void> {
         currentCanonSet.add(canonical);
       }
 
-      // Completa óleo genuíno HOP e opcionais de oficina para os 6 modelos novos/incompletos (ou revisões sem óleo)
+      // Completa óleo genuíno HOP (apenas se a revisão ainda não possuir nenhum óleo de motor) e opcionais de oficina
       if (seedModel) {
+        const engineOilCodes = new Set(['08233M99200', '082342MAK1LD1', '082332MB024']);
+        let hasAnyEngineOil = Array.from(currentCanonSet).some((code) => engineOilCodes.has(code));
         const profileItems = buildRevisionPartsForProfile(seedModel.profile, rev);
         for (const profItem of profileItems) {
           const canon = normalizeCanonicalPartCode(profItem.part_code);
           if (!canon || currentCanonSet.has(canon)) continue;
+          const isOilCode = engineOilCodes.has(canon);
+          if (isOilCode && hasAnyEngineOil) continue;
           const actualCode = canonicalToActualCode.get(canon);
           if (!actualCode) continue;
           const seedPartDef = INITIAL_PARTS.find(
@@ -389,7 +404,7 @@ async function runCatalogAndTmoBackfillIfNeeded(): Promise<void> {
           );
           const isOilOrWorkshop =
             Boolean(seedPartDef?.is_optional) ||
-            Boolean(seedPartDef?.description.toLowerCase().includes('óleo')) ||
+            isOilCode ||
             canon === '1000000';
           if (isNewlyAddedOrIncomplete || isOilOrWorkshop) {
             revRowsToInsert.push({
@@ -399,6 +414,7 @@ async function runCatalogAndTmoBackfillIfNeeded(): Promise<void> {
               quantity: profItem.quantity,
             });
             currentCanonSet.add(canon);
+            if (isOilCode) hasAnyEngineOil = true;
           }
         }
       }
@@ -477,6 +493,152 @@ async function runCatalogAndTmoBackfillIfNeeded(): Promise<void> {
     });
 }
 
+async function runCatalogV2CleanupIfNeeded(): Promise<void> {
+  const existingSetting = await db
+    .select()
+    .from(siteSettings)
+    .where(eq(siteSettings.key, 'catalog_honda_csv_final_2026_v2'));
+  if (existingSetting[0]?.value === '1') return;
+
+  const allModels = await db.select().from(models).orderBy(asc(models.id));
+
+  // 1. Publicar CBR 1000 RR-R Fireblade SP e GL 1800 Gold Wing (normalizando o nome oficial do CSV)
+  for (const m of allModels) {
+    const key = normalizeModelCatalogKey(m.name);
+    if (key === 'cbr1000rrr' && m.hidden !== 0) {
+      await db.update(models).set({ hidden: 0 }).where(eq(models.id, m.id));
+    }
+    if (key === 'gl1800goldwing') {
+      const patch: Partial<typeof models.$inferInsert> = {};
+      if (m.hidden !== 0) patch.hidden = 0;
+      if (m.name !== 'GL 1800 Gold Wing') patch.name = 'GL 1800 Gold Wing';
+      if (Object.keys(patch).length > 0) {
+        await db.update(models).set(patch).where(eq(models.id, m.id));
+      }
+    }
+  }
+
+  // 2. Remover duplicidade de Hornet 1000 preservando o card com foto real enviada (CB 1000 Hornet)
+  const hornet1000Matches = allModels.filter((m) => {
+    const lower = m.name.trim().toLowerCase();
+    return lower === 'cb 1000 hornet' || lower === 'cb hornet 1000';
+  });
+  let removedModelIds: number[] = [];
+  if (hornet1000Matches.length > 1) {
+    const sorted = [...hornet1000Matches].sort((a, b) => {
+      const aCustom = a.imageUrl && !/^\/src\/assets\/images\/moto_/i.test(a.imageUrl) ? 0 : 1;
+      const bCustom = b.imageUrl && !/^\/src\/assets\/images\/moto_/i.test(b.imageUrl) ? 0 : 1;
+      if (aCustom !== bCustom) return aCustom - bCustom;
+      return a.id - b.id;
+    });
+    const toRemove = sorted.slice(1);
+    removedModelIds = toRemove.map((m) => m.id);
+    for (const dup of toRemove) {
+      await db.delete(revisionParts).where(eq(revisionParts.modelId, dup.id));
+      await db.delete(revisionTmo).where(eq(revisionTmo.modelId, dup.id));
+      await db.delete(models).where(eq(models.id, dup.id));
+    }
+  }
+
+  // Limpar ids removidos de visual_builder.modelOrder se presente
+  if (removedModelIds.length > 0) {
+    const [vbRow] = await db
+      .select()
+      .from(siteSettings)
+      .where(eq(siteSettings.key, 'visual_builder'));
+    if (vbRow?.value) {
+      try {
+        const parsed = JSON.parse(vbRow.value) as Record<string, unknown>;
+        if (Array.isArray(parsed.modelOrder)) {
+          const removeSet = new Set(removedModelIds);
+          parsed.modelOrder = parsed.modelOrder.filter((id) => !removeSet.has(Number(id)));
+          await db
+            .update(siteSettings)
+            .set({ value: JSON.stringify(parsed) })
+            .where(eq(siteSettings.key, 'visual_builder'));
+        }
+      } catch {
+        // ignore invalid JSON
+      }
+    }
+  }
+
+  // 3. Remover óleos e filtros duplicados em revision_parts
+  const allRevParts = await db.select().from(revisionParts);
+  const byModelRev = new Map<string, Array<(typeof allRevParts)[number]>>();
+  for (const row of allRevParts) {
+    const k = `${row.modelId}:${row.revisionNumber}`;
+    const list = byModelRev.get(k) || [];
+    list.push(row);
+    byModelRev.set(k, list);
+  }
+  const modelKeyById = new Map<number, string>();
+  for (const m of allModels) {
+    if (removedModelIds.includes(m.id)) continue;
+    modelKeyById.set(m.id, normalizeModelCatalogKey(m.name));
+  }
+
+  const idsToDelete: number[] = [];
+  for (const [k, rows] of byModelRev.entries()) {
+    const [modelIdStr, revStr] = k.split(':');
+    const modelId = Number(modelIdStr);
+    const rev = Number(revStr);
+    const catalogKey = modelKeyById.get(modelId) || '';
+    const canons = new Set(rows.map((r) => normalizeCanonicalPartCode(r.partCode)));
+
+    // Se houver 082342MAK1LD1 (Full Synthetic) e 08233M99200 (Semissintético), manter apenas o Full Synthetic pré-existente
+    if (canons.has('082342MAK1LD1') && canons.has('08233M99200')) {
+      for (const r of rows) {
+        if (normalizeCanonicalPartCode(r.partCode) === '08233M99200') {
+          idsToDelete.push(r.id);
+        }
+      }
+    }
+
+    // Se houver 15410MFJD02 e 15410MFJD01, remover o código legado duplicado
+    if (canons.has('15410MFJD02') && canons.has('15410MFJD01')) {
+      for (const r of rows) {
+        if (normalizeCanonicalPartCode(r.partCode) === '15410MFJD01') {
+          idsToDelete.push(r.id);
+        }
+      }
+    }
+
+    // Para NC 750X DCT, Africa Twin DCT e Gold Wing: CSV usa apenas 15412MGSD21 nas revisões 1 e 5
+    if (
+      catalogKey === 'nc750xdct' ||
+      catalogKey === 'crf1100africatwindct' ||
+      catalogKey === 'gl1800goldwing'
+    ) {
+      for (const r of rows) {
+        const c = normalizeCanonicalPartCode(r.partCode);
+        if (c === '15412MGSD01') idsToDelete.push(r.id);
+        if (c === '15412MGSD21' && rev !== 1 && rev !== 5) idsToDelete.push(r.id);
+      }
+    }
+    // Para X-ADV: 15412MGSD01 só consta nas revisões 1 e 5 (2022~2025)
+    if (catalogKey === 'xadv' && rev !== 1 && rev !== 5) {
+      for (const r of rows) {
+        if (normalizeCanonicalPartCode(r.partCode) === '15412MGSD01') {
+          idsToDelete.push(r.id);
+        }
+      }
+    }
+  }
+
+  for (const id of new Set(idsToDelete)) {
+    await db.delete(revisionParts).where(eq(revisionParts.id, id));
+  }
+
+  await db
+    .insert(siteSettings)
+    .values({ key: 'catalog_honda_csv_final_2026_v2', value: '1' })
+    .onConflictDoUpdate({
+      target: siteSettings.key,
+      set: { value: '1' },
+    });
+}
+
 async function backfillPartsContingencyFallbackIfNeeded(): Promise<void> {
   const settingsRows = await db
     .select()
@@ -503,6 +665,7 @@ async function runInitialSeedIfEmpty(): Promise<void> {
   const [{ total: adminTotal }] = await db.select({ total: count() }).from(admins);
   if (Number(segTotal) > 0 && Number(adminTotal) > 0) {
     await runCatalogAndTmoBackfillIfNeeded();
+    await runCatalogV2CleanupIfNeeded();
     await backfillPartsContingencyFallbackIfNeeded();
     seededDone = true;
     return;
@@ -924,6 +1087,7 @@ async function runInitialSeedIfEmpty(): Promise<void> {
   });
 
   await runCatalogAndTmoBackfillIfNeeded();
+  await runCatalogV2CleanupIfNeeded();
   await backfillPartsContingencyFallbackIfNeeded();
   seededDone = true;
 }

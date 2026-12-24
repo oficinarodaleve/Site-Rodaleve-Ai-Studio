@@ -205,3 +205,81 @@ test('Seletor de variantes (ex.: X-ADV 2022~2025 vs 2026) aplica peças e pendê
   assert.equal(summaryOld.hasPendingPrices, true);
   assert.deepEqual(summaryOld.pendingPriceCodes, ['15412MGSD01']);
 });
+
+test('Trava contra dois óleos somados, aviso de revisão sem peças (TMO) e kit sem preço', async () => {
+  const {
+    NO_PARTS_INSPECTION_NOTICE,
+    formatKitAlternativeText,
+    isInspectionOnlyRevision,
+    isEngineOilPart,
+  } = await import('../src/utils/pricing.ts');
+  const { buildWhatsAppScheduleMessage } = await import('../src/utils/whatsappSchedule.ts');
+
+  const adm = buildEmbeddedAdminBootstrapData();
+  const partsMap = Object.fromEntries(adm.parts.map((p) => [p.code, p]));
+
+  // 1) Injetando dois óleos obrigatórios no mesmo (model, rev), apenas um entra no total
+  const testRevParts = [
+    { id: 1, model_id: 999, revision_number: 1, part_code: '08233M99200', quantity: 2700 },
+    { id: 2, model_id: 999, revision_number: 1, part_code: '082342MAK1LD1', quantity: 1 },
+  ];
+  const dupOilSummary = computeModelRevision(999, 1, testRevParts, partsMap, null, {
+    oilLiters: 2.7,
+    oilSaleMode: 'closed_bottle_1l',
+  });
+  const oilItems = dupOilSummary.items.filter((i) => !i.part.is_optional && isEngineOilPart(i.part));
+  assert.equal(oilItems.length, 1, 'Nunca deve somar dois óleos de motor diferentes');
+
+  // 2) Nenhum modelo/revisão do bootstrap pode ter >1 óleo obrigatório
+  for (const m of adm.models) {
+    for (let rev = 1; rev <= 7; rev++) {
+      const s = computeModelRevision(m.id, rev, adm.revision_parts, partsMap, m.labor_price, {
+        oilLiters: m.oil_liters,
+        oilSaleMode: m.oil_sale_mode,
+      });
+      const oils = s.items.filter((i) => !i.part.is_optional && isEngineOilPart(i.part));
+      assert.ok(oils.length <= 1, `${m.name} rev ${rev} tem mais de 1 óleo`);
+    }
+  }
+
+  // 3) Revisão sem troca de peças (ex.: CB 500X rev 6) usa aviso exato e total = somente mão de obra
+  const cb500x = adm.models.find((m) => m.name === 'CB 500X');
+  assert.ok(cb500x);
+  const cbRev6 = computeModelRevision(cb500x.id, 6, adm.revision_parts, partsMap, 440, {
+    oilLiters: cb500x.oil_liters,
+    oilSaleMode: cb500x.oil_sale_mode,
+    tmoHours: 0.7,
+  });
+  assert.equal(isInspectionOnlyRevision(cbRev6), true);
+  const msgRev6 = buildWhatsAppScheduleMessage({
+    model: cb500x,
+    revisionNumber: 6,
+    revisionLabel: '6ª Revisão',
+    summary: cbRev6,
+    includeOptionals: true,
+  });
+  assert.ok(msgRev6.includes(NO_PARTS_INSPECTION_NOTICE));
+  assert.ok(msgRev6.includes('440,00'));
+  assert.equal(msgRev6.includes('Kit Limpeza'), false);
+
+  // 4) Kit Revisão sempre no formato 'ou Kit Revisão código X, consultar valor' sem preço do kit
+  assert.equal(
+    formatKitAlternativeText('0123BK62305'),
+    'ou Kit Revisão código 0123BK62305, consultar valor'
+  );
+  const pop = adm.models.find((m) => m.name === 'POP 110i');
+  assert.ok(pop);
+  const popRev3 = computeModelRevision(pop.id, 3, adm.revision_parts, partsMap, null, {
+    oilLiters: pop.oil_liters,
+    oilSaleMode: pop.oil_sale_mode,
+  });
+  const msgPop3 = buildWhatsAppScheduleMessage({
+    model: pop,
+    revisionNumber: 3,
+    revisionLabel: '3ª Revisão',
+    summary: popRev3,
+    includeOptionals: false,
+  });
+  assert.ok(msgPop3.includes('ou Kit Revisão código 0123BK62305, consultar valor'));
+  assert.equal(msgPop3.includes('157,37'), false, 'Preço do kit não deve ser exibido');
+});

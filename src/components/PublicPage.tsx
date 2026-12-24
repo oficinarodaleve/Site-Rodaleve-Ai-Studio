@@ -69,12 +69,15 @@ import {
   computeRevisionTotalWithSelectedOptionals,
   formatBRL,
   formatExactOilQuantity,
+  formatKitAlternativeText,
   formatLitersPT,
   formatPartQuantity,
   formatTmoHours,
   getLaborBadgeText,
   isFreeLaborRevision,
+  isInspectionOnlyRevision,
   isPartPricePending,
+  NO_PARTS_INSPECTION_NOTICE,
   stripOptionalTag,
 } from '../utils/pricing';
 import {
@@ -3222,8 +3225,11 @@ export function PublicPage({
                         ({ model, summary, variantsGroup, activeVariantPdf, isVisuallyHidden }, slideIdx) => {
                         const categoryLabel = segmentNameMap[model.segment_slug] || 'Street';
                         const revTitleUpper = `${dict.totalOfPrefix} ${revisionLabel.toUpperCase()}`;
+                        const isInspectionOnly = isInspectionOnlyRevision(summary);
                         const mandatoryItems = summary.items.filter(({ part }) => !part.is_optional);
-                        const optionalItems = summary.items.filter(({ part }) => part.is_optional);
+                        const optionalItems = isInspectionOnly
+                          ? []
+                          : summary.items.filter(({ part }) => part.is_optional);
                         const selectedOptionalCodes = optionalItems
                           .filter(({ part }) =>
                             isOptionalPartSelected(model.id, selectedRevision, part.code)
@@ -3231,10 +3237,12 @@ export function PublicPage({
                           .map(({ part }) => part.code);
                         const selectedOptionalSet = new Set(selectedOptionalCodes);
                         const includeOptionals = selectedOptionalCodes.length > 0;
-                        const activeTotal = computeRevisionTotalWithSelectedOptionals(
-                          summary,
-                          selectedOptionalSet
-                        );
+                        const activeTotal = isInspectionOnly
+                          ? summary.laborCost
+                          : computeRevisionTotalWithSelectedOptionals(
+                              summary,
+                              selectedOptionalSet
+                            );
                         const activeItemsCount =
                           mandatoryItems.length + selectedOptionalCodes.length;
                         const isHighlighted = highlightedModelId === model.id;
@@ -3466,9 +3474,13 @@ export function PublicPage({
                                         <p className="font-display text-xl font-extrabold text-brand-text tabular-nums sm:text-2xl">
                                           {activeTotal > 0
                                             ? formatBRL(activeTotal)
-                                            : summary.hasPendingPrices
-                                              ? 'Preço pendente'
-                                              : formatBRL(activeTotal)}
+                                            : isInspectionOnly
+                                              ? isFreeLabor
+                                                ? 'Gratuita'
+                                                : 'Sob consulta'
+                                              : summary.hasPendingPrices
+                                                ? 'Preço pendente'
+                                                : formatBRL(activeTotal)}
                                         </p>
                                         <p className="text-[11px] font-semibold text-ink/75 tabular-nums">
                                           {activeItemsCount}{' '}
@@ -3602,25 +3614,30 @@ export function PublicPage({
                                     data-capture-scroll-list="true"
                                     className="max-h-[260px] flex-1 overflow-y-auto px-5"
                                   >
-                                    {summary.items.length === 0 &&
-                                    summary.kitItems.length === 0 &&
-                                    (isFreeLabor || summary.laborCost <= 0) ? (
-                                      <p className="py-8 text-center text-xs text-ink-muted">
-                                        {summary.tmoHours !== null && summary.tmoHours > 0
-                                          ? `Revisão de verificação/inspeção conforme manual Honda (sem troca obrigatória de peças nesta etapa · TMO: ${formatTmoHours(summary.tmoHours)}).`
-                                          : dict.noPartsLinked}
-                                      </p>
+                                    {isInspectionOnly ? (
+                                      <div className="my-3 space-y-2.5 rounded-xl border border-amber-300/70 bg-amber-50/70 p-3.5 text-xs leading-relaxed text-ink dark:border-amber-800/70 dark:bg-amber-950/35">
+                                        <p className="font-medium text-ink">
+                                          {NO_PARTS_INSPECTION_NOTICE}
+                                        </p>
+                                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-300/60 pt-2 text-[11px] font-semibold text-ink/85 dark:border-amber-800/60">
+                                          <span>
+                                            {isFreeLabor
+                                              ? 'Mão de obra gratuita (1ª e 2ª revisão)'
+                                              : summary.tmoHours !== null && summary.tmoHours > 0
+                                                ? `Mão de obra conforme TMO: ${formatTmoHours(summary.tmoHours)}`
+                                                : 'Mão de obra conforme tabela / manual'}
+                                          </span>
+                                          <span className="font-bold text-ink tabular-nums">
+                                            {!isFreeLabor && summary.laborCost > 0
+                                              ? formatBRL(summary.laborCost)
+                                              : isFreeLabor
+                                                ? 'R$ 0,00'
+                                                : 'Consultar valor'}
+                                          </span>
+                                        </div>
+                                      </div>
                                     ) : (
                                       <>
-                                        {mandatoryItems.length === 0 &&
-                                          summary.kitItems.length === 0 &&
-                                          summary.tmoHours !== null &&
-                                          summary.tmoHours > 0 && (
-                                            <div className="mt-2.5 mb-1 rounded-lg border border-border bg-surface/75 px-3 py-2 text-[11px] text-ink-muted">
-                                              Revisão de verificação/inspeção conforme manual Honda (TMO:{' '}
-                                              {formatTmoHours(summary.tmoHours)}).
-                                            </div>
-                                          )}
                                         {optionalItems.length > 0 &&
                                           (mandatoryItems.length > 0 ||
                                             (!isFreeLabor && summary.laborCost > 0)) && (
@@ -3792,38 +3809,16 @@ export function PublicPage({
                                           </div>
                                         )}
                                         {summary.kitItems && summary.kitItems.length > 0 && (
-                                          <div className="my-2 rounded-xl border border-border bg-surface/80 p-3">
-                                            <div className="flex flex-wrap items-center justify-between gap-1.5">
-                                              <span className="text-[10px] font-bold uppercase tracking-wider text-brand-text">
-                                                Opção alternativa com Kit de Revisão Honda
-                                              </span>
-                                              <span className="text-[10px] font-medium text-ink-muted">
-                                                Não somado às peças avulsas
-                                              </span>
-                                            </div>
-                                            <div className="mt-1.5 divide-y divide-border/70">
-                                              {summary.kitItems.map(
-                                                ({ revisionPart, part, lineTotal, pendingPrice }) => (
-                                                  <div
-                                                    key={`kit-${revisionPart.id}-${part.code}`}
-                                                    className="flex items-start justify-between gap-3 py-1.5"
-                                                  >
-                                                    <div className="min-w-0">
-                                                      <p className="text-xs font-semibold text-ink">
-                                                        {part.description}
-                                                      </p>
-                                                      <p className="part-code-mono text-[11px] text-ink-muted">
-                                                        {dict.codePrefix} {part.code}
-                                                      </p>
-                                                    </div>
-                                                    <span className="shrink-0 text-xs font-bold text-ink tabular-nums">
-                                                      {pendingPrice
-                                                        ? 'Preço pendente'
-                                                        : formatBRL(lineTotal)}
-                                                    </span>
-                                                  </div>
-                                                )
-                                              )}
+                                          <div className="my-2 rounded-xl border border-border bg-surface/80 px-3 py-2.5">
+                                            <div className="space-y-1">
+                                              {summary.kitItems.map(({ revisionPart, part }) => (
+                                                <p
+                                                  key={`kit-${revisionPart.id}-${part.code}`}
+                                                  className="text-xs font-medium text-ink"
+                                                >
+                                                  {formatKitAlternativeText(part.code)}
+                                                </p>
+                                              ))}
                                             </div>
                                           </div>
                                         )}
@@ -3851,19 +3846,29 @@ export function PublicPage({
                                           {revTitleUpper}
                                         </p>
                                         <p className="text-[11px] text-on-brand/90 tabular-nums">
-                                          {dict.withoutOptionals}:{' '}
-                                          {formatBRL(summary.totalWithoutOptionals)}
-                                          {summary.hasPendingPrices
-                                            ? ` (+ ${summary.pendingPriceCount} pend.)`
-                                            : ''}
+                                          {isInspectionOnly
+                                            ? !isFreeLabor && summary.tmoHours !== null && summary.tmoHours > 0
+                                              ? `Somente mão de obra (TMO: ${formatTmoHours(summary.tmoHours)})`
+                                              : isFreeLabor
+                                                ? 'Apenas verificações · mão de obra gratuita'
+                                                : 'Somente mão de obra (complementos à parte)'
+                                            : `${dict.withoutOptionals}: ${formatBRL(summary.totalWithoutOptionals)}${
+                                                summary.hasPendingPrices
+                                                  ? ` (+ ${summary.pendingPriceCount} pend.)`
+                                                  : ''
+                                              }`}
                                         </p>
                                       </div>
                                       <p className="font-display text-lg font-extrabold tracking-tight tabular-nums sm:text-xl">
                                         {activeTotal > 0
                                           ? formatBRL(activeTotal)
-                                          : summary.hasPendingPrices
-                                            ? 'Sob consulta'
-                                            : formatBRL(activeTotal)}
+                                          : isInspectionOnly
+                                            ? isFreeLabor
+                                              ? 'Gratuita'
+                                              : 'Sob consulta'
+                                            : summary.hasPendingPrices
+                                              ? 'Sob consulta'
+                                              : formatBRL(activeTotal)}
                                       </p>
                                     </div>
 

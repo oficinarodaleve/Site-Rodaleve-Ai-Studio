@@ -395,7 +395,7 @@ export function buildEmbeddedPublicBootstrapData(): PublicBootstrapData {
     calculator_settings: catalog.calculator_settings,
     extra_config: {
       ...(readLocalExtraConfig() || {}),
-      catalog_version: 'csv_final_2026_v1',
+      catalog_version: 'csv_final_2026_v2',
     },
     panel_modules: {
       lock_enabled: true,
@@ -418,7 +418,7 @@ export function readCachedOrEmbeddedPublicBootstrap(): PublicBootstrapData {
         const parsed = JSON.parse(cached) as unknown;
         const normalized = normalizePublicBootstrapData(parsed);
         const hasUpdatedCatalog =
-          normalized.extra_config?.catalog_version === 'csv_final_2026_v1' &&
+          normalized.extra_config?.catalog_version === 'csv_final_2026_v2' &&
           normalized.models.length >= 25;
         if (hasUpdatedCatalog && normalized.models.length > 0 && normalized.revision_tabs.length > 0) {
           return normalized;

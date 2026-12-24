@@ -8,11 +8,14 @@ import {
   comparePartNamesPT,
   computeRevisionTotalWithSelectedOptionals,
   formatBRL,
+  formatKitAlternativeText,
   formatLitersPT,
   formatTmoHours,
   getLaborBadgeText,
   isFreeLaborRevision,
+  isInspectionOnlyRevision,
   isPartPricePending,
+  NO_PARTS_INSPECTION_NOTICE,
   stripOptionalTag,
 } from '../utils/pricing';
 import { formatKmPT } from '../utils/revisionCalculator';
@@ -62,11 +65,16 @@ export function WhatsAppScheduleModal({
   const [selectedUnitId, setSelectedUnitId] = useState<string>(
     units[0]?.id || 'vitoria-da-conquista'
   );
+  const isInspectionOnly = useMemo(
+    () => isInspectionOnlyRevision(summary),
+    [summary]
+  );
   const optionalItems = useMemo(
-    () => summary.items.filter(({ part }) => part.is_optional),
-    [summary.items]
+    () => (isInspectionOnly ? [] : summary.items.filter(({ part }) => part.is_optional)),
+    [summary.items, isInspectionOnly]
   );
   const [selectedOptionalCodes, setSelectedOptionalCodes] = useState<Set<string>>(() => {
+    if (isInspectionOnlyRevision(summary)) return new Set();
     if (initialSelectedOptionalCodes !== undefined) {
       return new Set(initialSelectedOptionalCodes);
     }
@@ -114,15 +122,20 @@ export function WhatsAppScheduleModal({
 
   const activeItems = useMemo(
     () =>
-      summary.items
-        .filter(({ part }) => !part.is_optional || selectedOptionalCodes.has(part.code))
-        .sort((a, b) => comparePartNamesPT(a.part.description, b.part.description)),
-    [summary.items, selectedOptionalCodes]
+      isInspectionOnly
+        ? []
+        : summary.items
+            .filter(({ part }) => !part.is_optional || selectedOptionalCodes.has(part.code))
+            .sort((a, b) => comparePartNamesPT(a.part.description, b.part.description)),
+    [summary.items, selectedOptionalCodes, isInspectionOnly]
   );
 
   const estimatedTotal = useMemo(
-    () => computeRevisionTotalWithSelectedOptionals(summary, selectedOptionalCodes),
-    [summary, selectedOptionalCodes]
+    () =>
+      isInspectionOnly
+        ? summary.laborCost
+        : computeRevisionTotalWithSelectedOptionals(summary, selectedOptionalCodes),
+    [summary, selectedOptionalCodes, isInspectionOnly]
   );
 
   const isFreeLabor = isFreeLaborRevision(revisionNumber);
@@ -381,10 +394,12 @@ export function WhatsAppScheduleModal({
             )}
 
             {activeItems.length === 0 ? (
-              <p className="mt-3 text-xs text-ink-muted">
+              <p className="mt-3 text-xs leading-relaxed text-ink-muted">
                 {calculatorContext && !calculatorContext.hasCatalogEstimate
                   ? 'Modelo genérico ou revisão fora da tabela base: nossa equipe confirmará peças e orçamento personalizado no WhatsApp.'
-                  : dict.modalNoParts}
+                  : isInspectionOnly
+                    ? NO_PARTS_INSPECTION_NOTICE
+                    : dict.modalNoParts}
               </p>
             ) : (
               <ul
@@ -432,22 +447,11 @@ export function WhatsAppScheduleModal({
             )}
 
             {summary.kitItems && summary.kitItems.length > 0 && (
-              <div className="mt-2.5 rounded-lg border border-border bg-card px-2.5 py-2 text-[11px]">
-                <p className="font-bold text-ink">
-                  Opção alternativa: Kit de Revisão fechado (não somado acima)
-                </p>
+              <div className="mt-2.5 rounded-lg border border-border bg-card px-2.5 py-2 text-[11px] font-medium text-ink">
                 {summary.kitItems.map((kit) => (
-                  <div
-                    key={`modal-kit-${kit.revisionPart.id}-${kit.part.code}`}
-                    className="mt-1 flex items-center justify-between gap-2 text-ink-muted"
-                  >
-                    <span className="truncate">
-                      {kit.part.description} ({kit.part.code})
-                    </span>
-                    <span className="shrink-0 font-bold text-ink tabular-nums">
-                      {kit.pendingPrice ? 'Preço pendente' : formatBRL(kit.lineTotal)}
-                    </span>
-                  </div>
+                  <p key={`modal-kit-${kit.revisionPart.id}-${kit.part.code}`}>
+                    {formatKitAlternativeText(kit.part.code)}
+                  </p>
                 ))}
               </div>
             )}

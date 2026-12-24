@@ -34,9 +34,12 @@ import {
   comparePartNamesPT,
   computeModelRevision,
   formatBRL,
+  formatKitAlternativeText,
   formatTmoHours,
   isFreeLaborRevision,
+  isInspectionOnlyRevision,
   isPartPricePending,
+  NO_PARTS_INSPECTION_NOTICE,
 } from '../utils/pricing';
 import {
   DEFAULT_CALCULATOR_SETTINGS,
@@ -489,7 +492,11 @@ export function RevisionCalculatorSection({
         tmoHours: tmoMap[`${selectedModel.id}_${revNum}`] ?? null,
       }
     );
-    const hasLinkedData = summary.items.length > 0 || summary.laborCost > 0;
+    const hasLinkedData =
+      summary.items.length > 0 ||
+      summary.kitItems.length > 0 ||
+      summary.laborCost > 0 ||
+      (summary.tmoHours !== null && summary.tmoHours > 0);
     return hasTab && hasLinkedData ? summary : null;
   };
 
@@ -507,16 +514,30 @@ export function RevisionCalculatorSection({
         tmoHours: tmoMap[`${selectedModel.id}_${targetRevisionNumber}`] ?? null,
       }
     );
-    const hasLinkedParts = summary.items.length > 0 || summary.laborCost > 0;
+    const hasLinkedParts =
+      summary.items.length > 0 ||
+      summary.kitItems.length > 0 ||
+      summary.laborCost > 0 ||
+      (summary.tmoHours !== null && summary.tmoHours > 0);
     return hasLinkedParts && matchedTab ? summary : null;
   }, [selectedModel, targetRevisionNumber, revisionParts, partsMap, matchedTab, tmoMap]);
 
+  const isEstimateInspectionOnly = useMemo(
+    () => (modelEstimate ? isInspectionOnlyRevision(modelEstimate) : false),
+    [modelEstimate]
+  );
+
+  const estimateDisplayTotal = useMemo(() => {
+    if (!modelEstimate) return 0;
+    return isEstimateInspectionOnly ? modelEstimate.laborCost : modelEstimate.totalWithOptionals;
+  }, [modelEstimate, isEstimateInspectionOnly]);
+
   const sortedPreviewItems = useMemo(() => {
-    if (!modelEstimate) return [];
+    if (!modelEstimate || isEstimateInspectionOnly) return [];
     return [...modelEstimate.items].sort((a, b) =>
       comparePartNamesPT(a.part.description, b.part.description)
     );
-  }, [modelEstimate]);
+  }, [modelEstimate, isEstimateInspectionOnly]);
 
   const formatDurationBreakdown = (bd: { months: number; days: number }) => {
     const parts: string[] = [];
@@ -1050,7 +1071,11 @@ export function RevisionCalculatorSection({
                     </span>
                     {selectedModel && modelEstimate && (
                       <span className="inline-flex items-center rounded-md border border-border bg-card px-2 py-0.5 font-mono text-xs font-bold text-ink tabular-nums">
-                        {formatBRL(modelEstimate.totalWithOptionals)}
+                        {estimateDisplayTotal > 0
+                          ? formatBRL(estimateDisplayTotal)
+                          : isEstimateInspectionOnly && targetRevisionNumber && isFreeLaborRevision(targetRevisionNumber)
+                            ? 'Mão de obra gratuita'
+                            : 'Sob consulta'}
                       </span>
                     )}
                   </div>
@@ -1415,22 +1440,30 @@ export function RevisionCalculatorSection({
                       </p>
                       <div className="mt-1.5 flex flex-wrap items-baseline gap-2.5">
                         <span className="font-display text-2xl font-extrabold text-ink tabular-nums">
-                          {modelEstimate.totalWithOptionals > 0
-                            ? formatBRL(modelEstimate.totalWithOptionals)
-                            : modelEstimate.hasPendingPrices
-                              ? 'Preço pendente'
-                              : formatBRL(modelEstimate.totalWithOptionals)}
+                          {estimateDisplayTotal > 0
+                            ? formatBRL(estimateDisplayTotal)
+                            : isEstimateInspectionOnly
+                              ? isFreeLaborRevision(targetRevisionNumber)
+                                ? 'Mão de obra gratuita'
+                                : 'Sob consulta'
+                              : modelEstimate.hasPendingPrices
+                                ? 'Preço pendente'
+                                : formatBRL(estimateDisplayTotal)}
                         </span>
                         <span className="text-sm font-normal text-gray-600 dark:text-gray-300 tabular-nums">
-                          ({modelEstimate.items.length}{' '}
-                          {modelEstimate.items.length === 1 ? 'item' : 'itens'}
-                          {modelEstimate.hasPendingPrices
-                            ? ` · + ${modelEstimate.pendingPriceCount} pend.`
-                            : ''}{' '}
-                          ·{' '}
+                          (
+                          {isEstimateInspectionOnly
+                            ? 'Apenas verificações · '
+                            : `${modelEstimate.items.length} ${modelEstimate.items.length === 1 ? 'item' : 'itens'}${
+                                modelEstimate.hasPendingPrices
+                                  ? ` · + ${modelEstimate.pendingPriceCount} pend.`
+                                  : ''
+                              } · `}
                           {isFreeLaborRevision(targetRevisionNumber)
                             ? laborTexts.freeBadge
-                            : `${laborTexts.laborItemLabel}: ${formatBRL(modelEstimate.laborCost)}`}
+                            : modelEstimate.laborCost > 0
+                              ? `${laborTexts.laborItemLabel}: ${formatBRL(modelEstimate.laborCost)}`
+                              : laborTexts.paidBadge}
                           {modelEstimate.tmoHours !== null && modelEstimate.tmoHours > 0
                             ? ` · TMO: ${formatTmoHours(modelEstimate.tmoHours)}`
                             : ''}
@@ -1462,6 +1495,12 @@ export function RevisionCalculatorSection({
                       </button>
                     </div>
                   </div>
+
+                  {isEstimateInspectionOnly && (
+                    <div className="rounded-xl border border-amber-300/70 bg-amber-50/70 px-3.5 py-3 text-xs leading-relaxed text-ink dark:border-amber-800/70 dark:bg-amber-950/35">
+                      {NO_PARTS_INSPECTION_NOTICE}
+                    </div>
+                  )}
 
                   {sortedPreviewItems.length > 0 && (
                     <ul className="divide-y divide-border/70 border-t border-border pt-2">
@@ -1498,15 +1537,9 @@ export function RevisionCalculatorSection({
                   )}
 
                   {modelEstimate.kitItems && modelEstimate.kitItems.length > 0 && (
-                    <div className="rounded-lg border border-border bg-card/80 px-3 py-2 text-xs text-ink-muted">
-                      <span className="font-bold text-ink">
-                        Opção alternativa com Kit de Revisão fechado (não somado acima):{' '}
-                      </span>
+                    <div className="rounded-lg border border-border bg-card/80 px-3 py-2 text-xs font-medium text-ink">
                       {modelEstimate.kitItems
-                        .map(
-                          (kit) =>
-                            `${kit.part.description} (${kit.part.code}): ${kit.pendingPrice ? 'Preço pendente' : formatBRL(kit.lineTotal)}`
-                        )
+                        .map((kit) => formatKitAlternativeText(kit.part.code))
                         .join(' · ')}
                     </div>
                   )}
