@@ -47,6 +47,15 @@ import {
   subscribeStaffProfiles,
   type StaffProfileDoc,
 } from '../../lib/staffProfiles';
+import {
+  findCachedStaffPhoto,
+  loadAllCachedStaffPhotos,
+  loadAllCachedStaffPhotosSync,
+  sanitizeStaffPhotoSourceUrl,
+  saveStaffPhotoToCacheSync,
+  syncStaffTeamPhotosToCacheSync,
+  type CachedStaffPhotoEntry,
+} from '../../lib/staffPhotoCache';
 import { StaffAccessPanel } from './StaffAccessPanel';
 import { StaffFirebaseAuthCard } from '../internal/StaffFirebaseAuthCard';
 import { LocalExcelImportSection } from '../internal/LocalExcelImportSection';
@@ -190,6 +199,7 @@ import {
   normalizePlate,
   sanitizeInsurerEntityType,
   sanitizeOpenedAtDate,
+  sanitizePlateAndChassi,
   saveSeguradorasOfflineCache,
   saveSeguradorasOutbox,
   toggleInsurerChecklistStep,
@@ -379,6 +389,9 @@ export function TabSeguradoras({
     saveCachedStaffProfiles(merged.profiles);
     return merged.combinedProfiles;
   });
+  const [cachedStaffPhotos, setCachedStaffPhotos] = useState<
+    Record<string, CachedStaffPhotoEntry>
+  >(() => loadAllCachedStaffPhotosSync());
   const [savingChecklistId, setSavingChecklistId] = useState<string | null>(null);
   const [releaseTermOrder, setReleaseTermOrder] = useState<InsurerOrder | null>(null);
   const [logosModalOpen, setLogosModalOpen] = useState(false);
@@ -762,6 +775,32 @@ export function TabSeguradoras({
   useEffect(() => {
     let cancelled = false;
 
+    if (user.avatar_url) {
+      saveStaffPhotoToCacheSync({
+        uid: auth.currentUser?.uid || String(user.id),
+        email: auth.currentUser?.email || user.email,
+        username: user.username,
+        name: user.name,
+        microworkAliases: user.microworkAliases,
+        photoDataUrl: user.avatar_url,
+        pendingSync: false,
+      });
+    }
+    if (consultants.length > 0) {
+      syncStaffTeamPhotosToCacheSync(
+        consultants.map((c) => ({
+          username: c.username,
+          name: c.display_name,
+          photoDataUrl: c.avatar_url,
+        }))
+      );
+    }
+    void loadAllCachedStaffPhotos().then((photoMap) => {
+      if (!cancelled) {
+        setCachedStaffPhotos(photoMap);
+      }
+    });
+
     void loadDataSourcesConfig().then((cfg) => {
       if (cancelled) return;
       if (cfg.seguradoras === 'api') {
@@ -881,6 +920,7 @@ export function TabSeguradoras({
               : null,
           });
           setCloudStaffProfiles(merged.combinedProfiles);
+          setCachedStaffPhotos(loadAllCachedStaffPhotosSync());
           const myMatch = findMatchingStaffProfile(merged.combinedProfiles, {
             uid: auth.currentUser?.uid || undefined,
             email: auth.currentUser?.email || user.email,
@@ -2125,11 +2165,14 @@ export function TabSeguradoras({
         let candidates: unknown[] = normalizedRows
           .map((item) => {
             const osNum = normalizeOsNumber(item.numeroOs);
-            const plateNorm = normalizePlate(item.placa);
+            const { plate: plateNorm, chassi: cleanChassi } = sanitizePlateAndChassi(
+              item.placa,
+              item.chassi
+            );
             if (!osNum && !plateNorm) return null;
             const insurerName = item.seguradora || item.tipo || 'Seguradora (MicroWork)';
             const extraParts: string[] = [];
-            if (item.chassi) extraParts.push(`Chassi: ${item.chassi}`);
+            if (cleanChassi) extraParts.push(`Chassi: ${cleanChassi}`);
             if (item.diasOficina > 0) extraParts.push(`Dias oficina: ${item.diasOficina}`);
             if (item.valorTotal > 0) {
               extraParts.push(`Total: R$ ${item.valorTotal.toFixed(2).replace('.', ',')}`);
@@ -2139,6 +2182,7 @@ export function TabSeguradoras({
               id: osNum ? `mw-os-${osNum}` : `mw-pl-${plateNorm}`,
               os_number: osNum,
               plate: plateNorm,
+              chassi: cleanChassi || undefined,
               bike_model: item.modelo,
               customer_name: item.cliente,
               whatsapp: '',
@@ -5107,6 +5151,23 @@ export function TabSeguradoras({
                 name: user.name,
               });
 
+          const cacheHit = findCachedStaffPhoto(
+            hasOrderConsultant
+              ? {
+                  uid: match?.uid,
+                  email: match?.email,
+                  username: orderUsername || match?.username,
+                  name: orderName || match?.name,
+                }
+              : {
+                  uid: auth.currentUser?.uid || match?.uid,
+                  email: user.email || match?.email,
+                  username: user.username || match?.username,
+                  name: user.name || match?.name,
+                },
+            cachedStaffPhotos
+          );
+
           const legacyFallback = hasOrderConsultant
             ? consultants.find(
                 (c) =>
@@ -5114,9 +5175,39 @@ export function TabSeguradoras({
                     normalizeConsultantUsername(c.username) ===
                       normalizeConsultantUsername(orderUsername)) ||
                   (orderName &&
-                    c.display_name.trim().toLowerCase() === orderName.toLowerCase())
+                    c.display_name.trim().toLowerCase() === orderName.toLowerCase()) ||
+                  (match?.username &&
+                    normalizeConsultantUsername(c.username) ===
+                      normalizeConsultantUsername(match.username))
               )
-            : undefined;
+            : consultants.find(
+                (c) =>
+                  user.username &&
+                  normalizeConsultantUsername(c.username) ===
+                    normalizeConsultantUsername(user.username)
+              );
+
+          const normOrderName = String(orderName || '').trim().toLowerCase();
+          const loggedUserMatchesOrder =
+            !hasOrderConsultant ||
+            Boolean(
+              orderUsername &&
+                user.username &&
+                normalizeConsultantUsername(orderUsername) ===
+                  normalizeConsultantUsername(user.username)
+            ) ||
+            Boolean(
+              normOrderName &&
+                (user.name.trim().toLowerCase() === normOrderName ||
+                  (user.microworkAliases || []).some(
+                    (a) => a.trim().toLowerCase() === normOrderName
+                  ))
+            ) ||
+            Boolean(
+              match?.email &&
+                user.email &&
+                match.email.trim().toLowerCase() === user.email.trim().toLowerCase()
+            );
 
           const resolvedName =
             match?.name ||
@@ -5126,9 +5217,11 @@ export function TabSeguradoras({
             user.name;
 
           const resolvedPhoto =
-            match?.photoDataUrl ||
-            legacyFallback?.avatar_url ||
-            (!hasOrderConsultant ? user.avatar_url || null : null);
+            sanitizeStaffPhotoSourceUrl(match?.photoDataUrl) ||
+            sanitizeStaffPhotoSourceUrl(cacheHit?.photoDataUrl) ||
+            sanitizeStaffPhotoSourceUrl(legacyFallback?.avatar_url) ||
+            (loggedUserMatchesOrder ? sanitizeStaffPhotoSourceUrl(user.avatar_url) : '') ||
+            null;
 
           return {
             name: resolvedName,

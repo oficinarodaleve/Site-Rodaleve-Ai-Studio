@@ -208,3 +208,36 @@ test('Seguradoras nunca troca Pessoa por Seguradora mesmo quando Seguradora vem 
   assert.equal(parsedAlt.rows[0].cells.seguradora, 'PRO MOTOS PROTEÇÃO VEICULAR');
 });
 
+test('Seguradoras reconhece placaVeiculo/PLACA, preserva placa em reimportações e não trata chassi como placa', () => {
+  const matrix = [
+    ['Emissão', 'Nº O.S.', 'Cliente', 'Seguradora', 'Modelo', 'placaVeiculo', 'Chassi', 'Total Serviço', 'Total Mercadoria', 'Valor Total'],
+    // Moto emplacada
+    ['12/03/2026', '88101', 'CARLOS SILVA', 'TOKIO MARINE SEGURADORA S/A', 'CG 160 TITAN', 'ABC1D23', '9C2KC2200MR011111', '200,00', '100,00', '300,00'],
+    // Moto 0km sem placa onde o Microwork exportou chassi na coluna Placa
+    ['12/03/2026', '88102', 'PEDRO SANTOS', 'Ative Motos', 'POP 110I', '9C2JB0100MR022222', '', '100,00', '50,00', '150,00'],
+  ];
+
+  const parsed = parseRowsMatrixForTab(matrix, 'seguradoras', 'placas.csv');
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  assert.equal(parsed.rows.length, 2);
+  assert.equal(parsed.rows[0].cells.placa, 'ABC1D23');
+  assert.equal(parsed.rows[0].cells.chassi, '9C2KC2200MR011111');
+  assert.equal(parsed.rows[1].cells.placa, '');
+  assert.equal(parsed.rows[1].cells.chassi, '9C2JB0100MR022222');
+
+  // Reimportação sem placa não pode apagar a placa existente de 88101
+  const reimportMatrix = [
+    ['Emissão', 'Nº O.S.', 'Cliente', 'Seguradora', 'Modelo', 'Placa do Veículo', 'Chassi', 'Total Serviço', 'Total Mercadoria', 'Valor Total'],
+    ['12/03/2026', '88101', 'CARLOS SILVA', 'TOKIO MARINE SEGURADORA S/A', 'CG 160 TITAN', '', '9C2KC2200MR011111', '200,00', '100,00', '300,00'],
+  ];
+  const reimported = parseRowsMatrixForTab(reimportMatrix, 'seguradoras', 'reimport.csv');
+  assert.equal(reimported.ok, true);
+  if (!reimported.ok) return;
+
+  const merged = mergeAndDeduplicateRows(parsed.rows, reimported.rows, 'seguradoras');
+  const os88101 = merged.mergedRows.find((r) => r.cells.numeroOs === '88101');
+  assert.equal(os88101?.cells.placa, 'ABC1D23');
+});
+
+

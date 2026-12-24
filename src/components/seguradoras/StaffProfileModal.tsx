@@ -28,6 +28,10 @@ import {
   hasFirebaseStaffSession,
   updateStaffProfileRoleOrStatus,
 } from '../../lib/staffProfiles';
+import {
+  deleteStaffPhotoFromCache,
+  saveStaffPhotoToCache,
+} from '../../lib/staffPhotoCache';
 
 export interface StaffProfileModalProps {
   open: boolean;
@@ -199,6 +203,11 @@ export function StaffProfileModal({
     setUploadingAvatar(true);
 
     try {
+      const compressedPromise = compressStaffPhotoFile(file).catch(() => ({
+        ok: false as const,
+        error: '',
+      }));
+
       let res: Response;
       try {
         const formData = new FormData();
@@ -221,16 +230,27 @@ export function StaffProfileModal({
         });
       }
 
+      const compressed = await compressedPromise;
+      const fullName = `${firstName.trim() || user.name} ${lastName.trim()}`.trim();
+
       if (!isJsonResponse(res)) {
         markStaticHostMode();
-        const compressed = await compressStaffPhotoFile(file);
         if (!compressed.ok) {
-          throw new Error(compressed.error);
+          throw new Error(compressed.error || 'Não foi possível processar a imagem.');
         }
         const dataUrl = compressed.dataUrl;
         const updated = user.username
           ? updateStaticStaffProfile(user.username, { avatar_url: dataUrl })
           : null;
+        await saveStaffPhotoToCache({
+          uid: auth.currentUser?.uid || String(user.id),
+          email: auth.currentUser?.email || user.email,
+          username: user.username,
+          name: fullName,
+          microworkAliases: user.microworkAliases,
+          photoDataUrl: dataUrl,
+          pendingSync: !hasFirebaseStaffSession(auth.currentUser),
+        });
         if (hasFirebaseStaffSession(auth.currentUser) && auth.currentUser) {
           await updateStaffProfileRoleOrStatus(
             auth.currentUser.uid,
@@ -253,7 +273,7 @@ export function StaffProfileModal({
               username: user.username,
               first_name: firstName.trim() || user.name,
               last_name: lastName.trim(),
-              display_name: `${firstName.trim() || user.name} ${lastName.trim()}`.trim(),
+              display_name: fullName,
               role: user.role === 'gestor' ? 'gestor' : 'consultant',
               whatsapp: whatsapp.trim(),
               avatar_url: dataUrl,
@@ -279,6 +299,29 @@ export function StaffProfileModal({
         throw new Error(data.error || 'Falha ao enviar foto de perfil.');
       }
 
+      const cachedPhotoPayload = compressed.ok ? compressed.dataUrl : data.avatar_url;
+      await saveStaffPhotoToCache({
+        uid: auth.currentUser?.uid || String(user.id),
+        email: auth.currentUser?.email || user.email,
+        username: user.username,
+        name: fullName,
+        microworkAliases: user.microworkAliases,
+        photoDataUrl: cachedPhotoPayload,
+        pendingSync: !hasFirebaseStaffSession(auth.currentUser),
+      });
+      if (hasFirebaseStaffSession(auth.currentUser) && auth.currentUser) {
+        await updateStaffProfileRoleOrStatus(
+          auth.currentUser.uid,
+          {
+            firstName: firstName.trim() || user.name,
+            lastName: lastName.trim(),
+            whatsapp: whatsapp.trim(),
+            photoDataUrl: cachedPhotoPayload,
+          },
+          { email: auth.currentUser.email || user.email }
+        ).catch(() => {});
+      }
+
       setAvatarUrl(data.avatar_url);
       URL.revokeObjectURL(localPreview);
       setPreviewObjectUrl(null);
@@ -293,10 +336,10 @@ export function StaffProfileModal({
             username: user.username,
             first_name: firstName.trim() || user.name,
             last_name: lastName.trim(),
-            display_name: `${firstName.trim() || user.name} ${lastName.trim()}`.trim(),
+            display_name: fullName,
             role: user.role === 'gestor' ? 'gestor' : 'consultant',
             whatsapp: whatsapp.trim(),
-            avatar_url: data.avatar_url,
+            avatar_url: cachedPhotoPayload,
           },
         ]).catch(() => {});
       }
@@ -338,6 +381,12 @@ export function StaffProfileModal({
               avatar_url: '',
             })
           : null;
+        await deleteStaffPhotoFromCache({
+          uid: auth.currentUser?.uid || String(user.id),
+          email: auth.currentUser?.email || user.email,
+          username: user.username,
+          name: user.name,
+        });
         if (hasFirebaseStaffSession(auth.currentUser) && auth.currentUser) {
           await updateStaffProfileRoleOrStatus(
             auth.currentUser.uid,
@@ -368,6 +417,24 @@ export function StaffProfileModal({
       };
       if (!res.ok || !data.ok) {
         throw new Error(data.error || 'Falha ao remover foto.');
+      }
+      await deleteStaffPhotoFromCache({
+        uid: auth.currentUser?.uid || String(user.id),
+        email: auth.currentUser?.email || user.email,
+        username: user.username,
+        name: user.name,
+      });
+      if (hasFirebaseStaffSession(auth.currentUser) && auth.currentUser) {
+        await updateStaffProfileRoleOrStatus(
+          auth.currentUser.uid,
+          {
+            firstName: firstName.trim() || user.name,
+            lastName: lastName.trim(),
+            whatsapp: whatsapp.trim(),
+            photoDataUrl: '',
+          },
+          { email: auth.currentUser.email || user.email }
+        ).catch(() => {});
       }
       if (data.token) setAdminToken(data.token);
       setAvatarUrl('');
@@ -472,6 +539,29 @@ export function StaffProfileModal({
       }
       if (data.token) {
         setAdminToken(data.token);
+      }
+      if (avatarUrl) {
+        await saveStaffPhotoToCache({
+          uid: auth.currentUser?.uid || String(user.id),
+          email: auth.currentUser?.email || user.email,
+          username: user.username,
+          name: `${trimmedFirst} ${lastName.trim()}`.trim(),
+          microworkAliases: user.microworkAliases,
+          photoDataUrl: avatarUrl,
+          pendingSync: !hasFirebaseStaffSession(auth.currentUser),
+        });
+      }
+      if (hasFirebaseStaffSession(auth.currentUser) && auth.currentUser) {
+        await updateStaffProfileRoleOrStatus(
+          auth.currentUser.uid,
+          {
+            firstName: trimmedFirst,
+            lastName: lastName.trim(),
+            whatsapp: whatsapp.trim(),
+            ...(avatarUrl ? { photoDataUrl: avatarUrl } : {}),
+          },
+          { email: auth.currentUser.email || user.email }
+        ).catch(() => {});
       }
       onUserUpdated?.(data.user);
       if (user.username) {

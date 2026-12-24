@@ -315,3 +315,44 @@ test('adapters perform zero network calls and all three internal tabs default to
   assert.match(segSrc, /Buscar via API MicroWork/);
   assert.match(segSrc, /dataSource === 'import' \? \(/);
 });
+
+test('adaptImportedRowsToInsurerOrders lê aliases legados (Placa, placaVeiculo) e limpa chassi gravado como placa', () => {
+  const legacyRows: ImportedSpreadsheetRow[] = [
+    {
+      id: 'leg-1',
+      dedupKey: 'k-leg-1',
+      cells: {
+        emissao: '20/12/2026',
+        numeroOs: '9901',
+        pessoa: 'Ana Paula',
+        seguradora: 'Ative Motos',
+        modelo: 'CG 160 Start',
+        placaVeiculo: 'OKL-2E45',
+        chassi: '9C2KC2200MR099901',
+        valorTotal: 400,
+      },
+    },
+    {
+      id: 'leg-2',
+      dedupKey: 'k-leg-2',
+      cells: {
+        emissao: '20/12/2026',
+        numeroOs: '9902',
+        pessoa: 'Bruno Costa',
+        seguradora: 'Pro Motos',
+        modelo: 'Biz 125',
+        Placa: '9C2JC56789S0', // chassi truncado vindo de cache antigo
+        chassi: '9C2JC56789S000002',
+        valorTotal: 250,
+      },
+    },
+  ];
+
+  const orders = adaptImportedRowsToInsurerOrders(legacyRows);
+  assert.equal(orders.length, 2);
+  assert.equal(orders[0].plate, 'OKL-2E45');
+  assert.equal(orders[0].chassi, '9C2KC2200MR099901');
+  assert.equal(orders[1].plate, '');
+  assert.equal(orders[1].chassi, '9C2JC56789S000002');
+});
+

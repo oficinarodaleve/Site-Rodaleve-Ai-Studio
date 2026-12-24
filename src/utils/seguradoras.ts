@@ -208,12 +208,146 @@ export function sanitizeInsurerEntityType(
   return fallbackName ? inferEntityTypeFromName(fallbackName) : 'Seguradora';
 }
 
-export function normalizePlate(raw: string): string {
-  return String(raw || '')
+const PLATE_PLACEHOLDER_SET = new Set([
+  '',
+  '-',
+  '--',
+  'NA',
+  'N/A',
+  'NI',
+  'SN',
+  'S/N',
+  'SP',
+  'S/P',
+  'SEMPLACA',
+  'SEMPLACAS',
+  '0KM',
+  'ZEROKM',
+  'ZERO',
+  'NAOINFORMADA',
+  'NAOINFORMADO',
+  'PENDENTE',
+  'AGUARDANDO',
+  'NULO',
+  'NULL',
+  'NONE',
+  'UNDEFINED',
+]);
+
+export function isPlaceholderPlateValue(raw: unknown): boolean {
+  const str = String(raw ?? '').trim();
+  if (!str) return true;
+  if (/^[-—–._/\s]+$/.test(str)) return true;
+  const ascii = str
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase();
+  const compact = ascii.replace(/[^A-Z0-9]/g, '');
+  if (!compact || PLATE_PLACEHOLDER_SET.has(compact) || PLATE_PLACEHOLDER_SET.has(ascii)) {
+    return true;
+  }
+  if (/^SEM\s*PLACA/.test(ascii) || /^S\s*\/\s*P\b/.test(ascii) || /^0+\s*KM$/.test(ascii)) {
+    return true;
+  }
+  return false;
+}
+
+export function isLikelyChassiValue(raw: unknown, relatedChassi?: unknown): boolean {
+  const compact = String(raw ?? '')
     .trim()
     .toUpperCase()
-    .replace(/[^A-Z0-9-]/g, '')
-    .slice(0, 12);
+    .replace(/[^A-Z0-9]/g, '');
+  if (!compact || isPlaceholderPlateValue(compact)) return false;
+
+  const chassiCompact = String(relatedChassi ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+  if (chassiCompact && chassiCompact.length >= 9) {
+    if (compact === chassiCompact) return true;
+    // Detecta fragmentos de chassi anteriormente truncados em 12 caracteres (bug legado .slice(0, 12))
+    if (compact.length >= 8 && chassiCompact.includes(compact)) return true;
+  }
+
+  // Placa brasileira (antiga AAA1234 ou Mercosul AAA1B23) sempre possui exatamente 7 caracteres alfanuméricos
+  if (compact.length >= 11 && compact.length <= 24 && /\d/.test(compact) && /[A-Z]/.test(compact)) {
+    return true;
+  }
+  // Fragmento de VIN/Chassi (ex.: 9C2KC2200MR0 truncado para 12 chars ou iniciado por dígito + letras)
+  if (compact.length >= 9 && compact.length <= 24) {
+    if (/^\d[A-Z0-9]{8,}$/.test(compact)) return true;
+    if (/\d/.test(compact) && /[A-Z]/.test(compact) && !/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(compact)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isValidPlateCandidate(raw: unknown, relatedChassi?: unknown): boolean {
+  if (isPlaceholderPlateValue(raw) || isLikelyChassiValue(raw, relatedChassi)) {
+    return false;
+  }
+  const compact = String(raw ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+  if (!compact) return false;
+  // Placa antiga (AAA1234) ou Mercosul (AAA1B23)
+  if (/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(compact)) {
+    return true;
+  }
+  return false;
+}
+
+export function sanitizePlateAndChassi(
+  rawPlate: unknown,
+  rawChassi?: unknown
+): { plate: string; chassi: string } {
+  const chassiStr = String(rawChassi ?? '').trim().toUpperCase();
+  const cleanChassi = isPlaceholderPlateValue(chassiStr)
+    ? ''
+    : chassiStr.replace(/[^A-Z0-9-]/g, '').slice(0, 24);
+  const chassiCompact = cleanChassi.replace(/[^A-Z0-9]/g, '');
+
+  const plateStr = String(rawPlate ?? '').trim().toUpperCase();
+  if (!plateStr || isPlaceholderPlateValue(plateStr)) {
+    return { plate: '', chassi: cleanChassi };
+  }
+
+  const plateCompact = plateStr.replace(/[^A-Z0-9]/g, '');
+  if (isLikelyChassiValue(plateStr, cleanChassi)) {
+    const recoveredChassi =
+      !cleanChassi && plateCompact.length >= 11 ? plateCompact.slice(0, 24) : cleanChassi;
+    return { plate: '', chassi: recoveredChassi };
+  }
+
+  if (isValidPlateCandidate(plateStr, cleanChassi)) {
+    const hyphenated = plateStr.replace(/[^A-Z0-9-]/g, '');
+    const formatted =
+      /^[A-Z]{3}-\d[A-Z0-9]\d{2}$/.test(hyphenated) ? hyphenated : plateCompact;
+    return { plate: formatted, chassi: cleanChassi };
+  }
+
+  if (chassiCompact && plateCompact.length >= 8 && chassiCompact.includes(plateCompact)) {
+    return { plate: '', chassi: cleanChassi };
+  }
+
+  return { plate: '', chassi: cleanChassi };
+}
+
+export function normalizePlate(raw: string): string {
+  const cleaned = String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]/g, '');
+  if (!cleaned || isPlaceholderPlateValue(cleaned) || isLikelyChassiValue(cleaned)) {
+    return '';
+  }
+  const compact = cleaned.replace(/[^A-Z0-9]/g, '');
+  if (compact.length > 8) return '';
+  if (/^[A-Z]{3}-\d[A-Z0-9]\d{2}$/.test(cleaned)) return cleaned;
+  if (/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(compact)) return compact;
+  return isValidPlateCandidate(cleaned) ? cleaned.slice(0, 8) : '';
 }
 
 export function normalizePlateKey(raw: string): string {
@@ -503,7 +637,18 @@ export function deduplicateInsurerOrdersByOs(orders: InsurerOrder[]): InsurerOrd
   const indexByOs = new Map<string, number>();
   const result: InsurerOrder[] = [];
 
-  for (const order of orders) {
+  for (const rawOrder of orders) {
+    const cleanVehicle = sanitizePlateAndChassi(rawOrder.plate, rawOrder.chassi);
+    const order: InsurerOrder =
+      cleanVehicle.plate !== (rawOrder.plate || '') ||
+      cleanVehicle.chassi !== (rawOrder.chassi || '')
+        ? {
+            ...rawOrder,
+            plate: cleanVehicle.plate,
+            ...(cleanVehicle.chassi ? { chassi: cleanVehicle.chassi } : { chassi: '' }),
+          }
+        : rawOrder;
+
     const key = normalizeOsDedupKey(order.os_number);
     if (!key || key === 'S/N' || key === 'SN' || key === '-') {
       result.push(order);
@@ -794,7 +939,9 @@ export function mergeImportedInsurerOrders(
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
     const item = raw as Partial<InsurerOrder>;
     const osNumber = normalizeOsNumber(String(item.os_number || ''));
-    const plate = normalizePlate(String(item.plate || ''));
+    const sanitizedVehicle = sanitizePlateAndChassi(item.plate, item.chassi);
+    const plate = sanitizedVehicle.plate;
+    const chassi = sanitizedVehicle.chassi;
     const customerName = String(item.customer_name || '').trim();
     if (!osNumber && !plate && !customerName) continue;
 
@@ -809,6 +956,7 @@ export function mergeImportedInsurerOrders(
       id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : createClientOrderId(),
       os_number: osNumber,
       plate,
+      ...(chassi ? { chassi } : {}),
       bike_model: String(item.bike_model || '').trim(),
       customer_name: customerName || 'Cliente não informado',
       whatsapp: String(item.whatsapp || '').trim(),

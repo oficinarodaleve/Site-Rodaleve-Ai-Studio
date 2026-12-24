@@ -36,10 +36,15 @@ import {
   mergeImportedInsurerOrders,
   sanitizeInsurerEntityType,
   sanitizeOpenedAtDate,
+  sanitizePlateAndChassi,
   saveSeguradorasOutbox,
   splitFullName,
   toggleInsurerChecklistStep,
 } from '../src/utils/seguradoras.ts';
+import {
+  buildReleaseTermConsultantSignatureHtml,
+  resolveReleaseTermVehicleInfo,
+} from '../src/utils/releaseTermHelpers.ts';
 
 function makeOrder(overrides: Partial<InsurerOrder> = {}): InsurerOrder {
   return {
@@ -711,4 +716,76 @@ test('11) Período padrão mês-até-hoje (America/Sao_Paulo), filtro por interv
   assert.equal(deduped[0].consultant_name, 'Ana Caroline');
   assert.equal(deduped[0].checklist.moto_chegou_foto_grupo?.completed, true);
 });
+
+test('12) Placa vs Chassi e declaração do Termo de Liberação sem placa fictícia nem "placa —"', () => {
+  // Placa válida preservada (Mercosul e cinza)
+  assert.deepEqual(sanitizePlateAndChassi('abc1d23', '9C2KC2200MR012345'), {
+    plate: 'ABC1D23',
+    chassi: '9C2KC2200MR012345',
+  });
+  assert.deepEqual(sanitizePlateAndChassi('PKJ-9A12', ''), {
+    plate: 'PKJ-9A12',
+    chassi: '',
+  });
+
+  // Chassi (completo ou truncado em 12 chars) na coluna Placa NÃO pode virar placa
+  assert.deepEqual(sanitizePlateAndChassi('9C2KC2200MR012345', ''), {
+    plate: '',
+    chassi: '9C2KC2200MR012345',
+  });
+  assert.deepEqual(sanitizePlateAndChassi('9C2KC2200MR0', '9C2KC2200MR012345'), {
+    plate: '',
+    chassi: '9C2KC2200MR012345',
+  });
+  assert.deepEqual(sanitizePlateAndChassi('S/P', '9C2JD2300PR000111'), {
+    plate: '',
+    chassi: '9C2JD2300PR000111',
+  });
+
+  // Termo de Liberação COM placa válida
+  const withPlate = resolveReleaseTermVehicleInfo({
+    bike_model: 'HONDA CG 160 FAN',
+    plate: 'RDL1A23',
+    chassi: '9C2KC2200MR012345',
+  });
+  assert.equal(withPlate.hasPlate, true);
+  assert.equal(withPlate.plateFieldText, 'RDL1A23');
+  assert.equal(
+    withPlate.declarationParentheticalText,
+    'HONDA CG 160 FAN, placa RDL1A23, chassi 9C2KC2200MR012345'
+  );
+
+  // Termo de Liberação SEM placa (ou com chassi na coluna placa): nunca exibe "placa —"
+  const withoutPlate = resolveReleaseTermVehicleInfo({
+    bike_model: 'HONDA NXR 160 BROS',
+    plate: '9C2KD0810TR0',
+    chassi: '9C2KD0810TR000002',
+  });
+  assert.equal(withoutPlate.hasPlate, false);
+  assert.equal(withoutPlate.plate, '');
+  assert.equal(withoutPlate.plateFieldText, 'Placa não informada');
+  assert.equal(withoutPlate.chassiFieldText, '9C2KD0810TR000002');
+  assert.equal(withoutPlate.declarationParentheticalText.includes('placa'), false);
+  assert.equal(withoutPlate.declarationParentheticalText.includes('—'), false);
+  assert.equal(
+    withoutPlate.declarationParentheticalText,
+    'HONDA NXR 160 BROS, chassi 9C2KD0810TR000002'
+  );
+
+  // Assinatura HTML do consultor prioriza foto e só usa iniciais quando não há foto
+  const htmlWithPhoto = buildReleaseTermConsultantSignatureHtml({
+    consultantName: 'Ana Caroline',
+    consultantPhotoUrl: 'data:image/png;base64,CAROL123',
+  });
+  assert.match(htmlWithPhoto, /<img src="data:image\/png;base64,CAROL123"/);
+  assert.doesNotMatch(htmlWithPhoto, /sig-initials/);
+
+  const htmlWithoutPhoto = buildReleaseTermConsultantSignatureHtml({
+    consultantName: 'Ana Caroline',
+    consultantPhotoUrl: '',
+  });
+  assert.match(htmlWithoutPhoto, /sig-initials/);
+  assert.match(htmlWithoutPhoto, />AC</);
+});
+
 

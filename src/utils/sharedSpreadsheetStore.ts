@@ -60,6 +60,7 @@ import {
   getRollingSixMonthWindowSaoPaulo,
   type ChunkDateBounds,
 } from './historyWindow.ts';
+import { sanitizePlateAndChassi } from './seguradoras.ts';
 
 /**
  * Formato compacto v2 ajustado para evitar estourar cota/tempo do Firestore (HTTP 504 / 429):
@@ -335,13 +336,37 @@ export function decodeCompactRowTuple(
       : `row-${tabKey}-${fallbackIdx}`;
   const cells: Record<string, string | number> = {};
   for (let i = 0; i < colKeys.length; i += 1) {
-    const key = colKeys[i];
+    const rawKey = colKeys[i];
+    const keyLower = rawKey.trim().toLowerCase();
+    const canonicalKey =
+      keyLower === 'placa' ||
+      keyLower === 'placaveiculo' ||
+      keyLower === 'placa_veiculo' ||
+      keyLower === 'placas' ||
+      keyLower === 'plate'
+        ? 'placa'
+        : keyLower === 'chassi' || keyLower === 'chassis' || keyLower === 'vin'
+          ? 'chassi'
+          : rawKey;
     const val = parsed[i + 1];
-    const colType = colTypeByKey.get(key);
+    const colType = colTypeByKey.get(canonicalKey);
     if (colType === 'currency') {
-      cells[key] = typeof val === 'number' && Number.isFinite(val) ? val : 0;
+      cells[canonicalKey] = typeof val === 'number' && Number.isFinite(val) ? val : 0;
     } else {
-      cells[key] = val === undefined || val === null ? '' : String(val);
+      const nextText = val === undefined || val === null ? '' : String(val);
+      if (!cells[canonicalKey] || nextText) {
+        cells[canonicalKey] = nextText;
+      }
+    }
+  }
+
+  if (tabKey === 'seguradoras' || 'chassi' in cells || 'placa' in cells) {
+    const sanitized = sanitizePlateAndChassi(cells.placa, cells.chassi);
+    if ('placa' in cells || sanitized.plate) {
+      cells.placa = sanitized.plate;
+    }
+    if ('chassi' in cells || sanitized.chassi) {
+      cells.chassi = sanitized.chassi;
     }
   }
 
@@ -581,7 +606,27 @@ export function hydrateRowFromFirestore(
   columns: SpreadsheetColumnDef[],
   fallbackIdx: number
 ): ImportedSpreadsheetRow {
-  const cells = raw.cells && typeof raw.cells === 'object' ? raw.cells : {};
+  const rawCells = raw.cells && typeof raw.cells === 'object' ? { ...raw.cells } : {};
+  const rawRec = rawCells as Record<string, unknown>;
+  const placaAlias =
+    rawRec.placa ??
+    rawRec.Placa ??
+    rawRec.PLACA ??
+    rawRec.placaVeiculo ??
+    rawRec.PlacaVeiculo ??
+    rawRec.placa_veiculo ??
+    rawRec.placas ??
+    rawRec.plate;
+  const chassiAlias =
+    rawRec.chassi ?? rawRec.Chassi ?? rawRec.CHASSI ?? rawRec.chassis ?? rawRec.vin;
+  if (placaAlias !== undefined || chassiAlias !== undefined) {
+    const sanitized = sanitizePlateAndChassi(placaAlias, chassiAlias);
+    rawCells.placa = sanitized.plate;
+    if (chassiAlias !== undefined || sanitized.chassi) {
+      rawCells.chassi = sanitized.chassi;
+    }
+  }
+  const cells = rawCells;
   const stableKey =
     typeof raw.stableKey === 'string' && raw.stableKey
       ? raw.stableKey

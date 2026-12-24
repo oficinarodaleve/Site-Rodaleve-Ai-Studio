@@ -2,7 +2,51 @@ import type { InsurerCompany, InsurerOrder } from '../types.ts';
 import type { InsurerBindingDoc } from '../lib/insurerBindings.ts';
 import { normalizeBindingText } from '../lib/insurerBindings.ts';
 import { resolveCanonicalInsurerId } from '../lib/seguradorasLogosSync.ts';
-import { DEFAULT_INSURERS_SEED } from './seguradoras.ts';
+import { DEFAULT_INSURERS_SEED, sanitizePlateAndChassi } from './seguradoras.ts';
+
+export interface ReleaseTermVehicleInfo {
+  bikeModel: string;
+  plate: string;
+  hasPlate: boolean;
+  plateFieldText: string;
+  chassi: string;
+  hasChassi: boolean;
+  chassiFieldText: string;
+  declarationParentheticalText: string;
+}
+
+/**
+ * Resolve placa, chassi e texto da declaração do Termo de Liberação:
+ * - Nunca trata chassi (mesmo truncado) como placa;
+ * - Quando não há placa válida, retorna "Placa não informada" no campo e omite ", placa —" da declaração.
+ */
+export function resolveReleaseTermVehicleInfo(
+  order: Pick<InsurerOrder, 'bike_model' | 'plate' | 'chassi'> | null | undefined
+): ReleaseTermVehicleInfo {
+  const bikeModel = String(order?.bike_model || '').replace(/\s+/g, ' ').trim();
+  const { plate, chassi } = sanitizePlateAndChassi(order?.plate, order?.chassi);
+  const hasPlate = Boolean(plate);
+  const hasChassi = Boolean(chassi);
+
+  const parts: string[] = [bikeModel || '—'];
+  if (hasPlate) {
+    parts.push(`placa ${plate}`);
+  }
+  if (hasChassi) {
+    parts.push(`chassi ${chassi}`);
+  }
+
+  return {
+    bikeModel: bikeModel || '—',
+    plate,
+    hasPlate,
+    plateFieldText: hasPlate ? plate : 'Placa não informada',
+    chassi,
+    hasChassi,
+    chassiFieldText: hasChassi ? chassi : '—',
+    declarationParentheticalText: parts.join(', '),
+  };
+}
 
 const INSURER_CORPORATE_HINT_REGEX =
   /\b(associacao|seguradora|seguros|protecao\s+veicular|benef(?:\.|icios)?|mutuos|m[uú]tuos|clube|cooperativa)\b/;

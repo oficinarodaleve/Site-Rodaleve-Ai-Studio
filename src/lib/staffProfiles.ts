@@ -30,6 +30,15 @@ import {
   type OfflineMutationItem,
   type OfflineSyncHandler,
 } from './offlineMutationQueue.ts';
+import {
+  deleteStaffPhotoFromCacheSync,
+  findCachedStaffPhoto,
+  loadAllCachedStaffPhotos,
+  loadAllCachedStaffPhotosSync,
+  sanitizeStaffPhotoSourceUrl,
+  saveStaffPhotoToCacheSync,
+  syncStaffTeamPhotosToCacheSync,
+} from './staffPhotoCache.ts';
 
 export const BOOTSTRAPPED_ADMIN_EMAILS: readonly string[] = [
   'lazarovictor.rodaleve@gmail.com',
@@ -176,16 +185,7 @@ export function splitStaffNameParts(fullName?: string): { firstName: string; las
 }
 
 function sanitizeSafePhotoDataUrl(raw: unknown): string {
-  if (typeof raw !== 'string') return '';
-  const trimmed = raw.trim();
-  if (!trimmed) return '';
-  if (
-    /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(trimmed) &&
-    trimmed.length <= MAX_PROFILE_PHOTO_DATA_URL_BYTES
-  ) {
-    return trimmed;
-  }
-  return '';
+  return sanitizeStaffPhotoSourceUrl(raw);
 }
 
 export function compressStaffPhotoFile(file: File): Promise<
@@ -375,18 +375,28 @@ export function loadCachedStaffProfiles(): StaffProfileDoc[] {
     const raw = localStorage.getItem(STAFF_PROFILES_CACHE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as StaffProfileDoc[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    const photoCache = loadAllCachedStaffPhotosSync();
+    return (parsed as StaffProfileDoc[]).map((p) => {
+      if (sanitizeSafePhotoDataUrl(p.photoDataUrl)) return p;
+      const hit = findCachedStaffPhoto(
+        { uid: p.uid, email: p.email, username: p.username, name: p.name },
+        photoCache
+      );
+      return hit?.photoDataUrl ? { ...p, photoDataUrl: hit.photoDataUrl } : p;
+    });
   } catch {
     return [];
   }
 }
 
 export function saveCachedStaffProfiles(list: StaffProfileDoc[]): void {
+  syncStaffTeamPhotosToCacheSync(list);
   try {
     if (typeof localStorage === 'undefined') return;
     localStorage.setItem(STAFF_PROFILES_CACHE_KEY, JSON.stringify(list));
   } catch {
-    // Se exceder cota com fotos, mantém versão sem fotos como fallback
+    // Se exceder cota do localStorage com fotos, IndexedDB + staffPhotoCache preservam as fotos
     try {
       const stripped = list.map((p) => ({ ...p, photoDataUrl: '' }));
       localStorage.setItem(STAFF_PROFILES_CACHE_KEY, JSON.stringify(stripped));
@@ -402,13 +412,23 @@ export function loadCachedStaffInvites(): StaffInviteDoc[] {
     const raw = localStorage.getItem(STAFF_INVITES_CACHE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as StaffInviteDoc[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    const photoCache = loadAllCachedStaffPhotosSync();
+    return (parsed as StaffInviteDoc[]).map((inv) => {
+      if (sanitizeSafePhotoDataUrl(inv.photoDataUrl)) return inv;
+      const hit = findCachedStaffPhoto(
+        { email: inv.email, username: inv.username, name: inv.name },
+        photoCache
+      );
+      return hit?.photoDataUrl ? { ...inv, photoDataUrl: hit.photoDataUrl } : inv;
+    });
   } catch {
     return [];
   }
 }
 
 export function saveCachedStaffInvites(list: StaffInviteDoc[]): void {
+  syncStaffTeamPhotosToCacheSync(list);
   try {
     if (typeof localStorage === 'undefined') return;
     localStorage.setItem(STAFF_INVITES_CACHE_KEY, JSON.stringify(list));
@@ -453,33 +473,72 @@ export function findMatchingStaffProfile(
     );
     if (byAlias) return byAlias;
 
-    const byName = profiles.find((p) => {
-      const pName = normalizePersonKey(p.name);
-      return pName === nameNorm || (nameNorm.length >= 5 && (pName.startsWith(nameNorm) || nameNorm.startsWith(pName)));
-    });
-    if (byName) return byName;
+    const byExactName = profiles.find((p) => normalizePersonKey(p.name) === nameNorm);
+    if (byExactName) return byExactName;
+
+    if (nameNorm.length >= 4) {
+      const byPrefix = profiles.filter((p) => {
+        const pName = normalizePersonKey(p.name);
+        if (!pName) return false;
+        if (pName.startsWith(nameNorm) || nameNorm.startsWith(pName)) return true;
+        const tokens = pName.split(' ').filter((t) => t.length >= 4);
+        return tokens.some((t) => t === nameNorm || t.startsWith(nameNorm));
+      });
+      if (byPrefix.length === 1) return byPrefix[0];
+      const withPhoto = byPrefix.find((p) => Boolean(sanitizeSafePhotoDataUrl(p.photoDataUrl)));
+      if (withPhoto) return withPhoto;
+      if (byPrefix.length > 0) return byPrefix[0];
+    }
   }
   return null;
 }
 
 /**
  * Converte convites (/staff_invites) em perfis virtuais quando o membro ainda não vinculou UID,
- * garantindo que foto, nome e aliases fiquem disponíveis no Termo de Liberação e no cache local.
+ * garantindo que foto, nome, aliases e cache local persistente fiquem disponíveis no Termo de Liberação.
  */
 export function combineProfilesWithInvites(
   profiles: StaffProfileDoc[],
   invites: StaffInviteDoc[]
 ): StaffProfileDoc[] {
+  const photoCache = loadAllCachedStaffPhotosSync();
+  const resolvePhoto = (item: {
+    uid?: string;
+    email?: string;
+    username?: string;
+    name?: string;
+    photoDataUrl?: string;
+  }) => {
+    const direct = sanitizeSafePhotoDataUrl(item.photoDataUrl);
+    if (direct) return direct;
+    const hit = findCachedStaffPhoto(
+      {
+        uid: item.uid,
+        email: item.email,
+        username: item.username,
+        name: item.name,
+      },
+      photoCache
+    );
+    return hit?.photoDataUrl || '';
+  };
+
   const byEmail = new Map<string, StaffProfileDoc>();
   for (const p of profiles) {
     const key = normalizeStaffEmail(p.email) || p.uid;
-    if (key) byEmail.set(key, p);
+    if (key) {
+      byEmail.set(key, {
+        ...p,
+        photoDataUrl: resolvePhoto(p),
+      });
+    }
   }
 
   for (const inv of invites) {
     const key = normalizeStaffEmail(inv.email);
     if (!key) continue;
     const existing = byEmail.get(key);
+    const invPhoto = resolvePhoto(inv);
     if (!existing) {
       byEmail.set(key, {
         uid: `invite:${inv.username || key}`,
@@ -489,7 +548,7 @@ export function combineProfilesWithInvites(
         lastName: inv.lastName,
         whatsapp: inv.whatsapp,
         username: inv.username,
-        photoDataUrl: inv.photoDataUrl,
+        photoDataUrl: invPhoto,
         role: inv.role,
         active: inv.active,
         linkedUids: inv.linkedUids,
@@ -501,7 +560,7 @@ export function combineProfilesWithInvites(
     } else {
       byEmail.set(key, {
         ...existing,
-        photoDataUrl: existing.photoDataUrl || inv.photoDataUrl || '',
+        photoDataUrl: sanitizeSafePhotoDataUrl(existing.photoDataUrl) || invPhoto || '',
         whatsapp: existing.whatsapp || inv.whatsapp || '',
         username: existing.username || inv.username || '',
         microworkAliases:
@@ -650,6 +709,7 @@ export function subscribeStaffProfiles(
   onData: (profiles: StaffProfileDoc[]) => void,
   onError?: (err: Error) => void
 ): () => void {
+  let disposed = false;
   const cachedProfiles = loadCachedStaffProfiles();
   const cachedInvites = loadCachedStaffInvites();
   const initialCombined = combineProfilesWithInvites(cachedProfiles, cachedInvites);
@@ -657,12 +717,21 @@ export function subscribeStaffProfiles(
     onData(initialCombined);
   }
 
+  // Reidrata fotos persistidas em IndexedDB antes mesmo de o Firestore responder
+  void loadAllCachedStaffPhotos().then((photoMap) => {
+    if (disposed || Object.keys(photoMap).length === 0) return;
+    onData(combineProfilesWithInvites(loadCachedStaffProfiles(), loadCachedStaffInvites()));
+  });
+
   if (!hasFirebaseStaffSession(auth.currentUser)) {
-    return () => {};
+    return () => {
+      disposed = true;
+    };
   }
-  const q = query(collection(firestore, 'staff_profiles'), limit(200));
-  return onSnapshot(
-    q,
+
+  const profilesQuery = query(collection(firestore, 'staff_profiles'), limit(200));
+  const unsubProfiles = onSnapshot(
+    profilesQuery,
     (snapshot) => {
       const fromCache = Boolean(snapshot.metadata?.fromCache);
       const list: StaffProfileDoc[] = [];
@@ -676,13 +745,94 @@ export function subscribeStaffProfiles(
         return;
       }
 
-      saveCachedStaffProfiles(list);
-      onData(combineProfilesWithInvites(list, loadCachedStaffInvites()));
+      const photoCache = loadAllCachedStaffPhotosSync();
+      const hydratedList = list.map((prof) => {
+        if (sanitizeSafePhotoDataUrl(prof.photoDataUrl)) return prof;
+        const prev = prevCached.find((p) => p.uid === prof.uid);
+        if (prev && sanitizeSafePhotoDataUrl(prev.photoDataUrl)) {
+          return { ...prof, photoDataUrl: prev.photoDataUrl };
+        }
+        const hit = findCachedStaffPhoto(
+          { uid: prof.uid, email: prof.email, username: prof.username, name: prof.name },
+          photoCache
+        );
+        return hit?.photoDataUrl ? { ...prof, photoDataUrl: hit.photoDataUrl } : prof;
+      });
+
+      saveCachedStaffProfiles(hydratedList);
+      onData(combineProfilesWithInvites(hydratedList, loadCachedStaffInvites()));
     },
     (error) => {
       onError?.(error instanceof Error ? error : new Error(String(error)));
     }
   );
+
+  // Sincroniza também /staff_invites (fotos e aliases cadastrados em Equipe Autorizada antes do 1º login)
+  let unsubInvites: () => void = () => {};
+  const invitesQuery = query(collection(firestore, 'staff_invites'), limit(200));
+  unsubInvites = onSnapshot(
+    invitesQuery,
+    (snapshot) => {
+      const fromCache = Boolean(snapshot.metadata?.fromCache);
+      const invList: StaffInviteDoc[] = [];
+      snapshot.forEach((docSnap) => {
+        invList.push(decodeStaffInviteDoc(docSnap.id, docSnap.data() as Record<string, unknown>));
+      });
+      const prevInvites = loadCachedStaffInvites();
+      if (fromCache && invList.length === 0 && prevInvites.length > 0) {
+        return;
+      }
+      if (invList.length > 0 || !fromCache) {
+        const photoCache = loadAllCachedStaffPhotosSync();
+        const hydratedInvites = invList.map((inv) => {
+          if (sanitizeSafePhotoDataUrl(inv.photoDataUrl)) return inv;
+          const prev = prevInvites.find(
+            (i) => normalizeStaffEmail(i.email) === normalizeStaffEmail(inv.email)
+          );
+          if (prev && sanitizeSafePhotoDataUrl(prev.photoDataUrl)) {
+            return { ...inv, photoDataUrl: prev.photoDataUrl };
+          }
+          const hit = findCachedStaffPhoto(
+            { email: inv.email, username: inv.username, name: inv.name },
+            photoCache
+          );
+          return hit?.photoDataUrl ? { ...inv, photoDataUrl: hit.photoDataUrl } : inv;
+        });
+        saveCachedStaffInvites(hydratedInvites);
+        onData(combineProfilesWithInvites(loadCachedStaffProfiles(), hydratedInvites));
+      }
+    },
+    () => {
+      // Consultores não têm list em staff_invites; busca apenas o próprio documento /staff_invites/{email}
+      const myEmail = normalizeStaffEmail(auth.currentUser?.email);
+      if (myEmail && isValidStaffEmail(myEmail)) {
+        void getDoc(doc(firestore, 'staff_invites', myEmail))
+          .then((docSnap) => {
+            if (disposed || !docSnap.exists()) return;
+            const decoded = decodeStaffInviteDoc(
+              docSnap.id,
+              docSnap.data() as Record<string, unknown>
+            );
+            const prevInvites = loadCachedStaffInvites();
+            const mergedInvites = [
+              ...prevInvites.filter((i) => normalizeStaffEmail(i.email) !== myEmail),
+              decoded,
+            ];
+            saveCachedStaffInvites(mergedInvites);
+            onData(combineProfilesWithInvites(loadCachedStaffProfiles(), mergedInvites));
+          })
+          .catch(() => {
+            // Cota 429 ou offline: preserva cache local intacto
+          });
+      }
+    }
+  );
+
+  return () => {
+    disposed = true;
+    unsubProfiles();
+    unsubInvites();
+  };
 }
 
 export function formatFirebaseAuthErrorPtBr(err: unknown, fallbackMessage: string): string {
@@ -867,20 +1017,43 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
         updatedAt: serverTimestamp(),
       });
     } else if (profileData) {
+      const existingProfilePhoto = sanitizeSafePhotoDataUrl(profileData.photoDataUrl);
+      const needsPhotoBackfill = Boolean(!existingProfilePhoto && mergedPhoto);
+      const existingProfileAliases = parseMicroworkAliasesInput(
+        Array.isArray(profileData.microworkAliases) ? profileData.microworkAliases.map(String) : []
+      );
+      const needsAliasesBackfill = existingProfileAliases.length === 0 && mergedAliases.length > 0;
       const needsProfileSync =
         profileData.role !== inviteRole ||
         profileData.active !== true ||
         mergedLinkedUids.length !== toStringArray(profileData.linkedUids).length ||
-        mergedProviders.length !== toStringArray(profileData.authProviders).length;
+        mergedProviders.length !== toStringArray(profileData.authProviders).length ||
+        needsPhotoBackfill ||
+        needsAliasesBackfill;
       if (needsProfileSync) {
-        await updateDoc(profileRef, {
+        const profileUpdatePayload: Record<string, unknown> = {
           role: inviteRole,
           active: true,
           linkedUids: mergedLinkedUids,
           authProviders: mergedProviders,
           updatedAt: serverTimestamp(),
-        }).catch(() => {});
+        };
+        if (needsPhotoBackfill) profileUpdatePayload.photoDataUrl = mergedPhoto;
+        if (needsAliasesBackfill) profileUpdatePayload.microworkAliases = mergedAliases;
+        await updateDoc(profileRef, profileUpdatePayload).catch(() => {});
       }
+    }
+
+    if (mergedPhoto) {
+      saveStaffPhotoToCacheSync({
+        uid,
+        email,
+        username: mergedUsername,
+        name: composeStaffFullName(mergedFirstName, mergedLastName, inviteName),
+        microworkAliases: mergedAliases,
+        photoDataUrl: mergedPhoto,
+        pendingSync: false,
+      });
     }
 
     const needsInviteLinkUpdate =
@@ -1173,6 +1346,19 @@ export async function upsertStaffInvite(input: {
     createdAt: previousInvite?.createdAt || nowIso,
     updatedAt: nowIso,
   };
+
+  if (input.photoDataUrl === '') {
+    deleteStaffPhotoFromCacheSync({ email, username, name });
+  } else if (photoDataUrl) {
+    saveStaffPhotoToCacheSync({
+      email,
+      username,
+      name,
+      microworkAliases,
+      photoDataUrl,
+      pendingSync: !signedIn,
+    });
+  }
 
   // Salva imediatamente no cache local de equipe (com foto) antes da tentativa na nuvem
   saveCachedStaffInvites([
@@ -1534,6 +1720,25 @@ export async function updateStaffProfileRoleOrStatus(
     ...(typeof payload.active === 'boolean' ? { active: payload.active } : {}),
     updatedAt: new Date().toISOString(),
   };
+  if (patch.photoDataUrl === '') {
+    deleteStaffPhotoFromCacheSync({
+      uid,
+      email: updatedCachedProf.email,
+      username: updatedCachedProf.username,
+      name: updatedCachedProf.name,
+    });
+  } else if (updatedCachedProf.photoDataUrl) {
+    saveStaffPhotoToCacheSync({
+      uid,
+      email: updatedCachedProf.email,
+      username: updatedCachedProf.username,
+      name: updatedCachedProf.name,
+      microworkAliases: updatedCachedProf.microworkAliases,
+      photoDataUrl: updatedCachedProf.photoDataUrl,
+      pendingSync: !hasFirebaseStaffSession(auth.currentUser),
+    });
+  }
+
   saveCachedStaffProfiles([
     ...cachedProfiles.filter((p) => p.uid !== uid),
     updatedCachedProf,
@@ -1573,7 +1778,46 @@ export async function updateStaffProfileRoleOrStatus(
   }
 
   try {
-    await updateDoc(ref, payload);
+    try {
+      await updateDoc(ref, payload);
+    } catch (updateErr) {
+      const uCode = String((updateErr as { code?: string })?.code || '').toLowerCase();
+      if (uCode.includes('not-found') && updatedCachedProf.email) {
+        await setDoc(
+          ref,
+          {
+            uid,
+            email: normalizeStaffEmail(updatedCachedProf.email),
+            name: updatedCachedProf.name,
+            firstName: updatedCachedProf.firstName || '',
+            lastName: updatedCachedProf.lastName || '',
+            whatsapp: updatedCachedProf.whatsapp || '',
+            username: updatedCachedProf.username || '',
+            photoDataUrl: updatedCachedProf.photoDataUrl || '',
+            microworkAliases: updatedCachedProf.microworkAliases || [],
+            role: updatedCachedProf.role,
+            active: updatedCachedProf.active !== false,
+            linkedUids: [uid],
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } else {
+        throw updateErr;
+      }
+    }
+    if (updatedCachedProf.photoDataUrl) {
+      saveStaffPhotoToCacheSync({
+        uid,
+        email: updatedCachedProf.email,
+        username: updatedCachedProf.username,
+        name: updatedCachedProf.name,
+        microworkAliases: updatedCachedProf.microworkAliases,
+        photoDataUrl: updatedCachedProf.photoDataUrl,
+        pendingSync: false,
+      });
+    }
     removeOfflineMutation(`staff_profile:${uid}`);
   } catch (err) {
     const code = String((err as { code?: string })?.code || '').toLowerCase();

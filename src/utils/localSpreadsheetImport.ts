@@ -1,3 +1,5 @@
+import { sanitizePlateAndChassi } from './seguradoras.ts';
+
 export type LocalImportTabKey = 'box' | 'relatorio' | 'seguradoras';
 
 export type SpreadsheetColumnType = 'text' | 'date' | 'currency';
@@ -204,7 +206,20 @@ export const BOX_RELATORIO_COLUMNS: SpreadsheetColumnDef[] = [
     label: 'Placa',
     type: 'text',
     minWidthClass: 'min-w-[100px]',
-    aliases: ['placa', 'placa veiculo'],
+    aliases: [
+      'placa',
+      'placa veiculo',
+      'placaveiculo',
+      'placa do veiculo',
+      'placas',
+      'placa moto',
+      'placa da moto',
+      'nr placa',
+      'nro placa',
+      'num placa',
+      'numero placa',
+      'placa identificacao',
+    ],
   },
   {
     key: 'consultor',
@@ -346,14 +361,28 @@ export const SEGURADORAS_COLUMNS: SpreadsheetColumnDef[] = [
     label: 'Placa',
     type: 'text',
     minWidthClass: 'min-w-[100px]',
-    aliases: ['placa', 'placa veiculo'],
+    aliases: [
+      'placa',
+      'placa veiculo',
+      'placaveiculo',
+      'placa do veiculo',
+      'placas',
+      'placa moto',
+      'placa da moto',
+      'placa chassi',
+      'nr placa',
+      'nro placa',
+      'num placa',
+      'numero placa',
+      'placa identificacao',
+    ],
   },
   {
     key: 'chassi',
     label: 'Chassi',
     type: 'text',
     minWidthClass: 'min-w-[165px]',
-    aliases: ['chassi', 'chassis', 'vin'],
+    aliases: ['chassi', 'chassis', 'vin', 'chassi veiculo', 'nr chassi', 'numero chassi'],
   },
   {
     key: 'totalServico',
@@ -511,6 +540,7 @@ export function normalizeHeaderKey(raw: unknown): string {
   if (raw === null || raw === undefined) return '';
   let s = String(raw)
     .replace(/^\uFEFF/, '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
@@ -1314,6 +1344,15 @@ function mapSingleMatrixRow(
     cells.situacao = groupContext.situacao;
   }
 
+  // Separa placa válida de chassi quando a coluna Placa do Microwork traz o chassi em motos sem placa
+  const sanitizedVehicle = sanitizePlateAndChassi(cells.placa, cells.chassi);
+  if ('placa' in cells || sanitizedVehicle.plate) {
+    cells.placa = sanitizedVehicle.plate;
+  }
+  if (tabKey === 'seguradoras' || 'chassi' in cells) {
+    cells.chassi = sanitizedVehicle.chassi;
+  }
+
   return { kind: 'row', cells };
 }
 
@@ -1438,17 +1477,38 @@ export function parseRowsMatrixForTab(
  * - Linhas fora do período do arquivo são preservadas intactas.
  * - Remove automaticamente eventuais linhas de total/S/N herdadas na aba Seguradoras.
  */
+function resolveCellAlias(
+  cells: Record<string, string | number>,
+  aliases: string[]
+): string {
+  for (const key of aliases) {
+    const val = cells[key];
+    if (val !== undefined && val !== null) {
+      const txt = normalizeCellText(val);
+      if (txt) return txt;
+    }
+  }
+  return '';
+}
+
 function mergeSeguradoraCells(
   currentCells: Record<string, string | number>,
   incomingCells: Record<string, string | number>
 ): Record<string, string | number> {
+  const prevVehicle = sanitizePlateAndChassi(
+    resolveCellAlias(currentCells, ['placa', 'Placa', 'PLACA', 'placaVeiculo', 'placa_veiculo', 'plate']),
+    resolveCellAlias(currentCells, ['chassi', 'Chassi', 'CHASSI', 'chassis', 'vin'])
+  );
+  const nextVehicle = sanitizePlateAndChassi(
+    resolveCellAlias(incomingCells, ['placa', 'Placa', 'PLACA', 'placaVeiculo', 'placa_veiculo', 'plate']),
+    resolveCellAlias(incomingCells, ['chassi', 'Chassi', 'CHASSI', 'chassis', 'vin'])
+  );
+
   const merged: Record<string, string | number> = { ...currentCells, ...incomingCells };
   const preserveKeys = [
     'tipoOs',
     'consultor',
     'seguradora',
-    'placa',
-    'chassi',
     'modelo',
     'pessoa',
     'emissao',
@@ -1461,6 +1521,10 @@ function mergeSeguradoraCells(
       merged[key] = currentCells[key];
     }
   }
+
+  merged.placa = nextVehicle.plate || prevVehicle.plate;
+  merged.chassi = nextVehicle.chassi || prevVehicle.chassi;
+
   return merged;
 }
 

@@ -16,7 +16,7 @@ import {
   type ImportedSpreadsheetRow,
   type LocalImportTabKey,
 } from './localSpreadsheetImport.ts';
-import { areAllChecklistStepsCompleted, normalizePlate, sanitizeInsurerEntityType } from './seguradoras.ts';
+import { areAllChecklistStepsCompleted, sanitizeInsurerEntityType, sanitizePlateAndChassi } from './seguradoras.ts';
 
 const BAHIA_OFFSET_MS = 3 * 60 * 60 * 1000;
 
@@ -633,8 +633,27 @@ export function adaptImportedRowsToInsurerOrders(
     const pessoa = cleanText(c.pessoa) || 'Cliente não informado';
     const seguradora = cleanText(c.seguradora) || 'Não informada';
     const modelo = cleanText(c.modelo);
-    const placa = normalizePlate(cleanText(c.placa));
-    const chassi = cleanText(c.chassi).toUpperCase();
+    const rawCells = c as Record<string, unknown>;
+    const rawPlaca =
+      cleanText(rawCells.placa) ||
+      cleanText(rawCells.Placa) ||
+      cleanText(rawCells.PLACA) ||
+      cleanText(rawCells.placaVeiculo) ||
+      cleanText(rawCells.PlacaVeiculo) ||
+      cleanText(rawCells.placa_veiculo) ||
+      cleanText(rawCells.placas) ||
+      cleanText(rawCells.plate) ||
+      cleanText(rawCells['Placa Veículo']) ||
+      cleanText(rawCells['Placa do Veículo']);
+    const rawChassi =
+      cleanText(rawCells.chassi) ||
+      cleanText(rawCells.Chassi) ||
+      cleanText(rawCells.CHASSI) ||
+      cleanText(rawCells.chassis) ||
+      cleanText(rawCells.vin);
+    const vehicle = sanitizePlateAndChassi(rawPlaca, rawChassi);
+    const placa = vehicle.plate;
+    const chassi = vehicle.chassi;
     const consultor = cleanText(c.consultor);
     const tipoOs = cleanText(c.tipoOs);
     const situacaoRaw = cleanText(c.situacao || c.situacaoApontamento || c.status);

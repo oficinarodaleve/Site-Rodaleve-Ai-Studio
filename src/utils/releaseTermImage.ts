@@ -1,3 +1,5 @@
+import { resolveReleaseTermVehicleInfo } from './releaseTermHelpers.ts';
+
 export interface ReleaseTermImageInput {
   osNumber: string;
   customerName: string;
@@ -172,10 +174,16 @@ export async function generateReleaseTermImage(
     throw new Error('Não foi possível inicializar o canvas para gerar a imagem do termo.');
   }
 
+  const vehicle = resolveReleaseTermVehicleInfo({
+    bike_model: input.bikeModel,
+    plate: input.plate,
+    chassi: input.chassi,
+  });
+
   const rows: Array<[string, string, string, string]> = [
     ['CLIENTE', input.customerName || '—', 'Nº DA O.S.', input.osNumber || 'S/N'],
-    ['MOTOCICLETA / MODELO', input.bikeModel || '—', 'PLACA', input.plate || '—'],
-    ['CHASSI', input.chassi || '—', 'CONSULTOR', input.consultantName || 'Rodaleve'],
+    ['MOTOCICLETA / MODELO', vehicle.bikeModel, 'PLACA', vehicle.plateFieldText],
+    ['CHASSI', vehicle.chassiFieldText, 'CONSULTOR', input.consultantName || 'Rodaleve'],
     [
       (input.insurerType || 'SEGURADORA').toUpperCase(),
       input.insurerName || 'Não informada',
@@ -200,7 +208,7 @@ export async function generateReleaseTermImage(
 
   const tableH = measuredRows.reduce((acc, r) => acc + r.rowH, 0);
 
-  const p1 = `Eu, ${input.customerName || '________________________________'}, na condição de ${input.partyType}, declaro para os devidos fins que recebi da oficina Rodaleve a motocicleta acima identificada (${input.bikeModel || '—'}, placa ${input.plate || '—'}, chassi ${input.chassi || '—'}), tendo realizado a conferência do veículo e dos serviços executados na Ordem de Serviço nº ${input.osNumber || 'S/N'}.`;
+  const p1 = `Eu, ${input.customerName || '________________________________'}, na condição de ${input.partyType}, declaro para os devidos fins que recebi da oficina Rodaleve a motocicleta acima identificada (${vehicle.declarationParentheticalText}), tendo realizado a conferência do veículo e dos serviços executados na Ordem de Serviço nº ${input.osNumber || 'S/N'}.`;
   const p2 = `Declaro ainda estar de pleno acordo com a liberação do veículo e com a regularização do sinistro nº ${input.claimNumber.trim() || '____________'} junto à ${(input.insurerType || 'seguradora').toLowerCase()} ${input.insurerName || 'Não informada'}, autorizando expressamente a liberação e o repasse dos valores correspondentes aos serviços executados pela Rodaleve.`;
 
   mCtx.font = `400 22px ${fontStack}`;

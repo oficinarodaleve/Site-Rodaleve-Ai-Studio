@@ -48,6 +48,7 @@ import {
   buildReleaseTermConsultantSignatureHtml,
   ensureSvgLogoDimensions,
   resolveReleaseTermCustomerName,
+  resolveReleaseTermVehicleInfo,
 } from '../../utils/releaseTermHelpers';
 import { generateReleaseTermImage } from '../../utils/releaseTermImage';
 
@@ -198,6 +199,7 @@ export function ReleaseTermModal({
     loadCachedRodaleveLogoSync(rodaleveLogoUrl)
   );
   const [rodaleveImgFailed, setRodaleveImgFailed] = useState(false);
+  const [consultantImgFailed, setConsultantImgFailed] = useState(false);
   const [rodaleveNeedsDarkBg, setRodaleveNeedsDarkBg] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -219,7 +221,12 @@ export function ReleaseTermModal({
     setRememberBinding(true);
     setValidationError(null);
     setCopied(false);
+    setConsultantImgFailed(false);
   }, [order]);
+
+  useEffect(() => {
+    setConsultantImgFailed(false);
+  }, [consultantProfile?.photoDataUrl]);
 
   const resolvedRodaleveCandidateUrl = useMemo(
     () => resolveAbsoluteRodaleveLogoUrl(rodaleveLogoUrl),
@@ -515,6 +522,11 @@ export function ReleaseTermModal({
     [bindings, insurers, order]
   );
 
+  const vehicleInfo = useMemo(
+    () => resolveReleaseTermVehicleInfo(order),
+    [order]
+  );
+
   if (!order) return null;
 
   const resolvedConsultantName =
@@ -523,7 +535,7 @@ export function ReleaseTermModal({
     order.consultant_username?.trim() ||
     actor.name?.trim() ||
     'Rodaleve';
-  const resolvedConsultantPhoto = consultantProfile?.photoDataUrl || null;
+  const resolvedConsultantPhoto = String(consultantProfile?.photoDataUrl || '').trim() || null;
 
   const deductibleSummaryText = hasDeductible
     ? `Sim — ${formatCurrencyBRL(deductibleNumeric)}`
@@ -533,9 +545,9 @@ export function ReleaseTermModal({
     'TERMO DE LIBERAÇÃO DE VEÍCULO E REGULARIZAÇÃO DE SINISTRO',
     '',
     `Cliente: ${resolvedCustomerName || '—'}`,
-    `Motocicleta/Modelo: ${order.bike_model || '—'}`,
-    `Placa: ${order.plate || '—'}`,
-    `Chassi: ${order.chassi || '—'}`,
+    `Motocicleta/Modelo: ${vehicleInfo.bikeModel}`,
+    `Placa: ${vehicleInfo.plateFieldText}`,
+    `Chassi: ${vehicleInfo.chassiFieldText}`,
     `Nº da O.S.: ${order.os_number || 'S/N'}`,
     `Consultor: ${resolvedConsultantName}`,
     `${insurerType}: ${insurerName}`,
@@ -543,7 +555,7 @@ export function ReleaseTermModal({
     `Condição: ${partyType}`,
     `Franquia: ${deductibleSummaryText}`,
     '',
-    `Eu, ${resolvedCustomerName || '________________________________'}, na condição de ${partyType}, declaro que recebi da Rodaleve a motocicleta acima identificada, tendo conferido o veículo e os serviços realizados, concordando com a liberação do veículo e com a regularização do sinistro junto à ${insurerType.toLowerCase()} ${insurerName}, autorizando a liberação e o repasse dos valores referentes aos serviços executados.`,
+    `Eu, ${resolvedCustomerName || '________________________________'}, na condição de ${partyType}, declaro que recebi da Rodaleve a motocicleta acima identificada (${vehicleInfo.declarationParentheticalText}), tendo conferido o veículo e os serviços realizados, concordando com a liberação do veículo e com a regularização do sinistro junto à ${insurerType.toLowerCase()} ${insurerName}, autorizando a liberação e o repasse dos valores referentes aos serviços executados.`,
     '',
     `${RELEASE_TERM_CITY}, ${formatIsoDateLongPtBr(termDate)}.`,
   ].join('\n');
@@ -787,11 +799,11 @@ export function ReleaseTermModal({
         <td><span class="label">Nº da O.S.</span><span class="value">${escapeHtml(order.os_number || 'S/N')}</span></td>
       </tr>
       <tr>
-        <td><span class="label">Motocicleta / Modelo</span><span class="value">${escapeHtml(order.bike_model || '—')}</span></td>
-        <td><span class="label">Placa</span><span class="value">${escapeHtml(order.plate || '—')}</span></td>
+        <td><span class="label">Motocicleta / Modelo</span><span class="value">${escapeHtml(vehicleInfo.bikeModel)}</span></td>
+        <td><span class="label">Placa</span><span class="value">${escapeHtml(vehicleInfo.plateFieldText)}</span></td>
       </tr>
       <tr>
-        <td><span class="label">Chassi</span><span class="value">${escapeHtml(order.chassi || '—')}</span></td>
+        <td><span class="label">Chassi</span><span class="value">${escapeHtml(vehicleInfo.chassiFieldText)}</span></td>
         <td><span class="label">Consultor</span><span class="value">${escapeHtml(resolvedConsultantName)}</span></td>
       </tr>
       <tr>
@@ -807,7 +819,7 @@ export function ReleaseTermModal({
     <p class="declaration">
       Eu, <strong>${escapeHtml(resolvedCustomerName || '________________________________')}</strong>, na condição de <strong>${escapeHtml(partyType)}</strong>,
       declaro para os devidos fins que recebi da oficina <strong>Rodaleve</strong> a motocicleta acima identificada
-      (<strong>${escapeHtml(order.bike_model || '—')}</strong>, placa <strong>${escapeHtml(order.plate || '—')}</strong>, chassi <strong>${escapeHtml(order.chassi || '—')}</strong>),
+      (<strong>${escapeHtml(vehicleInfo.bikeModel)}</strong>${vehicleInfo.hasPlate ? `, placa <strong>${escapeHtml(vehicleInfo.plate)}</strong>` : ''}${vehicleInfo.hasChassi ? `, chassi <strong>${escapeHtml(vehicleInfo.chassi)}</strong>` : ''}),
       tendo realizado a conferência do veículo e dos serviços executados na Ordem de Serviço nº <strong>${escapeHtml(order.os_number || 'S/N')}</strong>.
     </p>
 
@@ -958,9 +970,9 @@ export function ReleaseTermModal({
     return generateReleaseTermImage({
       osNumber: order.os_number || 'S/N',
       customerName: resolvedCustomerName,
-      bikeModel: order.bike_model || '—',
-      plate: order.plate || '—',
-      chassi: order.chassi || '—',
+      bikeModel: vehicleInfo.bikeModel,
+      plate: vehicleInfo.plate,
+      chassi: vehicleInfo.chassi,
       consultantName: resolvedConsultantName,
       consultantPhotoUrl: preloadedConsultantPhoto,
       insurerName,
@@ -1487,9 +1499,9 @@ export function ReleaseTermModal({
             {[
               ['Cliente', resolvedCustomerName || '—'],
               ['Nº da O.S.', order.os_number || 'S/N'],
-              ['Motocicleta / Modelo', order.bike_model || '—'],
-              ['Placa', order.plate || '—'],
-              ['Chassi', order.chassi || '—'],
+              ['Motocicleta / Modelo', vehicleInfo.bikeModel],
+              ['Placa', vehicleInfo.plateFieldText],
+              ['Chassi', vehicleInfo.chassiFieldText],
               ['Consultor', resolvedConsultantName],
               [insurerType, insurerName],
               ['Número do sinistro', claimNumber.trim() || '—'],
@@ -1510,11 +1522,19 @@ export function ReleaseTermModal({
               Eu, <strong>{resolvedCustomerName || '________________________________'}</strong>, na
               condição de <strong>{partyType}</strong>, declaro para os devidos fins que recebi da
               oficina <strong>Rodaleve</strong> a motocicleta acima identificada (
-              <strong>{order.bike_model || '—'}</strong>, placa{' '}
-              <strong>{order.plate || '—'}</strong>, chassi{' '}
-              <strong>{order.chassi || '—'}</strong>), tendo realizado a conferência do veículo e
-              dos serviços executados na Ordem de Serviço nº{' '}
-              <strong>{order.os_number || 'S/N'}</strong>.
+              <strong>{vehicleInfo.bikeModel}</strong>
+              {vehicleInfo.hasPlate && (
+                <>
+                  , placa <strong>{vehicleInfo.plate}</strong>
+                </>
+              )}
+              {vehicleInfo.hasChassi && (
+                <>
+                  , chassi <strong>{vehicleInfo.chassi}</strong>
+                </>
+              )}
+              ), tendo realizado a conferência do veículo e dos serviços executados na Ordem de
+              Serviço nº <strong>{order.os_number || 'S/N'}</strong>.
             </p>
             <p>
               Declaro ainda estar de pleno acordo com a liberação do veículo e com a regularização
@@ -1536,10 +1556,11 @@ export function ReleaseTermModal({
             </div>
             <div className="border-t border-slate-600 pt-2 text-center">
               <div className="flex items-center justify-center gap-2">
-                {resolvedConsultantPhoto ? (
+                {resolvedConsultantPhoto && !consultantImgFailed ? (
                   <img
                     src={resolvedConsultantPhoto}
                     alt={resolvedConsultantName}
+                    onError={() => setConsultantImgFailed(true)}
                     className="h-6 w-6 rounded-full border border-slate-300 object-cover"
                   />
                 ) : (
