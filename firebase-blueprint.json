@@ -682,6 +682,87 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "RelatorioProductImportMetaDoc": {
+      "title": "RelatorioProductImportMetaDoc",
+      "description": "Metadata and independent coverage tracking for product sales without O.S. by category (Staff, Pneus, Pro Honda, Acessórios/Honda Store).",
+      "type": "object",
+      "properties": {
+        "categoryKey": {
+          "type": "string",
+          "enum": ["staff", "pneus", "pro_honda", "acessorios_honda_store"]
+        },
+        "importedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "importedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "importedByEmail": { "type": "string", "maxLength": 180 },
+        "fileName": { "type": "string", "maxLength": 255 },
+        "totalRows": { "type": "number" },
+        "totalValue": { "type": "number" },
+        "totalUnits": { "type": "number" },
+        "chunkCount": { "type": "number" },
+        "chunkHashes": { "type": "array", "items": { "type": "string" } },
+        "coveredRanges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "start": { "type": "string", "maxLength": 20 },
+              "end": { "type": "string", "maxLength": 20 }
+            }
+          }
+        },
+        "importHistory": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "maxLength": 80 },
+              "category": { "type": "string", "enum": ["staff", "pneus", "pro_honda", "acessorios_honda_store"] },
+              "periodStart": { "type": "string", "maxLength": 20 },
+              "periodEnd": { "type": "string", "maxLength": 20 },
+              "importedAt": { "type": "string", "maxLength": 40 },
+              "fileName": { "type": "string", "maxLength": 255 },
+              "rowCount": { "type": "number" },
+              "addedCount": { "type": "number" },
+              "duplicateCount": { "type": "number" },
+              "totalValue": { "type": "number" },
+              "totalUnits": { "type": "number" },
+              "importedByName": { "type": "string", "maxLength": 120 },
+              "importedByEmail": { "type": "string", "maxLength": 180 }
+            }
+          }
+        },
+        "lastImportedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "categoryKey",
+        "importedByUid",
+        "importedByName",
+        "totalRows",
+        "totalValue",
+        "totalUnits",
+        "chunkCount",
+        "updatedAt"
+      ]
+    },
+    "RelatorioProductImportChunkDoc": {
+      "title": "RelatorioProductImportChunkDoc",
+      "description": "Compact chunk of JSON tuple rows for product sales without O.S. per category.",
+      "type": "object",
+      "properties": {
+        "categoryKey": {
+          "type": "string",
+          "enum": ["staff", "pneus", "pro_honda", "acessorios_honda_store"]
+        },
+        "chunkIndex": { "type": "number" },
+        "v": { "type": "number" },
+        "rows": { "type": "array", "items": { "type": "string" } },
+        "rowCount": { "type": "number" },
+        "contentHash": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["categoryKey", "chunkIndex", "rows", "rowCount", "updatedAt"]
     }
   },
   "firestore": {
@@ -740,6 +821,14 @@
     "/insurer_bindings/{bindingId}": {
       "schema": { "$ref": "#/entities/InsurerBindingDoc" },
       "description": "Persistent bindings from Microwork Razão Social and CNPJ strings to insurer/association entities and logos."
+    },
+    "/relatorio_product_imports/{categoryKey}": {
+      "schema": { "$ref": "#/entities/RelatorioProductImportMetaDoc" },
+      "description": "Metadata and independent coverage tracking for product sales without O.S. per category."
+    },
+    "/relatorio_product_imports/{categoryKey}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/RelatorioProductImportChunkDoc" },
+      "description": "Chunked compact tuple storage for product sales without O.S. per category."
     },
     "/test/connection": {
       "schema": { "$ref": "#/entities/ConnectionCheckDoc" },

@@ -188,6 +188,14 @@ import {
 import { stripUnsafeKeys } from './src/utils/visualBuilder.ts';
 import { normalizeConsultantUsername } from './src/utils/seguradoras.ts';
 import {
+  buildConsultantScope,
+  type ConsultantScopeState,
+  doesRowMatchConsultantScope,
+  doesValueMatchConsultantAliases,
+  filterRowsByConsultantScope,
+  scopeRelatorioPayloadForConsultant,
+} from './src/utils/consultantScope.ts';
+import {
   appendJsonParamsToUrl,
   clampTimeoutMs,
   interpolateJsonTemplate,
@@ -1615,12 +1623,108 @@ app.post('/api/panel/logout', (req, res) => {
   res.json({ ok: true });
 });
 
+async function resolveServerConsultantScope(req: AuthRequest): Promise<ConsultantScopeState> {
+  if (!req.adminUser) {
+    try {
+      await tryResolveAuthenticatedStaff(req);
+    } catch {
+      // Sem sessão staff válida (ex.: chave de agente do Gestor ou senha do painel)
+    }
+  }
+  if (req.adminUser?.role !== 'consultant') {
+    return buildConsultantScope(null);
+  }
+  const aliases = [req.adminUser.name, req.adminUser.username]
+    .map((v) => (typeof v === 'string' ? v.trim() : ''))
+    .filter(Boolean);
+  return buildConsultantScope({
+    role: 'consultant',
+    microworkAliases: aliases,
+    name: req.adminUser.name,
+    username: req.adminUser.username,
+    email: req.adminUser.email,
+  });
+}
+
+function buildEmptyServerRelatorioPayload(body: Record<string, unknown> | undefined) {
+  const today = new Date().toISOString().slice(0, 10);
+  const start =
+    typeof body?.dataInicial === 'string' && body.dataInicial.trim()
+      ? body.dataInicial.trim()
+      : `${today.slice(0, 7)}-01`;
+  const end =
+    typeof body?.dataFinal === 'string' && body.dataFinal.trim()
+      ? body.dataFinal.trim()
+      : today;
+  return {
+    summary: {
+      vendasGerais: 0,
+      vendasMaoDeObra: 0,
+      vendasMercadorias: 0,
+      passagens: 0,
+      ticketPorPassagem: 0,
+      revisoes: 0,
+    },
+    mixMercadorias: [],
+    serieDiaria: [],
+    performanceConsultor: [],
+    performanceTecnico: [],
+    topProdutos: [],
+    rentabilidadePecas: {
+      faturamentoPecas: 0,
+      cmvPecas: 0,
+      lucroPecas: 0,
+      rentabilidadePercent: 0,
+    },
+    filterOptions: {
+      consultores: [],
+      tecnicos: [],
+      tiposOs: [],
+    },
+    lastUpdatedAt: new Date().toISOString(),
+    periodStart: start,
+    periodEnd: end,
+  };
+}
+
+function filterBoxRawArrayByScope(items: unknown, scope: ConsultantScopeState): unknown[] {
+  if (!Array.isArray(items)) return [];
+  if (!scope.isRestricted) return items;
+  if (!scope.hasLink) return [];
+  return filterRowsByConsultantScope(
+    items.filter((it): it is Record<string, unknown> => Boolean(it && typeof it === 'object')),
+    scope
+  );
+}
+
 // Snapshot em cache (leitura não-destrutiva para evitar tela zerada se o MicroWork estiver ocupado/indisponível)
-app.get('/api/box/snapshot', requirePanelOrStaffAuth, async (req, res) => {
+app.get('/api/box/snapshot', requirePanelOrStaffAuth, async (req: AuthRequest, res) => {
   try {
+    const scope = await resolveServerConsultantScope(req);
     const requestedDate = typeof req.query.date === 'string' ? req.query.date.trim() : undefined;
     const snapshot = await getCachedBoxSnapshot(requestedDate);
     res.setHeader('Cache-Control', 'no-store');
+    if (snapshot && scope.isRestricted) {
+      const scopedRows = filterBoxRawArrayByScope(snapshot.rows, scope);
+      const scopedConsultores = Array.isArray(snapshot.consultores)
+        ? snapshot.consultores.filter((c) =>
+            doesValueMatchConsultantAliases(
+              typeof c?.nome === 'string' ? c.nome : '',
+              scope.normalizedAliases
+            )
+          )
+        : undefined;
+      res.status(200).json({
+        ok: true,
+        snapshot: {
+          ...snapshot,
+          rows: scopedRows,
+          totalCount: scopedRows.length,
+          ...(scopedConsultores ? { consultores: scopedConsultores } : {}),
+        },
+      });
+      return;
+    }
     res.status(200).json({ ok: true, snapshot });
   } catch (err) {
     console.error(
@@ -1632,8 +1736,14 @@ app.get('/api/box/snapshot', requirePanelOrStaffAuth, async (req, res) => {
 });
 
 // Proxy backend seguro para consultar diretamente a grade de O.S. do MicroWork CLOUD DMS (/api/servico/os/grid/obtergrid)
-app.post('/api/box/sync', requirePanelOrStaffAuth, async (req, res) => {
+app.post('/api/box/sync', requirePanelOrStaffAuth, async (req: AuthRequest, res) => {
   try {
+    const scope = await resolveServerConsultantScope(req);
+    if (scope.isRestricted && !scope.hasLink) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).json([]);
+      return;
+    }
     const result = await fetchMicroWorkBoxOsGrid({
       date: req.body?.date ?? req.body?.data,
       periodoInicial: req.body?.PeriodoInicial,
@@ -1664,7 +1774,10 @@ app.post('/api/box/sync', requirePanelOrStaffAuth, async (req, res) => {
       return;
     }
 
-    res.status(200).json(result.data ?? []);
+    const payloadRows = scope.isRestricted
+      ? filterBoxRawArrayByScope(result.data, scope)
+      : (result.data ?? []);
+    res.status(200).json(payloadRows);
   } catch (err) {
     console.error('Error in POST /api/box/sync:', err instanceof Error ? err.message : 'Unknown error');
     res.status(500).json({
@@ -1675,15 +1788,25 @@ app.post('/api/box/sync', requirePanelOrStaffAuth, async (req, res) => {
 });
 
 // Lista dinâmica de consultores via MicroWork (/api/utilitario/pessoa/pesquisarpessoas) com cache e fallback seguro
-app.get('/api/box/consultores', requirePanelOrStaffAuth, async (req, res) => {
+app.get('/api/box/consultores', requirePanelOrStaffAuth, async (req: AuthRequest, res) => {
   try {
+    const scope = await resolveServerConsultantScope(req);
     const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
     const filtro = typeof req.query.filtro === 'string' ? req.query.filtro.trim().slice(0, 80) : '';
     const result = await fetchMicroWorkConsultores(forceRefresh, filtro);
+    const scopedConsultores = scope.isRestricted
+      ? result.consultores.filter((c) =>
+          scope.hasLink &&
+          doesValueMatchConsultantAliases(
+            typeof c?.nome === 'string' ? c.nome : '',
+            scope.normalizedAliases
+          )
+        )
+      : result.consultores;
     res.setHeader('Cache-Control', 'no-store');
     res.status(200).json({
       ok: result.ok,
-      consultores: result.consultores,
+      consultores: scopedConsultores,
       source: result.source,
       lastSuccessAt: result.lastSuccessAt,
       ...(result.warning ? { warning: result.warning } : {}),
@@ -1701,8 +1824,9 @@ app.get('/api/box/consultores', requirePanelOrStaffAuth, async (req, res) => {
 });
 
 // Consulta sob demanda de detalhes completos de uma O.S. (ao abrir a gaveta lateral no /box)
-app.get('/api/box/os/:id', requirePanelOrStaffAuth, async (req, res) => {
+app.get('/api/box/os/:id', requirePanelOrStaffAuth, async (req: AuthRequest, res) => {
   try {
+    const scope = await resolveServerConsultantScope(req);
     const rawId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
     const numeroOsHint =
       typeof req.query.numeroOs === 'string' ? req.query.numeroOs.trim() : undefined;
@@ -1712,6 +1836,19 @@ app.get('/api/box/os/:id', requirePanelOrStaffAuth, async (req, res) => {
       res.status(400).json({
         ok: false,
         error: result.errorMessage || 'Identificador de O.S. inválido.',
+      });
+      return;
+    }
+    if (
+      scope.isRestricted &&
+      result.ok &&
+      result.ordem &&
+      !doesRowMatchConsultantScope(result.ordem as unknown as Record<string, unknown>, scope)
+    ) {
+      res.status(403).json({
+        ok: false,
+        code: 'CONSULTANT_SCOPE_DENIED',
+        error: 'Esta O.S. pertence a outro consultor.',
       });
       return;
     }
@@ -1735,13 +1872,24 @@ app.get('/api/box/os/:id', requirePanelOrStaffAuth, async (req, res) => {
 });
 
 // Proxy backend seguro para consultar indicadores e faturamento da oficina (/relatorio) no MicroWork CLOUD DMS
-app.post('/api/relatorio/sync', requirePanelOrStaffAuth, async (req, res) => {
+app.post('/api/relatorio/sync', requirePanelOrStaffAuth, async (req: AuthRequest, res) => {
   try {
+    const scope = await resolveServerConsultantScope(req);
+    if (scope.isRestricted && !scope.hasLink) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).json(buildEmptyServerRelatorioPayload(req.body as Record<string, unknown>));
+      return;
+    }
+
+    const effectiveConsultor = scope.isRestricted
+      ? scope.aliases[0] || ''
+      : req.body?.consultor;
+
     const result = await fetchMicroWorkRelatorio({
       mes: req.body?.mes,
       dataInicial: req.body?.dataInicial,
       dataFinal: req.body?.dataFinal,
-      consultor: req.body?.consultor,
+      consultor: effectiveConsultor,
       tecnico: req.body?.tecnico,
       tipoOs: req.body?.tipoOs,
     });
@@ -1760,18 +1908,31 @@ app.post('/api/relatorio/sync', requirePanelOrStaffAuth, async (req, res) => {
           : result.status === 504
             ? 504
             : 502;
+      const safePartialFilterOptions =
+        scope.isRestricted && result.partialFilterOptions
+          ? {
+              ...result.partialFilterOptions,
+              consultores: (result.partialFilterOptions.consultores || []).filter((name) =>
+                doesValueMatchConsultantAliases(name, scope.normalizedAliases)
+              ),
+            }
+          : result.partialFilterOptions;
       res.status(safeStatus).json({
         code: result.code || 'MICROWORK_ERROR',
         ...(result.status ? { upstream_status: result.status } : {}),
         error: result.errorMessage || 'Falha ao consultar o relatório da oficina no MicroWork.',
         ...(result.stage ? { stage: result.stage } : {}),
         ...(result.missingVars ? { missingVars: result.missingVars } : {}),
-        ...(result.partialFilterOptions ? { partialFilterOptions: result.partialFilterOptions } : {}),
+        ...(safePartialFilterOptions ? { partialFilterOptions: safePartialFilterOptions } : {}),
       });
       return;
     }
 
-    res.status(200).json(result.data);
+    const safeData =
+      scope.isRestricted && result.data
+        ? scopeRelatorioPayloadForConsultant(result.data, scope)
+        : result.data;
+    res.status(200).json(safeData);
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : 'Unknown error';
     console.error('Error in POST /api/relatorio/sync:', errMsg);
@@ -1785,14 +1946,27 @@ app.post('/api/relatorio/sync', requirePanelOrStaffAuth, async (req, res) => {
 });
 
 // Proxy autenticado unificado para POST https://microworkcloud.com.br/api/integracao/terceiro (Box, Relatório e Seguradoras)
-app.post('/api/microwork/terceiro', requirePanelOrStaffAuth, async (req, res) => {
+app.post('/api/microwork/terceiro', requirePanelOrStaffAuth, async (req: AuthRequest, res) => {
   try {
+    const scope = await resolveServerConsultantScope(req);
     const rawContext = typeof req.body?.context === 'string' ? req.body.context.trim().toLowerCase() : '';
     if (rawContext !== 'box' && rawContext !== 'relatorio' && rawContext !== 'seguradoras') {
       res.status(400).json({
         ok: false,
         code: 'MICROWORK_ERROR',
         error: 'Parâmetro "context" inválido. Informe "box", "relatorio" ou "seguradoras".',
+      });
+      return;
+    }
+
+    if (scope.isRestricted && !scope.hasLink) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).json({
+        ok: true,
+        context: rawContext,
+        rows: [],
+        data: null,
+        payloadSent: null,
       });
       return;
     }
@@ -1833,11 +2007,14 @@ app.post('/api/microwork/terceiro', requirePanelOrStaffAuth, async (req, res) =>
       return;
     }
 
+    const scopedRows = scope.isRestricted
+      ? filterBoxRawArrayByScope(result.rows, scope)
+      : result.rows;
     res.status(200).json({
       ok: true,
       context: result.context,
-      rows: result.rows,
-      data: result.data,
+      rows: scopedRows,
+      data: scope.isRestricted ? { Data: scopedRows } : result.data,
       payloadSent: result.payloadSent,
     });
   } catch (err) {
@@ -1962,6 +2139,45 @@ function createMwAgentRouteHandler(context: MicroWorkProfileContext): express.Re
           error: result.error || 'Falha ao consultar agente intermediário MicroWork.',
           payloadSent: result.payloadSent,
           snapshot: result.snapshot ?? null,
+        });
+        return;
+      }
+
+      const scope = await resolveServerConsultantScope(req as AuthRequest);
+      if (scope.isRestricted) {
+        const scopedRows = filterBoxRawArrayByScope(result.rows, scope);
+        const scopedSegNorm = result.seguradorasNormalized
+          ? filterBoxRawArrayByScope(result.seguradorasNormalized, scope)
+          : undefined;
+        const scopedSegCand = result.seguradorasCandidates
+          ? filterBoxRawArrayByScope(result.seguradorasCandidates, scope)
+          : undefined;
+        const scopedRelRows = result.relatorioRows
+          ? filterBoxRawArrayByScope(result.relatorioRows, scope)
+          : undefined;
+        const safeSnapshot = result.snapshot
+          ? {
+              ...result.snapshot,
+              rowCount: scopedRows.length,
+              rows: scopedRows,
+            }
+          : null;
+        res.status(200).json({
+          ok: true,
+          context: result.context,
+          schema: result.schema,
+          source: result.source,
+          fetchedAt: result.fetchedAt,
+          rowCount: scopedRows.length,
+          rows: scopedRows,
+          ...(scopedSegNorm ? { seguradorasNormalized: scopedSegNorm } : {}),
+          ...(scopedSegCand ? { seguradorasCandidates: scopedSegCand } : {}),
+          ...(scopedRelRows ? { relatorioRows: scopedRelRows } : {}),
+          // relatorioKpis omitido para consultores para não expor totais globais da equipe
+          tokenRotated: Boolean(result.tokenRotated),
+          retryAttempted: Boolean(result.retryAttempted),
+          payloadSent: result.payloadSent,
+          snapshot: safeSnapshot,
         });
         return;
       }

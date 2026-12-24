@@ -73,6 +73,7 @@ import {
   buildConsultantScope,
   doesValueMatchConsultantAliases,
   filterRowsByConsultantScope,
+  resolveLockedConsultantLabel,
 } from "../../utils/consultantScope";
 
 export type { OrdemServico, StatusOS };
@@ -2075,28 +2076,45 @@ export function BoxPage({
             ))}
           </select>
 
-          <div ref={consultorDropdownRef} className="relative">
+          {consultantScope.isRestricted ? (
             <button
               type="button"
-              aria-label="Filtrar por consultor"
-              aria-expanded={consultorMenuOpen}
-              aria-haspopup="listbox"
-              onClick={() => setConsultorMenuOpen((prev) => !prev)}
-              className={`h-9 rounded-md border px-3 text-xs font-medium flex items-center justify-between gap-2 max-w-[240px] cursor-pointer transition focus:outline-none ${
-                filtroConsultores.length > 0
-                  ? "border-slate-400 bg-slate-50 text-slate-900"
-                  : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"
-              }`}
+              disabled
+              aria-label="Consultor vinculado"
+              title="Exibindo somente as O.S. do seu próprio usuário"
+              className="h-9 rounded-md border border-slate-200 bg-slate-100 px-3 text-xs font-semibold text-slate-700 flex items-center gap-2 max-w-[240px] cursor-not-allowed opacity-90"
             >
-              <span className="truncate">{consultorFilterButtonLabel}</span>
-              <ChevronDown
-                className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${
-                  consultorMenuOpen ? "rotate-180" : ""
-                }`}
-              />
+              <span className="truncate">
+                {resolveLockedConsultantLabel(
+                  consultantScope,
+                  consultoresComContagem.map((c) => c.nome),
+                  effectiveAuthUser?.name
+                )}
+              </span>
             </button>
+          ) : (
+            <div ref={consultorDropdownRef} className="relative">
+              <button
+                type="button"
+                aria-label="Filtrar por consultor"
+                aria-expanded={consultorMenuOpen}
+                aria-haspopup="listbox"
+                onClick={() => setConsultorMenuOpen((prev) => !prev)}
+                className={`h-9 rounded-md border px-3 text-xs font-medium flex items-center justify-between gap-2 max-w-[240px] cursor-pointer transition focus:outline-none ${
+                  filtroConsultores.length > 0
+                    ? "border-slate-400 bg-slate-50 text-slate-900"
+                    : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"
+                }`}
+              >
+                <span className="truncate">{consultorFilterButtonLabel}</span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${
+                    consultorMenuOpen ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
 
-            {consultorMenuOpen && (
+              {consultorMenuOpen && (
               <div
                 role="listbox"
                 aria-multiselectable="true"
@@ -2189,8 +2207,9 @@ export function BoxPage({
                   )}
                 </div>
               </div>
-            )}
-          </div>
+              )}
+            </div>
+          )}
 
           <select
             aria-label="Filtrar por técnico"

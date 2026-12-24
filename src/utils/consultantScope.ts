@@ -254,3 +254,129 @@ export function filterOrdersByConsultantScope<
       doesValueMatchConsultantAliases(order.consultant_username, scope.normalizedAliases),
   );
 }
+
+export function resolveLockedConsultantLabel(
+  scope: ConsultantScopeState,
+  availableConsultores: string[] = [],
+  fallbackName?: string | null,
+): string {
+  if (!scope.hasLink) return 'Sem vínculo no Microwork';
+  const matched = availableConsultores.find((name) =>
+    doesValueMatchConsultantAliases(name, scope.normalizedAliases),
+  );
+  if (matched) return matched;
+  return scope.aliases[0] || String(fallbackName || '').trim() || 'Consultor vinculado';
+}
+
+export interface RelatorioPayloadScopable {
+  summary: {
+    vendasGerais: number;
+    vendasMaoDeObra: number;
+    vendasMercadorias: number;
+    passagens: number;
+    ticketPorPassagem: number;
+    revisoes: number;
+  };
+  mixMercadorias: Array<{ key: string; label: string; valor: number; unidades: number }>;
+  serieDiaria: Array<{ dateIso: string; label: string; faturamento: number; passagens: number }>;
+  performanceConsultor: Array<{
+    nome: string;
+    passagens: number;
+    vendas: number;
+    maoDeObra: number;
+    mercadorias: number;
+  }>;
+  performanceTecnico: Array<{
+    nome: string;
+    passagens: number;
+    vendas: number;
+    maoDeObra: number;
+    mercadorias: number;
+  }>;
+  topProdutos: Array<{
+    produto: string;
+    categoria: string;
+    quantidade: number;
+    faturamento: number;
+  }>;
+  rentabilidadePecas: {
+    faturamentoPecas: number;
+    cmvPecas: number;
+    lucroPecas: number;
+    rentabilidadePercent: number;
+  };
+  filterOptions: {
+    consultores: string[];
+    tecnicos: string[];
+    tiposOs: string[];
+  };
+  lastUpdatedAt: string;
+  periodStart: string;
+  periodEnd: string;
+}
+
+/**
+ * Garante o escopo de permissão de um RelatorioPayload:
+ * - Gestor/Admin: payload integral.
+ * - Consultor sem vínculo Microwork: estado vazio seguro (nunca expõe a base toda).
+ * - Consultor vinculado: remove SEMPRE `performanceConsultor`, restringe `filterOptions.consultores`
+ *   ao próprio consultor e preserva `performanceTecnico` / `filterOptions.tecnicos` (exceção autorizada).
+ */
+export function scopeRelatorioPayloadForConsultant<T extends RelatorioPayloadScopable>(
+  payload: T,
+  scope: ConsultantScopeState,
+): T {
+  if (!scope.isRestricted) return payload;
+
+  if (!scope.hasLink) {
+    return {
+      ...payload,
+      summary: {
+        vendasGerais: 0,
+        vendasMaoDeObra: 0,
+        vendasMercadorias: 0,
+        passagens: 0,
+        ticketPorPassagem: 0,
+        revisoes: 0,
+      },
+      mixMercadorias: payload.mixMercadorias.map((item) => ({
+        ...item,
+        valor: 0,
+        unidades: 0,
+      })),
+      serieDiaria: [],
+      performanceConsultor: [],
+      performanceTecnico: [],
+      topProdutos: [],
+      rentabilidadePecas: {
+        faturamentoPecas: 0,
+        cmvPecas: 0,
+        lucroPecas: 0,
+        rentabilidadePercent: 0,
+      },
+      filterOptions: {
+        ...payload.filterOptions,
+        consultores: [],
+      },
+    };
+  }
+
+  const ownConsultores = payload.filterOptions.consultores.filter((name) =>
+    doesValueMatchConsultantAliases(name, scope.normalizedAliases),
+  );
+  const safeConsultores =
+    ownConsultores.length > 0 ? ownConsultores : scope.aliases.slice(0, 1);
+
+  return {
+    ...payload,
+    // Regra obrigatória: Performance por Consultor é exclusiva de Gestor/Administrador
+    performanceConsultor: [],
+    // Exceção autorizada: consultor vê todos os técnicos e Performance por Técnico
+    performanceTecnico: payload.performanceTecnico,
+    filterOptions: {
+      ...payload.filterOptions,
+      consultores: safeConsultores,
+    },
+  };
+}
+

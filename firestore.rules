@@ -236,6 +236,50 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidRelatorioProductCategory(categoryKey) {
+      return categoryKey in ['staff', 'pneus', 'pro_honda', 'acessorios_honda_store'];
+    }
+
+    function isValidRelatorioProductMeta(data, categoryKey) {
+      return data.keys().hasAll([
+          'categoryKey', 'importedByUid', 'importedByName',
+          'totalRows', 'totalValue', 'totalUnits', 'chunkCount', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'categoryKey', 'importedByUid', 'importedByName', 'importedByEmail',
+          'fileName', 'totalRows', 'totalValue', 'totalUnits', 'chunkCount',
+          'chunkHashes', 'coveredRanges', 'importHistory', 'lastImportedAt', 'updatedAt'
+        ])
+        && data.categoryKey is string && isValidRelatorioProductCategory(data.categoryKey)
+        && data.categoryKey == categoryKey
+        && data.importedByUid is string && data.importedByUid.size() >= 1 && data.importedByUid.size() <= 128
+        && data.importedByName is string && data.importedByName.size() >= 1 && data.importedByName.size() <= 120
+        && (!('importedByEmail' in data) || (data.importedByEmail is string && data.importedByEmail.size() <= 180))
+        && (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 255))
+        && (!('lastImportedAt' in data) || data.lastImportedAt == null || data.lastImportedAt is timestamp)
+        && data.totalRows is number && data.totalRows >= 0 && data.totalRows <= 500000
+        && data.totalValue is number
+        && data.totalUnits is number
+        && data.chunkCount is number && data.chunkCount >= 0 && data.chunkCount <= 1000
+        && (!('chunkHashes' in data) || (data.chunkHashes is list && data.chunkHashes.size() <= 1000))
+        && (!('coveredRanges' in data) || (data.coveredRanges is list && data.coveredRanges.size() <= 120))
+        && (!('importHistory' in data) || (data.importHistory is list && data.importHistory.size() <= 50))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRelatorioProductChunk(data, categoryKey) {
+      return data.keys().hasAll(['categoryKey', 'chunkIndex', 'rows', 'rowCount', 'updatedAt'])
+        && data.keys().hasOnly(['categoryKey', 'chunkIndex', 'v', 'rows', 'rowCount', 'contentHash', 'updatedAt'])
+        && data.categoryKey is string && isValidRelatorioProductCategory(data.categoryKey)
+        && data.categoryKey == categoryKey
+        && data.chunkIndex is number && data.chunkIndex >= 0 && data.chunkIndex < 1000
+        && (!('v' in data) || (data.v is number && data.v >= 1 && data.v <= 10))
+        && data.rows is list && data.rows.size() <= 1200
+        && data.rowCount is number && data.rowCount >= 0 && data.rowCount <= 1200
+        && (!('contentHash' in data) || (data.contentHash is string && data.contentHash.size() <= 128))
+        && data.updatedAt is timestamp;
+    }
+
     function isValidSeguradoraChecklist(data, checklistId) {
       return data.keys().hasAll([
           'checklistId', 'os_number', 'checklist', 'vistoria_status',
@@ -666,6 +710,28 @@ service cloud.firestore {
           && isValidInternalImportChunk(incoming(), tabKey)
           && incoming().updatedAt == request.time;
         allow delete: if isGestorOrAdmin() && tabKey in ['box', 'relatorio', 'seguradoras'];
+      }
+    }
+
+    match /relatorio_product_imports/{categoryKey} {
+      allow get: if isAuthorizedStaff() && isValidRelatorioProductCategory(categoryKey);
+      allow list: if isAuthorizedStaff();
+      allow create, update: if isAuthorizedStaff()
+        && isValidRelatorioProductCategory(categoryKey)
+        && isValidRelatorioProductMeta(incoming(), categoryKey)
+        && incoming().importedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isGestorOrAdmin() && isValidRelatorioProductCategory(categoryKey);
+
+      match /chunks/{chunkId} {
+        allow get: if isAuthorizedStaff() && isValidRelatorioProductCategory(categoryKey) && isValidId(chunkId);
+        allow list: if isAuthorizedStaff() && isValidRelatorioProductCategory(categoryKey);
+        allow create, update: if isAuthorizedStaff()
+          && isValidRelatorioProductCategory(categoryKey)
+          && isValidId(chunkId)
+          && isValidRelatorioProductChunk(incoming(), categoryKey)
+          && incoming().updatedAt == request.time;
+        allow delete: if isGestorOrAdmin() && isValidRelatorioProductCategory(categoryKey);
       }
     }
 

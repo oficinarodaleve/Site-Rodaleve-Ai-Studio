@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw, Upload } from "lucide-react";
-import type { DailyMetricPoint, RelatorioFilters, RelatorioPayload } from "../../types/relatorio";
+import type {
+  DailyMetricPoint,
+  ProductCategoryFilter,
+  ProductSaleCategoryKey,
+  ProductSalesCategoryState,
+  RelatorioFilters,
+  RelatorioPayload,
+} from "../../types/relatorio";
 import {
   createDefaultRelatorioFilters,
   createEmptyRelatorioPayload,
@@ -15,7 +22,24 @@ import {
 import { getTodayBahiaIsoDate, isAllowedTecnico, isValidIsoDateString } from "../../utils/boxNormalize";
 import type { AdminUser, PanelPageSeoConfig } from "../../types";
 import { LocalExcelImportSection } from "../internal/LocalExcelImportSection";
+import { ProductSalesSection } from "./ProductSalesSection";
 import { StaffFirebaseAuthCard } from "../internal/StaffFirebaseAuthCard";
+import {
+  buildConsolidatedMixMercadorias,
+  buildConsolidatedTopProdutos,
+  computeProductCategoryProfitability,
+  computeProductCategorySummaries,
+  createEmptyAllProductStates,
+  extractDistinctProductConsultores,
+  filterProductSaleRecords,
+  getMixCategoryDisplayLabel,
+  PRODUCT_CATEGORY_META,
+  PRODUCT_SALE_CATEGORY_KEYS,
+} from "../../utils/relatorioProductSales";
+import {
+  loadAllLocalProductStates,
+  loadAllSharedProductStates,
+} from "../../utils/relatorioProductSalesStore";
 import {
   adaptImportedRowsToRelatorioPayload,
   getImportedRelatorioDateBounds,
@@ -54,6 +78,8 @@ import {
 import {
   buildConsultantScope,
   filterRowsByConsultantScope,
+  resolveLockedConsultantLabel,
+  scopeRelatorioPayloadForConsultant,
 } from "../../utils/consultantScope";
 
 export interface RelatorioPageProps {
@@ -298,6 +324,12 @@ export function RelatorioPage({
     createEmptyTabImportState("relatorio")
   );
   const [importHydrated, setImportHydrated] = useState(false);
+  const [productStates, setProductStates] = useState<
+    Record<ProductSaleCategoryKey, ProductSalesCategoryState>
+  >(() => createEmptyAllProductStates());
+  const [productHydrated, setProductHydrated] = useState(false);
+  const [productCategoryFilter, setProductCategoryFilter] =
+    useState<ProductCategoryFilter>("TODAS");
   const [historyRequests, setHistoryRequests] = useState<HistoryAccessRequestDoc[]>([]);
   const [filters, setFilters] = useState<RelatorioFilters>(() => createDefaultRelatorioFilters());
   const [draftFilters, setDraftFilters] = useState<RelatorioFilters>(() => createDefaultRelatorioFilters());
@@ -332,7 +364,21 @@ export function RelatorioPage({
   }, [resolvedLogoSrc]);
 
   const executarSync = useCallback(async (targetFilters?: RelatorioFilters) => {
-    const activeFilters = targetFilters || filtersRef.current;
+    const rawActiveFilters = targetFilters || filtersRef.current;
+    const activeFilters = consultantScope.isRestricted
+      ? {
+          ...rawActiveFilters,
+          consultor: consultantScope.hasLink ? consultantScope.aliases[0] || "TODOS" : "TODOS",
+        }
+      : rawActiveFilters;
+
+    if (consultantScope.isRestricted && !consultantScope.hasLink) {
+      setApiReportData(
+        scopeRelatorioPayloadForConsultant(createEmptyRelatorioPayload(activeFilters), consultantScope)
+      );
+      setSyncNotice(null);
+      return;
+    }
 
     if (syncInFlightRef.current) {
       pendingFiltersRef.current = activeFilters;
@@ -345,7 +391,7 @@ export function RelatorioPage({
     try {
       const payload = await syncRelatorioFromServer(activeFilters);
       if (!mountedRef.current) return;
-      setApiReportData(payload);
+      setApiReportData(scopeRelatorioPayloadForConsultant(payload, consultantScope));
       setSyncNotice(null);
     } catch (err) {
       if (!mountedRef.current) return;
@@ -396,7 +442,7 @@ export function RelatorioPage({
       const fallbackSnapshot = await fetchRelatorioSnapshotPayload(activeFilters);
       if (!mountedRef.current) return;
       if (fallbackSnapshot) {
-        setApiReportData(fallbackSnapshot.payload);
+        setApiReportData(scopeRelatorioPayloadForConsultant(fallbackSnapshot.payload, consultantScope));
         setSyncNotice({
           kind: "warning",
           title: "Exibindo último snapshot válido: ",
@@ -445,7 +491,7 @@ export function RelatorioPage({
         }
       }
     }
-  }, []);
+  }, [consultantScope]);
 
   const sixMonthWindow = useMemo(() => getRollingSixMonthWindowSaoPaulo(), []);
 
@@ -618,6 +664,51 @@ export function RelatorioPage({
     sixMonthWindow.minDate,
   ]);
 
+  // Carrega cache local imediatamente e sincroniza vendas de produtos em segundo plano
+  useEffect(() => {
+    let cancelled = false;
+    const hydrateProducts = async () => {
+      try {
+        const localAll = await loadAllLocalProductStates();
+        if (!cancelled) {
+          setProductStates(localAll);
+        }
+      } catch {
+        // segue para sync
+      }
+
+      if (!firebaseSignedIn) {
+        if (!cancelled) setProductHydrated(true);
+        return;
+      }
+
+      try {
+        const remoteAll = await loadAllSharedProductStates();
+        if (!cancelled) {
+          setProductStates(remoteAll);
+          setProductHydrated(true);
+        }
+      } catch {
+        if (!cancelled) setProductHydrated(true);
+      }
+    };
+
+    void hydrateProducts();
+    return () => {
+      cancelled = true;
+    };
+  }, [firebaseSignedIn]);
+
+  const handleProductCategoryStateChange = useCallback(
+    (category: ProductSaleCategoryKey, next: ProductSalesCategoryState) => {
+      setProductStates((prev) => ({
+        ...prev,
+        [category]: next,
+      }));
+    },
+    []
+  );
+
   const handleImportStateChange = useCallback(
     (next: TabImportState, _meta: { action: "import" | "clear" }) => {
       setDataSource("import");
@@ -678,11 +769,20 @@ export function RelatorioPage({
 
   const reportData = useMemo(() => {
     if (consultantScope.isRestricted && !consultantScope.hasLink) {
-      return createEmptyRelatorioPayload(filters);
+      return scopeRelatorioPayloadForConsultant(
+        createEmptyRelatorioPayload(filters),
+        consultantScope
+      );
     }
+    const effectiveFilters: RelatorioFilters = consultantScope.isRestricted
+      ? { ...filters, consultor: "TODOS" }
+      : filters;
     if (dataSource === "import") {
       if (isBlockedOlderRange && !coveringApprovedRelatorio) {
-        return createEmptyRelatorioPayload(filters);
+        return scopeRelatorioPayloadForConsultant(
+          createEmptyRelatorioPayload(effectiveFilters),
+          consultantScope
+        );
       }
       const { visibleRows } = filterRowsByHistoryWindow(importState.rows, "relatorio", {
         minDate: sixMonthWindow.minDate,
@@ -692,11 +792,14 @@ export function RelatorioPage({
       const scopedRows = consultantScope.isRestricted
         ? filterRowsByConsultantScope(visibleRows, consultantScope)
         : visibleRows;
-      return adaptImportedRowsToRelatorioPayload(scopedRows, filters, {
+      // Regra de exceção: consultor vinculado vê todos os técnicos e Performance por Técnico
+      const payload = adaptImportedRowsToRelatorioPayload(scopedRows, effectiveFilters, {
         lastImportedAt: importState.lastImportedAt,
+        unscopedRowsForTecnicos: consultantScope.isRestricted ? visibleRows : undefined,
       });
+      return scopeRelatorioPayloadForConsultant(payload, consultantScope);
     }
-    return apiReportData;
+    return scopeRelatorioPayloadForConsultant(apiReportData, consultantScope);
   }, [
     apiReportData,
     consultantScope,
@@ -710,14 +813,17 @@ export function RelatorioPage({
   ]);
 
   const applyFiltersAndSync = (nextFilters: RelatorioFilters) => {
-    setFilters(nextFilters);
-    setDraftFilters(nextFilters);
-    filtersRef.current = nextFilters;
-    draftFiltersRef.current = nextFilters;
+    const safeFilters: RelatorioFilters = consultantScope.isRestricted
+      ? { ...nextFilters, consultor: "TODOS" }
+      : nextFilters;
+    setFilters(safeFilters);
+    setDraftFilters(safeFilters);
+    filtersRef.current = safeFilters;
+    draftFiltersRef.current = safeFilters;
     if (dataSourceRef.current === "import") {
       return;
     }
-    void executarSync(nextFilters);
+    void executarSync(safeFilters);
   };
 
   const handleMonthChange = (nextMes: string) => {
@@ -772,7 +878,7 @@ export function RelatorioPage({
     draftFilters.mes !== defaultFilters.mes ||
     draftFilters.dataInicial !== defaultFilters.dataInicial ||
     draftFilters.dataFinal !== defaultFilters.dataFinal ||
-    draftFilters.consultor !== "TODOS" ||
+    (!consultantScope.isRestricted && draftFilters.consultor !== "TODOS") ||
     draftFilters.tecnico !== "TODOS" ||
     draftFilters.tipoOs !== "TODOS";
 
@@ -810,7 +916,7 @@ export function RelatorioPage({
       if (!mountedRef.current) return;
       setDataSource("api");
       dataSourceRef.current = "api";
-      setApiReportData(result.payload);
+      setApiReportData(scopeRelatorioPayloadForConsultant(result.payload, consultantScope));
       setSyncNotice({
         kind: "warning",
         title: "Snapshot ObterDados importado: ",
@@ -835,6 +941,120 @@ export function RelatorioPage({
 
   const { summary, mixMercadorias, serieDiaria, performanceConsultor, performanceTecnico, topProdutos, rentabilidadePecas, filterOptions } =
     reportData;
+
+  const effectiveProductConsultorFilter = consultantScope.isRestricted
+    ? "TODOS"
+    : filters.consultor;
+
+  const productCategoryCards = useMemo(
+    () =>
+      computeProductCategorySummaries(productStates, {
+        dataInicial: filters.dataInicial,
+        dataFinal: filters.dataFinal,
+        consultor: effectiveProductConsultorFilter,
+        consultantScope,
+      }),
+    [consultantScope, effectiveProductConsultorFilter, filters.dataFinal, filters.dataInicial, productStates]
+  );
+
+  const allProductRecords = useMemo(
+    () =>
+      PRODUCT_SALE_CATEGORY_KEYS.flatMap((key) => productStates[key]?.records || []),
+    [productStates]
+  );
+
+  const filteredProductRecords = useMemo(
+    () =>
+      filterProductSaleRecords(allProductRecords, {
+        category: productCategoryFilter,
+        dataInicial: filters.dataInicial,
+        dataFinal: filters.dataFinal,
+        consultor: effectiveProductConsultorFilter,
+        consultantScope,
+      }),
+    [
+      allProductRecords,
+      consultantScope,
+      effectiveProductConsultorFilter,
+      filters.dataFinal,
+      filters.dataInicial,
+      productCategoryFilter,
+    ]
+  );
+
+  const hasAnyProductData = useMemo(
+    () =>
+      consultantScope.isRestricted
+        ? filterProductSaleRecords(allProductRecords, { consultantScope }).length > 0
+        : allProductRecords.length > 0,
+    [allProductRecords, consultantScope]
+  );
+
+  const productTotals = useMemo(() => {
+    const relevantCards =
+      productCategoryFilter === "TODAS"
+        ? productCategoryCards
+        : productCategoryCards.filter((c) => c.category === productCategoryFilter);
+    return relevantCards.reduce(
+      (acc, card) => ({
+        totalValue: Math.round((acc.totalValue + card.totalValue + Number.EPSILON) * 100) / 100,
+        totalUnits: Math.round((acc.totalUnits + card.totalUnits + Number.EPSILON) * 1000) / 1000,
+        rowCount: acc.rowCount + card.rowCount,
+      }),
+      { totalValue: 0, totalUnits: 0, rowCount: 0 }
+    );
+  }, [productCategoryCards, productCategoryFilter]);
+
+  const mergedConsultorOptions = useMemo(() => {
+    const productConsultores = extractDistinctProductConsultores(productStates, consultantScope);
+    return Array.from(new Set([...filterOptions.consultores, ...productConsultores])).sort((a, b) =>
+      a.localeCompare(b, "pt-BR")
+    );
+  }, [consultantScope, filterOptions.consultores, productStates]);
+
+  const displayedMixMercadorias = useMemo(
+    () =>
+      buildConsolidatedMixMercadorias({
+        productRecords: filteredProductRecords,
+        osMixMercadorias: mixMercadorias,
+        selectedCategory: productCategoryFilter,
+      }),
+    [filteredProductRecords, mixMercadorias, productCategoryFilter]
+  );
+
+  const consolidatedTopResult = useMemo(
+    () =>
+      buildConsolidatedTopProdutos({
+        productRecords: filteredProductRecords,
+        osTopProdutos: topProdutos,
+        selectedCategory: productCategoryFilter,
+        limitCount: 30,
+      }),
+    [filteredProductRecords, productCategoryFilter, topProdutos]
+  );
+  const displayedTopProdutos = consolidatedTopResult.rows;
+
+  const productProfitabilityRows = useMemo(
+    () => computeProductCategoryProfitability(filteredProductRecords, productCategoryFilter),
+    [filteredProductRecords, productCategoryFilter]
+  );
+
+  const historicGrossMinusCmv = useMemo(
+    () =>
+      Math.round((rentabilidadePecas.faturamentoPecas - rentabilidadePecas.cmvPecas + Number.EPSILON) * 100) /
+      100,
+    [rentabilidadePecas.cmvPecas, rentabilidadePecas.faturamentoPecas]
+  );
+
+  const historicProfitGap = useMemo(
+    () =>
+      Math.round((historicGrossMinusCmv - rentabilidadePecas.lucroPecas + Number.EPSILON) * 100) /
+      100,
+    [historicGrossMinusCmv, rentabilidadePecas.lucroPecas]
+  );
+
+  const hasHistoricProfitGap =
+    rentabilidadePecas.faturamentoPecas > 0 && Math.abs(historicProfitGap) >= 0.01;
 
   const consultorTableTotals = useMemo(
     () =>
@@ -1105,6 +1325,25 @@ export function RelatorioPage({
           onStateChange={handleImportStateChange}
         />
 
+        <ProductSalesSection
+          allStates={productStates}
+          hydrated={productHydrated}
+          canClearBase={canManageImport}
+          firebaseSignedIn={firebaseSignedIn}
+          consultantScope={consultantScope}
+          currentUser={
+            effectiveAuthUser
+              ? {
+                  uid: auth.currentUser?.uid || String(effectiveAuthUser.id),
+                  name: effectiveAuthUser.name,
+                  email: effectiveAuthUser.email,
+                  role: effectiveAuthUser.role,
+                }
+              : undefined
+          }
+          onCategoryStateChange={handleProductCategoryStateChange}
+        />
+
         {/* Barra de Filtros (aplicação automática, sem botão Filtrar) */}
         <section className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
@@ -1156,24 +1395,42 @@ export function RelatorioPage({
               <label htmlFor="relatorio-consultor" className="text-[11px] font-semibold text-slate-500">
                 CONSULTOR
               </label>
-              <select
-                id="relatorio-consultor"
-                value={draftFilters.consultor}
-                onChange={(e) =>
-                  applyFiltersAndSync({
-                    ...draftFiltersRef.current,
-                    consultor: e.target.value,
-                  })
-                }
-                className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:outline-none focus:border-slate-400"
-              >
-                <option value="TODOS">Todos</option>
-                {filterOptions.consultores.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
+              {consultantScope.isRestricted ? (
+                <select
+                  id="relatorio-consultor"
+                  value="LOCKED"
+                  disabled
+                  title="Consultor travado no seu próprio usuário"
+                  className="h-9 rounded-md border border-slate-200 bg-slate-100 px-2.5 text-xs font-semibold text-slate-700 cursor-not-allowed opacity-90 focus:outline-none"
+                >
+                  <option value="LOCKED">
+                    {resolveLockedConsultantLabel(
+                      consultantScope,
+                      mergedConsultorOptions,
+                      effectiveAuthUser?.name
+                    )}
                   </option>
-                ))}
-              </select>
+                </select>
+              ) : (
+                <select
+                  id="relatorio-consultor"
+                  value={draftFilters.consultor}
+                  onChange={(e) =>
+                    applyFiltersAndSync({
+                      ...draftFiltersRef.current,
+                      consultor: e.target.value,
+                    })
+                  }
+                  className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:outline-none focus:border-slate-400"
+                >
+                  <option value="TODOS">Todos</option>
+                  {mergedConsultorOptions.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
 
             <div className="flex flex-col gap-1">
@@ -1373,20 +1630,148 @@ export function RelatorioPage({
           </div>
         </section>
 
-        {/* Mix de Mercadorias */}
-        <section className="space-y-3">
-          <div className="flex items-baseline justify-between">
-            <h2 className="text-sm font-bold text-slate-900">Mix de Mercadorias</h2>
-            <span className="text-xs text-slate-400">Distribuição por categoria e unidades</span>
+        {/* Vendas de Produtos (sem O.S.) — Categorias Separadas */}
+        <section
+          aria-label="Vendas de produtos sem O.S. por categoria"
+          className="bg-white border border-slate-200 rounded-lg p-5 space-y-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Vendas de Produtos (sem O.S.) por Categoria
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Totais independentes das O.S. — não contam como passagens e não duplicam o card
+                Vendas Gerais acima.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filtrar por categoria de produto">
+              <button
+                type="button"
+                onClick={() => setProductCategoryFilter("TODAS")}
+                className={`h-8 px-3 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
+                  productCategoryFilter === "TODAS"
+                    ? "bg-slate-900 text-white border-slate-900"
+                    : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                }`}
+              >
+                Todas
+              </button>
+              {PRODUCT_SALE_CATEGORY_KEYS.map((key) => {
+                const active = productCategoryFilter === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setProductCategoryFilter(key)}
+                    className={`h-8 px-3 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
+                      active
+                        ? "bg-[#C8102E] text-white border-[#C8102E]"
+                        : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                    }`}
+                  >
+                    {PRODUCT_CATEGORY_META[key].label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {mixMercadorias.map((cat) => (
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            {productCategoryCards.map((card) => {
+              const isFocused = productCategoryFilter === card.category;
+              return (
+                <button
+                  key={card.category}
+                  type="button"
+                  onClick={() =>
+                    setProductCategoryFilter((prev) =>
+                      prev === card.category ? "TODAS" : card.category
+                    )
+                  }
+                  className={`text-left rounded-lg border p-3.5 transition-colors cursor-pointer ${
+                    isFocused
+                      ? "border-[#C8102E] bg-red-50/40"
+                      : productCategoryFilter !== "TODAS"
+                        ? "border-slate-200 bg-slate-50/60 opacity-65 hover:opacity-100"
+                        : "border-slate-200 bg-white hover:border-slate-300"
+                  }`}
+                >
+                  <div className="text-[11px] font-semibold tracking-wide text-slate-500">
+                    {card.label.toUpperCase()}
+                  </div>
+                  <div className="text-lg font-bold text-slate-900 tabular-nums mt-1.5">
+                    {formatCurrencyBRL(card.totalValue)}
+                  </div>
+                  <div className="text-[11px] text-slate-400 tabular-nums mt-1">
+                    {card.totalUnits.toLocaleString("pt-BR")} un. · {card.rowCount}{" "}
+                    {card.rowCount === 1 ? "item" : "itens"}
+                  </div>
+                </button>
+              );
+            })}
+
+            <div className="rounded-lg border border-slate-300 bg-slate-50 p-3.5">
+              <div className="text-[11px] font-semibold tracking-wide text-slate-600">
+                {productCategoryFilter === "TODAS"
+                  ? "TOTAL PRODUTOS (SEM O.S.)"
+                  : `TOTAL ${getMixCategoryDisplayLabel(productCategoryFilter).toUpperCase()}`}
+              </div>
+              <div className="text-lg font-bold text-slate-900 tabular-nums mt-1.5">
+                {formatCurrencyBRL(productTotals.totalValue)}
+              </div>
+              <div className="text-[11px] text-slate-500 tabular-nums mt-1">
+                {productTotals.totalUnits.toLocaleString("pt-BR")} un. · {productTotals.rowCount}{" "}
+                {productTotals.rowCount === 1 ? "registro" : "registros"}
+              </div>
+            </div>
+          </div>
+
+          {hasAnyProductData && summary.vendasGerais > 0 && (
+            <div className="text-[11px] text-slate-500 border-t border-slate-100 pt-2.5 flex flex-wrap items-center justify-between gap-2 tabular-nums">
+              <span>
+                Composição separada (sem dupla contagem): O.S.{" "}
+                <strong>{formatCurrencyBRL(summary.vendasGerais)}</strong> + Produtos sem O.S.{" "}
+                <strong>{formatCurrencyBRL(productTotals.totalValue)}</strong>
+              </span>
+              <span className="font-semibold text-slate-800">
+                Soma combinada: {formatCurrencyBRL(summary.vendasGerais + productTotals.totalValue)}
+              </span>
+            </div>
+          )}
+        </section>
+
+        {/* Mix de Mercadorias (somente as 4 categorias: Acessórios, Staff, Pro Honda, Pneus) */}
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="text-sm font-bold text-slate-900">Mix de Mercadorias</h2>
+            <span className="text-xs text-slate-400">
+              {productCategoryFilter === "TODAS"
+                ? "4 categorias: Acessórios, Staff, Pro Honda e Pneus · sem dupla contagem com O.S."
+                : `Filtrado por categoria: ${getMixCategoryDisplayLabel(productCategoryFilter)}`}
+            </span>
+          </div>
+          <div
+            className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${
+              displayedMixMercadorias.length === 1 ? "lg:grid-cols-2" : "lg:grid-cols-4"
+            }`}
+          >
+            {displayedMixMercadorias.map((cat) => (
               <div
-                key={cat.key}
+                key={cat.category}
                 className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col justify-between"
               >
-                <div className="text-[11px] font-semibold tracking-wide text-slate-500">
-                  {cat.label}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold tracking-wide text-slate-600">
+                    {cat.label}
+                  </span>
+                  <span className="text-[10px] text-slate-400">
+                    {cat.source === "produtos_importados"
+                      ? "Relatório"
+                      : cat.source === "os_fallback"
+                        ? "O.S. (fallback)"
+                        : "Sem dados"}
+                  </span>
                 </div>
                 <div className="mt-2 flex items-baseline justify-between gap-2">
                   <span className="text-lg font-bold text-slate-900 tabular-nums">
@@ -1399,6 +1784,12 @@ export function RelatorioPage({
               </div>
             ))}
           </div>
+          <p className="text-[11px] text-slate-500">
+            Regra de deduplicação: quando há relatório de produtos importado para a categoria no
+            período/consultor selecionado, o Mix usa exclusivamente esse relatório (sem somar valores
+            da O.S.). Caso ainda não exista importação da categoria, exibe fallback da O.S. (em{" "}
+            <strong>Acessórios</strong>, soma originais + não originais).
+          </p>
         </section>
 
         {/* Gráficos Diários */}
@@ -1419,81 +1810,87 @@ export function RelatorioPage({
           />
         </section>
 
-        {/* Tabelas de Performance (Consultor e Técnico) */}
-        <section className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-          {/* Performance por Consultor */}
-          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
-              <h2 className="text-sm font-bold text-slate-900">Performance por Consultor</h2>
-              <span className="text-xs text-slate-400 tabular-nums">
-                {performanceConsultor.length} registro(s)
-              </span>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-semibold text-slate-500">
-                    <th className="py-2.5 px-4">Consultor</th>
-                    <th className="py-2.5 px-3 text-right">Passagens</th>
-                    <th className="py-2.5 px-3 text-right">Vendas</th>
-                    <th className="py-2.5 px-3 text-right">Mão de Obra</th>
-                    <th className="py-2.5 px-4 text-right">Mercadorias</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-xs">
-                  {performanceConsultor.map((row) => (
-                    <tr key={row.nome} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-2.5 px-4 font-medium text-slate-800">{row.nome}</td>
-                      <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
-                        {row.passagens.toLocaleString("pt-BR")}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-slate-900">
-                        {formatCurrencyBRL(row.vendas)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
-                        {formatCurrencyBRL(row.maoDeObra)}
-                      </td>
-                      <td className="py-2.5 px-4 text-right tabular-nums text-slate-700">
-                        {formatCurrencyBRL(row.mercadorias)}
-                      </td>
+        {/* Tabelas de Performance (Consultor exclusivo Gestor/Admin; Técnico visível para todos) */}
+        <section
+          className={`grid grid-cols-1 gap-5 ${
+            consultantScope.isRestricted ? "" : "xl:grid-cols-2"
+          }`}
+        >
+          {/* Performance por Consultor — exclusivo Gestor e Administrador */}
+          {!consultantScope.isRestricted && (
+            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+                <h2 className="text-sm font-bold text-slate-900">Performance por Consultor</h2>
+                <span className="text-xs text-slate-400 tabular-nums">
+                  {performanceConsultor.length} registro(s)
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-semibold text-slate-500">
+                      <th className="py-2.5 px-4">Consultor</th>
+                      <th className="py-2.5 px-3 text-right">Passagens</th>
+                      <th className="py-2.5 px-3 text-right">Vendas</th>
+                      <th className="py-2.5 px-3 text-right">Mão de Obra</th>
+                      <th className="py-2.5 px-4 text-right">Mercadorias</th>
                     </tr>
-                  ))}
-                  {performanceConsultor.length === 0 && (
-                    <tr>
-                      <td colSpan={5} className="py-8 text-center text-slate-400 text-xs">
-                        {!importHydrated && dataSource === "import"
-                          ? "Carregando dados importados localmente..."
-                          : dataSource === "import" && importState.rows.length === 0
-                            ? 'Nenhuma planilha importada ainda. Clique em "Importar Excel/CSV" acima para alimentar todos os indicadores.'
-                            : isSyncing
-                              ? "Carregando performance por consultor..."
-                              : "Nenhum registro por consultor encontrado no período."}
-                      </td>
-                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {performanceConsultor.map((row) => (
+                      <tr key={row.nome} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-2.5 px-4 font-medium text-slate-800">{row.nome}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                          {row.passagens.toLocaleString("pt-BR")}
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-slate-900">
+                          {formatCurrencyBRL(row.vendas)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                          {formatCurrencyBRL(row.maoDeObra)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right tabular-nums text-slate-700">
+                          {formatCurrencyBRL(row.mercadorias)}
+                        </td>
+                      </tr>
+                    ))}
+                    {performanceConsultor.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="py-8 text-center text-slate-400 text-xs">
+                          {!importHydrated && dataSource === "import"
+                            ? "Carregando dados importados localmente..."
+                            : dataSource === "import" && importState.rows.length === 0
+                              ? 'Nenhuma planilha importada ainda. Clique em "Importar Excel/CSV" acima para alimentar todos os indicadores.'
+                              : isSyncing
+                                ? "Carregando performance por consultor..."
+                                : "Nenhum registro por consultor encontrado no período."}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                  {performanceConsultor.length > 0 && (
+                    <tfoot>
+                      <tr className="border-t-2 border-slate-200 bg-slate-50 text-xs font-bold text-slate-900">
+                        <td className="py-2.5 px-4">Total</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">
+                          {consultorTableTotals.passagens.toLocaleString("pt-BR")}
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">
+                          {formatCurrencyBRL(consultorTableTotals.vendas)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">
+                          {formatCurrencyBRL(consultorTableTotals.maoDeObra)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right tabular-nums">
+                          {formatCurrencyBRL(consultorTableTotals.mercadorias)}
+                        </td>
+                      </tr>
+                    </tfoot>
                   )}
-                </tbody>
-                {performanceConsultor.length > 0 && (
-                  <tfoot>
-                    <tr className="border-t-2 border-slate-200 bg-slate-50 text-xs font-bold text-slate-900">
-                      <td className="py-2.5 px-4">Total</td>
-                      <td className="py-2.5 px-3 text-right tabular-nums">
-                        {consultorTableTotals.passagens.toLocaleString("pt-BR")}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums">
-                        {formatCurrencyBRL(consultorTableTotals.vendas)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums">
-                        {formatCurrencyBRL(consultorTableTotals.maoDeObra)}
-                      </td>
-                      <td className="py-2.5 px-4 text-right tabular-nums">
-                        {formatCurrencyBRL(consultorTableTotals.mercadorias)}
-                      </td>
-                    </tr>
-                  </tfoot>
-                )}
-              </table>
+                </table>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Performance por Técnico */}
           <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
@@ -1570,12 +1967,23 @@ export function RelatorioPage({
           </div>
         </section>
 
-        {/* Top Produtos */}
+        {/* Top Produtos (4 categorias: Acessórios, Staff, Pro Honda, Pneus) */}
         <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-900">Top Produtos</h2>
+          <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Top Produtos</h2>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                {productCategoryFilter !== "TODAS"
+                  ? `Categoria selecionada: ${getMixCategoryDisplayLabel(productCategoryFilter)} · período e consultor aplicados`
+                  : consolidatedTopResult.source === "produtos_importados"
+                    ? "Alimentado pelos 4 relatórios importados (Acessórios, Staff, Pro Honda, Pneus) · sem dupla contagem com O.S."
+                    : consolidatedTopResult.source === "misto"
+                      ? "Relatórios importados (prioritários) + fallback O.S. apenas para categorias sem importação · sem dados de clientes"
+                      : "Categorias permitidas: Acessórios, Staff, Pro Honda e Pneus · sem dados de clientes"}
+              </p>
+            </div>
             <span className="text-xs text-slate-400 tabular-nums">
-              {topProdutos.length} produto(s)
+              {displayedTopProdutos.length} produto(s)
             </span>
           </div>
           <div className="overflow-x-auto">
@@ -1589,7 +1997,7 @@ export function RelatorioPage({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {topProdutos.map((prod, idx) => (
+                {displayedTopProdutos.map((prod, idx) => (
                   <tr
                     key={`${prod.produto}-${prod.categoria}-${idx}`}
                     className="hover:bg-slate-50/80 transition-colors"
@@ -1604,12 +2012,14 @@ export function RelatorioPage({
                     </td>
                   </tr>
                 ))}
-                {topProdutos.length === 0 && (
+                {displayedTopProdutos.length === 0 && (
                   <tr>
                     <td colSpan={4} className="py-8 text-center text-slate-400 text-xs">
                       {isSyncing
                         ? "Carregando Top Produtos..."
-                        : "Nenhum produto detalhado encontrado no período."}
+                        : productCategoryFilter !== "TODAS"
+                          ? `Nenhum produto encontrado para ${getMixCategoryDisplayLabel(productCategoryFilter)} no período/consultor selecionado.`
+                          : "Nenhum produto importado nas categorias Acessórios, Staff, Pro Honda ou Pneus no período selecionado."}
                     </td>
                   </tr>
                 )}
@@ -1618,11 +2028,83 @@ export function RelatorioPage({
           </div>
         </section>
 
-        {/* Rentabilidade de Peças */}
+        {/* Rentabilidade por Categoria (Produtos sem O.S.) */}
+        <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">
+                Rentabilidade por Categoria (Produtos sem O.S.)
+              </h2>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Calculada somente quando o arquivo importado informa custo/CMV ou lucro em R$.
+                Categorias sem esses campos ficam marcadas como Indisponível.
+              </p>
+            </div>
+            <span className="text-xs text-slate-400">Sem estimativas</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-semibold text-slate-500">
+                  <th className="py-2.5 px-4">Categoria</th>
+                  <th className="py-2.5 px-3 text-right">Faturamento</th>
+                  <th className="py-2.5 px-3 text-right">Custo/CMV</th>
+                  <th className="py-2.5 px-3 text-right">Desconto</th>
+                  <th className="py-2.5 px-3 text-right">Impostos</th>
+                  <th className="py-2.5 px-3 text-right">Lucro</th>
+                  <th className="py-2.5 px-3 text-right">Rentabilidade</th>
+                  <th className="py-2.5 px-4">Base</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-xs">
+                {productProfitabilityRows.map((row) => (
+                  <tr key={row.category} className="hover:bg-slate-50/80 transition-colors">
+                    <td className="py-2.5 px-4 font-semibold text-slate-800">{row.label}</td>
+                    <td className="py-2.5 px-3 text-right tabular-nums text-slate-800">
+                      {formatCurrencyBRL(row.faturamento)}
+                    </td>
+                    <td className="py-2.5 px-3 text-right tabular-nums text-slate-600">
+                      {row.cmv !== null ? formatCurrencyBRL(row.cmv) : "Indisponível"}
+                    </td>
+                    <td className="py-2.5 px-3 text-right tabular-nums text-slate-500">
+                      {row.desconto !== null ? formatCurrencyBRL(row.desconto) : "—"}
+                    </td>
+                    <td className="py-2.5 px-3 text-right tabular-nums text-slate-500">
+                      {row.imposto !== null ? formatCurrencyBRL(row.imposto) : "—"}
+                    </td>
+                    <td className="py-2.5 px-3 text-right tabular-nums font-semibold">
+                      {row.lucro !== null ? (
+                        <span className="text-emerald-700">{formatCurrencyBRL(row.lucro)}</span>
+                      ) : (
+                        <span className="text-slate-400 font-normal">Indisponível</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 text-right tabular-nums font-semibold">
+                      {row.rentabilidadePercent !== null ? (
+                        <span className="text-slate-900">
+                          {row.rentabilidadePercent.toLocaleString("pt-BR", {
+                            minimumFractionDigits: 1,
+                            maximumFractionDigits: 1,
+                          })}
+                          %
+                        </span>
+                      ) : (
+                        <span className="text-slate-400 font-normal">Indisponível</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-4 text-[11px] text-slate-500">{row.detailNote}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* Rentabilidade de Peças (fórmula histórica preservada) */}
         <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="text-sm font-bold text-slate-900">Rentabilidade de Peças</h2>
-            <span className="text-xs text-slate-400">Apuração exclusiva da categoria Peças</span>
+            <span className="text-xs text-slate-400">Apuração histórica da categoria Peças (O.S.)</span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 pt-1">
@@ -1671,11 +2153,30 @@ export function RelatorioPage({
             </div>
           </div>
 
+          {hasHistoricProfitGap && (
+            <div className="rounded-md border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-[11px] text-slate-600 flex flex-wrap gap-x-4 gap-y-1">
+              <span>
+                <strong>Composição (fórmula histórica preservada):</strong> Faturamento − CMV ={" "}
+                <strong className="tabular-nums">{formatCurrencyBRL(historicGrossMinusCmv)}</strong>
+              </span>
+              <span>
+                Lucro informado pelo MicroWork ={" "}
+                <strong className="tabular-nums">
+                  {formatCurrencyBRL(rentabilidadePecas.lucroPecas)}
+                </strong>
+              </span>
+              <span>
+                Diferença ={" "}
+                <strong className="tabular-nums">{formatCurrencyBRL(historicProfitGap)}</strong>{" "}
+                (descontos, impostos ou outros ajustes aplicados diretamente pelo MicroWork)
+              </span>
+            </div>
+          )}
+
           <p className="text-xs text-slate-500 pt-1 border-t border-slate-100">
-            Nota: Os grupos <strong>Boutique</strong>, <strong>Acessórios</strong> (Originais e
-            Não Originais), <strong>Pneus</strong>, <strong>Lubrificantes</strong> e{" "}
-            <strong>Staff</strong> entram separadamente no Mix de Mercadorias e não compõem os
-            indicadores de Rentabilidade de Peças.
+            Nota: Os grupos do Mix de Mercadorias (<strong>Acessórios</strong>,{" "}
+            <strong>Staff</strong>, <strong>Pro Honda</strong> e <strong>Pneus</strong>) são
+            apurados separadamente e não compõem os indicadores históricos de Rentabilidade de Peças.
           </p>
         </section>
       </main>

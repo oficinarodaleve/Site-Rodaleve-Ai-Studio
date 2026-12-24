@@ -324,7 +324,15 @@ function addDistinctOs(map: Map<string, Set<string>>, key: string, osKey: string
 export function adaptImportedRowsToRelatorioPayload(
   rows: ImportedSpreadsheetRow[],
   filters: RelatorioFilters,
-  options?: { lastImportedAt?: string | null }
+  options?: {
+    lastImportedAt?: string | null;
+    /**
+     * Usado para Consultor vinculado: permite exibir Performance por Técnico e todos os
+     * técnicos (exceção autorizada) sem expor nenhum dado/total de outros consultores nos
+     * cards, séries, Mix, Top Produtos ou Performance por Consultor.
+     */
+    unscopedRowsForTecnicos?: ImportedSpreadsheetRow[];
+  }
 ): RelatorioPayload {
   const consultoresSet = new Set<string>();
   const tecnicosSet = new Set<string>();
@@ -475,7 +483,10 @@ export function adaptImportedRowsToRelatorioPayload(
     }))
     .sort((a, b) => b.vendas - a.vendas || a.nome.localeCompare(b.nome, 'pt-BR'));
 
-  const performanceTecnico: PerformancePersonRow[] = Array.from(tecnicoTotals.entries())
+  // Quando unscopedRowsForTecnicos é fornecido (ex.: Consultor vinculado),
+  // recalcula apenas tecnicosSet e performanceTecnico sobre todas as O.S. filtradas por
+  // período/técnico/tipo (sem filtrar por consultor), mantendo TODO o restante estritamente no escopo do consultor.
+  let finalTecnicoRows: PerformancePersonRow[] = Array.from(tecnicoTotals.entries())
     .map(([nome, val]) => ({
       nome,
       passagens: tecnicoOs.get(nome)?.size || 0,
@@ -484,6 +495,69 @@ export function adaptImportedRowsToRelatorioPayload(
       mercadorias: roundCurrency(val.mercadorias),
     }))
     .sort((a, b) => b.vendas - a.vendas || a.nome.localeCompare(b.nome, 'pt-BR'));
+
+  if (Array.isArray(options?.unscopedRowsForTecnicos)) {
+    const allTecTotals = new Map<string, { vendas: number; maoDeObra: number; mercadorias: number }>();
+    const allTecOs = new Map<string, Set<string>>();
+    const allTecRows = options.unscopedRowsForTecnicos;
+
+    for (const row of allTecRows) {
+      const tecnicoRaw = cleanText(row.cells.tecnico);
+      if (tecnicoRaw) {
+        for (const name of splitUniqueTecnicoNames(tecnicoRaw)) {
+          if (name) tecnicosSet.add(name);
+        }
+      }
+    }
+
+    const filteredForTec = allTecRows.filter((row) => {
+      const dateIso =
+        extractIsoDatePart(row.cells.emissao) || extractIsoDatePart(row.cells.dataEntrega);
+      if (useDateFilter && dateIso) {
+        if (dateIso < filters.dataInicial || dateIso > filters.dataFinal) return false;
+      }
+      if (filters.tecnico && filters.tecnico !== 'TODOS') {
+        const names = splitUniqueTecnicoNames(cleanText(row.cells.tecnico));
+        if (!names.some((n) => normalizeSearchText(n) === filterTecnicoNorm)) return false;
+      }
+      if (filters.tipoOs && filters.tipoOs !== 'TODOS') {
+        if (normalizeSearchText(row.cells.tipoOs) !== filterTipoNorm) return false;
+      }
+      return true;
+    });
+
+    for (let i = 0; i < filteredForTec.length; i += 1) {
+      const row = filteredForTec[i];
+      const vServ = parseBrazilianNumber(row.cells.valorServico);
+      const vMerc = parseBrazilianNumber(row.cells.valorMercadoria);
+      const vTotal = parseBrazilianNumber(row.cells.valorTotal);
+      const numeroOs = cleanText(row.cells.numeroOs).toUpperCase();
+      const osKey = numeroOs || `__TEC_ROW_${i}`;
+      const tecnicoNames = splitUniqueTecnicoNames(cleanText(row.cells.tecnico));
+      const tecKeys = tecnicoNames.length > 0 ? tecnicoNames : ['Sem técnico'];
+      const share = tecKeys.length;
+      for (const tec of tecKeys) {
+        const currTec = allTecTotals.get(tec) || { vendas: 0, maoDeObra: 0, mercadorias: 0 };
+        currTec.vendas += vTotal / share;
+        currTec.maoDeObra += vServ / share;
+        currTec.mercadorias += vMerc / share;
+        allTecTotals.set(tec, currTec);
+        addDistinctOs(allTecOs, tec, osKey);
+      }
+    }
+
+    finalTecnicoRows = Array.from(allTecTotals.entries())
+      .map(([nome, val]) => ({
+        nome,
+        passagens: allTecOs.get(nome)?.size || 0,
+        vendas: roundCurrency(val.vendas),
+        maoDeObra: roundCurrency(val.maoDeObra),
+        mercadorias: roundCurrency(val.mercadorias),
+      }))
+      .sort((a, b) => b.vendas - a.vendas || a.nome.localeCompare(b.nome, 'pt-BR'));
+  }
+
+  const performanceTecnico: PerformancePersonRow[] = finalTecnicoRows;
 
   const bounds = getImportedRelatorioDateBounds(rows);
 

@@ -93,6 +93,7 @@ import {
 import {
   buildConsultantScope,
   filterOrdersByConsultantScope,
+  resolveLockedConsultantLabel,
 } from '../../utils/consultantScope';
 import {
   canUseFirestoreClientSync,
@@ -1362,10 +1363,12 @@ export function TabSeguradoras({
     return periodScopeOrders.filter((order) => order.status !== 'Concluída');
   }, [filterStatus, periodScopeOrders, showCompleted]);
 
-  const effectiveConsultantFilter =
-    isConsultant && dataSource !== 'import'
-      ? loggedConsultantKey || 'ALL'
-      : filterConsultant;
+  // Escopo do consultor já aplicado em baseScopeOrders (tanto em API quanto em Importação)
+  const effectiveConsultantFilter = consultantScope.isRestricted
+    ? consultantScope.hasLink
+      ? 'ALL'
+      : '__UNLINKED__'
+    : filterConsultant;
 
   const filteredWithoutStatusOrders = useMemo(
     () =>
@@ -2778,7 +2781,7 @@ export function TabSeguradoras({
     Boolean(filterOpenedDate) ||
     Boolean(filterDateFrom) ||
     Boolean(filterDateTo) ||
-    ((!isConsultant || dataSource === 'import') && filterConsultant !== 'ALL');
+    (!consultantScope.isRestricted && filterConsultant !== 'ALL');
 
   const modelSuggestions = useMemo(
     () => models.map((m) => m.name).filter(Boolean),
@@ -3402,15 +3405,17 @@ export function TabSeguradoras({
             ))}
           </select>
 
-          {isConsultant && dataSource !== 'import' ? (
+          {consultantScope.isRestricted ? (
             <select
-              value={user.username || ''}
+              value="LOCKED"
               disabled
               aria-label="Consultor conectado"
               title="Exibindo somente as OS sob sua responsabilidade"
               className="cursor-not-allowed rounded-xl border border-border bg-surface-neutral px-3 py-2 text-xs font-bold text-ink opacity-90 focus:outline-none"
             >
-              <option value={user.username || ''}>{user.name}</option>
+              <option value="LOCKED">
+                {resolveLockedConsultantLabel(consultantScope, [], user.name)}
+              </option>
             </select>
           ) : (
             <select
