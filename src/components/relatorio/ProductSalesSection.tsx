@@ -56,6 +56,7 @@ interface ProductSalesSectionProps {
     category: ProductSaleCategoryKey,
     next: ProductSalesCategoryState
   ) => void;
+  onOpenCategoryDetail?: (category: ProductSaleCategoryKey) => void;
 }
 
 const BAHIA_TIMEZONE = 'America/Bahia';
@@ -139,6 +140,7 @@ export function ProductSalesSection({
   currentUser,
   consultantScope,
   onCategoryStateChange,
+  onOpenCategoryDetail,
 }: ProductSalesSectionProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<ProductSaleCategoryKey>('staff');
@@ -541,17 +543,33 @@ export function ProductSalesSection({
                     ? `Período: ${formatProductIsoDateBR(cov.firstCoveredDate)} a ${formatProductIsoDateBR(cov.lastCoveredDate)}`
                     : 'Nenhum período importado'}
                 </div>
-                {cov.missingRanges.length > 0 && (
-                  <div className="mt-1.5 text-[10px] font-semibold text-amber-700">
-                    {cov.missingBusinessDays.length} dia(s) útil(eis) sem cobertura
+                <div className="mt-1.5 flex items-center justify-between gap-2">
+                  <div>
+                    {cov.missingRanges.length > 0 && (
+                      <span className="text-[10px] font-semibold text-amber-700">
+                        {cov.missingBusinessDays.length} dia(s) útil(eis) sem cobertura
+                      </span>
+                    )}
+                    {cov.isUpToDate && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700">
+                        <CheckCircle2 className="h-3 w-3" />
+                        Cobertura 5x2 em dia
+                      </span>
+                    )}
                   </div>
-                )}
-                {cov.isUpToDate && (
-                  <div className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700">
-                    <CheckCircle2 className="h-3 w-3" />
-                    Cobertura 5x2 em dia
-                  </div>
-                )}
+                  {onOpenCategoryDetail && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onOpenCategoryDetail(cov.category);
+                      }}
+                      className="text-[10px] font-semibold text-[#C8102E] hover:underline cursor-pointer shrink-0"
+                    >
+                      Ver itens
+                    </button>
+                  )}
+                </div>
               </div>
             );
           })}

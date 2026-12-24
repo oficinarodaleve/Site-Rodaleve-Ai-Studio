@@ -3138,6 +3138,7 @@ export function TabSeguradoras({
         variant="glass"
         externalState={importState}
         externalHydrated={importHydrated}
+        defaultExpanded={false}
         defaultTableExpanded={false}
         canImport={true}
         canManageImport={isAdmin || isGestor}

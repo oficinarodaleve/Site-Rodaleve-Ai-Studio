@@ -14,6 +14,7 @@ import {
   syncBoxFromMicroWork,
 } from "../../utils/boxSync";
 import {
+  type BoxDateFilterMode,
   buildConsultorPeopleMap,
   computeDynamicBoxStatus,
   type ExtraPersonLookupEntry,
@@ -21,8 +22,12 @@ import {
   formatPrevisaoDrawerDateTime,
   getBoxTipoFilterOptions,
   getConsultorSearchTokens,
+  getCurrentMonthRangeIso,
+  getCurrentWeekRangeIso,
   getTecnicoSearchTokens,
   isGarantiaOrder,
+  isHiddenBoxSpecialOrder,
+  isOrderInBoxPeriod,
   isValidIsoDateString,
   matchesConsultorFilter,
   matchesTecnicoFilter,
@@ -514,7 +519,8 @@ export function BoxPage({
     createEmptyTabImportState("box")
   );
   const [importHydrated, setImportHydrated] = useState(false);
-  const [dateFilterMode, setDateFilterMode] = useState<"all" | "single">("single");
+  const [dateFilterMode, setDateFilterMode] = useState<BoxDateFilterMode>("single");
+  const [showSpecialOrderTypes, setShowSpecialOrderTypes] = useState(false);
   const [historyRequests, setHistoryRequests] = useState<HistoryAccessRequestDoc[]>([]);
   const [ordens, setOrdens] = useState<OrdemServico[]>([]);
   const [consultoresCatalog, setConsultoresCatalog] = useState<BoxConsultorItem[]>(() =>
@@ -572,7 +578,28 @@ export function BoxPage({
   );
   const todayIso = useMemo(() => getTodayBahiaIsoDate(relogio.nowMs), [relogio.data]);
   const prevTodayIsoRef = useRef<string>(todayIso);
-  const isTodaySelected = selectedDate === todayIso;
+  const isTodaySelected = dateFilterMode === "single" && selectedDate === todayIso;
+  const currentWeekRange = useMemo(() => getCurrentWeekRangeIso(todayIso), [todayIso]);
+  const currentMonthRange = useMemo(() => getCurrentMonthRangeIso(todayIso), [todayIso]);
+  const activePeriodLabel = useMemo(() => {
+    if (dataSource === "import" && dateFilterMode === "all") {
+      return "Últimos 6 meses";
+    }
+    if (dateFilterMode === "week") {
+      return `Semana corrente (${formatIsoDateToBR(currentWeekRange.start)} a ${formatIsoDateToBR(
+        currentWeekRange.end
+      )})`;
+    }
+    if (dateFilterMode === "month") {
+      return `Mês corrente (${formatIsoDateToBR(currentMonthRange.start)} a ${formatIsoDateToBR(
+        currentMonthRange.end
+      )})`;
+    }
+    if (selectedDate === todayIso) {
+      return `Hoje · ${formatIsoDateToBR(selectedDate)}`;
+    }
+    return formatIsoDateToBR(selectedDate);
+  }, [currentMonthRange, currentWeekRange, dataSource, dateFilterMode, selectedDate, todayIso]);
   const dynamicClockBucket = Math.floor(relogio.nowMs / 30_000);
 
   useEffect(() => {
@@ -1216,9 +1243,40 @@ export function BoxPage({
     todayIso,
   ]);
 
+  const ordensBaseVisiveis = useMemo(() => {
+    if (showSpecialOrderTypes) return ordensComStatusDinamico;
+    return ordensComStatusDinamico.filter((item) => !isHiddenBoxSpecialOrder(item));
+  }, [ordensComStatusDinamico, showSpecialOrderTypes]);
+
+  const hiddenSpecialInPeriodCount = useMemo(() => {
+    if (showSpecialOrderTypes) return 0;
+    let count = 0;
+    for (const item of ordensComStatusDinamico) {
+      if (!isHiddenBoxSpecialOrder(item)) continue;
+      if (
+        dataSource === "import" ||
+        dateFilterMode === "week" ||
+        dateFilterMode === "month"
+      ) {
+        if (!isOrderInBoxPeriod(item.dataReferencia, dateFilterMode, selectedDate, todayIso)) {
+          continue;
+        }
+      }
+      count += 1;
+    }
+    return count;
+  }, [
+    dataSource,
+    dateFilterMode,
+    ordensComStatusDinamico,
+    selectedDate,
+    showSpecialOrderTypes,
+    todayIso,
+  ]);
+
   const consultoresComContagem = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const o of ordensComStatusDinamico) {
+    for (const o of ordensBaseVisiveis) {
       const nome = (o.consultor || "").trim();
       if (!nome || nome === "—") continue;
       counts.set(nome, (counts.get(nome) || 0) + 1);
@@ -1226,11 +1284,11 @@ export function BoxPage({
     return Array.from(counts.entries())
       .map(([nome, count]) => ({ nome, count }))
       .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
-  }, [ordensComStatusDinamico]);
+  }, [ordensBaseVisiveis]);
 
   const tecnicosComContagem = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const o of ordensComStatusDinamico) {
+    for (const o of ordensBaseVisiveis) {
       const nomes = splitUniqueTecnicoNames(o.tecnico);
       for (const nome of nomes) {
         counts.set(nome, (counts.get(nome) || 0) + 1);
@@ -1239,7 +1297,7 @@ export function BoxPage({
     return Array.from(counts.entries())
       .map(([nome, count]) => ({ nome, count }))
       .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
-  }, [ordensComStatusDinamico]);
+  }, [ordensBaseVisiveis]);
 
   const distinctValuesByColumn = useMemo(() => {
     const map: Record<TableColumnKey, Array<{ value: string; count: number }>> = {
@@ -1257,7 +1315,7 @@ export function BoxPage({
     };
     for (const col of TABLE_COLUMNS) {
       const counts = new Map<string, number>();
-      for (const item of ordensComStatusDinamico) {
+      for (const item of ordensBaseVisiveis) {
         const val = getColumnDisplayValue(item, col.key);
         counts.set(val, (counts.get(val) || 0) + 1);
       }
@@ -1266,7 +1324,7 @@ export function BoxPage({
         .sort((a, b) => a.value.localeCompare(b.value, "pt-BR", { numeric: true }));
     }
     return map;
-  }, [ordensComStatusDinamico]);
+  }, [ordensBaseVisiveis]);
 
   const consultorOptionsFiltered = useMemo(() => {
     const q = normalizeForSearch(consultorMenuBusca);
@@ -1275,9 +1333,26 @@ export function BoxPage({
   }, [consultoresComContagem, consultorMenuBusca]);
 
   const tipoOptions = useMemo(
-    () => getBoxTipoFilterOptions(ordensComStatusDinamico),
-    [ordensComStatusDinamico]
+    () =>
+      getBoxTipoFilterOptions(ordensBaseVisiveis, {
+        includeZeroGarantia: showSpecialOrderTypes,
+      }),
+    [ordensBaseVisiveis, showSpecialOrderTypes]
   );
+
+  useEffect(() => {
+    if (showSpecialOrderTypes || filtroTipo === "TODOS") return;
+    if (filtroTipo === "GARANTIA") {
+      setFiltroTipo("TODOS");
+      return;
+    }
+    if (filtroTipo.startsWith("TIPO:")) {
+      const tipoNorm = filtroTipo.slice(5);
+      if (isHiddenBoxSpecialOrder({ tipo: tipoNorm })) {
+        setFiltroTipo("TODOS");
+      }
+    }
+  }, [filtroTipo, showSpecialOrderTypes]);
 
   const ordensFiltradas = useMemo(() => {
     const termoNormalizado = normalizeForSearch(busca);
@@ -1289,14 +1364,15 @@ export function BoxPage({
       ([, state]) => Boolean(state && (state.text.trim().length > 0 || state.selected.length > 0))
     );
 
-    const filtered = ordensComStatusDinamico.filter((item) => {
+    const filtered = ordensBaseVisiveis.filter((item) => {
       if (
-        dataSource === "import" &&
-        dateFilterMode === "single" &&
-        selectedDate &&
-        item.dataReferencia !== selectedDate
+        dataSource === "import" ||
+        dateFilterMode === "week" ||
+        dateFilterMode === "month"
       ) {
-        return false;
+        if (!isOrderInBoxPeriod(item.dataReferencia, dateFilterMode, selectedDate, todayIso)) {
+          return false;
+        }
       }
       if (filtroStatus !== "TODOS" && item.status !== filtroStatus) return false;
       if (filtroTipo !== "TODOS" && !matchesTipoFilter(item, filtroTipo)) return false;
@@ -1346,10 +1422,11 @@ export function BoxPage({
 
     return [...filtered].sort((a, b) => compareOrdersByColumn(a, b, sortConfig));
   }, [
-    ordensComStatusDinamico,
+    ordensBaseVisiveis,
     dataSource,
     dateFilterMode,
     selectedDate,
+    todayIso,
     busca,
     filtroColuna,
     filtroStatus,
@@ -1492,6 +1569,16 @@ export function BoxPage({
 
   const handleShowAllDates = () => {
     setDateFilterMode("all");
+    setSelectedOrderId(null);
+  };
+
+  const handleSelectCurrentWeek = () => {
+    setDateFilterMode("week");
+    setSelectedOrderId(null);
+  };
+
+  const handleSelectCurrentMonth = () => {
+    setDateFilterMode("month");
     setSelectedOrderId(null);
   };
 
@@ -1876,6 +1963,7 @@ export function BoxPage({
           variant="slate"
           externalState={importState}
           externalHydrated={importHydrated}
+          defaultExpanded={false}
           defaultTableExpanded={false}
           canImport={true}
           canManageImport={canManageImport}
@@ -2076,6 +2164,37 @@ export function BoxPage({
             ))}
           </select>
 
+          <label
+            htmlFor="box-show-special-types"
+            className={`inline-flex items-center gap-2 h-9 px-3 rounded-md border text-xs font-medium cursor-pointer select-none transition-colors ${
+              showSpecialOrderTypes
+                ? "border-slate-400 bg-slate-100 text-slate-900"
+                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+            }`}
+          >
+            <input
+              id="box-show-special-types"
+              type="checkbox"
+              checked={showSpecialOrderTypes}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setShowSpecialOrderTypes(checked);
+                if (!checked) {
+                  setSelectedOrderId(null);
+                }
+              }}
+              className="h-3.5 w-3.5 rounded border-slate-300 accent-[#C8102E] cursor-pointer"
+            />
+            <span className="leading-tight">
+              Mostrar revisões de garantia, internas e manutenção de seminovos
+            </span>
+            {!showSpecialOrderTypes && hiddenSpecialInPeriodCount > 0 && (
+              <span className="text-[10px] font-semibold text-slate-500 tabular-nums whitespace-nowrap">
+                ({hiddenSpecialInPeriodCount} oculta{hiddenSpecialInPeriodCount === 1 ? "" : "s"})
+              </span>
+            )}
+          </label>
+
           {consultantScope.isRestricted ? (
             <button
               type="button"
@@ -2225,8 +2344,8 @@ export function BoxPage({
             ))}
           </select>
 
-          {/* Filtro por Data (em importação inicia exibindo todas as datas) + Botão Todas / Hoje */}
-          <div className="flex items-center gap-1.5">
+          {/* Filtro por Data / Período: Hoje (padrão), Semana, Mês e Últimos 6 meses */}
+          <div className="flex flex-wrap items-center gap-1.5">
             <label
               htmlFor="box-date-filter"
               className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 whitespace-nowrap"
@@ -2237,42 +2356,82 @@ export function BoxPage({
               id="box-date-filter"
               type="date"
               aria-label="Data das O.S."
-              value={dateFilterMode === "all" && dataSource === "import" ? "" : selectedDate}
+              value={dateFilterMode === "single" ? selectedDate : ""}
               onChange={(e) => {
-                if (!e.target.value && dataSource === "import") {
-                  handleShowAllDates();
+                if (!e.target.value) {
+                  if (dataSource === "import") {
+                    handleShowAllDates();
+                  } else {
+                    handleResetToToday();
+                  }
                   return;
                 }
                 handleDateChange(e.target.value);
               }}
               className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 tabular-nums focus:outline-none focus:border-slate-400"
             />
+            <div
+              className="inline-flex items-center gap-1"
+              role="group"
+              aria-label="Atalhos de período do Box"
+            >
+              <button
+                type="button"
+                aria-pressed={isTodaySelected}
+                onClick={handleResetToToday}
+                className={`h-9 px-3 rounded-md border text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                  isTodaySelected
+                    ? "border-slate-800 bg-slate-800 text-white"
+                    : "border-slate-300 bg-white hover:bg-slate-50 text-slate-700"
+                }`}
+              >
+                Hoje
+              </button>
+              <button
+                type="button"
+                aria-pressed={dateFilterMode === "week"}
+                onClick={handleSelectCurrentWeek}
+                title={`Semana corrente: ${formatIsoDateToBR(
+                  currentWeekRange.start
+                )} a ${formatIsoDateToBR(currentWeekRange.end)}`}
+                className={`h-9 px-3 rounded-md border text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                  dateFilterMode === "week"
+                    ? "border-slate-800 bg-slate-800 text-white"
+                    : "border-slate-300 bg-white hover:bg-slate-50 text-slate-700"
+                }`}
+              >
+                Semana
+              </button>
+              <button
+                type="button"
+                aria-pressed={dateFilterMode === "month"}
+                onClick={handleSelectCurrentMonth}
+                title={`Mês corrente: ${formatIsoDateToBR(
+                  currentMonthRange.start
+                )} a ${formatIsoDateToBR(currentMonthRange.end)}`}
+                className={`h-9 px-3 rounded-md border text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
+                  dateFilterMode === "month"
+                    ? "border-slate-800 bg-slate-800 text-white"
+                    : "border-slate-300 bg-white hover:bg-slate-50 text-slate-700"
+                }`}
+              >
+                Mês
+              </button>
+            </div>
             {dataSource === "import" && (
               <button
                 type="button"
+                aria-pressed={dateFilterMode === "all"}
                 onClick={handleShowAllDates}
-                disabled={dateFilterMode === "all"}
                 className={`h-9 px-3 rounded-md border text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                   dateFilterMode === "all"
-                    ? "border-slate-800 bg-slate-800 text-white cursor-default"
+                    ? "border-slate-800 bg-slate-800 text-white"
                     : "border-slate-300 bg-white hover:bg-slate-50 text-slate-700"
                 }`}
               >
                 Últimos 6 meses
               </button>
             )}
-            <button
-              type="button"
-              onClick={handleResetToToday}
-              disabled={dateFilterMode === "single" && isTodaySelected && !isSyncing}
-              className={`h-9 px-3 rounded-md border text-xs font-semibold transition cursor-pointer ${
-                dateFilterMode === "single" && isTodaySelected
-                  ? "border-slate-200 bg-slate-100 text-slate-400 cursor-default"
-                  : "border-slate-300 bg-white hover:bg-slate-50 text-slate-700"
-              }`}
-            >
-              Hoje
-            </button>
           </div>
 
           {hasActiveTextOrSelectFilters && (
@@ -2358,9 +2517,7 @@ export function BoxPage({
             <div className="flex flex-wrap items-center gap-2.5">
               <h2 className="text-sm font-bold text-slate-900">Ordens de serviço</h2>
               <span className="text-[11px] font-medium text-slate-500 bg-slate-100 border border-slate-200 rounded px-2 py-0.5 tabular-nums">
-                {dataSource === "import" && dateFilterMode === "all"
-                  ? "Últimos 6 meses"
-                  : formatIsoDateToBR(selectedDate)}
+                {activePeriodLabel}
               </span>
               {dataSource === "import" && (
                 <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2 py-0.5">
@@ -2369,7 +2526,7 @@ export function BoxPage({
               )}
             </div>
             <span className="text-xs text-slate-400 tabular-nums">
-              {ordensFiltradas.length} de {ordensComStatusDinamico.length} O.S.
+              {ordensFiltradas.length} de {ordensBaseVisiveis.length} O.S.
             </span>
           </div>
 
@@ -2512,9 +2669,7 @@ export function BoxPage({
                             ? "Sincronizando ordens de serviço..."
                             : dataSource === "import" && dateFilterMode === "all"
                               ? "Nenhuma ordem de serviço encontrada com os filtros atuais."
-                              : `Nenhuma ordem de serviço encontrada para ${formatIsoDateToBR(
-                                  selectedDate
-                                )} com os filtros atuais.`}
+                              : `Nenhuma ordem de serviço encontrada para ${activePeriodLabel} com os filtros atuais.`}
                     </td>
                   </tr>
                 )}

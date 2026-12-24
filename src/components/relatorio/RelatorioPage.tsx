@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RefreshCw, Upload } from "lucide-react";
+import { RefreshCw, Upload, X } from "lucide-react";
 import type {
   DailyMetricPoint,
   ProductCategoryFilter,
@@ -27,11 +27,13 @@ import { StaffFirebaseAuthCard } from "../internal/StaffFirebaseAuthCard";
 import {
   buildConsolidatedMixMercadorias,
   buildConsolidatedTopProdutos,
+  buildProductCategoryDetailItems,
   computeProductCategoryProfitability,
   computeProductCategorySummaries,
   createEmptyAllProductStates,
   extractDistinctProductConsultores,
   filterProductSaleRecords,
+  formatProductIsoDateBR,
   getMixCategoryDisplayLabel,
   isMissingProductSellerValue,
   PRODUCT_CATEGORY_META,
@@ -1007,6 +1009,34 @@ export function RelatorioPage({
     );
   }, [productCategoryCards, productCategoryFilter]);
 
+  const activeCategoryDetail = useMemo(() => {
+    if (productCategoryFilter === "TODAS") return null;
+    return buildProductCategoryDetailItems(allProductRecords, {
+      category: productCategoryFilter,
+      dataInicial: filters.dataInicial,
+      dataFinal: filters.dataFinal,
+      consultor: effectiveProductConsultorFilter,
+      consultantScope,
+    });
+  }, [
+    allProductRecords,
+    consultantScope,
+    effectiveProductConsultorFilter,
+    filters.dataFinal,
+    filters.dataInicial,
+    productCategoryFilter,
+  ]);
+
+  const handleOpenCategoryDetail = useCallback((category: ProductSaleCategoryKey) => {
+    setProductCategoryFilter(category);
+    if (typeof document !== "undefined") {
+      window.setTimeout(() => {
+        const el = document.getElementById("vendas-produtos-detalhe");
+        el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }, 40);
+    }
+  }, []);
+
   const mergedConsultorOptions = useMemo(() => {
     const productConsultores = extractDistinctProductConsultores(productStates, consultantScope);
     const osConsultores = filterOptions.consultores.filter(
@@ -1307,6 +1337,7 @@ export function RelatorioPage({
           variant="slate"
           externalState={importState}
           externalHydrated={importHydrated}
+          defaultExpanded={false}
           defaultTableExpanded={false}
           canImport={true}
           canManageImport={canManageImport}
@@ -1351,6 +1382,7 @@ export function RelatorioPage({
               : undefined
           }
           onCategoryStateChange={handleProductCategoryStateChange}
+          onOpenCategoryDetail={handleOpenCategoryDetail}
         />
 
         {/* Barra de Filtros (aplicação automática, sem botão Filtrar) */}
@@ -1735,6 +1767,131 @@ export function RelatorioPage({
               </div>
             </div>
           </div>
+
+          {activeCategoryDetail && (
+            <div
+              id="vendas-produtos-detalhe"
+              aria-label={`Itens vendidos da categoria ${activeCategoryDetail.label}`}
+              className="rounded-lg border border-slate-300 bg-slate-50/70 overflow-hidden"
+            >
+              <div className="px-4 py-3 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Itens vendidos — {activeCategoryDetail.label}
+                    </h3>
+                    <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 tabular-nums">
+                      {filters.dataInicial && filters.dataFinal
+                        ? `${formatProductIsoDateBR(filters.dataInicial)} a ${formatProductIsoDateBR(
+                            filters.dataFinal
+                          )}`
+                        : "Todo o período"}
+                    </span>
+                    <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                      {consultantScope.isRestricted
+                        ? `Consultor: ${resolveLockedConsultantLabel(
+                            consultantScope,
+                            mergedConsultorOptions,
+                            effectiveAuthUser?.name
+                          )}`
+                        : filters.consultor === "TODOS"
+                          ? "Consultor: Todos"
+                          : `Consultor: ${filters.consultor}`}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                    Agrupado por código + descrição · {activeCategoryDetail.items.length}{" "}
+                    {activeCategoryDetail.items.length === 1 ? "item único" : "itens únicos"} (
+                    {activeCategoryDetail.totalRows}{" "}
+                    {activeCategoryDetail.totalRows === 1 ? "registro" : "registros"})
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {PRODUCT_SALE_CATEGORY_KEYS.map((key) => {
+                    const isCurrent = key === activeCategoryDetail.category;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setProductCategoryFilter(key)}
+                        className={`h-8 px-2.5 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                          isCurrent
+                            ? "border-[#C8102E] bg-red-50 text-[#C8102E]"
+                            : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                        }`}
+                      >
+                        {PRODUCT_CATEGORY_META[key].shortLabel}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setProductCategoryFilter("TODAS")}
+                    className="h-8 px-3 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    Fechar detalhe
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto bg-white">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold text-slate-500">
+                      <th className="py-2.5 px-4 w-36">Código</th>
+                      <th className="py-2.5 px-4">Descrição</th>
+                      <th className="py-2.5 px-4 text-right w-32">Quantidade</th>
+                      <th className="py-2.5 px-4 text-right w-36">Valor</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {activeCategoryDetail.items.map((item) => (
+                      <tr key={item.key} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-2.5 px-4 font-mono text-[11px] text-slate-600 tabular-nums whitespace-nowrap">
+                          {item.productCode || "—"}
+                        </td>
+                        <td className="py-2.5 px-4 font-medium text-slate-800">
+                          {item.description}
+                        </td>
+                        <td className="py-2.5 px-4 text-right tabular-nums text-slate-700">
+                          {item.quantity.toLocaleString("pt-BR")}
+                        </td>
+                        <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-slate-900">
+                          {formatCurrencyBRL(item.totalValue)}
+                        </td>
+                      </tr>
+                    ))}
+                    {activeCategoryDetail.items.length === 0 && (
+                      <tr>
+                        <td colSpan={4} className="py-8 px-4 text-center text-xs text-slate-500">
+                          {consultantScope.isRestricted && !consultantScope.hasLink
+                            ? "Vínculo de consultor não encontrado para exibir itens desta categoria."
+                            : `Nenhum item vendido em ${activeCategoryDetail.label} para o período e consultor selecionados.`}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                  {activeCategoryDetail.items.length > 0 && (
+                    <tfoot>
+                      <tr className="border-t-2 border-slate-200 bg-slate-50 text-xs font-bold text-slate-900">
+                        <td colSpan={2} className="py-2.5 px-4">
+                          Total {activeCategoryDetail.label}
+                        </td>
+                        <td className="py-2.5 px-4 text-right tabular-nums">
+                          {activeCategoryDetail.totalQuantity.toLocaleString("pt-BR")}
+                        </td>
+                        <td className="py-2.5 px-4 text-right tabular-nums text-[#C8102E]">
+                          {formatCurrencyBRL(activeCategoryDetail.totalValue)}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
+            </div>
+          )}
 
           {hasAnyProductData && summary.vendasGerais > 0 && (
             <div className="text-[11px] text-slate-500 border-t border-slate-100 pt-2.5 flex flex-wrap items-center justify-between gap-2 tabular-nums">

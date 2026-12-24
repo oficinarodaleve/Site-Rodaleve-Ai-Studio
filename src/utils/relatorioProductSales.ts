@@ -1726,6 +1726,108 @@ export function computeProductCategorySummaries(
   });
 }
 
+export interface ProductCategoryDetailItem {
+  key: string;
+  productCode: string;
+  description: string;
+  quantity: number;
+  totalValue: number;
+  rowCount: number;
+}
+
+export interface ProductCategoryDetailResult {
+  category: ProductSaleCategoryKey;
+  label: string;
+  items: ProductCategoryDetailItem[];
+  totalQuantity: number;
+  totalValue: number;
+  totalRows: number;
+}
+
+/**
+ * Agrupa os itens vendidos de uma categoria específica por código + descrição,
+ * somando quantidade e valor no período/consultor/escopo filtrados.
+ * O total geral é somado a partir dos valores brutos para bater centavo a centavo com o card.
+ */
+export function buildProductCategoryDetailItems(
+  records: ProductSaleRecord[],
+  options: FilterProductSalesOptions & { category: ProductSaleCategoryKey }
+): ProductCategoryDetailResult {
+  const { category } = options;
+  const filtered = filterProductSaleRecords(records, {
+    ...options,
+    category,
+  });
+
+  const grouped = new Map<
+    string,
+    {
+      key: string;
+      productCode: string;
+      description: string;
+      rawQty: number;
+      rawValue: number;
+      rowCount: number;
+    }
+  >();
+
+  let rawTotalQty = 0;
+  let rawTotalValue = 0;
+
+  for (const rec of filtered) {
+    const code = cleanText(rec.productCode);
+    const desc = cleanText(rec.description) || code;
+    const key = `${normalizeSearchText(code)}||${normalizeSearchText(desc)}`;
+    const existing = grouped.get(key);
+    const qty = Number.isFinite(rec.quantity) ? rec.quantity : 0;
+    const val = Number.isFinite(rec.totalValue) ? rec.totalValue : 0;
+
+    rawTotalQty += qty;
+    rawTotalValue += val;
+
+    if (existing) {
+      existing.rawQty += qty;
+      existing.rawValue += val;
+      existing.rowCount += 1;
+      if (!existing.productCode && code) existing.productCode = code;
+      if (!existing.description && desc) existing.description = desc;
+    } else {
+      grouped.set(key, {
+        key,
+        productCode: code,
+        description: desc || '—',
+        rawQty: qty,
+        rawValue: val,
+        rowCount: 1,
+      });
+    }
+  }
+
+  const items: ProductCategoryDetailItem[] = Array.from(grouped.values())
+    .map((entry) => ({
+      key: entry.key,
+      productCode: entry.productCode,
+      description: entry.description,
+      quantity: roundQuantity(entry.rawQty),
+      totalValue: roundCurrency(entry.rawValue),
+      rowCount: entry.rowCount,
+    }))
+    .sort((a, b) => {
+      if (b.totalValue !== a.totalValue) return b.totalValue - a.totalValue;
+      if (b.quantity !== a.quantity) return b.quantity - a.quantity;
+      return a.description.localeCompare(b.description, 'pt-BR');
+    });
+
+  return {
+    category,
+    label: getProductCategoryLabel(category),
+    items,
+    totalQuantity: roundQuantity(rawTotalQty),
+    totalValue: roundCurrency(rawTotalValue),
+    totalRows: filtered.length,
+  };
+}
+
 export function buildProductMixMercadorias(
   records: ProductSaleRecord[],
   selectedCategory: ProductCategoryFilter = 'TODAS'

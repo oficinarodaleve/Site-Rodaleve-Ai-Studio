@@ -72,6 +72,7 @@ interface LocalExcelImportSectionProps {
   variant?: 'slate' | 'glass';
   externalState?: TabImportState;
   externalHydrated?: boolean;
+  defaultExpanded?: boolean;
   defaultTableExpanded?: boolean;
   currentUser?: SharedImportUserContext | null;
   canImport?: boolean;
@@ -115,6 +116,7 @@ export function LocalExcelImportSection({
   variant = 'slate',
   externalState,
   externalHydrated,
+  defaultExpanded = false,
   defaultTableExpanded = true,
   currentUser,
   canImport,
@@ -159,8 +161,14 @@ export function LocalExcelImportSection({
   const [progress, setProgress] = useState<SpreadsheetParseProgress | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [page, setPage] = useState(1);
+  const [panelExpanded, setPanelExpanded] = useState(defaultExpanded);
   const [tableExpanded, setTableExpanded] = useState(defaultTableExpanded);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+
+  // Mantém o estado recolhido como padrão ao abrir ou trocar de aba
+  useEffect(() => {
+    setPanelExpanded(defaultExpanded);
+  }, [defaultExpanded, tabKey]);
   const [lastReport, setLastReport] = useState<ImportReportStats | null>(null);
   const [pendingResume, setPendingResume] = useState<{
     candidateState: TabImportState;
@@ -287,6 +295,38 @@ export function LocalExcelImportSection({
     () => (Array.isArray(state.importHistory) ? state.importHistory : []),
     [state.importHistory]
   );
+
+  // Resumo compacto de período/cobertura para exibição mesmo quando o painel estiver recolhido
+  const compactCoverageSummary = useMemo(() => {
+    const ranges = Array.isArray(state.coveredRanges)
+      ? state.coveredRanges.filter((r) => isValidIsoDate(r.start) && isValidIsoDate(r.end))
+      : [];
+    let firstStart: string | null = null;
+    let lastEnd: string | null = coverageSummary.lastCoveredDate || null;
+    for (const r of ranges) {
+      if (!firstStart || r.start < firstStart) firstStart = r.start;
+      if (!lastEnd || r.end > lastEnd) lastEnd = r.end;
+    }
+    if (!firstStart && importHistory.length > 0) {
+      for (const h of importHistory) {
+        if (isValidIsoDate(h.periodStart) && (!firstStart || h.periodStart < firstStart)) {
+          firstStart = h.periodStart;
+        }
+        if (isValidIsoDate(h.periodEnd) && (!lastEnd || h.periodEnd > lastEnd)) {
+          lastEnd = h.periodEnd;
+        }
+      }
+    }
+    if (firstStart && lastEnd) {
+      return firstStart === lastEnd
+        ? formatIsoDateBR(lastEnd)
+        : `${formatIsoDateBR(firstStart)} a ${formatIsoDateBR(lastEnd)}`;
+    }
+    if (lastEnd) {
+      return `Até ${formatIsoDateBR(lastEnd)}`;
+    }
+    return null;
+  }, [coverageSummary.lastCoveredDate, importHistory, state.coveredRanges]);
 
   const handleCopyCoverageRange = useCallback(async (range: ImportCoverageRange) => {
     const text = formatCoverageRangeBR(range);
@@ -981,72 +1021,140 @@ export function LocalExcelImportSection({
     );
   };
 
+  const panelContentId = `shared-import-panel-${tabKey}`;
+
   return (
     <section
       aria-label={`Importação compartilhada Excel/CSV — ${tabName}`}
-      className={containerClass}
+      className={panelExpanded ? containerClass : `${containerClass.replace('p-5 space-y-4', 'px-4 py-3 sm:px-5')}`}
     >
-      {/* Barra superior */}
+      {/* Barra superior compacta (visível tanto recolhida quanto expandida) */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <FileSpreadsheet className="h-4.5 w-4.5 shrink-0 text-[#C8102E]" />
             <h2 className={`text-sm font-bold tracking-tight sm:text-base ${valueTextClass}`}>
               Importação Compartilhada MicroWork — {tabName}
             </h2>
             {renderCloudBadge()}
+            {!panelExpanded && (
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium tabular-nums ${
+                  coverageSummary.missingRanges.length > 0
+                    ? 'border-amber-300 bg-amber-50 text-amber-900'
+                    : coverageSummary.isUpToDate
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : variant === 'glass'
+                        ? 'border-border bg-surface/70 text-ink-muted'
+                        : 'border-slate-200 bg-slate-50 text-slate-600'
+                }`}
+              >
+                <CalendarDays className="h-3 w-3 shrink-0" />
+                <span>
+                  {compactCoverageSummary
+                    ? `Cobertura: ${compactCoverageSummary}`
+                    : 'Sem período importado'}
+                </span>
+                {coverageSummary.missingRanges.length > 0 && (
+                  <span className="font-bold">
+                    · {coverageSummary.missingBusinessDays.length} dia(s) útil(eis) pendente(s)
+                  </span>
+                )}
+                {coverageSummary.missingRanges.length === 0 && coverageSummary.isUpToDate && (
+                  <span className="font-semibold">· Em dia</span>
+                )}
+              </span>
+            )}
+            {!panelExpanded && pendingResume && (
+              <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                <AlertTriangle className="h-3 w-3 shrink-0 text-amber-600" />
+                Envio pendente
+              </span>
+            )}
           </div>
-          <p className={`mt-0.5 text-xs ${labelTextClass}`}>
-            Importe arquivos <span className="font-mono">.xlsx</span>,{' '}
-            <span className="font-mono">.xls</span> ou <span className="font-mono">.csv</span>. Mesclagem automática por chave estável (não apaga histórico fora do período).
-          </p>
+          {panelExpanded && (
+            <p className={`mt-0.5 text-xs ${labelTextClass}`}>
+              Importe arquivos <span className="font-mono">.xlsx</span>,{' '}
+              <span className="font-mono">.xls</span> ou <span className="font-mono">.csv</span>. Mesclagem automática por chave estável (não apaga histórico fora do período).
+            </p>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
-            className="hidden"
-            onChange={(e) => void handleSelectFile(e)}
-          />
+          {panelExpanded && (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+                className="hidden"
+                onChange={(e) => void handleSelectFile(e)}
+              />
+              <button
+                type="button"
+                disabled={importing || clearing || !isFbConnected}
+                title={
+                  !isFbConnected
+                    ? 'Conecte sua conta Google para habilitar a importação na nuvem'
+                    : 'Importar e mesclar planilha Excel/CSV diretamente no Firebase'
+                }
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#C8102E] px-3.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#A50D25] disabled:cursor-not-allowed disabled:opacity-55"
+              >
+                {importing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Upload className="h-3.5 w-3.5" />
+                )}
+                {importing ? 'Importando...' : 'Importar Excel/CSV'}
+              </button>
+
+              {resolvedCanClear && (
+                <button
+                  type="button"
+                  disabled={importing || clearing || !isFbConnected || (state.rows.length === 0 && !state.lastImportedAt)}
+                  onClick={() => setConfirmClearOpen(true)}
+                  className={`inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-3.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                    variant === 'glass'
+                      ? 'border-border bg-card text-ink hover:border-red-300 hover:bg-red-50 hover:text-red-700'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-red-300 hover:bg-red-50 hover:text-red-700'
+                  }`}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Limpar
+                </button>
+              )}
+            </>
+          )}
+
           <button
             type="button"
-            disabled={importing || clearing || !isFbConnected}
-            title={
-              !isFbConnected
-                ? 'Conecte sua conta Google para habilitar a importação na nuvem'
-                : 'Importar e mesclar planilha Excel/CSV diretamente no Firebase'
-            }
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#C8102E] px-3.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#A50D25] disabled:cursor-not-allowed disabled:opacity-55"
+            aria-expanded={panelExpanded}
+            aria-controls={panelContentId}
+            onClick={() => setPanelExpanded((prev) => !prev)}
+            className={`inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-semibold transition-colors ${
+              variant === 'glass'
+                ? 'border-border bg-card text-ink hover:bg-surface'
+                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
           >
-            {importing ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            {panelExpanded ? (
+              <>
+                <ChevronUp className="h-3.5 w-3.5" />
+                Recolher
+              </>
             ) : (
-              <Upload className="h-3.5 w-3.5" />
+              <>
+                <ChevronDown className="h-3.5 w-3.5" />
+                Expandir
+              </>
             )}
-            {importing ? 'Importando...' : 'Importar Excel/CSV'}
           </button>
-
-          {resolvedCanClear && (
-            <button
-              type="button"
-              disabled={importing || clearing || !isFbConnected || (state.rows.length === 0 && !state.lastImportedAt)}
-              onClick={() => setConfirmClearOpen(true)}
-              className={`inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-3.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
-                variant === 'glass'
-                  ? 'border-border bg-card text-ink hover:border-red-300 hover:bg-red-50 hover:text-red-700'
-                  : 'border-slate-200 bg-white text-slate-700 hover:border-red-300 hover:bg-red-50 hover:text-red-700'
-              }`}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              Limpar
-            </button>
-          )}
         </div>
       </div>
 
+      {panelExpanded && (
+        <div id={panelContentId} className="space-y-4">
       {/* Aviso bloqueante quando sessão não tem Firebase Auth (Google ou E-mail/Senha) */}
       {!isFbConnected && (
         <div
@@ -1866,6 +1974,8 @@ export function LocalExcelImportSection({
               )}
             </>
           )}
+        </div>
+      )}
         </div>
       )}
     </section>

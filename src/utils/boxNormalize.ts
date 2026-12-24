@@ -3412,6 +3412,129 @@ export function isGarantiaOrder(item: { tipo?: string; solicitacao?: string }): 
   return false;
 }
 
+export function isInternaOrder(item: { tipo?: string; solicitacao?: string }): boolean {
+  const normTipo = normalizeForSearch(item.tipo || '');
+  if (/\bintern[ao]s?\b/.test(normTipo)) {
+    return true;
+  }
+  const cleanTipo = (item.tipo || '').trim();
+  if (!cleanTipo || cleanTipo === '—') {
+    const normSolic = normalizeForSearch(item.solicitacao || '');
+    return /\b(?:o\.?\s*s\.?\s*intern[ao]s?|servic[oa]s?\s+intern[ao]s?|revis[ao]es?\s+intern[ao]s?|manutenca[oa]\s+intern[ao])\b/.test(
+      normSolic
+    );
+  }
+  return false;
+}
+
+export function isSeminovoOrder(item: { tipo?: string; solicitacao?: string }): boolean {
+  const normTipo = normalizeForSearch(item.tipo || '');
+  if (/\bsemi[\s\-]?nov[ao]s?\b/.test(normTipo)) {
+    return true;
+  }
+  const cleanTipo = (item.tipo || '').trim();
+  if (!cleanTipo || cleanTipo === '—') {
+    const normSolic = normalizeForSearch(item.solicitacao || '');
+    return /\bsemi[\s\-]?nov[ao]s?\b/.test(normSolic);
+  }
+  return false;
+}
+
+/**
+ * Tipos ocultos por padrão no Box (somente filtro de exibição; nunca apaga dados):
+ * - Revisões de garantia / Garantia
+ * - O.S. internas
+ * - Manutenção de seminovos
+ */
+export function isHiddenBoxSpecialOrder(item: { tipo?: string; solicitacao?: string }): boolean {
+  return isGarantiaOrder(item) || isInternaOrder(item) || isSeminovoOrder(item);
+}
+
+export type BoxDateFilterMode = 'single' | 'week' | 'month' | 'all';
+
+function formatUtcIsoDate(d: Date): string {
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function parseIsoDateUtc(iso: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((iso || '').trim());
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]) - 1;
+  const day = Number(m[3]);
+  const d = new Date(Date.UTC(year, month, day));
+  if (
+    d.getUTCFullYear() !== year ||
+    d.getUTCMonth() !== month ||
+    d.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return d;
+}
+
+/**
+ * Semana corrente (segunda a domingo) contendo referenceIso (YYYY-MM-DD).
+ */
+export function getCurrentWeekRangeIso(referenceIso: string): { start: string; end: string } {
+  const base = parseIsoDateUtc(referenceIso);
+  if (!base) {
+    return { start: referenceIso, end: referenceIso };
+  }
+  // getUTCDay(): 0 = domingo, 1 = segunda, ..., 6 = sábado
+  const dayOfWeek = base.getUTCDay();
+  const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+  const monday = new Date(base.getTime());
+  monday.setUTCDate(base.getUTCDate() + diffToMonday);
+  const sunday = new Date(monday.getTime());
+  sunday.setUTCDate(monday.getUTCDate() + 6);
+  return {
+    start: formatUtcIsoDate(monday),
+    end: formatUtcIsoDate(sunday),
+  };
+}
+
+/**
+ * Mês corrente (dia 1 até o último dia do mês) contendo referenceIso (YYYY-MM-DD).
+ */
+export function getCurrentMonthRangeIso(referenceIso: string): { start: string; end: string } {
+  const base = parseIsoDateUtc(referenceIso);
+  if (!base) {
+    return { start: referenceIso, end: referenceIso };
+  }
+  const firstDay = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), 1));
+  const lastDay = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + 1, 0));
+  return {
+    start: formatUtcIsoDate(firstDay),
+    end: formatUtcIsoDate(lastDay),
+  };
+}
+
+export function isOrderInBoxPeriod(
+  dataReferencia: string | undefined,
+  mode: BoxDateFilterMode,
+  selectedDate: string,
+  todayIso: string
+): boolean {
+  if (mode === 'all') return true;
+  if (mode === 'single') {
+    return selectedDate ? dataReferencia === selectedDate : true;
+  }
+  if (!dataReferencia) return false;
+  if (mode === 'week') {
+    const { start, end } = getCurrentWeekRangeIso(todayIso);
+    return dataReferencia >= start && dataReferencia <= end;
+  }
+  if (mode === 'month') {
+    const { start, end } = getCurrentMonthRangeIso(todayIso);
+    return dataReferencia >= start && dataReferencia <= end;
+  }
+  return true;
+}
+
 export interface BoxTipoFilterOption {
   value: string;
   label: string;
@@ -3419,8 +3542,10 @@ export interface BoxTipoFilterOption {
 }
 
 export function getBoxTipoFilterOptions(
-  orders: Array<{ tipo?: string; solicitacao?: string }>
+  orders: Array<{ tipo?: string; solicitacao?: string }>,
+  options?: { includeZeroGarantia?: boolean }
 ): BoxTipoFilterOption[] {
+  const includeZeroGarantia = options?.includeZeroGarantia ?? true;
   let garantiaCount = 0;
   const otherCounts = new Map<string, { label: string; count: number }>();
 
@@ -3448,6 +3573,10 @@ export function getBoxTipoFilterOptions(
       count: info.count,
     }))
     .sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
+
+  if (garantiaCount === 0 && !includeZeroGarantia) {
+    return others;
+  }
 
   return [
     {
