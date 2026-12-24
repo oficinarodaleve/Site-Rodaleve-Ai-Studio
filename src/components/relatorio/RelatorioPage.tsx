@@ -1363,8 +1363,7 @@ export function RelatorioPage({
               : undefined
           }
           onStateChange={handleImportStateChange}
-        />
-
+        titleSuffix="— Relatórios">
         <ProductSalesSection
           allStates={productStates}
           hydrated={productHydrated}
@@ -1384,6 +1383,7 @@ export function RelatorioPage({
           onCategoryStateChange={handleProductCategoryStateChange}
           onOpenCategoryDetail={handleOpenCategoryDetail}
         />
+        </LocalExcelImportSection>
 
         {/* Barra de Filtros (aplicação automática, sem botão Filtrar) */}
         <section className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
@@ -2194,157 +2194,6 @@ export function RelatorioPage({
           </div>
         </section>
 
-        {/* Rentabilidade por Categoria (Produtos sem O.S.) */}
-        <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-baseline justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-bold text-slate-900">
-                Rentabilidade por Categoria (Produtos sem O.S.)
-              </h2>
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                Calculada somente quando o arquivo importado informa custo/CMV ou lucro em R$.
-                Categorias sem esses campos ficam marcadas como Indisponível.
-              </p>
-            </div>
-            <span className="text-xs text-slate-400">Sem estimativas</span>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-semibold text-slate-500">
-                  <th className="py-2.5 px-4">Categoria</th>
-                  <th className="py-2.5 px-3 text-right">Faturamento</th>
-                  <th className="py-2.5 px-3 text-right">Custo/CMV</th>
-                  <th className="py-2.5 px-3 text-right">Desconto</th>
-                  <th className="py-2.5 px-3 text-right">Impostos</th>
-                  <th className="py-2.5 px-3 text-right">Lucro</th>
-                  <th className="py-2.5 px-3 text-right">Rentabilidade</th>
-                  <th className="py-2.5 px-4">Base</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {productProfitabilityRows.map((row) => (
-                  <tr key={row.category} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-2.5 px-4 font-semibold text-slate-800">{row.label}</td>
-                    <td className="py-2.5 px-3 text-right tabular-nums text-slate-800">
-                      {formatCurrencyBRL(row.faturamento)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right tabular-nums text-slate-600">
-                      {row.cmv !== null ? formatCurrencyBRL(row.cmv) : "Indisponível"}
-                    </td>
-                    <td className="py-2.5 px-3 text-right tabular-nums text-slate-500">
-                      {row.desconto !== null ? formatCurrencyBRL(row.desconto) : "—"}
-                    </td>
-                    <td className="py-2.5 px-3 text-right tabular-nums text-slate-500">
-                      {row.imposto !== null ? formatCurrencyBRL(row.imposto) : "—"}
-                    </td>
-                    <td className="py-2.5 px-3 text-right tabular-nums font-semibold">
-                      {row.lucro !== null ? (
-                        <span className="text-emerald-700">{formatCurrencyBRL(row.lucro)}</span>
-                      ) : (
-                        <span className="text-slate-400 font-normal">Indisponível</span>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-3 text-right tabular-nums font-semibold">
-                      {row.rentabilidadePercent !== null ? (
-                        <span className="text-slate-900">
-                          {row.rentabilidadePercent.toLocaleString("pt-BR", {
-                            minimumFractionDigits: 1,
-                            maximumFractionDigits: 1,
-                          })}
-                          %
-                        </span>
-                      ) : (
-                        <span className="text-slate-400 font-normal">Indisponível</span>
-                      )}
-                    </td>
-                    <td className="py-2.5 px-4 text-[11px] text-slate-500">{row.detailNote}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        {/* Rentabilidade de Peças (fórmula histórica preservada) */}
-        <section className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-sm font-bold text-slate-900">Rentabilidade de Peças</h2>
-            <span className="text-xs text-slate-400">Apuração histórica da categoria Peças (O.S.)</span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 pt-1">
-            <div className="pt-3 sm:pt-0 sm:pr-4">
-              <div className="text-[11px] font-semibold tracking-wide text-slate-500">
-                FATURAMENTO DE PEÇAS
-              </div>
-              <div className="text-xl font-bold text-slate-900 tabular-nums mt-2">
-                {formatCurrencyBRL(rentabilidadePecas.faturamentoPecas)}
-              </div>
-              <div className="text-[11px] text-slate-400 mt-1">Somente categoria Peças</div>
-            </div>
-
-            <div className="pt-3 sm:pt-0 sm:px-4">
-              <div className="text-[11px] font-semibold tracking-wide text-slate-500">
-                CMV DE PEÇAS
-              </div>
-              <div className="text-xl font-bold text-slate-900 tabular-nums mt-2">
-                {formatCurrencyBRL(rentabilidadePecas.cmvPecas)}
-              </div>
-              <div className="text-[11px] text-slate-400 mt-1">Custo médio contábil</div>
-            </div>
-
-            <div className="pt-3 sm:pt-0 sm:px-4">
-              <div className="text-[11px] font-semibold tracking-wide text-slate-500">
-                LUCRO DE PEÇAS
-              </div>
-              <div className="text-xl font-bold text-emerald-700 tabular-nums mt-2">
-                {formatCurrencyBRL(rentabilidadePecas.lucroPecas)}
-              </div>
-              <div className="text-[11px] text-slate-400 mt-1">Lucro informado pelo MicroWork</div>
-            </div>
-
-            <div className="pt-3 sm:pt-0 sm:pl-4">
-              <div className="text-[11px] font-semibold tracking-wide text-slate-500">
-                RENTABILIDADE DE PEÇAS
-              </div>
-              <div className="text-xl font-bold text-slate-900 tabular-nums mt-2">
-                {rentabilidadePecas.rentabilidadePercent.toLocaleString("pt-BR", {
-                  minimumFractionDigits: 1,
-                  maximumFractionDigits: 1,
-                })}
-                %
-              </div>
-              <div className="text-[11px] text-slate-400 mt-1">Lucro ÷ faturamento</div>
-            </div>
-          </div>
-
-          {hasHistoricProfitGap && (
-            <div className="rounded-md border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-[11px] text-slate-600 flex flex-wrap gap-x-4 gap-y-1">
-              <span>
-                <strong>Composição (fórmula histórica preservada):</strong> Faturamento − CMV ={" "}
-                <strong className="tabular-nums">{formatCurrencyBRL(historicGrossMinusCmv)}</strong>
-              </span>
-              <span>
-                Lucro informado pelo MicroWork ={" "}
-                <strong className="tabular-nums">
-                  {formatCurrencyBRL(rentabilidadePecas.lucroPecas)}
-                </strong>
-              </span>
-              <span>
-                Diferença ={" "}
-                <strong className="tabular-nums">{formatCurrencyBRL(historicProfitGap)}</strong>{" "}
-                (descontos, impostos ou outros ajustes aplicados diretamente pelo MicroWork)
-              </span>
-            </div>
-          )}
-
-          <p className="text-xs text-slate-500 pt-1 border-t border-slate-100">
-            Nota: Os grupos do Mix de Mercadorias (<strong>Acessórios</strong>,{" "}
-            <strong>Staff</strong>, <strong>Pro Honda</strong> e <strong>Pneus</strong>) são
-            apurados separadamente e não compõem os indicadores históricos de Rentabilidade de Peças.
-          </p>
-        </section>
       </main>
 
       {/* Rodapé discreto */}

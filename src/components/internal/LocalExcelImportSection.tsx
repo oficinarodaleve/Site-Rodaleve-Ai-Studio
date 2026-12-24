@@ -68,7 +68,7 @@ import {
 } from '../../utils/importCoverage';
 
 interface LocalExcelImportSectionProps {
-  tabKey: LocalImportTabKey;
+  children?: React.ReactNode;  tabKey: LocalImportTabKey;
   variant?: 'slate' | 'glass';
   externalState?: TabImportState;
   externalHydrated?: boolean;
@@ -113,7 +113,7 @@ function formatLastImportDateTime(iso: string | null): string {
 
 export function LocalExcelImportSection({
   tabKey,
-  variant = 'slate',
+  children, variant = 'slate',
   externalState,
   externalHydrated,
   defaultExpanded = false,
@@ -1976,6 +1976,7 @@ export function LocalExcelImportSection({
           )}
         </div>
       )}
+{children}
         </div>
       )}
     </section>
