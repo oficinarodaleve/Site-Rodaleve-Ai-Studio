@@ -2,8 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   CheckCircle2,
-  Eye,
-  EyeOff,
   KeyRound,
   Loader2,
   Phone,
@@ -16,10 +14,8 @@ import { AdminUser } from '../../types';
 import { adminFetch, setAdminToken } from '../../utils/adminAuth';
 import { splitFullName } from '../../utils/seguradoras';
 import {
-  changeStaticStaffPassword,
   isJsonResponse,
   markStaticHostMode,
-  updateStaticStaffProfile,
 } from '../../utils/staticFallback';
 import { upsertRodaleveUsuariosViaSdk } from '../../lib/supabaseClient';
 import { auth } from '../../lib/firebase';
@@ -27,6 +23,7 @@ import {
   compressStaffPhotoFile,
   hasFirebaseStaffSession,
   normalizeDualStaffEmails,
+  sendStaffPasswordReset,
   updateStaffProfileRoleOrStatus,
 } from '../../lib/staffProfiles';
 import {
@@ -105,13 +102,7 @@ export function StaffProfileModal({
   const [profileError, setProfileError] = useState<string | null>(null);
   const [profileSavedMsg, setProfileSavedMsg] = useState<string | null>(null);
 
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [showCurrentPass, setShowCurrentPass] = useState(false);
-  const [showNewPass, setShowNewPass] = useState(false);
-  const [showConfirmPass, setShowConfirmPass] = useState(false);
-  const [savingPassword, setSavingPassword] = useState(false);
+  const [sendingReset, setSendingReset] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordSavedMsg, setPasswordSavedMsg] = useState<string | null>(null);
 
@@ -128,9 +119,6 @@ export function StaffProfileModal({
     setProfileSavedMsg(null);
     setPasswordError(null);
     setPasswordSavedMsg(null);
-    setCurrentPassword('');
-    setNewPassword('');
-    setConfirmPassword('');
 
     let active = true;
     setLoadingProfile(true);
@@ -149,9 +137,7 @@ export function StaffProfileModal({
         setWhatsapp(data.profile.whatsapp || '');
         setAvatarUrl(data.profile.avatar_url || '');
       })
-      .catch(() => {
-        // Mantém os dados em memória
-      })
+      .catch(() => {})
       .finally(() => {
         if (active) setLoadingProfile(false);
       });
@@ -240,9 +226,6 @@ export function StaffProfileModal({
           throw new Error(compressed.error || 'Não foi possível processar a imagem.');
         }
         const dataUrl = compressed.dataUrl;
-        const updated = user.username
-          ? updateStaticStaffProfile(user.username, { avatar_url: dataUrl })
-          : null;
         await saveStaffPhotoToCache({
           uid: auth.currentUser?.uid || String(user.id),
           email: auth.currentUser?.email || user.email,
@@ -267,7 +250,7 @@ export function StaffProfileModal({
         setAvatarUrl(dataUrl);
         URL.revokeObjectURL(localPreview);
         setPreviewObjectUrl(null);
-        onUserUpdated?.(updated?.user || { ...user, avatar_url: dataUrl });
+        onUserUpdated?.({ ...user, avatar_url: dataUrl });
         if (user.username) {
           void upsertRodaleveUsuariosViaSdk([
             {
@@ -281,11 +264,7 @@ export function StaffProfileModal({
             },
           ]).catch(() => {});
         }
-        setProfileSavedMsg(
-          hasFirebaseStaffSession(auth.currentUser)
-            ? 'Foto de perfil salva na nuvem!'
-            : 'Foto de perfil salva localmente!'
-        );
+        setProfileSavedMsg('Foto de perfil salva!');
         onToast?.('success', 'Foto de perfil atualizada com sucesso!');
         return;
       }
@@ -331,19 +310,6 @@ export function StaffProfileModal({
       } else {
         onUserUpdated?.({ ...user, avatar_url: data.avatar_url });
       }
-      if (user.username) {
-        void upsertRodaleveUsuariosViaSdk([
-          {
-            username: user.username,
-            first_name: firstName.trim() || user.name,
-            last_name: lastName.trim(),
-            display_name: fullName,
-            role: user.role === 'gestor' ? 'gestor' : 'consultant',
-            whatsapp: whatsapp.trim(),
-            avatar_url: cachedPhotoPayload,
-          },
-        ]).catch(() => {});
-      }
       setProfileSavedMsg('Foto de perfil atualizada!');
       onToast?.('success', 'Foto de perfil atualizada com sucesso!');
     } catch (err) {
@@ -374,14 +340,6 @@ export function StaffProfileModal({
       });
       if (!isJsonResponse(res)) {
         markStaticHostMode();
-        const updated = user.username
-          ? updateStaticStaffProfile(user.username, {
-              first_name: firstName.trim() || user.name,
-              last_name: lastName.trim(),
-              whatsapp: whatsapp.trim(),
-              avatar_url: '',
-            })
-          : null;
         await deleteStaffPhotoFromCache({
           uid: auth.currentUser?.uid || String(user.id),
           email: auth.currentUser?.email || user.email,
@@ -405,7 +363,7 @@ export function StaffProfileModal({
           URL.revokeObjectURL(previewObjectUrl);
           setPreviewObjectUrl(null);
         }
-        onUserUpdated?.(updated?.user || { ...user, avatar_url: '' });
+        onUserUpdated?.({ ...user, avatar_url: '' });
         setProfileSavedMsg('Foto removida.');
         onToast?.('success', 'Foto de perfil removida.');
         return;
@@ -478,14 +436,6 @@ export function StaffProfileModal({
       });
       if (!isJsonResponse(res)) {
         markStaticHostMode();
-        const updated = user.username
-          ? updateStaticStaffProfile(user.username, {
-              first_name: trimmedFirst,
-              last_name: lastName.trim(),
-              whatsapp: whatsapp.trim(),
-              avatar_url: avatarUrl,
-            })
-          : null;
         if (hasFirebaseStaffSession(auth.currentUser) && auth.currentUser) {
           await updateStaffProfileRoleOrStatus(
             auth.currentUser.uid,
@@ -498,34 +448,15 @@ export function StaffProfileModal({
             { email: auth.currentUser.email || user.email }
           ).catch(() => {});
         }
-        onUserUpdated?.(
-          updated?.user || {
-            ...user,
-            first_name: trimmedFirst,
-            last_name: lastName.trim(),
-            name: `${trimmedFirst} ${lastName.trim()}`.trim(),
-            whatsapp: whatsapp.trim(),
-            avatar_url: avatarUrl,
-          }
-        );
-        if (user.username) {
-          void upsertRodaleveUsuariosViaSdk([
-            {
-              username: user.username,
-              first_name: trimmedFirst,
-              last_name: lastName.trim(),
-              display_name: `${trimmedFirst} ${lastName.trim()}`.trim(),
-              role: user.role === 'gestor' ? 'gestor' : 'consultant',
-              whatsapp: whatsapp.trim(),
-              avatar_url: avatarUrl,
-            },
-          ]).catch(() => {});
-        }
-        setProfileSavedMsg(
-          hasFirebaseStaffSession(auth.currentUser)
-            ? 'Perfil salvo na nuvem!'
-            : 'Perfil salvo com sucesso!'
-        );
+        onUserUpdated?.({
+          ...user,
+          first_name: trimmedFirst,
+          last_name: lastName.trim(),
+          name: `${trimmedFirst} ${lastName.trim()}`.trim(),
+          whatsapp: whatsapp.trim(),
+          avatar_url: avatarUrl,
+        });
+        setProfileSavedMsg('Perfil salvo com sucesso!');
         onToast?.('success', 'Dados do perfil atualizados com sucesso!');
         return;
       }
@@ -565,19 +496,6 @@ export function StaffProfileModal({
         ).catch(() => {});
       }
       onUserUpdated?.(data.user);
-      if (user.username) {
-        void upsertRodaleveUsuariosViaSdk([
-          {
-            username: user.username,
-            first_name: trimmedFirst,
-            last_name: lastName.trim(),
-            display_name: `${trimmedFirst} ${lastName.trim()}`.trim(),
-            role: user.role === 'gestor' ? 'gestor' : 'consultant',
-            whatsapp: whatsapp.trim(),
-            avatar_url: avatarUrl,
-          },
-        ]).catch(() => {});
-      }
       setProfileSavedMsg('Perfil salvo com sucesso!');
       onToast?.('success', 'Dados do perfil atualizados com sucesso!');
     } catch (err) {
@@ -589,79 +507,33 @@ export function StaffProfileModal({
     }
   };
 
-  const handleChangePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSendResetLink = async () => {
     setPasswordError(null);
     setPasswordSavedMsg(null);
-
-    if (!currentPassword || !newPassword || !confirmPassword) {
-      setPasswordError('Preencha a senha atual, a nova senha e a confirmação.');
-      return;
-    }
-    if (newPassword.trim().length < 6) {
-      setPasswordError('A nova senha deve ter pelo menos 6 caracteres.');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setPasswordError('A confirmação da nova senha não coincide.');
+    const dual = normalizeDualStaffEmails({
+      email: user.email,
+      professionalEmail: user.professionalEmail,
+      secondaryEmail: user.secondaryEmail,
+    });
+    const targetEmail = dual.professionalEmail || dual.secondaryEmail || user.email;
+    if (!targetEmail) {
+      setPasswordError('Nenhum e-mail válido encontrado para este perfil.');
       return;
     }
 
-    setSavingPassword(true);
+    setSendingReset(true);
     try {
-      const res = await adminFetch('/api/auth/consultant/change-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          current_password: currentPassword,
-          new_password: newPassword,
-          confirm_password: confirmPassword,
-        }),
-      });
-      if (!isJsonResponse(res)) {
-        markStaticHostMode();
-        const staticRes = await changeStaticStaffPassword(
-          user.username || '',
-          currentPassword,
-          newPassword
-        );
-        if (!staticRes.ok) {
-          throw new Error(staticRes.error || 'Não foi possível alterar a senha.');
-        }
-        setCurrentPassword('');
-        setNewPassword('');
-        setConfirmPassword('');
-        setPasswordSavedMsg('Senha alterada com sucesso!');
-        onToast?.('success', 'Sua senha foi alterada com sucesso!');
-        return;
-      }
-      const data = (await res.json().catch(() => ({}))) as {
-        ok?: boolean;
-        token?: string;
-        error?: string;
-      };
-      if (!res.ok || !data.ok) {
-        throw new Error(data.error || 'Não foi possível alterar a senha.');
-      }
-      if (data.token) {
-        setAdminToken(data.token);
-      }
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
-      setPasswordSavedMsg('Senha alterada com sucesso!');
-      onToast?.('success', 'Sua senha foi alterada com sucesso!');
+      await sendStaffPasswordReset(targetEmail);
+      setPasswordSavedMsg(`Link seguro de redefinição de senha enviado para ${targetEmail}.`);
+      onToast?.('success', `Link seguro de redefinição de senha enviado para ${targetEmail}.`);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Falha ao atualizar senha.';
+      const msg = err instanceof Error ? err.message : 'Não foi possível enviar o link de senha.';
       setPasswordError(msg);
       onToast?.('error', msg);
     } finally {
-      setSavingPassword(false);
+      setSendingReset(false);
     }
   };
-
-  const passwordMismatch =
-    confirmPassword.length > 0 && newPassword.length > 0 && confirmPassword !== newPassword;
 
   return (
     <div
@@ -685,7 +557,7 @@ export function StaffProfileModal({
                 Meu Perfil · {roleLabel}
               </h3>
               <p className="text-xs text-ink-muted truncate">
-                Usuário: <span className="font-semibold text-ink">@{user.username}</span>
+                Usuário: <span className="font-semibold text-ink">@{user.username || user.email}</span>
               </p>
             </div>
           </div>
@@ -871,105 +743,15 @@ export function StaffProfileModal({
             </div>
           </form>
 
-          {/* Seção 2: Alterar Senha */}
-          <form
-            onSubmit={handleChangePassword}
-            className="space-y-3.5 rounded-2xl border border-border/80 bg-white/65 p-4"
-          >
+          {/* Seção 2: Redefinição de Senha via Firebase Auth */}
+          <div className="space-y-3.5 rounded-2xl border border-border/80 bg-white/65 p-4">
             <div className="flex items-center gap-2">
               <KeyRound className="h-4 w-4 text-brand-text" />
-              <h4 className="font-display text-sm font-bold text-ink">Alterar Minha Senha</h4>
+              <h4 className="font-display text-sm font-bold text-ink">Segurança de Senha</h4>
             </div>
             <p className="text-xs text-ink-muted">
-              Para sua segurança, confirme sua senha atual antes de definir uma nova senha de acesso.
+              Envie um link seguro de redefinição de senha para o seu e-mail cadastrado. Nenhuma senha fica visível ou gravada no código.
             </p>
-
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-ink">Senha atual *</label>
-              <div className="relative">
-                <input
-                  type={showCurrentPass ? 'text' : 'password'}
-                  required
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  autoComplete="current-password"
-                  placeholder="Digite sua senha atual"
-                  className="w-full rounded-xl border border-border bg-white/90 py-2 pl-3 pr-10 text-sm text-ink outline-none focus:border-brand"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowCurrentPass((v) => !v)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer p-1 text-ink-muted hover:text-ink"
-                  aria-label="Mostrar ou ocultar senha atual"
-                >
-                  {showCurrentPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-ink">
-                  Nova senha * (mín. 6 caracteres)
-                </label>
-                <div className="relative">
-                  <input
-                    type={showNewPass ? 'text' : 'password'}
-                    required
-                    minLength={6}
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    autoComplete="new-password"
-                    placeholder="Nova senha"
-                    className="w-full rounded-xl border border-border bg-white/90 py-2 pl-3 pr-10 text-sm text-ink outline-none focus:border-brand"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowNewPass((v) => !v)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer p-1 text-ink-muted hover:text-ink"
-                    aria-label="Mostrar ou ocultar nova senha"
-                  >
-                    {showNewPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-ink">
-                  Confirmar nova senha *
-                </label>
-                <div className="relative">
-                  <input
-                    type={showConfirmPass ? 'text' : 'password'}
-                    required
-                    minLength={6}
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    autoComplete="new-password"
-                    placeholder="Repita a nova senha"
-                    className={`w-full rounded-xl border bg-white/90 py-2 pl-3 pr-10 text-sm text-ink outline-none ${
-                      passwordMismatch
-                        ? 'border-brand focus:border-brand'
-                        : 'border-border focus:border-brand'
-                    }`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowConfirmPass((v) => !v)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer p-1 text-ink-muted hover:text-ink"
-                    aria-label="Mostrar ou ocultar confirmação de senha"
-                  >
-                    {showConfirmPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {passwordMismatch && (
-              <p className="text-xs font-semibold text-brand-text">
-                As senhas digitadas não coincidem.
-              </p>
-            )}
 
             {passwordError && (
               <div className="rounded-xl border border-brand/30 bg-brand-soft px-3.5 py-2 text-xs font-semibold text-brand-text">
@@ -985,19 +767,20 @@ export function StaffProfileModal({
 
             <div className="flex justify-end">
               <button
-                type="submit"
-                disabled={savingPassword || passwordMismatch}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-ink px-4 py-2 text-xs font-bold text-on-ink transition-opacity hover:opacity-90 disabled:opacity-50"
+                type="button"
+                disabled={sendingReset}
+                onClick={() => void handleSendResetLink()}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-card px-4 py-2 text-xs font-bold text-ink transition-colors hover:border-brand hover:text-brand-text disabled:opacity-50"
               >
-                {savingPassword ? (
+                {sendingReset ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
-                  <KeyRound className="h-3.5 w-3.5" />
+                  <KeyRound className="h-3.5 w-3.5 text-brand-text" />
                 )}
-                Atualizar Senha
+                {sendingReset ? 'Enviando link...' : 'Criar/redefinir senha por e-mail'}
               </button>
             </div>
-          </form>
+          </div>
         </div>
 
         <div className="flex justify-end border-t border-border/80 bg-white/50 px-5 py-3">

@@ -211,7 +211,6 @@ import {
   isJsonResponse,
   isStaticHostMode,
   markStaticHostMode,
-  updateStaticStaffProfile,
 } from '../../utils/staticFallback';
 import { StaffProfileModal } from '../seguradoras/StaffProfileModal';
 
@@ -2633,22 +2632,7 @@ export function TabSeguradoras({
         }
       );
       if (!isJsonResponse(res)) {
-        markStaticHostMode();
-        setStaticMode(true);
-        const updated = updateStaticStaffProfile(profile.username, { active: !profile.active });
-        if (!updated) {
-          throw new Error('Consultor não encontrado no modo local.');
-        }
-        const nextConsultants = consultants.map((c) =>
-          c.username === profile.username ? updated.consultant : c
-        );
-        setConsultants(nextConsultants);
-        persistLocalSnapshot(orders, insurers, nextConsultants);
-        onToast(
-          'success',
-          `${updated.consultant.display_name} ${updated.consultant.active ? 'ativado(a)' : 'desativado(a)'} localmente.`
-        );
-        return;
+        throw new Error('Erro ao alterar acesso do consultor na nuvem.');
       }
       const data = (await res.json().catch(() => ({}))) as {
         consultant?: ConsultantProfile;

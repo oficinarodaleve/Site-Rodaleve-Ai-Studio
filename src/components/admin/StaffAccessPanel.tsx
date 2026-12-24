@@ -1098,17 +1098,18 @@ export function StaffAccessPanel({
                           )}
                           <button
                             type="button"
-                            disabled={saving || sendingResetFor === inv.email}
-                            title="Enviar link seguro de redefinição de senha"
-                            aria-label={`Enviar redefinição de senha para ${inv.email}`}
+                            disabled={saving || sendingResetFor === (invDual.professionalEmail || invDual.secondaryEmail || inv.email)}
+                            title="Enviar link seguro de redefinição de senha ou 1º acesso"
+                            aria-label={`Criar ou redefinir senha para ${inv.email}`}
                             onClick={() =>
                               void handleSendPasswordReset(
                                 invDual.professionalEmail || invDual.secondaryEmail || inv.email
                               )
                             }
-                            className="cursor-pointer rounded-lg border border-border p-1 text-ink-muted hover:border-brand hover:text-ink disabled:opacity-50"
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] font-bold text-ink hover:border-brand hover:text-brand-text disabled:opacity-50"
                           >
-                            <Mail className="h-3.5 w-3.5" />
+                            <KeyRound className="h-3.5 w-3.5 text-brand-text" />
+                            <span>{sendingResetFor === (invDual.professionalEmail || invDual.secondaryEmail || inv.email) ? 'Enviando...' : 'Criar/redefinir senha'}</span>
                           </button>
                           {canDeleteRow && (
                             <button
@@ -1290,17 +1291,18 @@ export function StaffAccessPanel({
                           {(profDual.professionalEmail || profDual.secondaryEmail || prof.email) && (
                             <button
                               type="button"
-                              disabled={saving || sendingResetFor === prof.email}
-                              title="Enviar link seguro de redefinição de senha"
-                              aria-label={`Enviar redefinição de senha para ${prof.email}`}
+                              disabled={saving || sendingResetFor === (profDual.professionalEmail || profDual.secondaryEmail || prof.email)}
+                              title="Enviar link seguro de redefinição de senha ou 1º acesso"
+                              aria-label={`Criar ou redefinir senha para ${prof.email}`}
                               onClick={() =>
                                 void handleSendPasswordReset(
                                   profDual.professionalEmail || profDual.secondaryEmail || prof.email
                                 )
                               }
-                              className="cursor-pointer rounded-lg border border-border p-1 text-ink-muted hover:border-brand hover:text-ink disabled:opacity-50"
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] font-bold text-ink hover:border-brand hover:text-brand-text disabled:opacity-50"
                             >
-                              <Mail className="h-3.5 w-3.5" />
+                              <KeyRound className="h-3.5 w-3.5 text-brand-text" />
+                              <span>{sendingResetFor === (profDual.professionalEmail || profDual.secondaryEmail || prof.email) ? 'Enviando...' : 'Criar/redefinir senha'}</span>
                             </button>
                           )}
                           {canDeleteRow && (
