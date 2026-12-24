@@ -25,6 +25,14 @@ test('CORS allowlist libera apenas origens autorizadas e recusa demais sem wildc
     assert.equal(headers.Vary, 'Origin');
   }
 
+  // Subdomínio de preview oficial do Cloudflare Pages
+  const pagesPreview = resolveAllowedCorsOrigin(
+    'https://a1b2c3d4.site-oficina-rodaleve.pages.dev',
+    'oficinarodaleve.ai.studio'
+  );
+  assert.equal(pagesPreview.allowed, true);
+  assert.equal(pagesPreview.originHeader, 'https://a1b2c3d4.site-oficina-rodaleve.pages.dev');
+
   // Própria origem do preview
   const preview = resolveAllowedCorsOrigin(
     'https://ais-dev-preview.run.app',
@@ -33,13 +41,17 @@ test('CORS allowlist libera apenas origens autorizadas e recusa demais sem wildc
   assert.equal(preview.allowed, true);
   assert.equal(preview.originHeader, 'https://ais-dev-preview.run.app');
 
-  // Origens não autorizadas
-  const blocked = resolveAllowedCorsOrigin(
+  // Origens não autorizadas e lookalikes
+  for (const badOrigin of [
     'https://evil.example.com',
-    'oficinarodaleve.ai.studio'
-  );
-  assert.equal(blocked.allowed, false);
-  assert.equal(blocked.originHeader, null);
+    'https://other-project.pages.dev',
+    'https://evil.site-oficina-rodaleve.pages.dev.attacker.com',
+    'http://a1b2c3.site-oficina-rodaleve.pages.dev',
+  ]) {
+    const blocked = resolveAllowedCorsOrigin(badOrigin, 'oficinarodaleve.ai.studio');
+    assert.equal(blocked.allowed, false);
+    assert.equal(blocked.originHeader, null);
+  }
 });
 
 test('Validação sanitiza query, coordenadas do Brasil e placeId', () => {

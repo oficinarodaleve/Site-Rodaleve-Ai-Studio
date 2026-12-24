@@ -1,9 +1,14 @@
 export const ALLOWED_PLACES_PROXY_ORIGINS: readonly string[] = [
   'https://oficina.oficinarodaleve.workers.dev',
   'https://site-oficina-rodaleve.vercel.app',
+  'https://site-oficina-rodaleve.pages.dev',
   'https://oficina.rodaleve.com.br',
+  'https://www.oficina.rodaleve.com.br',
   'https://oficinarodaleve.ai.studio',
 ];
+
+const PAGES_PREVIEW_ORIGIN_REGEX =
+  /^https:\/\/[a-z0-9-]{1,63}\.site-oficina-rodaleve\.pages\.dev$/;
 
 const DEFAULT_BIAS_LAT = -14.8655; // Vitória da Conquista - BA
 const DEFAULT_BIAS_LNG = -40.8385;
@@ -100,7 +105,8 @@ export function checkPlacesRateLimit(
 
 /**
  * Resolve e valida o cabeçalho Origin contra a allowlist estrita.
- * Nunca retorna "*". Permite também a própria origem do preview/servidor atual.
+ * Nunca retorna "*". Permite também a própria origem do preview/servidor atual
+ * e subdomínios de preview do projeto Cloudflare Pages (`*.site-oficina-rodaleve.pages.dev`).
  */
 export function resolveAllowedCorsOrigin(
   rawOrigin: string | undefined,
@@ -123,7 +129,10 @@ export function resolveAllowedCorsOrigin(
   }
 
   const normalizedOrigin = parsed.origin.toLowerCase();
-  if (ALLOWED_PLACES_PROXY_ORIGINS.includes(normalizedOrigin)) {
+  if (
+    ALLOWED_PLACES_PROXY_ORIGINS.includes(normalizedOrigin) ||
+    PAGES_PREVIEW_ORIGIN_REGEX.test(normalizedOrigin)
+  ) {
     return { allowed: true, originHeader: parsed.origin };
   }
 

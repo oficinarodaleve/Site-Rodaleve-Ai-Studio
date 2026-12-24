@@ -697,10 +697,10 @@ test('Segurança e rotas internas: Firestore rules RBAC, checklists de Segurador
     path.resolve(process.cwd(), 'src/components/PublicPage.tsx'),
     'utf8'
   );
-  assert.match(publicPageSrc, /<div className="mt-2\.5 flex items-center">\s*<a\s+href="\/gestor"[\s\S]*?<Lock\b/);
+  assert.match(publicPageSrc, /<div className="mt-2\.5 flex items-center">\s*<a\s+href=\{OFFICIAL_GESTOR_URL\}[\s\S]*?<Lock\b/);
   assert.doesNotMatch(
     publicPageSrc,
-    /\{isStaffLoggedIn && \(\s*<div className="mt-2\.5 flex items-center">\s*<a\s+href="\/gestor"/
+    /\{isStaffLoggedIn && \(\s*<div className="mt-2\.5 flex items-center">\s*<a\s+href=/
   );
 });
 

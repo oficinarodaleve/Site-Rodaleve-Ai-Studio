@@ -26,6 +26,11 @@ import {
 import { UnitLocation } from '../types';
 import { LANGUAGE_META, SiteLanguage, UI_TRANSLATIONS } from '../utils/i18n';
 import { OFFICIAL_PUBLIC_ORIGIN, isOfficialOrDevOrigin } from '../utils/mediaUrl';
+import {
+  AddressSuggestionItem,
+  fetchAddressSuggestionsWithFallback,
+  resolveFallbackCoordsForAddress,
+} from '../utils/addressAutocomplete';
 import { ErrorBoundary } from './ErrorBoundary';
 import { WhatsAppIcon, buildWhatsAppHref, getUnitWhatsAppNumber } from './WhatsAppIcon';
 
@@ -693,6 +698,7 @@ interface OriginSuggestionItem {
   secondaryText: string;
   fullText: string;
   placePrediction?: google.maps.places.PlacePrediction;
+  placeId?: string;
   coords?: google.maps.LatLngLiteral;
 }
 
@@ -721,11 +727,13 @@ function OriginAutocompleteInput({
   const sessionTokenRef = useRef<google.maps.places.AutocompleteSessionToken | null>(null);
   const skipNextFetchRef = useRef(false);
   const requestIdRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   const [suggestions, setSuggestions] = useState<OriginSuggestionItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
+  const [searchError, setSearchError] = useState<string | null>(null);
 
   useEffect(() => {
     const onPointerDown = (ev: MouseEvent) => {
@@ -738,6 +746,12 @@ function OriginAutocompleteInput({
   }, []);
 
   useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
     if (skipNextFetchRef.current) {
       skipNextFetchRef.current = false;
       return;
@@ -745,18 +759,26 @@ function OriginAutocompleteInput({
 
     const trimmed = value.trim();
     const isCoordString = /^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/.test(trimmed);
-    if (trimmed.length < 3 || isCoordString || (!placesLib && !geocodingLib)) {
+    if (trimmed.length < 3 || isCoordString) {
+      abortRef.current?.abort();
       setSuggestions([]);
       setIsLoading(false);
       setIsOpen(false);
+      setSearchError(null);
       return;
     }
 
     const reqId = ++requestIdRef.current;
     setIsLoading(true);
+    setSearchError(null);
 
     const timer = setTimeout(async () => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+
       let items: OriginSuggestionItem[] = [];
+      let sdkErrorOccurred = false;
 
       if (placesLib?.AutocompleteSuggestion?.fetchAutocompleteSuggestions) {
         try {
@@ -795,7 +817,7 @@ function OriginAutocompleteInput({
               };
             });
         } catch {
-          // Fall back to Geocoding API below if Places Autocomplete isn't active
+          sdkErrorOccurred = true;
         }
       }
 
@@ -828,15 +850,36 @@ function OriginAutocompleteInput({
               },
             };
           });
+          sdkErrorOccurred = false;
         } catch {
-          items = [];
+          sdkErrorOccurred = true;
         }
+      }
+
+      let fallbackError: string | null = null;
+      if (items.length === 0 && (sdkErrorOccurred || (!placesLib && !geocodingLib))) {
+        const fallbackResult = await fetchAddressSuggestionsWithFallback({
+          query: trimmed,
+          biasCenter,
+          proxyBaseUrl: resolvePlacesProxyBaseUrl(),
+          signal: controller.signal,
+        });
+        items = fallbackResult.suggestions.map((s) => ({
+          id: s.id,
+          mainText: s.mainText,
+          secondaryText: s.secondaryText,
+          fullText: s.description,
+          placeId: s.placeId || undefined,
+          coords: s.coords,
+        }));
+        fallbackError = fallbackResult.error;
       }
 
       if (reqId !== requestIdRef.current) return;
       setSuggestions(items);
       setActiveIndex(-1);
       setIsLoading(false);
+      setSearchError(items.length === 0 ? fallbackError : null);
       setIsOpen(items.length > 0);
     }, 220);
 
@@ -849,6 +892,7 @@ function OriginAutocompleteInput({
       setIsOpen(false);
       setSuggestions([]);
       setActiveIndex(-1);
+      setSearchError(null);
 
       if (item.placePrediction) {
         try {
@@ -870,9 +914,23 @@ function OriginAutocompleteInput({
         }
       }
 
-      onSelectOrigin(item.fullText, item.coords || item.fullText);
+      if (item.coords) {
+        onSelectOrigin(item.fullText, item.coords);
+        return;
+      }
+
+      if (item.placeId) {
+        const resolved = await resolveFallbackCoordsForAddress({
+          address: item.fullText,
+          biasCenter,
+        });
+        onSelectOrigin(item.fullText, resolved || item.fullText);
+        return;
+      }
+
+      onSelectOrigin(item.fullText, item.fullText);
     },
-    [onSelectOrigin]
+    [onSelectOrigin, biasCenter]
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -918,6 +976,7 @@ function OriginAutocompleteInput({
             onClick={() => {
               setSuggestions([]);
               setIsOpen(false);
+              setSearchError(null);
               onClear();
             }}
             aria-label={clearAddressLabel}
@@ -957,15 +1016,14 @@ function OriginAutocompleteInput({
           ))}
         </ul>
       )}
+
+      {searchError && (
+        <p role="alert" className="mt-1.5 text-[11px] font-medium text-brand-text">
+          {searchError}
+        </p>
+      )}
     </div>
   );
-}
-
-interface ProxySuggestionItem {
-  placeId: string;
-  mainText: string;
-  secondaryText: string;
-  description: string;
 }
 
 function createSessionToken(): string {
@@ -1004,10 +1062,12 @@ function ProxyOriginAutocompleteInput({
   const requestIdRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
 
-  const [suggestions, setSuggestions] = useState<ProxySuggestionItem[]>([]);
+  const [suggestions, setSuggestions] = useState<AddressSuggestionItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [noResultsAfterSearch, setNoResultsAfterSearch] = useState(false);
 
   useEffect(() => {
     const onPointerDown = (ev: MouseEvent) => {
@@ -1038,101 +1098,73 @@ function ProxyOriginAutocompleteInput({
       setSuggestions([]);
       setIsLoading(false);
       setIsOpen(false);
+      setSearchError(null);
+      setNoResultsAfterSearch(false);
       return;
     }
 
     const reqId = ++requestIdRef.current;
     setIsLoading(true);
+    setSearchError(null);
+    setNoResultsAfterSearch(false);
 
     const timer = setTimeout(async () => {
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
-      const timeoutId = setTimeout(() => controller.abort(), 6000);
 
-      try {
-        if (!sessionTokenRef.current) {
-          sessionTokenRef.current = createSessionToken();
-        }
-        const proxyBase = resolvePlacesProxyBaseUrl();
-        const params = new URLSearchParams({
-          q: trimmed,
-          lat: String(biasCenter.lat),
-          lng: String(biasCenter.lng),
-          sessionToken: sessionTokenRef.current,
-        });
-        const res = await fetch(`${proxyBase}/api/places/autocomplete?${params.toString()}`, {
-          method: 'GET',
-          signal: controller.signal,
-          headers: { Accept: 'application/json' },
-        });
-        if (!res.ok) {
-          if (reqId === requestIdRef.current) {
-            setSuggestions([]);
-            setIsLoading(false);
-            setIsOpen(false);
-          }
-          return;
-        }
-        const data = (await res.json()) as {
-          suggestions?: Array<{
-            placeId?: string;
-            mainText?: string;
-            secondaryText?: string;
-            description?: string;
-          }>;
-        };
-        const items: ProxySuggestionItem[] = Array.isArray(data?.suggestions)
-          ? data.suggestions
-              .filter((s) => Boolean(s && (s.placeId || s.description || s.mainText)))
-              .slice(0, 5)
-              .map((s) => {
-                const desc = String(s.description || s.mainText || '').trim();
-                return {
-                  placeId: String(s.placeId || ''),
-                  mainText: String(s.mainText || desc).trim(),
-                  secondaryText: String(s.secondaryText || '').trim(),
-                  description: desc,
-                };
-              })
-          : [];
-
-        if (reqId !== requestIdRef.current) return;
-        setSuggestions(items);
-        setActiveIndex(-1);
-        setIsLoading(false);
-        setIsOpen(items.length > 0);
-      } catch {
-        // Silenciosamente permite continuar digitando o endereço manualmente
-        if (reqId !== requestIdRef.current) return;
-        setSuggestions([]);
-        setIsLoading(false);
-        setIsOpen(false);
-      } finally {
-        clearTimeout(timeoutId);
+      if (!sessionTokenRef.current) {
+        sessionTokenRef.current = createSessionToken();
       }
-    }, 220);
+      const result = await fetchAddressSuggestionsWithFallback({
+        query: trimmed,
+        biasCenter,
+        proxyBaseUrl: resolvePlacesProxyBaseUrl(),
+        sessionToken: sessionTokenRef.current,
+        signal: controller.signal,
+      });
+
+      if (reqId !== requestIdRef.current || controller.signal.aborted) return;
+      setSuggestions(result.suggestions);
+      setActiveIndex(-1);
+      setIsLoading(false);
+      setSearchError(result.error);
+      const isEmpty = !result.error && result.suggestions.length === 0 && trimmed.length >= 4;
+      setNoResultsAfterSearch(isEmpty);
+      setIsOpen(result.suggestions.length > 0 || isEmpty);
+    }, 240);
 
     return () => clearTimeout(timer);
   }, [value, biasCenter.lat, biasCenter.lng]);
 
   const handleSelectItem = useCallback(
-    async (item: ProxySuggestionItem) => {
+    async (item: AddressSuggestionItem) => {
       skipNextFetchRef.current = true;
       setIsOpen(false);
       setSuggestions([]);
       setActiveIndex(-1);
+      setSearchError(null);
+      setNoResultsAfterSearch(false);
 
       const currentToken = sessionTokenRef.current;
       sessionTokenRef.current = null;
 
+      if (item.coords) {
+        onSelectOrigin(item.description, item.coords);
+        return;
+      }
+
       if (!item.placeId) {
-        onSelectOrigin(item.description, item.description);
+        const resolved = await resolveFallbackCoordsForAddress({
+          address: item.description,
+          biasCenter,
+        });
+        onSelectOrigin(item.description, resolved || item.description);
         return;
       }
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 6000);
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
       try {
         const proxyBase = resolvePlacesProxyBaseUrl();
         const params = new URLSearchParams({ placeId: item.placeId });
@@ -1142,8 +1174,13 @@ function ProxyOriginAutocompleteInput({
           signal: controller.signal,
           headers: { Accept: 'application/json' },
         });
-        if (!res.ok) {
-          onSelectOrigin(item.description, item.description);
+        const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        if (!res.ok || !contentType.includes('json')) {
+          const fallbackCoords = await resolveFallbackCoordsForAddress({
+            address: item.description,
+            biasCenter,
+          });
+          onSelectOrigin(item.description, fallbackCoords || item.description);
           return;
         }
         const data = (await res.json()) as {
@@ -1156,14 +1193,26 @@ function ProxyOriginAutocompleteInput({
         const lat = Number(data.location?.lat ?? data.lat);
         const lng = Number(data.location?.lng ?? data.lng);
         const hasCoords = Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0);
-        onSelectOrigin(label, hasCoords ? { lat, lng } : label);
+        if (hasCoords) {
+          onSelectOrigin(label, { lat, lng });
+          return;
+        }
+        const fallbackCoords = await resolveFallbackCoordsForAddress({
+          address: label,
+          biasCenter,
+        });
+        onSelectOrigin(label, fallbackCoords || label);
       } catch {
-        onSelectOrigin(item.description, item.description);
+        const fallbackCoords = await resolveFallbackCoordsForAddress({
+          address: item.description,
+          biasCenter,
+        });
+        onSelectOrigin(item.description, fallbackCoords || item.description);
       } finally {
         clearTimeout(timeoutId);
       }
     },
-    [onSelectOrigin]
+    [onSelectOrigin, biasCenter]
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -1191,7 +1240,7 @@ function ProxyOriginAutocompleteInput({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onFocus={() => {
-            if (suggestions.length > 0) setIsOpen(true);
+            if (suggestions.length > 0 || noResultsAfterSearch) setIsOpen(true);
           }}
           onKeyDown={handleKeyDown}
           autoComplete="off"
@@ -1209,6 +1258,8 @@ function ProxyOriginAutocompleteInput({
             onClick={() => {
               setSuggestions([]);
               setIsOpen(false);
+              setSearchError(null);
+              setNoResultsAfterSearch(false);
               onClear();
             }}
             aria-label={clearAddressLabel}
@@ -1225,7 +1276,7 @@ function ProxyOriginAutocompleteInput({
           className="absolute left-0 right-0 top-full z-40 mt-1.5 max-h-64 overflow-y-auto rounded-xl border border-border bg-card py-1 shadow-xl"
         >
           {suggestions.map((item, idx) => (
-            <li key={item.placeId || `proxy-sug-${idx}`} role="option" aria-selected={idx === activeIndex}>
+            <li key={item.id || item.placeId || `proxy-sug-${idx}`} role="option" aria-selected={idx === activeIndex}>
               <button
                 type="button"
                 onMouseDown={(e) => {
@@ -1247,6 +1298,18 @@ function ProxyOriginAutocompleteInput({
             </li>
           ))}
         </ul>
+      )}
+
+      {isOpen && suggestions.length === 0 && noResultsAfterSearch && !searchError && !isLoading && (
+        <div className="absolute left-0 right-0 top-full z-40 mt-1.5 rounded-xl border border-border bg-card px-3 py-2.5 text-[11px] text-ink-muted shadow-lg">
+          Nenhum endereço encontrado. Tente incluir a cidade (ex.: Vitória da Conquista) ou clique em &quot;Usar minha localização&quot;.
+        </div>
+      )}
+
+      {searchError && (
+        <p role="alert" className="mt-1.5 text-[11px] font-medium text-brand-text">
+          {searchError}
+        </p>
       )}
     </div>
   );
@@ -1325,6 +1388,7 @@ export function UnitsMapSection({
 
   const sectionRef = useRef<HTMLElement | null>(null);
   const inputFocusedRef = useRef(false);
+  const selectedOriginRef = useRef<{ label: string; origin: string | google.maps.LatLngLiteral } | null>(null);
   const [shouldLoadMaps, setShouldLoadMaps] = useState(false);
 
   useEffect(() => {
@@ -1422,16 +1486,19 @@ export function UnitsMapSection({
     e.preventDefault();
     setShouldLoadMaps(true);
     onTrackUnitsClick?.(`trace_route:${activeUnit?.id || ''}`);
-    if (!originInput.trim()) {
+    const trimmed = originInput.trim();
+    if (!trimmed) {
       setRouteError(dict.originRequiredError);
       return;
     }
     setRouteError(null);
-    const coordMatch = originInput.trim().match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+    const coordMatch = trimmed.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
     if (coordMatch) {
       setActiveOrigin({ lat: Number(coordMatch[1]), lng: Number(coordMatch[2]) });
+    } else if (selectedOriginRef.current && selectedOriginRef.current.label === trimmed) {
+      setActiveOrigin(selectedOriginRef.current.origin);
     } else {
-      setActiveOrigin(originInput.trim());
+      setActiveOrigin(trimmed);
     }
   };
 
@@ -1516,13 +1583,20 @@ export function UnitsMapSection({
               {interactiveMapActive ? (
                 <OriginAutocompleteInput
                   value={originInput}
-                  onChange={(next) => setOriginInput(next)}
+                  onChange={(next) => {
+                    if (selectedOriginRef.current && selectedOriginRef.current.label !== next.trim()) {
+                      selectedOriginRef.current = null;
+                    }
+                    setOriginInput(next);
+                  }}
                   onSelectOrigin={(label, origin) => {
+                    selectedOriginRef.current = { label: label.trim(), origin };
                     setOriginInput(label);
                     setRouteError(null);
                     setActiveOrigin(origin);
                   }}
                   onClear={() => {
+                    selectedOriginRef.current = null;
                     setOriginInput('');
                     setActiveOrigin(null);
                     setRouteSummary(null);
@@ -1536,13 +1610,20 @@ export function UnitsMapSection({
               ) : !canLoadInteractiveMap ? (
                 <ProxyOriginAutocompleteInput
                   value={originInput}
-                  onChange={(next) => setOriginInput(next)}
+                  onChange={(next) => {
+                    if (selectedOriginRef.current && selectedOriginRef.current.label !== next.trim()) {
+                      selectedOriginRef.current = null;
+                    }
+                    setOriginInput(next);
+                  }}
                   onSelectOrigin={(label, origin) => {
+                    selectedOriginRef.current = { label: label.trim(), origin };
                     setOriginInput(label);
                     setRouteError(null);
                     setActiveOrigin(origin);
                   }}
                   onClear={() => {
+                    selectedOriginRef.current = null;
                     setOriginInput('');
                     setActiveOrigin(null);
                     setRouteSummary(null);

@@ -44,6 +44,12 @@ import {
   OFFICIAL_PUBLIC_ORIGIN,
   resolveRemoteBootstrapUploadUrls,
 } from './utils/mediaUrl';
+import {
+  OFFICIAL_GESTOR_URL,
+  isExternalPublicHost,
+  isInternalOnlyRoute,
+  shouldRedirectPublicHostRoute,
+} from './utils/publicHostGuard';
 
 const AdminPanel = lazy(() =>
   import('./components/admin/AdminPanel').then((m) => ({ default: m.AdminPanel }))
@@ -179,6 +185,7 @@ export default function App() {
   const [authUser, setAuthUser] = useState<AdminUser | null>(null);
   const [checkingStaffAuth, setCheckingStaffAuth] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
+    if (shouldRedirectPublicHostRoute(window.location.pathname)) return false;
     const norm = window.location.pathname.replace(/\/+$/, '');
     return norm === '/seguradoras' || norm === '/box' || norm === '/relatorio';
   });
@@ -522,16 +529,18 @@ export default function App() {
       }
     };
 
+    const blockedOnPublicHost = shouldRedirectPublicHostRoute(route);
     const shouldVerifyImmediately =
-      route.startsWith('/gestor') ||
-      normalizedPath === '/seguradoras' ||
-      normalizedPath === '/box' ||
-      normalizedPath === '/relatorio' ||
-      Boolean(getAdminToken()) ||
-      readAnyStaffHint() ||
-      (typeof window !== 'undefined' &&
-        (window.location.search.includes('visual_editor=1') ||
-          window.location.search.includes('html_editor=1')));
+      !blockedOnPublicHost &&
+      (route.startsWith('/gestor') ||
+        normalizedPath === '/seguradoras' ||
+        normalizedPath === '/box' ||
+        normalizedPath === '/relatorio' ||
+        Boolean(getAdminToken()) ||
+        readAnyStaffHint() ||
+        (typeof window !== 'undefined' &&
+          (window.location.search.includes('visual_editor=1') ||
+            window.location.search.includes('html_editor=1'))));
 
     if (shouldVerifyImmediately) {
       void verifyAdminSession();
@@ -545,6 +554,7 @@ export default function App() {
 
   // Verifica sessão do painel (/box e /relatorio) via cookie HttpOnly ou login de consultor/admin
   useEffect(() => {
+    if (shouldRedirectPublicHostRoute(route)) return;
     const normalized = route.replace(/\/+$/, '');
     const isPanelRoute = normalized === '/box' || normalized === '/relatorio';
     if (!isPanelRoute && !readAnyStaffHint()) return;
@@ -627,6 +637,10 @@ export default function App() {
 
   const navigate = useCallback((path: string) => {
     const [pathname] = path.split('?');
+    if (isExternalPublicHost() && isInternalOnlyRoute(pathname || '/')) {
+      window.location.assign(OFFICIAL_GESTOR_URL);
+      return;
+    }
     const currentFull = `${window.location.pathname}${window.location.search}`;
     if (currentFull !== path) {
       window.history.pushState({}, '', path);
@@ -690,11 +704,18 @@ export default function App() {
     navigate('/gestor?tab=editor_html');
   }, [navigate]);
 
-  const isGestor = route.startsWith('/gestor');
+  const blockedInternalOnPublicHost = shouldRedirectPublicHostRoute(route);
+  const isGestor = !blockedInternalOnPublicHost && route.startsWith('/gestor');
   const normalizedRoute = route.replace(/\/+$/, '');
-  const isBox = normalizedRoute === '/box';
-  const isRelatorio = normalizedRoute === '/relatorio';
-  const isSeguradoras = normalizedRoute === '/seguradoras';
+  const isBox = !blockedInternalOnPublicHost && normalizedRoute === '/box';
+  const isRelatorio = !blockedInternalOnPublicHost && normalizedRoute === '/relatorio';
+  const isSeguradoras = !blockedInternalOnPublicHost && normalizedRoute === '/seguradoras';
+
+  useEffect(() => {
+    if (blockedInternalOnPublicHost && typeof window !== 'undefined') {
+      window.location.replace(OFFICIAL_GESTOR_URL);
+    }
+  }, [blockedInternalOnPublicHost]);
   const panelLogoUrl =
     publicData?.visual_builder?.imageOverrides?.['site_logo'] ||
     publicData?.seo?.logo_url ||
@@ -811,7 +832,22 @@ export default function App() {
         </div>
       )}
 
-      {isSeguradoras ? (
+      {blockedInternalOnPublicHost ? (
+        <main className="flex min-h-screen flex-col items-center justify-center bg-surface px-4 text-center">
+          <div className="max-w-md rounded-2xl border border-border bg-card p-6 shadow-sm">
+            <h1 className="text-lg font-bold text-ink">Acesso Restrito Rodaleve</h1>
+            <p className="mt-2 text-sm text-ink-muted">
+              Esta área interna está disponível exclusivamente no endereço oficial da Rodaleve.
+            </p>
+            <a
+              href={OFFICIAL_GESTOR_URL}
+              className="mt-5 inline-flex items-center justify-center rounded-xl bg-brand px-5 py-2.5 text-xs font-bold text-on-brand transition-colors hover:bg-brand-hover"
+            >
+              Ir para o painel oficial
+            </a>
+          </div>
+        </main>
+      ) : isSeguradoras ? (
         <ErrorBoundary
           screenName={panelModules?.seguradoras_seo?.meta_title || 'Painel Seguradoras | Rodaleve'}
           onReset={() => {

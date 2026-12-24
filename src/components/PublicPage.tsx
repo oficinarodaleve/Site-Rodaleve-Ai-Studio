@@ -47,6 +47,7 @@ import {
   VisualBuilderConfig,
 } from '../types';
 import { adminFetch } from '../utils/adminAuth';
+import { OFFICIAL_GESTOR_URL, isExternalPublicHost } from '../utils/publicHostGuard';
 function readAutoSavePreference(): boolean {
   try {
     return window.localStorage?.getItem('rodaleve_gestor_autosave') !== 'false';
@@ -4803,10 +4804,12 @@ export function PublicPage({
                   </div>
                   <div className="mt-2.5 flex items-center">
                     <a
-                      href="/gestor"
+                      href={OFFICIAL_GESTOR_URL}
                       onClick={(e) => {
-                        e.preventDefault();
-                        onNavigate('/gestor');
+                        if (!isExternalPublicHost()) {
+                          e.preventDefault();
+                          onNavigate('/gestor');
+                        }
                       }}
                       className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted underline-offset-4 transition-colors hover:text-[#c8102e] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c8102e]/40 focus-visible:rounded-sm"
                       aria-label={dict.restrictedAccess}
@@ -4880,10 +4883,12 @@ export function PublicPage({
                     <>
                       {' · '}
                       <a
-                        href="/gestor"
+                        href={OFFICIAL_GESTOR_URL}
                         onClick={(e) => {
-                          e.preventDefault();
-                          onNavigate('/gestor');
+                          if (!isExternalPublicHost()) {
+                            e.preventDefault();
+                            onNavigate('/gestor');
+                          }
                         }}
                         className="font-semibold text-ink-muted underline-offset-4 hover:text-brand-text hover:underline"
                       >
