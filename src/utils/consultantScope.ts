@@ -138,6 +138,19 @@ export function doesValueMatchConsultantAliases(
   if (!normalizedAliases || normalizedAliases.length === 0) return false;
   const candidate = normalizeConsultantMatchKey(rawConsultantValue);
   if (!candidate) return false;
+  if (
+    candidate === 'NULL' ||
+    candidate === 'UNDEFINED' ||
+    candidate === 'NAN' ||
+    candidate === 'NA' ||
+    candidate === 'NONE' ||
+    candidate === 'NIL' ||
+    candidate === 'SEM VENDEDOR' ||
+    candidate === 'NAO INFORMADO' ||
+    candidate === 'SEM CONSULTOR'
+  ) {
+    return false;
+  }
 
   const candidateTokens = extractMeaningfulTokens(candidate);
   const candidateTokenSet = new Set(candidateTokens);

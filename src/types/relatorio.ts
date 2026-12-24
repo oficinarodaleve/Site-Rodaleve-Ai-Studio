@@ -170,6 +170,7 @@ export interface ProductImportPreview {
   newCount: number;
   duplicateCount: number;
   internalDuplicateCount: number;
+  missingSellerCount: number;
   skippedGroupRows: number;
   skippedSummaryRows: number;
   skippedEmptyRows: number;

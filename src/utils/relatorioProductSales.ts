@@ -46,6 +46,57 @@ export const PRODUCT_SALE_CATEGORY_KEYS: ProductSaleCategoryKey[] = [
   'acessorios_honda_store',
 ];
 
+export const PRODUCT_MISSING_SELLER_LABEL = 'Sem vendedor';
+
+export function isMissingProductSellerValue(raw: unknown): boolean {
+  if (raw === null || raw === undefined) return true;
+  const trimmed = String(raw).replace(/\s+/g, ' ').trim();
+  if (!trimmed) return true;
+  const lower = trimmed.toLowerCase();
+  const norm = normalizeSearchText(trimmed);
+  if (
+    lower === 'null' ||
+    lower === 'undefined' ||
+    lower === 'nan' ||
+    lower === 'n/a' ||
+    lower === 'na' ||
+    lower === 'none' ||
+    lower === 'nil' ||
+    norm === 'null' ||
+    norm === 'undefined' ||
+    norm === 'sem vendedor' ||
+    norm === 'nao informado' ||
+    norm === 'sem consultor' ||
+    norm === 'vazio'
+  ) {
+    return true;
+  }
+  // Somente hífens/travessões/pontuação sem letras ou números
+  if (/^[\s\-–—_.:;|/\\]+$/.test(trimmed)) return true;
+  return false;
+}
+
+export function normalizeProductSellerValue(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  let cleaned = String(raw).replace(/\s+/g, ' ').trim();
+  cleaned = cleaned.replace(/\s*\(\s*(?:subtotal|total|qtd.*)\s*\)\s*$/i, '').trim();
+  if (isMissingProductSellerValue(cleaned)) return '';
+  const codePrefix = cleaned.match(/^\d{1,6}\s*[-–—|:]\s*(.*)$/);
+  if (codePrefix) {
+    const afterCode = codePrefix[1].trim();
+    if (isMissingProductSellerValue(afterCode)) return '';
+    if (afterCode.length >= 2) {
+      cleaned = afterCode;
+    }
+  }
+  cleaned = cleaned.replace(/[:\-–—]+$/, '').trim();
+  return isMissingProductSellerValue(cleaned) ? '' : cleaned;
+}
+
+export function formatProductSellerDisplay(raw: string | null | undefined): string {
+  return normalizeProductSellerValue(raw) || PRODUCT_MISSING_SELLER_LABEL;
+}
+
 export interface ProductCategoryMeta {
   key: ProductSaleCategoryKey;
   label: string;
@@ -839,10 +890,10 @@ export function detectReportKindFromMatrix(matrix: unknown[][]): {
 }
 
 const SELLER_GROUP_PREFIX_REGEX =
-  /^(?:consultor(?:\s+t[eé]cnico|\s+de\s+vendas?|\s+de\s+servi[çc]o)?|vendedor(?:\(?a\)?)?|atendente|respons[áa]vel|representante)\s*[:\-–—]\s*(.+)$/i;
+  /^(?:consultor(?:\s+t[eé]cnico|\s+de\s+vendas?|\s+de\s+servi[çc]o)?|vendedor(?:\(?a\)?)?|atendente|respons[áa]vel|representante)\s*[:\-–—=]\s*(.+)$/i;
 
 const SELLER_LABEL_ONLY_REGEX =
-  /^(?:consultor(?:\s+t[eé]cnico|\s+de\s+vendas?|\s+de\s+servi[çc]o)?|vendedor(?:\(?a\)?)?|atendente|respons[áa]vel|representante)\s*:?$/i;
+  /^(?:consultor(?:\s+t[eé]cnico|\s+de\s+vendas?|\s+de\s+servi[çc]o)?|vendedor(?:\(?a\)?)?|atendente|respons[áa]vel|representante)\s*[:\-–—=]?\s*$/i;
 
 const GROUP_FOOTER_SUBTOTAL_REGEX =
   /^(?:sub[\s\-]?total|total(?:\s+(?:do|da|de|por|geral|vendedor|consultor|atendente|periodo|per[ií]odo|grupo|categoria|movimento|documento|nota|dia|mes|m[eê]s|itens|produtos))?|totais|totalizador|totaliza[çc][ãa]o|resumo|geral|qtd\.?\s*(?:de\s*)?(?:itens|registros|vendas|produtos)|quantidade\s+(?:de\s+)?(?:itens|registros|vendas|produtos)|registros?|m[eé]dia)\b/i;
@@ -854,17 +905,10 @@ const TITLE_OR_FILTER_ROW_REGEX =
   /^(?:relat[óo]rio|emitido\s+em|emiss[ãa]o\s+do\s+relat|p[áa]gina|pag\.?\s*\d|filtro|filtros|per[ií]odo\s*:|empresa\s*:|filial\s*:|concession[áa]ria|rodaleve\b|cnpj\s*:)/i;
 
 function normalizeSellerName(raw: string): string {
-  // Remove códigos numéricos prefixados como "0012 - JOÃO SILVA" ou "12 | JOÃO SILVA"
-  let cleaned = cleanText(raw);
-  cleaned = cleaned.replace(/\s*\(\s*(?:subtotal|total|qtd.*)\s*\)\s*$/i, '').trim();
-  const codePrefix = cleaned.match(/^\d{1,6}\s*[-–—|:]\s*(.+)$/);
-  if (codePrefix && codePrefix[1].trim().length >= 2) {
-    cleaned = codePrefix[1].trim();
-  }
-  return cleaned.replace(/[:\-–—]+$/, '').trim();
+  return normalizeProductSellerValue(raw);
 }
 
-function extractSellerGroupHeader(rawRow: unknown[]): string | null {
+function extractSellerGroupHeader(rawRow: unknown[]): { seller: string } | null {
   const nonEmpty: string[] = [];
   for (let i = 0; i < rawRow.length; i += 1) {
     const txt = cleanText(rawRow[i]);
@@ -888,21 +932,26 @@ function extractSellerGroupHeader(rawRow: unknown[]): string | null {
       nonEmpty.some((t) => /^R\$\s*[\d.,]+$/.test(t));
     if (!looksLikeItemRow) {
       const candidate = normalizeSellerName(inlineMatch[1]);
-      if (candidate.length >= 2) return candidate;
+      if (candidate.length >= 2 || isMissingProductSellerValue(inlineMatch[1])) {
+        return { seller: candidate };
+      }
     }
   }
 
-  if (SELLER_LABEL_ONLY_REGEX.test(first) && nonEmpty.length >= 2 && nonEmpty.length <= 4) {
-    const nextVal = nonEmpty
-      .slice(1)
-      .find((t) => t !== ':' && t !== '-' && !/^R\$\s*[\d.,]+$/.test(t) && !/^\d{1,2}\/\d{1,2}\/\d{2,4}/.test(t));
-    if (nextVal) {
-      const candidate = normalizeSellerName(nextVal);
-      if (candidate.length >= 2) return candidate;
+  if (SELLER_LABEL_ONLY_REGEX.test(first)) {
+    if (nonEmpty.length === 1) {
+      return { seller: '' };
+    }
+    if (nonEmpty.length >= 2 && nonEmpty.length <= 4) {
+      const nextVal = nonEmpty
+        .slice(1)
+        .find((t) => t !== ':' && !/^R\$\s*[\d.,]+$/.test(t) && !/^\d{1,2}\/\d{1,2}\/\d{2,4}/.test(t));
+      const candidate = nextVal ? normalizeSellerName(nextVal) : '';
+      return { seller: candidate };
     }
   }
 
-  // Caso de agrupamento Microwork: célula única contendo apenas o nome (sem data, sem moeda, sem "Total")
+  // Caso de agrupamento Microwork: célula única contendo apenas "null"/"undefined"/"-" sem data/valor
   if (nonEmpty.length === 1) {
     const only = nonEmpty[0];
     const normOnly = normalizeSearchText(only);
@@ -915,6 +964,9 @@ function extractSellerGroupHeader(rawRow: unknown[]): string | null {
     }
     const maybeGroup = only.match(/^grupo\s*[:\-]\s*(.+)$/i);
     if (maybeGroup) return null; // não é vendedor
+    if (isMissingProductSellerValue(only)) {
+      return { seller: '' };
+    }
     // Ignora códigos isolados ou linhas puramente numéricas
     if (/^[\d.,\s/\-–—]+$/.test(only)) return null;
   }
@@ -993,7 +1045,8 @@ export function buildProductSaleDedupKey(input: {
   const cat = input.category;
   const doc = norm(input.documentNumber);
   const dt = (input.dateIso || '').trim();
-  const seller = norm(input.consultant);
+  // Normaliza "null", "undefined", "-", "" e "Sem vendedor" para o mesmo valor vazio na chave idempotente
+  const seller = norm(normalizeSellerName(cleanText(input.consultant)));
   const prod = norm(input.productCode) || norm(input.description);
   const descFrag = norm(input.description);
   const val = roundCurrency(Number(input.totalValue || 0)).toFixed(2);
@@ -1033,6 +1086,7 @@ export function parseProductSalesMatrix(params: {
       newCount: 0,
       duplicateCount: 0,
       internalDuplicateCount: 0,
+      missingSellerCount: 0,
       skippedGroupRows: 0,
       skippedSummaryRows: 0,
       skippedEmptyRows,
@@ -1111,6 +1165,7 @@ export function parseProductSalesMatrix(params: {
       newCount: 0,
       duplicateCount: 0,
       internalDuplicateCount: 0,
+      missingSellerCount: 0,
       skippedGroupRows: 0,
       skippedSummaryRows: 0,
       skippedEmptyRows,
@@ -1156,10 +1211,10 @@ export function parseProductSalesMatrix(params: {
 
     const rowNumber = r + 1;
 
-    // 1) Detecta cabeçalho de agrupamento de vendedor/consultor
-    const groupSeller = extractSellerGroupHeader(rawRow);
-    if (groupSeller) {
-      activeSeller = groupSeller;
+    // 1) Detecta cabeçalho de agrupamento de vendedor/consultor (inclusive "null"/"-"/"")
+    const groupHeader = extractSellerGroupHeader(rawRow);
+    if (groupHeader) {
+      activeSeller = groupHeader.seller;
       skippedGroupRows += 1;
       continue;
     }
@@ -1237,7 +1292,13 @@ export function parseProductSalesMatrix(params: {
       continue;
     }
 
-    const seller = cellSeller ? normalizeSellerName(cellSeller) : activeSeller || 'Não informado';
+    const normalizedCellSeller = normalizeSellerName(cellSeller);
+    const hasExplicitMissingCellSeller =
+      Boolean(cellSeller) && isMissingProductSellerValue(cellSeller);
+    // Nunca grava "null"/"undefined"/"-" — ausência de vendedor é sempre ""
+    const seller = hasExplicitMissingCellSeller
+      ? ''
+      : normalizedCellSeller || normalizeSellerName(activeSeller);
     if (cellSeller && !activeSeller && mapping.has('consultant')) {
       // mantém seller local da linha sem sobrescrever agrupamento explícito se a planilha é tabular
     }
@@ -1451,6 +1512,10 @@ export function parseProductSalesMatrix(params: {
   const hasDiscountColumn = mapping.has('discountValue');
   const hasTaxColumn = mapping.has('taxValue');
 
+  const missingSellerCount = parsedRecords.filter(
+    (rec) => isMissingProductSellerValue(rec.consultant)
+  ).length;
+
   return {
     category,
     detectedKind: detection.kind,
@@ -1462,6 +1527,7 @@ export function parseProductSalesMatrix(params: {
     newCount: newRecords.length,
     duplicateCount,
     internalDuplicateCount,
+    missingSellerCount,
     skippedGroupRows,
     skippedSummaryRows,
     skippedEmptyRows,
@@ -1594,14 +1660,20 @@ export function filterProductSaleRecords(
       }
     }
 
+    const sellerNorm = normalizeSellerName(cleanText(rec.consultant));
+    const hasSeller = Boolean(sellerNorm);
+
     if (consultantScope?.isRestricted) {
-      if (!doesValueMatchConsultantAliases(rec.consultant, consultantScope.normalizedAliases)) {
+      // Registros sem vendedor ("" / "null" / "-") nunca pertencem ao consultor logado
+      if (!hasSeller || !doesValueMatchConsultantAliases(sellerNorm, consultantScope.normalizedAliases)) {
         return false;
       }
     }
 
     if (filterConsultorNorm) {
-      if (normalizeSearchText(rec.consultant) !== filterConsultorNorm) {
+      if (filterConsultorNorm === normalizeSearchText(PRODUCT_MISSING_SELLER_LABEL)) {
+        if (hasSeller) return false;
+      } else if (!hasSeller || normalizeSearchText(sellerNorm) !== filterConsultorNorm) {
         return false;
       }
     }
@@ -1631,7 +1703,8 @@ export function computeProductCategorySummaries(
     for (const rec of filtered) {
       totalValue += rec.totalValue;
       totalUnits += rec.quantity;
-      if (rec.consultant) sellers.add(rec.consultant);
+      const cleanSeller = normalizeSellerName(cleanText(rec.consultant));
+      if (cleanSeller) sellers.add(cleanSeller);
       if (rec.dateIso) {
         if (!periodStart || rec.dateIso < periodStart) periodStart = rec.dateIso;
         if (!periodEnd || rec.dateIso > periodEnd) periodEnd = rec.dateIso;
@@ -2101,20 +2174,31 @@ export function extractDistinctProductConsultores(
     return [];
   }
   const set = new Set<string>();
+  let hasMissingSeller = false;
   for (const key of PRODUCT_SALE_CATEGORY_KEYS) {
     const state = allStates[key];
     for (const rec of state?.records || []) {
-      if (!rec.consultant || rec.consultant === 'Não informado') continue;
+      const cleanSeller = normalizeSellerName(cleanText(rec.consultant));
+      if (!cleanSeller) {
+        if (!consultantScope?.isRestricted) {
+          hasMissingSeller = true;
+        }
+        continue;
+      }
       if (
         consultantScope?.isRestricted &&
-        !doesValueMatchConsultantAliases(rec.consultant, consultantScope.normalizedAliases)
+        !doesValueMatchConsultantAliases(cleanSeller, consultantScope.normalizedAliases)
       ) {
         continue;
       }
-      set.add(rec.consultant);
+      set.add(cleanSeller);
     }
   }
-  return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  const sorted = Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  if (hasMissingSeller && !consultantScope?.isRestricted) {
+    sorted.push(PRODUCT_MISSING_SELLER_LABEL);
+  }
+  return sorted;
 }
 
 export interface ProductCategoryCoverageSummary {
@@ -2265,7 +2349,7 @@ export function decodeProductRecordTuple(
       dedupKey: String(arr[1] || ''),
       category,
       dateIso: String(arr[2] || ''),
-      consultant: String(arr[3] || 'Não informado'),
+      consultant: normalizeProductSellerValue(arr[3]),
       productCode: String(arr[4] || ''),
       description: String(arr[5] || ''),
       quantity: Number.isFinite(Number(arr[6])) ? Number(arr[6]) : 0,

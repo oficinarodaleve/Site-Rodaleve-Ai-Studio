@@ -33,7 +33,9 @@ import {
   extractDistinctProductConsultores,
   filterProductSaleRecords,
   getMixCategoryDisplayLabel,
+  isMissingProductSellerValue,
   PRODUCT_CATEGORY_META,
+  PRODUCT_MISSING_SELLER_LABEL,
   PRODUCT_SALE_CATEGORY_KEYS,
 } from "../../utils/relatorioProductSales";
 import {
@@ -1007,9 +1009,16 @@ export function RelatorioPage({
 
   const mergedConsultorOptions = useMemo(() => {
     const productConsultores = extractDistinctProductConsultores(productStates, consultantScope);
-    return Array.from(new Set([...filterOptions.consultores, ...productConsultores])).sort((a, b) =>
-      a.localeCompare(b, "pt-BR")
+    const osConsultores = filterOptions.consultores.filter(
+      (c) => !isMissingProductSellerValue(c)
     );
+    const combined = Array.from(new Set([...osConsultores, ...productConsultores]));
+    const hasSemVendedor =
+      !consultantScope.isRestricted && combined.includes(PRODUCT_MISSING_SELLER_LABEL);
+    const namedOnly = combined
+      .filter((c) => c !== PRODUCT_MISSING_SELLER_LABEL)
+      .sort((a, b) => a.localeCompare(b, "pt-BR"));
+    return hasSemVendedor ? [...namedOnly, PRODUCT_MISSING_SELLER_LABEL] : namedOnly;
   }, [consultantScope, filterOptions.consultores, productStates]);
 
   const displayedMixMercadorias = useMemo(

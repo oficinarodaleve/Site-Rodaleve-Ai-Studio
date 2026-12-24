@@ -8,9 +8,11 @@ import {
 } from '../src/utils/consultantScope.ts';
 import { adaptImportedRowsToRelatorioPayload } from '../src/utils/localSpreadsheetAdapters.ts';
 import {
+  PRODUCT_MISSING_SELLER_LABEL,
   buildConsolidatedMixMercadorias,
   buildConsolidatedTopProdutos,
   buildProductMixMercadorias,
+  buildProductSaleDedupKey,
   buildProductTopProdutos,
   computeProductCategoryCoverage,
   computeProductCategoryProfitability,
@@ -20,7 +22,9 @@ import {
   detectReportKindFromMatrix,
   extractDistinctProductConsultores,
   filterProductSaleRecords,
+  formatProductSellerDisplay,
   mergeProductSalesRecords,
+  normalizeProductSellerValue,
   packProductRecordsIntoChunks,
   parseProductSalesMatrix,
 } from '../src/utils/relatorioProductSales.ts';
@@ -736,4 +740,156 @@ describe('Vendas de Produtos sem O.S. (Relatórios)', () => {
     assert.equal(gestorCards.find((c) => c.category === 'pro_honda')?.totalValue, 500);
     assert.equal(gestorCards.find((c) => c.category === 'acessorios_honda_store')?.totalValue, 800);
   });
+
+  it('normaliza grupo "null"/vazio/"undefined"/"-" para ausência de vendedor, exibe "Sem vendedor", mantém idempotência e restringe a Gestor/Admin', () => {
+    const matrixWithNullAndNamedGroups = [
+      ['Rodaleve — Vendas de Produtos (Teste Sintético)'],
+      ['Emissão', 'Documento', 'Vendedor', 'Código', 'Descrição', 'Qtde', 'Vlr Total', 'Movimento'],
+      // Grupo sem vendedor literal "null" (formato agrupado)
+      ['Vendedor: null'],
+      ['02/12/2026', 'NF-701', '', 'P-NULL-1', 'Item Grupo Null 1', 1, '100,00', 'Venda'],
+      ['null'],
+      ['03/12/2026', 'NF-702', '', 'P-NULL-2', 'Item Grupo Bare Null 2', 2, '200,00', 'Venda'],
+      // Grupo nomeado — deve resetar ao encontrar novo grupo/linha "null" ou "-"
+      ['Vendedor: Ana Caroline'],
+      ['04/12/2026', 'NF-703', '', 'P-ANA-1', 'Item Ana 1', 1, '350,00', 'Venda'],
+      // Coluna explícita com variações de ausência (não herda Ana Caroline!)
+      ['05/12/2026', 'NF-704', 'NULL', 'P-NULL-3', 'Item Coluna NULL', 1, '50,00', 'Venda'],
+      ['06/12/2026', 'NF-705', 'undefined', 'P-NULL-4', 'Item Coluna Undefined', 1, '60,00', 'Venda'],
+      ['07/12/2026', 'NF-706', '-', 'P-NULL-5', 'Item Coluna Hífen', 1, '40,00', 'Venda'],
+    ];
+
+    const preview = parseProductSalesMatrix({
+      matrix: matrixWithNullAndNamedGroups,
+      category: 'staff',
+      fileName: 'staff-null-group.xlsx',
+      existingRecords: [],
+    });
+
+    assert.equal(preview.validCount, 6);
+    assert.equal(preview.missingSellerCount, 5);
+    assert.equal(preview.newCount, 6);
+
+    // Nenhum registro grava literal "null", "undefined" ou "-"
+    const serialized = JSON.stringify(preview.parsedRecords);
+    assert.ok(!/"(null|undefined|-)"/i.test(serialized));
+
+    const nullGroupRecs = preview.parsedRecords.filter((r) => r.productCode !== 'P-ANA-1');
+    assert.equal(nullGroupRecs.length, 5);
+    for (const r of nullGroupRecs) {
+      assert.equal(r.consultant, '');
+      assert.equal(formatProductSellerDisplay(r.consultant), PRODUCT_MISSING_SELLER_LABEL);
+    }
+
+    const anaRec = preview.parsedRecords.find((r) => r.productCode === 'P-ANA-1')!;
+    assert.equal(anaRec.consultant, 'Ana Caroline');
+    assert.equal(formatProductSellerDisplay(anaRec.consultant), 'Ana Caroline');
+
+    // Pack + decode Firestore e normalização de legado que tivesse 'null' gravado
+    const chunks = packProductRecordsIntoChunks(preview.parsedRecords);
+    const decodedNull = decodeProductRecordTuple(chunks[0].rows[0], 'staff');
+    assert.ok(decodedNull);
+    assert.equal(decodedNull.consultant, '');
+    assert.equal(normalizeProductSellerValue('  NuLl '), '');
+    assert.equal(normalizeProductSellerValue('0000 - null'), '');
+
+    const legacyNullTuple = JSON.stringify([
+      'prd-legacy-null',
+      'k1',
+      '2026-12-02',
+      'null',
+      'P-NULL-1',
+      'Item Legado Null',
+      1,
+      100,
+      100,
+      'Venda',
+      'NF-701',
+      'old.xlsx',
+    ]);
+    const decodedLegacyNull = decodeProductRecordTuple(legacyNullTuple, 'staff');
+    assert.equal(decodedLegacyNull?.consultant, '');
+
+    // Chave idempotente trata 'null', 'NULL', 'undefined', '-', '' e undefined como o MESMO valor
+    const baseKeyInput = {
+      category: 'staff' as const,
+      dateIso: '2026-12-02',
+      productCode: 'P-NULL-1',
+      description: 'Item Grupo Null 1',
+      totalValue: 100,
+      quantity: 1,
+      documentNumber: 'NF-701',
+    };
+    const keyEmpty = buildProductSaleDedupKey({ ...baseKeyInput, consultant: '' });
+    assert.equal(buildProductSaleDedupKey({ ...baseKeyInput, consultant: 'null' }), keyEmpty);
+    assert.equal(buildProductSaleDedupKey({ ...baseKeyInput, consultant: 'NULL' }), keyEmpty);
+    assert.equal(buildProductSaleDedupKey({ ...baseKeyInput, consultant: 'undefined' }), keyEmpty);
+    assert.equal(buildProductSaleDedupKey({ ...baseKeyInput, consultant: '-' }), keyEmpty);
+    assert.equal(buildProductSaleDedupKey({ ...baseKeyInput, consultant: undefined }), keyEmpty);
+    assert.equal(buildProductSaleDedupKey({ ...baseKeyInput, consultant: PRODUCT_MISSING_SELLER_LABEL }), keyEmpty);
+
+    // Reimportação substituindo grupo "null" por ausência / "-" não gera duplicidade
+    const reimportMatrix = [
+      ['Emissão', 'Documento', 'Vendedor', 'Código', 'Descrição', 'Qtde', 'Vlr Total', 'Movimento'],
+      ['Vendedor: -'],
+      ['02/12/2026', 'NF-701', '', 'P-NULL-1', 'Item Grupo Null 1', 1, '100,00', 'Venda'],
+      ['03/12/2026', 'NF-702', '', 'P-NULL-2', 'Item Grupo Bare Null 2', 2, '200,00', 'Venda'],
+      ['04/12/2026', 'NF-703', 'Ana Caroline', 'P-ANA-1', 'Item Ana 1', 1, '350,00', 'Venda'],
+      ['05/12/2026', 'NF-704', '', 'P-NULL-3', 'Item Coluna NULL', 1, '50,00', 'Venda'],
+      ['06/12/2026', 'NF-705', '', 'P-NULL-4', 'Item Coluna Undefined', 1, '60,00', 'Venda'],
+      ['07/12/2026', 'NF-706', 'null', 'P-NULL-5', 'Item Coluna Hífen', 1, '40,00', 'Venda'],
+    ];
+    const reimportPreview = parseProductSalesMatrix({
+      matrix: reimportMatrix,
+      category: 'staff',
+      fileName: 'staff-reimport.xlsx',
+      existingRecords: preview.mergedRecords,
+    });
+    assert.equal(reimportPreview.newCount, 0);
+    assert.equal(reimportPreview.duplicateCount, 6);
+
+    // Permissões & opções de filtro:
+    const allStates = createEmptyAllProductStates();
+    allStates.staff.records = preview.mergedRecords;
+
+    const gestorScope = buildConsultantScope({ role: 'gestor', name: 'Gestor Teste' });
+    const anaScope = buildConsultantScope({
+      role: 'consultant',
+      name: 'Ana Caroline',
+      microworkAliases: ['Ana Caroline'],
+    });
+
+    // Gestor vê "Ana Caroline" e "Sem vendedor" (nunca "null")
+    const gestorOpts = extractDistinctProductConsultores(allStates, gestorScope);
+    assert.deepEqual(gestorOpts, ['Ana Caroline', PRODUCT_MISSING_SELLER_LABEL]);
+    assert.ok(!gestorOpts.some((opt) => opt.toLowerCase() === 'null'));
+
+    const gestorAll = filterProductSaleRecords(preview.mergedRecords, {
+      consultantScope: gestorScope,
+    });
+    assert.equal(gestorAll.length, 6);
+
+    const gestorSemVendedor = filterProductSaleRecords(preview.mergedRecords, {
+      consultor: PRODUCT_MISSING_SELLER_LABEL,
+      consultantScope: gestorScope,
+    });
+    assert.equal(gestorSemVendedor.length, 5);
+    assert.ok(gestorSemVendedor.every((r) => r.consultant === ''));
+
+    // Consultor logado vê APENAS os próprios registros e NUNCA os sem vendedor / "Sem vendedor"
+    const anaOpts = extractDistinctProductConsultores(allStates, anaScope);
+    assert.deepEqual(anaOpts, ['Ana Caroline']);
+    const anaFiltered = filterProductSaleRecords(preview.mergedRecords, {
+      consultantScope: anaScope,
+    });
+    assert.equal(anaFiltered.length, 1);
+    assert.equal(anaFiltered[0].productCode, 'P-ANA-1');
+
+    const anaTryingMissing = filterProductSaleRecords(preview.mergedRecords, {
+      consultor: PRODUCT_MISSING_SELLER_LABEL,
+      consultantScope: anaScope,
+    });
+    assert.equal(anaTryingMissing.length, 0);
+  });
 });
+
