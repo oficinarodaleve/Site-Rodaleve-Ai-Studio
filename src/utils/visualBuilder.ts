@@ -263,7 +263,7 @@ export function mergeWithDefaultVisualConfig(
     !Array.isArray(saved.htmlOverrides)
   ) {
     for (const [k, v] of Object.entries(saved.htmlOverrides)) {
-      if (typeof k === 'string' && typeof v === 'string' && v.trim().length > 0) {
+      if (k !== 'section_html_notice_box' && typeof k === 'string' && typeof v === 'string' && v.trim().length > 0) {
         htmlOverrides[k] = v;
       }
     }
