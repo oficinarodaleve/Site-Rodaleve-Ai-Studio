@@ -1572,7 +1572,7 @@ export function BoxPage({
     setSelectedOrderId(null);
   };
 
-  const handleSelectCurrentWeek = () => {
+  const handleSelectYesterday = () => { const d = new Date(`${getTodayBahiaIsoDate()}T12:00:00`); d.setDate(d.getDate() - 1); const ontem = d.toISOString().slice(0, 10); setSelectedDate(ontem); selectedDateRef.current = ontem; setDateFilterMode("single"); setSnapshotDate(formatIsoDateToBR(ontem)); setSelectedOrderId(null); }; const handleSelectCurrentWeek = () => {
     setDateFilterMode("week");
     setSelectedOrderId(null);
   };
@@ -2389,8 +2389,8 @@ export function BoxPage({
               </button>
               <button
                 type="button"
-                aria-pressed={dateFilterMode === "week"}
-                onClick={handleSelectCurrentWeek}
+                aria-pressed={dateFilterMode === "single" && selectedDate !== getTodayBahiaIsoDate()}
+                onClick={handleSelectYesterday} title="Ontem" className="h-9 px-3 rounded-md border text-xs font-semibold transition cursor-pointer whitespace-nowrap border-slate-300 bg-white hover:bg-slate-50 text-slate-700">Ontem</button><button type="button" aria-pressed={dateFilterMode === "week"} onClick={handleSelectCurrentWeek}
                 title={`Semana corrente: ${formatIsoDateToBR(
                   currentWeekRange.start
                 )} a ${formatIsoDateToBR(currentWeekRange.end)}`}

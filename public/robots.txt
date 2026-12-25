@@ -3,5 +3,8 @@ Allow: /
 Disallow: /gestor
 Disallow: /box
 Disallow: /relatorio
+Disallow: /login
+Disallow: /admin
+Disallow: /api
 
 Sitemap: https://oficina.rodaleve.com.br/sitemap.xml

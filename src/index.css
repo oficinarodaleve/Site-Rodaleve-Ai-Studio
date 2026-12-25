@@ -1,4 +1,4 @@
-@import "tailwindcss";
+@import "tailwindcss"; table thead, table thead tr, table thead th { background: linear-gradient(180deg,#ffffff,#f1f5f9) !important; color: #0f172a !important; border-bottom: 2px solid #c8102e !important; } table thead th button, table thead th select, table thead th input { color: #0f172a !important; background: transparent !important; } table thead th svg { color: #c8102e !important; opacity: 1 !important; }
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {

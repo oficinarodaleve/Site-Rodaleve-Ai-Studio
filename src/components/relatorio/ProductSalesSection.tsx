@@ -43,7 +43,7 @@ import {
   confirmAndSaveProductImport,
   type ProductImportUserContext,
 } from '../../utils/relatorioProductSalesStore';
-import type { ConsultantScopeState } from '../../utils/consultantScope';
+import type { ConsultantScopeState } from '../../utils/consultantScope'; import { findCachedStaffPhoto } from '../../utils/staffPhotoCache';
 
 interface ProductSalesSectionProps {
   allStates: Record<ProductSaleCategoryKey, ProductSalesCategoryState>;
@@ -132,7 +132,7 @@ function renderCloudStatusBadge(state: ProductSalesCategoryState, firebaseSigned
   );
 }
 
-export function ProductSalesSection({
+function PersonAvatar({ name }: { name: string }) { const photo = findCachedStaffPhoto({ name }); const initials = name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]?.toUpperCase()).join('') || '?'; return photo ? <img src={photo} alt={name} className="h-9 w-9 shrink-0 rounded-full object-cover" loading="lazy" /> : <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-200 text-xs font-black text-slate-700">{initials}</span>; } function rankPeople(records: any[], pick: (r: any) => string) { const map = new Map<string, { name: string; qty: number; value: number }>(); records.forEach((r) => { const name = String(pick(r) || '').trim(); if (!name || name === '-' || name.toLowerCase() === 'null') return; const cur = map.get(name) || { name, qty: 0, value: 0 }; cur.qty += Number(r.quantity ?? r.qty ?? 0) || 0; cur.value += Number(r.totalValue ?? r.value ?? r.total ?? 0) || 0; map.set(name, cur); }); return [...map.values()].sort((a, b) => b.qty - a.qty || b.value - a.value); } function CategoryPeoplePanel({ allStates, selectedCategory }: any) { const raw: any[] = allStates?.[selectedCategory]?.records || []; const seen = new Set<string>(); const records = raw.filter((r) => { const id = String(r.id || `${r.date || ''}|${r.code || ''}|${r.description || ''}|${r.consultant || r.seller || ''}|${r.quantity || ''}|${r.totalValue || ''}`); if (seen.has(id)) return false; seen.add(id); return true; }); if (!records.length) return null; const money = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }); const consultants = rankPeople(records, (r) => r.consultant || r.seller || r.consultor || r.vendedor); const technicians = rankPeople(records, (r) => r.technician || r.mechanic || r.mechanicName || r.tecnico || r.mecanico); const items = rankPeople(records, (r) => r.description || r.code || r.item); const list = (title: string, rows: any[], limit = 3) => <div className="min-w-0 flex-1"><h4 className="text-sm font-black">{title}</h4>{rows.length ? rows.slice(0, limit).map((p, i) => <div key={p.name} className="mt-2 flex items-center gap-2 text-sm"><span className="font-black">{i + 1}º</span><PersonAvatar name={p.name} /><span className="min-w-0 flex-1 truncate font-bold">{p.name}</span><span>{p.qty} un · {money(p.value)}</span></div>) : <p className="mt-2 text-sm text-slate-500">Sem vínculo na fonte importada.</p>}</div>; return <div className="rounded-2xl border border-slate-200 bg-white p-4"><h3 className="font-black">Desempenho da categoria selecionada — Top 3</h3><p className="text-xs text-slate-500">Mesmos registros/filtros da categoria, sem duplicar por id. Consultor vê só os próprios dados; Gestor/Admin vê todos.</p><div className="mt-3 flex flex-wrap gap-6">{list('Top 3 consultores', consultants)}{list('Top 3 técnicos', technicians)}</div><div className="mt-4 space-y-2">{items.slice(0, 12).map((item) => { const itemRecords = records.filter((r) => String(r.description || r.code || r.item) === item.name); const byConsultant = rankPeople(itemRecords, (r) => r.consultant || r.seller || r.consultor || r.vendedor); return <details key={item.name} className="rounded-xl bg-slate-50 p-3"><summary className="cursor-pointer text-sm font-bold">{item.name} — {item.qty} un · {money(item.value)} (quem vendeu)</summary><div className="mt-2 space-y-1">{byConsultant.map((p, i) => <div key={p.name} className="flex items-center gap-2 text-sm"><span className="font-black">{i + 1}º</span><PersonAvatar name={p.name} /><span className="min-w-0 flex-1 truncate">{p.name}</span><span>{p.qty} un · {money(p.value)}</span></div>)}</div></details>; })}</div></div>; } export function ProductSalesSection({
   allStates,
   hydrated,
   canClearBase,
@@ -476,7 +476,7 @@ export function ProductSalesSection({
       )}
 
       {/* Cobertura independente por categoria (4 cards compactos) */}
-      <div className="space-y-2.5">
+      <div className="space-y-2.5"><CategoryPeoplePanel allStates={allStates} selectedCategory={selectedCategory} />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
             <CalendarDays className="h-3.5 w-3.5 text-slate-500" />
