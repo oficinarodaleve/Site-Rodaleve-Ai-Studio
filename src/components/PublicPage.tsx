@@ -80,6 +80,7 @@ import {
   NO_PARTS_INSPECTION_NOTICE,
   stripOptionalTag,
 } from '../utils/pricing';
+import { groupModelsByCategory, modelCategoryLabel, sortModelsByDisplacement } from '../utils/modelOrder';
 import {
   computeSummaryForModelVariant,
   getClientVariantsForModel,
@@ -124,7 +125,7 @@ import {
   DEFAULT_HERO_FACADE_WEBP_LOCAL_PATH,
   DEFAULT_OFFICIAL_LOGO_LOCAL_PATH,
   DEFAULT_OFFICIAL_LOGO_REMOTE_URL,
-  getLocalWebpSiblingUrl,
+  getLocalWebpSiblingUrl, getResponsiveUploadImage, HERO_FACADE_SRC, HERO_FACADE_SRCSET, isHeroFacadeUrl,
   toRemoteOfficialMediaUrl,
 } from '../utils/mediaUrl';
 import { CookieConsentBanner, triggerOpenCookieBanner } from './CookieConsentBanner';
@@ -253,9 +254,9 @@ const FALLBACK_EDITORIAL_FAQS = [
   {
     id: 2,
     sort_order: 2,
-    question: 'Existe tolerância de quilometragem ou de data?',
+      question: 'Qual é o prazo da primeira e das demais revisões?',
     answer:
-      'Sim. Conforme o manual do proprietário da rede autorizada Honda, há uma tolerância padrão de quilometragem e prazo prevista para cada modelo. Recomendamos agendar com antecedência na Rodaleve para não comprometer a cobertura da garantia.',
+        'A 1ª revisão é com 1.000 km ou 6 meses; passar pode colocar a garantia em risco. As demais são a cada 6.000 km ou 6 meses.',
   },
   {
     id: 3,
@@ -307,12 +308,12 @@ function getFallbackMotoImage(segmentSlug: string): string {
 function getOptimizedMotoImageSources(
   rawUrl: string,
   forceFallbackSegment?: string
-): { webpSrc?: string; fallbackSrc: string } {
+): { webpSrc?: string; webpSrcSet?: string; fallbackSrc: string } {
   const clean = forceFallbackSegment
     ? getFallbackMotoImage(forceFallbackSegment)
     : (rawUrl || '').trim();
   if (!clean) return { fallbackSrc: '' };
-  const webpSrc = getLocalWebpSiblingUrl(clean);
+  const responsive = getResponsiveUploadImage(clean); const webpSrc = responsive.srcSet ? responsive.src : getLocalWebpSiblingUrl(clean);
   if (webpSrc) {
     return {
       webpSrc,
@@ -498,7 +499,7 @@ export function PublicPage({
   const [shouldMountUnits, setShouldMountUnits] = useState(isEditMode);
   const [logoLoadFailed, setLogoLoadFailed] = useState(false);
   const [logoUseRemoteFallback, setLogoUseRemoteFallback] = useState(false);
-  const [heroFacadeSrc, setHeroFacadeSrc] = useState(DEFAULT_HERO_FACADE_LOCAL_PATH);
+  const [heroFacadeSrc, setHeroFacadeSrc] = useState(HERO_FACADE_SRC);
   const [remoteRetryModelImageIds, setRemoteRetryModelImageIds] = useState<Record<number, string>>({});
   const [failedModelImageIds, setFailedModelImageIds] = useState<Record<number, string>>({});
   const [failedModel3dIds, setFailedModel3dIds] = useState<Record<number, string>>({});
@@ -1623,15 +1624,7 @@ export function PublicPage({
     [language, vbConfig.siteContent]
   );
 
-  const orderedModels = useMemo(() => {
-    const posMap = new Map<number, number>();
-    (vbConfig.modelOrder || []).forEach((id, idx) => posMap.set(id, idx));
-    return [...(data.models || [])].sort((a, b) => {
-      const pa = posMap.has(a.id) ? (posMap.get(a.id) as number) : 9999;
-      const pb = posMap.has(b.id) ? (posMap.get(b.id) as number) : 9999;
-      return pa - pb;
-    });
-  }, [data.models, vbConfig.modelOrder]);
+  const orderedModels = useMemo(() => sortModelsByDisplacement(data.models || []), [data.models]);
 
   const computedModels = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1732,13 +1725,13 @@ export function PublicPage({
 
   const smartDropdownModels = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return quickJumpModels;
+    if (!q) return groupModelsByCategory(quickJumpModels).flatMap((g) => g.models);
     const computedIds = new Set(computedModels.map((item) => item.model.id));
-    return quickJumpModels.filter(
+    return groupModelsByCategory(quickJumpModels.filter(
       (m) =>
         m.name.toLowerCase().includes(q) ||
         (segmentNameMap[m.segment_slug] || '').toLowerCase().includes(q) ||
-        computedIds.has(m.id)
+        computedIds.has(m.id)).flatMap((g) => g.models)
     );
   }, [quickJumpModels, searchQuery, computedModels, segmentNameMap]);
 
@@ -2212,11 +2205,11 @@ export function PublicPage({
               }`}
             >
               <picture className="block h-full w-full">
-                {heroFacadeSrc === DEFAULT_HERO_FACADE_LOCAL_PATH && (
+                {heroFacadeSrc === HERO_FACADE_SRC && (
                   <source srcSet={DEFAULT_HERO_FACADE_WEBP_LOCAL_PATH} type="image/webp" />
                 )}
                 <img
-                  src={heroFacadeSrc}
+                  src={heroFacadeSrc} srcSet={heroFacadeSrc === HERO_FACADE_SRC ? HERO_FACADE_SRCSET : undefined} sizes="100vw" fetchPriority="high"
                   alt="Fachada da concessionária autorizada Rodaleve Honda — oficina de revisão programada para motos em Vitória da Conquista e Guanambi"
                   width={1156}
                   height={868}
@@ -2369,11 +2362,11 @@ export function PublicPage({
               }`}
             >
               <picture className="block h-full w-full">
-                {heroFacadeSrc === DEFAULT_HERO_FACADE_LOCAL_PATH && (
+                {heroFacadeSrc === HERO_FACADE_SRC && (
                   <source srcSet={DEFAULT_HERO_FACADE_WEBP_LOCAL_PATH} type="image/webp" />
                 )}
                 <img
-                  src={heroFacadeSrc}
+                  src={heroFacadeSrc} srcSet={heroFacadeSrc === HERO_FACADE_SRC ? HERO_FACADE_SRCSET : undefined} sizes="100vw" fetchPriority="high"
                   alt="Fachada da concessionária autorizada Rodaleve Honda — oficina de revisão programada para motos em Vitória da Conquista e Guanambi"
                   width={1156}
                   height={868}
@@ -3279,7 +3272,7 @@ export function PublicPage({
                             frames={viewer360Frames}
                             alt={`Preço da revisão Honda ${model.name} - Concessionária Rodaleve`}
                             modelKey={model.id}
-                            webpSrc={imgSources.webpSrc}
+                            webpSrc={imgSources.webpSrc} webpSrcSet={imgSources.webpSrcSet}
                             fallbackSrc={imgSources.fallbackSrc}
                             badgeText={dict.model3dBadge}
                             rotateLeftLabel={dict.rotate360Left}

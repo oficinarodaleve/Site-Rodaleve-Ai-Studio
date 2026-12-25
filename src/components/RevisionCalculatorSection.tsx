@@ -112,7 +112,7 @@ const CALC_TEXTS = {
     clearBtn: 'Limpar',
     emptyTitle: 'Preencha os dados para simular sua revisão',
     emptyDesc:
-      'Informe a quilometragem atual e a data de venda constante no manual do proprietário ou na nota fiscal. A calculadora aplica as janelas de tolerância oficiais e informa se há risco para a garantia.',
+      'Informe a quilometragem atual e a data de venda constante no manual do proprietário ou na nota fiscal. A calculadora aplica as prazos oficiais e informa se há risco para a garantia.',
     ruleCard1Title: '1ª Revisão',
     ruleCard2Title: '2ª Revisão',
     ruleCardNTitle: '3ª Revisão em diante',
@@ -124,7 +124,7 @@ const CALC_TEXTS = {
     statusOnTrack: 'Em dia · Próxima revisão',
     statusIdealFirst: 'Faixa ideal · Dentro do prazo',
     statusIdealAdvance: 'Antecipação permitida · Dentro do prazo',
-    statusToleranceGrace: 'Fora do prazo padrão · Dentro da tolerância',
+    statusToleranceGrace: 'Fora do prazo padrão · Dentro do prazo',
     statusWarning: 'Janela de agendamento · Próxima do vencimento',
     statusOverdue: 'Revisão vencida / Fora do prazo',
     decisivePrefix: 'O que ocorre primeiro:',
@@ -580,8 +580,8 @@ export function RevisionCalculatorSection({
           : language === 'es'
             ? `Fuera del plazo estándar de ${targetKmStr} km, pero aún dentro del límite máximo de tolerancia (hasta ${maxKmStr} km) — puedes hacer la revisión ahora. Ten cuidado de no superar los ${maxKmStr} km ni la fecha límite (${snap.targetDateBR}) para no comprometer la garantía.`
             : snap.revisionNumber === 1
-              ? `Fora do prazo padrão de ${targetKmStr} km, mas ainda dentro da tolerância (até ${maxKmStr} km) — você pode realizar a revisão agora. Atenção para não ultrapassar os ${maxKmStr} km nem a data limite (${snap.targetDateBR}) para não comprometer a garantia de fábrica.`
-              : `Fora do prazo padrão de ${targetKmStr} km (passou dos ${targetKmStr} km), mas ainda dentro do limite máximo de tolerância (até ${maxKmStr} km) — você pode fazer a revisão agora. Reforçamos o cuidado para não ultrapassar os ${maxKmStr} km nem a data limite (${snap.targetDateBR}) para não comprometer a garantia.`;
+              ? `Fora do prazo padrão de ${targetKmStr} km, mas ainda dentro do limite máximo (até ${maxKmStr} km) — você pode realizar a revisão agora. Atenção para não ultrapassar os ${maxKmStr} km nem a data limite (${snap.targetDateBR}) para não comprometer a garantia de fábrica.`
+              : `Fora do prazo padrão de ${targetKmStr} km (passou dos ${targetKmStr} km), mas ainda dentro do limite máximo (até ${maxKmStr} km) — você pode fazer a revisão agora. Reforçamos o cuidado para não ultrapassar os ${maxKmStr} km nem a data limite (${snap.targetDateBR}) para não comprometer a garantia.`;
 
       return {
         title: t.statusToleranceGrace,
@@ -720,7 +720,7 @@ export function RevisionCalculatorSection({
           ? `${revName} (${kmTargetStr}, max ${maxKmStr}, or ${monthsTotal} months) exceeded both mileage and time limits (due ${snap.targetDateBR}).`
           : language === 'es'
             ? `La ${revName} (${kmTargetStr}, máx. ${maxKmStr}, o ${monthsTotal} meses) superó ambos límites de kilometraje y tiempo (venció el ${snap.targetDateBR}).`
-            : `A ${revName} (${kmTargetStr}, limite de tolerância ${maxKmStr}, ou ${monthsTotal} meses) ultrapassou os dois limites — quilometragem máxima e a data de ${snap.targetDateBR}.`;
+            : `A ${revName} (${kmTargetStr}, limite máximo ${maxKmStr}, ou ${monthsTotal} meses) ultrapassou os dois limites — quilometragem máxima e a data de ${snap.targetDateBR}.`;
       }
       if (snap.firstCriterion === 'km') {
         return language === 'en'
@@ -1056,50 +1056,6 @@ export function RevisionCalculatorSection({
           </div>
         ) : (
           <div className="space-y-4 lg:col-span-7">
-            {/* Destaque imediato do resultado principal com botão Agendar no WhatsApp */}
-            <div
-              className={`rounded-2xl border p-4 shadow-[0_8px_24px_rgba(15,23,42,0.06)] backdrop-blur-md sm:p-5 ${targetWarrantyMeta.cardClass}`}
-            >
-              <div className="flex flex-col justify-between gap-3.5 sm:flex-row sm:items-center">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-bold ${targetWarrantyMeta.badgeClass}`}
-                    >
-                      <TargetStatusIcon className="h-3.5 w-3.5" />
-                      {targetWarrantyMeta.title}
-                    </span>
-                    {selectedModel && modelEstimate && (
-                      <span className="inline-flex items-center rounded-md border border-border bg-card px-2 py-0.5 font-mono text-xs font-bold text-ink tabular-nums">
-                        {estimateDisplayTotal > 0
-                          ? formatBRL(estimateDisplayTotal)
-                          : isEstimateInspectionOnly && targetRevisionNumber && isFreeLaborRevision(targetRevisionNumber)
-                            ? 'Mão de obra gratuita'
-                            : 'Sob consulta'}
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-2 font-display text-base font-extrabold leading-snug text-ink sm:text-lg tabular-nums">
-                    {t.nextRevisionHeadline(
-                      calculation.targetRevision.revisionNumber,
-                      calculation.targetRevision.targetDateBR,
-                      calculation.targetRevision.targetKm
-                    )}
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => handleOpenWhatsAppModalForSnapshot(calculation.targetRevision)}
-                  className="inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-whatsapp px-4 py-3 text-sm font-bold text-on-whatsapp shadow-xs transition-colors hover:bg-whatsapp-hover"
-                >
-                  <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-on-whatsapp/10">
-                    <WhatsAppIcon className="h-4 w-4" />
-                  </span>
-                  {t.bookWhatsAppShortBtn}
-                </button>
-              </div>
-            </div>
 
             <div className="glass-card rounded-2xl border p-4 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
@@ -1341,7 +1297,7 @@ export function RevisionCalculatorSection({
                   {calculation.targetRevision.kmToleranceExceeded
                     ? `${t.exceededPrefix} ${formatKmPT(calculation.targetRevision.kmExceededMaxTolerance)} km do teto`
                     : calculation.targetRevision.toleranceZone === 'tolerance_grace'
-                      ? `Restam ${formatKmPT(calculation.targetRevision.kmUntilMaxTolerance)} km (tolerância)`
+                      ? `Restam ${formatKmPT(calculation.targetRevision.kmUntilMaxTolerance)} km `
                       : `${t.remainingPrefix} ${formatKmPT(calculation.targetRevision.kmRemaining)} km`}
                 </p>
 

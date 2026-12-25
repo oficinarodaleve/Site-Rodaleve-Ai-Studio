@@ -1,3 +1,4 @@
+import { sortModelsByDisplacement } from '../../utils/modelOrder';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -432,7 +433,7 @@ export function TabModelsPhotos({
       </div>
 
       <div className="space-y-2.5">
-        {models.map((m) => {
+        {sortModelsByDisplacement(models).map((m) => {
           const draft = drafts[m.id] || m;
           const oilText = oilLitersTextById[m.id] ?? (draft.oil_liters != null ? String(draft.oil_liters) : '');
           const oilSaleMode: OilSaleMode =

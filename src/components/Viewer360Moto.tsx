@@ -5,7 +5,7 @@ interface Viewer360MotoProps {
   frames: string[];
   alt: string;
   modelKey: number | string;
-  webpSrc?: string;
+  webpSrc?: string; webpSrcSet?: string;
   fallbackSrc?: string;
   badgeText?: string;
   rotateLeftLabel?: string;
@@ -21,7 +21,7 @@ export function Viewer360Moto({
   frames,
   alt,
   modelKey,
-  webpSrc,
+  webpSrc, webpSrcSet,
   fallbackSrc,
   badgeText = '360° • Arraste para girar',
   rotateLeftLabel = 'Girar moto para a esquerda',
@@ -157,7 +157,7 @@ export function Viewer360Moto({
     >
       {useWebpSource ? (
         <picture className="flex h-full w-full items-center justify-center">
-          <source srcSet={webpSrc} type="image/webp" />
+          <source srcSet={webpSrcSet || webpSrc} sizes="(max-width: 768px) 92vw, 560px" type="image/webp" />
           <img
             src={currentSrc}
             alt={alt}

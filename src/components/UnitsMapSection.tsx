@@ -1539,7 +1539,7 @@ export function UnitsMapSection({
   // Lê a chave SOMENTE da variável de build VITE_GOOGLE_MAPS_API_KEY (nunca hardcoded ou via payload remoto)
   const effectiveMapsApiKey = useMemo(() => {
     try {
-      return (import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
+      return ''; // Google Maps desativado: sem chave no front
     } catch {
       return '';
     }

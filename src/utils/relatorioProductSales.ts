@@ -1633,6 +1633,7 @@ export interface FilterProductSalesOptions {
   consultantScope?: ConsultantScopeState;
 }
 
+export function isRealTireDescription(description: string): boolean { const d = description.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase(); if (/repara|kit|oleo|graxa|limpa|aditivo|selante|valvula|camara/.test(d)) return false; return /^pneu/.test(d) || /\d{2,3}\/\d{2,3}[- ]?\d{2}/.test(d); }
 export function filterProductSaleRecords(
   records: ProductSaleRecord[],
   options: FilterProductSalesOptions
@@ -1678,6 +1679,7 @@ export function filterProductSaleRecords(
       }
     }
 
+    if (rec.category === "pneus" && isRealTireDescription(rec.description) == false) return false;
     return true;
   });
 }

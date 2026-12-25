@@ -123,7 +123,7 @@ export function buildHtmlEditableTargets({
   );
   pushTextTarget(
     'notice_line_2',
-    'Aviso 2 (3ª a 6ª revisão e óleo)',
+    'Aviso 2 (3ª a 7ª revisão)',
     'avisos',
     'Segunda linha da caixa de avisos com regras de revisão e troca de óleo.'
   );

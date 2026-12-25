@@ -161,7 +161,7 @@ export const SITE_CONTENT_TRANSLATIONS: Record<Exclude<SiteLanguage, 'pt'>, Reco
     notice_line_1:
       '1ª y 2ª revisión: mano de obra gratuita. Solo cobramos las piezas utilizadas.',
     notice_line_2:
-      '3ª a 6ª revisión: piezas y mano de obra según la tabla vigente.',
+      '3ª a 7ª revisión: piezas y mano de obra según la tabla vigente.',
     notice_oil_condition:
       'El cambio de aceite de la revisión es gratuito, siempre que la revisión se realice en nuestro concesionario, la motocicleta haya sido comprada con nosotros y esté dentro del plazo estipulado por el fabricante, conforme al manual del propietario.',
     filter_all_label: 'Todos los modelos',

@@ -3,6 +3,5 @@ Allow: /
 Disallow: /gestor
 Disallow: /box
 Disallow: /relatorio
-Disallow: /seguradoras
 
-Sitemap: https://oficinarodaleve.ai.studio/sitemap.xml
+Sitemap: https://oficina.rodaleve.com.br/sitemap.xml

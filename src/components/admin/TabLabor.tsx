@@ -1,3 +1,4 @@
+import { sortModelsByDisplacement } from '../../utils/modelOrder';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Clock, Info, Plus, Save, Search, Trash2, Wrench } from 'lucide-react';
 import { MotoModel, RevisionTab, RevisionTmo } from '../../types';
@@ -412,7 +413,7 @@ export function TabLabor({
             </div>
             <div>
               <h2 className="font-display text-lg font-bold text-ink">
-                Mão de Obra e TMO por Motocicleta
+                Mão de Obra, TMO e Óleo por Motocicleta
               </h2>
               <p className="mt-0.5 text-xs text-ink-muted">
                 Defina o valor fixo da mão de obra (R$) e o tempo de mão de obra (TMO em horas) de cada revisão.
@@ -453,7 +454,7 @@ export function TabLabor({
                 onChange={(e) => setQuickModelId(Number(e.target.value))}
                 className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink focus:border-brand focus:outline-none"
               >
-                {models.map((m) => (
+                {sortModelsByDisplacement(models).map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.name}
                   </option>
@@ -521,7 +522,7 @@ export function TabLabor({
                   </td>
                 </tr>
               ) : (
-                filteredModels.map((model) => {
+                sortModelsByDisplacement(filteredModels).map((model) => {
                   const savedLabor = normalizeLaborPrice(model.labor_price);
                   const draftStr = drafts[model.id] ?? '';
                   const parsed = parseDraftInput(draftStr);
@@ -672,7 +673,7 @@ export function TabLabor({
               </tr>
             </thead>
             <tbody className="divide-y divide-border/70">
-              {filteredModels.map((model) => (
+              {sortModelsByDisplacement(filteredModels).map((model) => (
                 <tr key={`tmo-row-${model.id}`} className="hover:bg-surface/60">
                   <td className="sticky left-0 z-10 bg-card px-4 py-2.5 font-bold text-ink whitespace-nowrap">
                     {model.name}

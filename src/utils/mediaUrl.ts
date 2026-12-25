@@ -159,3 +159,17 @@ export function resolveRemoteBootstrapUploadUrls(raw: unknown, origin = OFFICIAL
   }
   return raw;
 }
+
+export const HERO_FACADE_SRCSET = [640, 1156].map((w) => withBasePath("images/hero-fachada-" + w + ".webp") + " " + w + "w").join(", ");
+export const HERO_FACADE_SRC = withBasePath("images/hero-fachada-1156.webp");
+export function isHeroFacadeUrl(url?: string | null): boolean { return Boolean(url) && /fachada|WhatsApp_Image_2026-12-03/i.test(url as string); }
+export function getResponsiveUploadImage(url?: string | null): { src: string; srcSet?: string } {
+  if (url == null || url === "") return { src: "" };
+  if (isHeroFacadeUrl(url)) return { src: HERO_FACADE_SRC, srcSet: HERO_FACADE_SRCSET };
+  const match = url.match(/uploads\/([^/?#]+)\.(png|jpe?g)(?:[?#].*)?$/i);
+  if (match == null) return { src: resolveMediaUrl(url) };
+  const stem = match[1];
+  const src480 = withBasePath("uploads/" + stem + "-480.webp");
+  const src860 = withBasePath("uploads/" + stem + "-860.webp");
+  return { src: src860, srcSet: src480 + " 480w, " + src860 + " 860w" };
+}

@@ -420,7 +420,7 @@ export function computeModelRevision(
   let includedMandatoryOil = false;
 
   for (const rp of matching) {
-    const part = safePartsMap[rp.part_code];
+    const rawPart = safePartsMap[rp.part_code]; const part = rawPart ? normalizeStaffPart(rawPart) : rawPart;
     if (!part) continue;
 
     const pendingPrice = isPartPricePending(part);
@@ -462,6 +462,7 @@ export function computeModelRevision(
     }
   }
 
+  const deduped = new Map(); for (const item of items) { const key = String(item.part.code || item.part.description).replace(/\W/g, "").toLowerCase(); const prev = deduped.get(key); if (prev == null || (item.part.is_optional && prev.part.is_optional == false)) deduped.set(key, item); } items.length = 0; items.push(...deduped.values()); for (const staff of STAFF_OPTIONAL_PARTS) { if (items.some((i) => String(i.part.code).replace(/\D/g, "") === staff.code) == false) { items.push({ revisionPart: { part_code: staff.code, quantity: 1 } as any, part: { id: staff.code, code: staff.code, description: staff.description, price: staff.price, is_optional: true } as any, lineTotal: staff.price, pendingPrice: false }); } } partsTotalWithOptionals = items.reduce((sum, i) => sum + i.lineTotal, 0); partsTotalWithoutOptionals = items.filter((i) => i.part.is_optional == false).reduce((sum, i) => sum + i.lineTotal, 0); pendingPriceCodes.length = 0; pendingPriceCodes.push(...items.filter((i) => i.pendingPrice && i.part.is_optional == false).map((i) => i.part.code));
   items.sort((a, b) => {
     const byName = comparePartNamesPT(a.part.description, b.part.description);
     if (byName !== 0) return byName;
@@ -555,3 +556,24 @@ export function collectOptionalRecommendations(
   return collected.sort((a, b) => comparePartNamesPT(a.name, b.name));
 }
 
+
+export const STAFF_OPTIONAL_PARTS = [
+  { code: "10000050051", description: "Graxa Silicone Sache 5G", price: 34.5 },
+  { code: "1000019131", description: "Kit Cristalizador Viseira", price: 65.58 },
+  { code: "1000019824", description: "Kit Revisao N824", price: 79.9 },
+  { code: "1000034100", description: "Limpa Bico Moto 100ML", price: 58.5 },
+  { code: "1000029101", description: "Neutralizador Odores 100ML", price: 70.9 },
+  { code: "1000040100", description: "Redutor Atrito Moto 10ML", price: 59.5 },
+  { code: "1000107110", description: "Repara Pneu Moto 110ML", price: 69.34 },
+] as const;
+const staffKey = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+export function staffOptionalFor(part: { code?: string | null; description?: string | null }) {
+  const code = String(part.code || "").replace(/\D/g, "");
+  const desc = staffKey(String(part.description || ""));
+  return STAFF_OPTIONAL_PARTS.find((s) => s.code === code || staffKey(s.description) === desc || (desc.includes("limpabico") && s.code === "1000034100") || (desc.includes("redutoratrito") && s.code === "1000040100"));
+}
+export function normalizeStaffPart<T extends { code: string; description: string; price: number; is_optional?: boolean }>(part: T): T {
+  const staff = staffOptionalFor(part);
+  if (staff == null) return part;
+  return { ...part, code: staff.code, description: staff.description, price: staff.price, is_optional: true };
+}

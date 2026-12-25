@@ -1,3 +1,4 @@
+import { sortModelsByDisplacement } from '../../utils/modelOrder';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -671,7 +672,7 @@ export function TabRevisions({
 
       {/* Accordion List */}
       <div className="space-y-3">
-        {models.map((model) => {
+        {sortModelsByDisplacement(models).map((model) => {
           const isExpanded = expandedModelId === model.id;
           const items = draftItemsByModel[model.id] || [];
           const tmoDraftStr = draftTmoByModel[model.id] ?? '';

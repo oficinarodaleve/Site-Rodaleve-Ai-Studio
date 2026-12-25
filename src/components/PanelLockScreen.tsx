@@ -147,7 +147,7 @@ export function PanelLockScreen({ title, logoUrl, seoConfig, onUnlocked }: Panel
   };
 
   return (
-    <div className="min-h-screen bg-[#f3f4f6] flex items-center justify-center px-4 py-10 font-sans antialiased">
+    <div className="min-h-screen bg-gradient-to-br from-slate-950 via-red-950 to-slate-900 flex items-center justify-center px-4 py-10 font-sans antialiased">
       <div className="w-full max-w-[400px] bg-white border border-slate-200 rounded-xl shadow-sm px-8 py-9">
         <div className="flex flex-col items-center text-center">
           <div className="mb-5 flex flex-col items-center">
