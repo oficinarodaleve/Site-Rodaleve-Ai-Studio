@@ -189,30 +189,43 @@ test('Abas e sidebar do Gestor usam efeito glassmorphism flutuante em pill com p
   assert.match(adminSrc, /aria-current=\{active \? 'page' : undefined\}/);
 });
 
-test('Som de clique das abas usa WebAudio suave, padrão ligado, toggle salvo e independe de animações', () => {
+test('Som de clique das abas usa WebAudio suave com 5 modos, padrão Suave, teste de som e independe de animações', () => {
   installMemoryStorage();
   setActiveAppearanceUser(null);
   assert.equal(DEFAULT_APPEARANCE_PREFERENCES.tabClickSoundEnabled, true);
+  assert.equal(DEFAULT_APPEARANCE_PREFERENCES.tabClickSoundStyle, 'soft');
 
   const offPrefs = saveAppearancePreferences({
     animationsEnabled: false,
-    tabClickSoundEnabled: false,
+    tabClickSoundStyle: 'off',
   });
+  assert.equal(offPrefs.tabClickSoundStyle, 'off');
   assert.equal(offPrefs.tabClickSoundEnabled, false);
   assert.equal(loadAppearancePreferences().tabClickSoundEnabled, false);
+  assert.equal(loadAppearancePreferences().tabClickSoundStyle, 'off');
 
-  // Mesmo com animações desligadas, tabClickSoundEnabled pode estar ligado
-  const onNoAnim = saveAppearancePreferences({
+  // Mesmo com animações desligadas, outros modos de som permanecem ativos
+  const mechNoAnim = saveAppearancePreferences({
     animationsEnabled: false,
-    tabClickSoundEnabled: true,
+    tabClickSoundStyle: 'mechanical',
   });
-  assert.equal(onNoAnim.animationsEnabled, false);
-  assert.equal(onNoAnim.tabClickSoundEnabled, true);
+  assert.equal(mechNoAnim.animationsEnabled, false);
+  assert.equal(mechNoAnim.tabClickSoundStyle, 'mechanical');
+  assert.equal(mechNoAnim.tabClickSoundEnabled, true);
+
+  // Compatibilidade com preferência legada apenas booleana
+  const legacyOff = normalizeAppearancePreferences({
+    tabClickSoundEnabled: false,
+  });
+  assert.equal(legacyOff.tabClickSoundStyle, 'off');
+  assert.equal(legacyOff.tabClickSoundEnabled, false);
 
   const fallback = normalizeAppearancePreferences({
     tabClickSoundEnabled: 'invalid' as unknown as boolean,
+    tabClickSoundStyle: 'boom' as unknown as 'soft',
   });
   assert.equal(fallback.tabClickSoundEnabled, true);
+  assert.equal(fallback.tabClickSoundStyle, 'soft');
 
   const soundSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/utils/tabClickSound.ts'),
@@ -221,6 +234,10 @@ test('Som de clique das abas usa WebAudio suave, padrão ligado, toggle salvo e 
   assert.match(soundSrc, /AudioContext/);
   assert.match(soundSrc, /createOscillator/);
   assert.match(soundSrc, /TAB_CLICK_SOUND_VOLUME\s*=\s*0\.045/);
+  assert.match(soundSrc, /playSoftClick/);
+  assert.match(soundSrc, /playGlassClick/);
+  assert.match(soundSrc, /playMechanicalClick/);
+  assert.match(soundSrc, /playPopClick/);
   assert.doesNotMatch(soundSrc, /new Audio\(|\.mp3|\.wav|\.ogg/);
   assert.doesNotMatch(soundSrc, /prefers-reduced-motion|animationsEnabled/);
 
@@ -229,7 +246,12 @@ test('Som de clique das abas usa WebAudio suave, padrão ligado, toggle salvo e 
     'utf8'
   );
   assert.match(appearanceSrc, /Som de clique/);
-  assert.match(appearanceSrc, /aria-checked=\{prefs\.tabClickSoundEnabled\}/);
+  assert.match(appearanceSrc, /Testar som/);
+  assert.match(appearanceSrc, /Suave/);
+  assert.match(appearanceSrc, /Glass/);
+  assert.match(appearanceSrc, /Mecânico/);
+  assert.match(appearanceSrc, /Pop/);
+  assert.match(appearanceSrc, /Desativado/);
 
   const adminSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/components/admin/AdminPanel.tsx'),
@@ -237,6 +259,69 @@ test('Som de clique das abas usa WebAudio suave, padrão ligado, toggle salvo e 
   );
   const calls = adminSrc.match(/playTabClickSound\(\)/g) ?? [];
   assert.equal(calls.length, 2, 'Deve tocar apenas na troca de aba (handleSelectTab e confirmação)');
+});
+
+test('Opções de cursor do mouse (Pigmeu, Anel glass, Ponto vermelho, Seta clássica Rodaleve, Desativado) com prévia ao vivo e segurança', () => {
+  installMemoryStorage();
+  setActiveAppearanceUser(null);
+  assert.equal(DEFAULT_APPEARANCE_PREFERENCES.cursorStyle, 'pigmeu');
+  assert.equal(DEFAULT_APPEARANCE_PREFERENCES.customCursorEnabled, true);
+
+  for (const style of ['pigmeu', 'glass-ring', 'red-dot', 'classic-rodaleve'] as const) {
+    const saved = saveAppearancePreferences({ cursorStyle: style }, 'cursor-user@rodaleve.com');
+    assert.equal(saved.cursorStyle, style);
+    assert.equal(saved.customCursorEnabled, true);
+    assert.equal(loadAppearancePreferences('cursor-user@rodaleve.com').cursorStyle, style);
+  }
+
+  const disabled = saveAppearancePreferences({ cursorStyle: 'off' }, 'cursor-user@rodaleve.com');
+  assert.equal(disabled.cursorStyle, 'off');
+  assert.equal(disabled.customCursorEnabled, false);
+
+  const legacyDisabled = normalizeAppearancePreferences({ customCursorEnabled: false });
+  assert.equal(legacyDisabled.cursorStyle, 'off');
+
+  const invalidCursor = normalizeAppearancePreferences({
+    cursorStyle: 'unknown' as unknown as 'pigmeu',
+  });
+  assert.equal(invalidCursor.cursorStyle, 'pigmeu');
+
+  // Restaurar padrão volta para Pigmeu + Suave sem afetar outro usuário
+  saveAppearancePreferences(
+    { cursorStyle: 'glass-ring', tabClickSoundStyle: 'pop', gestorTheme: 'dark' },
+    'user-x@rodaleve.com'
+  );
+  saveAppearancePreferences(
+    { cursorStyle: 'red-dot', tabClickSoundStyle: 'glass', gestorTheme: 'dark' },
+    'user-y@rodaleve.com'
+  );
+  const resetX = resetAppearancePreferences('user-x@rodaleve.com');
+  assert.equal(resetX.cursorStyle, 'pigmeu');
+  assert.equal(resetX.tabClickSoundStyle, 'soft');
+  assert.equal(loadAppearancePreferences('user-y@rodaleve.com').cursorStyle, 'red-dot');
+  assert.equal(loadAppearancePreferences('user-y@rodaleve.com').tabClickSoundStyle, 'glass');
+
+  const cursorSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/PigmeuCursor.tsx'),
+    'utf8'
+  );
+  assert.match(cursorSrc, /export function CursorPreviewGraphic/);
+  assert.match(cursorSrc, /'glass-ring'/);
+  assert.match(cursorSrc, /'red-dot'/);
+  assert.match(cursorSrc, /'classic-rodaleve'/);
+  assert.match(cursorSrc, /'pigmeu'/);
+
+  const appearanceSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/admin/TabAppearance.tsx'),
+    'utf8'
+  );
+  assert.match(appearanceSrc, /CursorPreviewGraphic/);
+  assert.match(appearanceSrc, /Anel glass/);
+  assert.match(appearanceSrc, /Ponto vermelho/);
+  assert.match(appearanceSrc, /Seta clássica Rodaleve/);
+
+  const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  assert.match(appSrc, /cursorStyle=\{appearancePrefs\.cursorStyle\}/);
 });
 
 test('Página de login usa visual dark glass Rodaleve, foco visível, reduced-motion e preserva auth/SEO noindex', () => {
@@ -317,13 +402,26 @@ test('Aparência por usuário, densidade de tabela, toggle glass, prévia ao viv
   assert.equal(stillB.tableDensity, 'comfortable');
   assert.equal(stillB.glassEnabled, true);
 
-  // CSS: modo escuro sem thead branco vazando, shell escuro coerente, glass off sólido e densidade compacta
+  // CSS: modo escuro sem thead branco vazando, sidebar escura glass legível, shell escuro coerente, glass off sólido e densidade compacta
   const cssSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/index.css'), 'utf8');
   assert.match(cssSrc, /\.dark table thead,\s*\.dark table thead tr,\s*\.dark table thead th\s*\{/);
-  assert.match(cssSrc, /\.dark \.gestor-shell\s*\{/);
+  assert.match(cssSrc, /\.dark \.gestor-shell\s*\{[\s\S]*?--surface:\s*#0b0d13/);
+  assert.match(cssSrc, /\.dark \.gestor-shell \.glass-sidebar\s*\{/);
+  assert.match(cssSrc, /\.dark \.gestor-shell \.gestor-tab svg\s*\{/);
+  assert.match(cssSrc, /\.dark \.gestor-shell select option\s*\{/);
   assert.match(cssSrc, /\.dark \.gestor-shell \.gestor-header-subnav\s*\{/);
   assert.match(cssSrc, /html\[data-glass='off'\]/);
   assert.match(cssSrc, /html\[data-table-density='compact'\] \.gestor-shell table th/);
+
+  // App.tsx e appearancePreferences.ts não deixam tokens claros do Visual Builder sobrescreverem .dark
+  const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  assert.match(appSrc, /if\s*\(!isDarkActive\)\s*\{[\s\S]*?applyVisualAppearanceTokens/);
+  const prefsSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/utils/appearancePreferences.ts'),
+    'utf8'
+  );
+  assert.match(prefsSrc, /NEUTRAL_THEME_VARS[\s\S]*?'--surface'/);
+  assert.match(prefsSrc, /removeProperty\(cssVar\)/);
 
   // TabAppearance: prévia ao vivo, densidade, glass e confirmação inline sem window.confirm
   const appearanceSrc = fs.readFileSync(
@@ -347,3 +445,4 @@ test('Aparência por usuário, densidade de tabela, toggle glass, prévia ao viv
   assert.match(adminSrc, /gestor-header-subnav/);
   assert.match(adminSrc, /<TabAppearance[\s\S]*?userKey=\{appearanceUserKey\}/);
 });
+

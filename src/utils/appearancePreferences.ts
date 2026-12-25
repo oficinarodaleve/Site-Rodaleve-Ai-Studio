@@ -1,6 +1,18 @@
 export type GestorThemeMode = 'light' | 'dark';
 export type AppearanceFontSize = 'compact' | 'normal' | 'large';
 export type AppearanceTableDensity = 'comfortable' | 'compact';
+export type AppearanceCursorStyle =
+  | 'pigmeu'
+  | 'glass-ring'
+  | 'red-dot'
+  | 'classic-rodaleve'
+  | 'off';
+export type AppearanceClickSoundStyle =
+  | 'soft'
+  | 'glass'
+  | 'mechanical'
+  | 'pop'
+  | 'off';
 
 export interface AppearancePreferences {
   gestorTheme: GestorThemeMode;
@@ -9,7 +21,9 @@ export interface AppearancePreferences {
   tableDensity: AppearanceTableDensity;
   glassEnabled: boolean;
   animationsEnabled: boolean;
+  cursorStyle: AppearanceCursorStyle;
   customCursorEnabled: boolean;
+  tabClickSoundStyle: AppearanceClickSoundStyle;
   tabClickSoundEnabled: boolean;
 }
 
@@ -87,7 +101,9 @@ export const DEFAULT_APPEARANCE_PREFERENCES: AppearancePreferences = {
   tableDensity: 'comfortable',
   glassEnabled: true,
   animationsEnabled: true,
+  cursorStyle: 'pigmeu',
   customCursorEnabled: true,
+  tabClickSoundStyle: 'soft',
   tabClickSoundEnabled: true,
 };
 
@@ -96,6 +112,22 @@ export const APPEARANCE_ACTIVE_USER_KEY = 'rodaleve_appearance_active_user_v1';
 export const APPEARANCE_CHANGE_EVENT = 'rodaleve-appearance-change';
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+const VALID_CURSOR_STYLES = new Set<AppearanceCursorStyle>([
+  'pigmeu',
+  'glass-ring',
+  'red-dot',
+  'classic-rodaleve',
+  'off',
+]);
+
+const VALID_SOUND_STYLES = new Set<AppearanceClickSoundStyle>([
+  'soft',
+  'glass',
+  'mechanical',
+  'pop',
+  'off',
+]);
 
 let inMemoryActiveUserKey = '';
 
@@ -156,6 +188,58 @@ export function setActiveAppearanceUser(userKey?: string | null): AppearancePref
   return resolved;
 }
 
+function resolveCursorSettings(
+  raw: Partial<AppearancePreferences> | null | undefined
+): { cursorStyle: AppearanceCursorStyle; customCursorEnabled: boolean } {
+  const rawStyle = raw?.cursorStyle;
+  if (typeof rawStyle === 'string' && VALID_CURSOR_STYLES.has(rawStyle as AppearanceCursorStyle)) {
+    const style = rawStyle as AppearanceCursorStyle;
+    if (style !== 'off' && raw?.customCursorEnabled === false) {
+      return { cursorStyle: 'off', customCursorEnabled: false };
+    }
+    return {
+      cursorStyle: style,
+      customCursorEnabled: style !== 'off',
+    };
+  }
+  if (typeof raw?.customCursorEnabled === 'boolean') {
+    return {
+      cursorStyle: raw.customCursorEnabled ? 'pigmeu' : 'off',
+      customCursorEnabled: raw.customCursorEnabled,
+    };
+  }
+  return {
+    cursorStyle: DEFAULT_APPEARANCE_PREFERENCES.cursorStyle,
+    customCursorEnabled: DEFAULT_APPEARANCE_PREFERENCES.customCursorEnabled,
+  };
+}
+
+function resolveSoundSettings(
+  raw: Partial<AppearancePreferences> | null | undefined
+): { tabClickSoundStyle: AppearanceClickSoundStyle; tabClickSoundEnabled: boolean } {
+  const rawStyle = raw?.tabClickSoundStyle;
+  if (typeof rawStyle === 'string' && VALID_SOUND_STYLES.has(rawStyle as AppearanceClickSoundStyle)) {
+    const style = rawStyle as AppearanceClickSoundStyle;
+    if (style !== 'off' && raw?.tabClickSoundEnabled === false) {
+      return { tabClickSoundStyle: 'off', tabClickSoundEnabled: false };
+    }
+    return {
+      tabClickSoundStyle: style,
+      tabClickSoundEnabled: style !== 'off',
+    };
+  }
+  if (typeof raw?.tabClickSoundEnabled === 'boolean') {
+    return {
+      tabClickSoundStyle: raw.tabClickSoundEnabled ? 'soft' : 'off',
+      tabClickSoundEnabled: raw.tabClickSoundEnabled,
+    };
+  }
+  return {
+    tabClickSoundStyle: DEFAULT_APPEARANCE_PREFERENCES.tabClickSoundStyle,
+    tabClickSoundEnabled: DEFAULT_APPEARANCE_PREFERENCES.tabClickSoundEnabled,
+  };
+}
+
 export function normalizeAppearancePreferences(
   raw: Partial<AppearancePreferences> | null | undefined
 ): AppearancePreferences {
@@ -164,6 +248,9 @@ export function normalizeAppearancePreferences(
     raw?.fontSize === 'compact' || raw?.fontSize === 'large' ? raw.fontSize : 'normal';
   const tableDensity: AppearanceTableDensity =
     raw?.tableDensity === 'compact' ? 'compact' : 'comfortable';
+  const cursor = resolveCursorSettings(raw);
+  const sound = resolveSoundSettings(raw);
+
   return {
     gestorTheme,
     accentColor: sanitizeAccentColor(raw?.accentColor),
@@ -177,14 +264,10 @@ export function normalizeAppearancePreferences(
       typeof raw?.animationsEnabled === 'boolean'
         ? raw.animationsEnabled
         : DEFAULT_APPEARANCE_PREFERENCES.animationsEnabled,
-    customCursorEnabled:
-      typeof raw?.customCursorEnabled === 'boolean'
-        ? raw.customCursorEnabled
-        : DEFAULT_APPEARANCE_PREFERENCES.customCursorEnabled,
-    tabClickSoundEnabled:
-      typeof raw?.tabClickSoundEnabled === 'boolean'
-        ? raw.tabClickSoundEnabled
-        : DEFAULT_APPEARANCE_PREFERENCES.tabClickSoundEnabled,
+    cursorStyle: cursor.cursorStyle,
+    customCursorEnabled: cursor.customCursorEnabled,
+    tabClickSoundStyle: sound.tabClickSoundStyle,
+    tabClickSoundEnabled: sound.tabClickSoundEnabled,
   };
 }
 
@@ -218,9 +301,37 @@ export function saveAppearancePreferences(
   const resolvedUserKey =
     userKey !== undefined ? normalizeAppearanceUserKey(userKey) : getEffectiveActiveUserKey();
 
+  const current = loadAppearancePreferences(resolvedUserKey || undefined);
+  const patch: Partial<AppearancePreferences> = { ...next };
+
+  // Keep enum style & boolean flag synchronized cleanly for partial updates
+  if (patch.cursorStyle !== undefined) {
+    if (patch.customCursorEnabled === undefined) {
+      patch.customCursorEnabled = patch.cursorStyle !== 'off';
+    }
+  } else if (patch.customCursorEnabled !== undefined) {
+    patch.cursorStyle = patch.customCursorEnabled
+      ? current.cursorStyle !== 'off'
+        ? current.cursorStyle
+        : 'pigmeu'
+      : 'off';
+  }
+
+  if (patch.tabClickSoundStyle !== undefined) {
+    if (patch.tabClickSoundEnabled === undefined) {
+      patch.tabClickSoundEnabled = patch.tabClickSoundStyle !== 'off';
+    }
+  } else if (patch.tabClickSoundEnabled !== undefined) {
+    patch.tabClickSoundStyle = patch.tabClickSoundEnabled
+      ? current.tabClickSoundStyle !== 'off'
+        ? current.tabClickSoundStyle
+        : 'soft'
+      : 'off';
+  }
+
   const merged = normalizeAppearancePreferences({
-    ...loadAppearancePreferences(resolvedUserKey || undefined),
-    ...next,
+    ...current,
+    ...patch,
   });
 
   if (typeof window !== 'undefined') {
@@ -285,6 +396,15 @@ export function resolveAccentTokens(accentHex: string, isDark: boolean) {
   };
 }
 
+const NEUTRAL_THEME_VARS = [
+  '--ink',
+  '--ink-muted',
+  '--surface',
+  '--surface-neutral',
+  '--card',
+  '--border',
+] as const;
+
 export function applyAppearancePreferences(
   prefs: AppearancePreferences,
   options?: { isDarkActive?: boolean }
@@ -293,6 +413,14 @@ export function applyAppearancePreferences(
   const root = document.documentElement;
   const isDark = Boolean(options?.isDarkActive ?? root.classList.contains('dark'));
   const tokens = resolveAccentTokens(prefs.accentColor, isDark);
+
+  // When dark mode is active, ensure any inline neutral CSS variables from Visual Builder
+  // never override .dark semantic surface/text tokens.
+  if (isDark) {
+    for (const cssVar of NEUTRAL_THEME_VARS) {
+      root.style.removeProperty(cssVar);
+    }
+  }
 
   root.style.setProperty('--brand', tokens.brand);
   root.style.setProperty('--brand-hover', tokens.hover);
@@ -303,5 +431,6 @@ export function applyAppearancePreferences(
   root.setAttribute('data-table-density', prefs.tableDensity);
   root.setAttribute('data-glass', prefs.glassEnabled ? 'on' : 'off');
   root.setAttribute('data-animations', prefs.animationsEnabled ? 'on' : 'off');
-  root.setAttribute('data-cursor', prefs.customCursorEnabled ? 'on' : 'off');
+  root.setAttribute('data-cursor', prefs.cursorStyle === 'off' ? 'off' : 'on');
+  root.setAttribute('data-cursor-style', prefs.cursorStyle);
 }

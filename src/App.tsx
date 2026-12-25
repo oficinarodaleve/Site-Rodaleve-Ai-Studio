@@ -643,9 +643,22 @@ export default function App() {
   }, [darkMode, route, appearancePrefs]);
 
   useEffect(() => {
-    applyVisualAppearanceTokens(publicData?.visual_builder, publicData?.extra_config);
-    applyAppearancePreferences(appearancePrefs);
-  }, [publicData?.visual_builder, publicData?.extra_config, appearancePrefs]);
+    const normalizedPath = route.replace(/\/+$/, '');
+    const isGestorRoute = route.startsWith('/gestor');
+    const isStandaloneLightRoute =
+      normalizedPath === '/box' ||
+      normalizedPath === '/relatorio' ||
+      normalizedPath === '/seguradoras';
+    const isDarkActive = isStandaloneLightRoute
+      ? false
+      : isGestorRoute
+        ? appearancePrefs.gestorTheme === 'dark'
+        : darkMode;
+    if (!isDarkActive) {
+      applyVisualAppearanceTokens(publicData?.visual_builder, publicData?.extra_config);
+    }
+    applyAppearancePreferences(appearancePrefs, { isDarkActive });
+  }, [publicData?.visual_builder, publicData?.extra_config, appearancePrefs, route, darkMode]);
 
   useEffect(() => {
     const isGestorRoute = route.startsWith('/gestor');
@@ -824,7 +837,8 @@ export default function App() {
   return (
     <>
       <PigmeuCursor
-        enabled={appearancePrefs.customCursorEnabled}
+        enabled={appearancePrefs.customCursorEnabled && appearancePrefs.cursorStyle !== 'off'}
+        cursorStyle={appearancePrefs.cursorStyle}
         animationsEnabled={appearancePrefs.animationsEnabled}
       />
       {!isBox && !isRelatorio && !isSeguradoras && !isGestor && !isLogin && (

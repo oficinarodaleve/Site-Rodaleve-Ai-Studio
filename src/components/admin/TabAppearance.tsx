@@ -5,6 +5,7 @@ import {
   Moon,
   MousePointer2,
   Paintbrush,
+  Play,
   RotateCcw,
   Rows3,
   Sparkles,
@@ -16,6 +17,8 @@ import {
 import {
   ACCENT_PRESETS,
   APPEARANCE_CHANGE_EVENT,
+  type AppearanceClickSoundStyle,
+  type AppearanceCursorStyle,
   type AppearanceFontSize,
   type AppearancePreferences,
   type AppearanceTableDensity,
@@ -24,6 +27,7 @@ import {
   resolveAccentTokens,
   saveAppearancePreferences,
 } from '../../utils/appearancePreferences';
+import { CursorPreviewGraphic } from '../PigmeuCursor';
 import { playTabClickSound } from '../../utils/tabClickSound';
 
 interface TabAppearanceProps {
@@ -52,11 +56,57 @@ const TABLE_DENSITY_OPTIONS: ReadonlyArray<{
   { id: 'compact', label: 'Compacta', desc: 'Mais linhas visíveis na tabela' },
 ];
 
+const CURSOR_STYLE_OPTIONS: ReadonlyArray<{
+  id: AppearanceCursorStyle;
+  label: string;
+  desc: string;
+}> = [
+  {
+    id: 'pigmeu',
+    label: 'Pigmeu (padrão)',
+    desc: 'Seta preta com borda branca e anel vermelho',
+  },
+  {
+    id: 'glass-ring',
+    label: 'Anel glass',
+    desc: 'Aro translúcido com núcleo de precisão',
+  },
+  {
+    id: 'red-dot',
+    label: 'Ponto vermelho',
+    desc: 'Ponto vermelho Honda com halo sutil',
+  },
+  {
+    id: 'classic-rodaleve',
+    label: 'Seta clássica Rodaleve',
+    desc: 'Seta branca com ponta vermelha Honda',
+  },
+  {
+    id: 'off',
+    label: 'Desativado',
+    desc: 'Usar cursor normal do sistema',
+  },
+];
+
+const CLICK_SOUND_OPTIONS: ReadonlyArray<{
+  id: AppearanceClickSoundStyle;
+  label: string;
+  desc: string;
+}> = [
+  { id: 'soft', label: 'Suave (padrão)', desc: 'Toque macio de volume baixo' },
+  { id: 'glass', label: 'Glass', desc: 'Clique cristalino bem sutil' },
+  { id: 'mechanical', label: 'Mecânico', desc: 'Clique tátil curto e seco' },
+  { id: 'pop', label: 'Pop', desc: 'Toque leve e arredondado' },
+  { id: 'off', label: 'Desativado', desc: 'Silencioso ao trocar de aba' },
+];
+
 export function TabAppearance({ userKey, userLabel, onToast }: TabAppearanceProps) {
   const [prefs, setPrefs] = useState<AppearancePreferences>(() =>
     loadAppearancePreferences(userKey)
   );
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [hoveredCursor, setHoveredCursor] = useState<AppearanceCursorStyle | null>(null);
+  const [pressedCursor, setPressedCursor] = useState<AppearanceCursorStyle | null>(null);
 
   useEffect(() => {
     setPrefs(loadAppearancePreferences(userKey));
@@ -78,7 +128,10 @@ export function TabAppearance({ userKey, userLabel, onToast }: TabAppearanceProp
     setPrefs(restored);
     setConfirmResetOpen(false);
     const targetName = userLabel ? ` de ${userLabel}` : '';
-    onToast?.('success', `Aparência${targetName} restaurada para o padrão claro Vermelho Honda.`);
+    onToast?.(
+      'success',
+      `Aparência${targetName} restaurada: padrão claro Vermelho Honda, cursor Pigmeu e som Suave.`
+    );
   };
 
   // Tokens derivados para a prévia ao vivo em tempo real
@@ -92,6 +145,10 @@ export function TabAppearance({ userKey, userLabel, onToast }: TabAppearanceProp
         : 'text-[11px]';
   const previewCellPad = prefs.tableDensity === 'compact' ? 'px-2.5 py-1' : 'px-2.5 py-2';
   const previewGlass = prefs.glassEnabled;
+  const activeCursorLabel =
+    CURSOR_STYLE_OPTIONS.find((c) => c.id === prefs.cursorStyle)?.label || 'Pigmeu (padrão)';
+  const activeSoundLabel =
+    CLICK_SOUND_OPTIONS.find((s) => s.id === prefs.tabClickSoundStyle)?.label || 'Suave (padrão)';
 
   return (
     <section className="space-y-5">
@@ -130,7 +187,7 @@ export function TabAppearance({ userKey, userLabel, onToast }: TabAppearanceProp
           >
             <p className="font-medium text-ink">
               Restaurar apenas as preferências de aparência
-              {userLabel ? ` de ${userLabel}` : ' deste usuário'} para o padrão claro Vermelho Honda?
+              {userLabel ? ` de ${userLabel}` : ' deste usuário'} (Tema claro, Vermelho Honda, cursor Pigmeu e som Suave)?
               Outros usuários não serão afetados.
             </p>
             <div className="flex items-center gap-2">
@@ -152,7 +209,7 @@ export function TabAppearance({ userKey, userLabel, onToast }: TabAppearanceProp
           </div>
         )}
 
-        {/* 1. Prévia ao vivo (mini menu lateral glass, card, tabela e botão) */}
+        {/* 1. Prévia ao vivo (mini menu lateral glass, card, tabela, botão e cursor) */}
         <div className="mt-6 border-t border-border/80 pt-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-xs font-bold uppercase tracking-wider text-ink-muted">
@@ -161,7 +218,8 @@ export function TabAppearance({ userKey, userLabel, onToast }: TabAppearanceProp
             <span className="text-[11px] font-medium text-ink-muted">
               {previewIsDark ? 'Modo Escuro' : 'Modo Claro'} ·{' '}
               {previewGlass ? 'Glass ligado' : 'Sólido'} ·{' '}
-              {prefs.tableDensity === 'compact' ? 'Tabela compacta' : 'Tabela confortável'}
+              {prefs.tableDensity === 'compact' ? 'Tabela compacta' : 'Tabela confortável'} · Cursor:{' '}
+              {activeCursorLabel} · Som: {activeSoundLabel}
             </span>
           </div>
 
@@ -184,7 +242,7 @@ export function TabAppearance({ userKey, userLabel, onToast }: TabAppearanceProp
                 style={{
                   background: previewGlass
                     ? previewIsDark
-                      ? 'linear-gradient(155deg, rgba(34,38,49,0.78), rgba(18,21,28,0.62))'
+                      ? 'linear-gradient(160deg, rgba(24,28,39,0.9), rgba(11,13,19,0.92))'
                       : 'linear-gradient(155deg, rgba(255,255,255,0.85), rgba(255,255,255,0.6))'
                     : previewIsDark
                       ? '#141821'
@@ -192,19 +250,19 @@ export function TabAppearance({ userKey, userLabel, onToast }: TabAppearanceProp
                   backdropFilter: previewGlass ? 'blur(16px)' : 'none',
                   borderColor: previewIsDark
                     ? previewGlass
-                      ? 'rgba(255,255,255,0.16)'
+                      ? 'rgba(255,255,255,0.15)'
                       : '#2B3240'
                     : '#E2E8F0',
                   boxShadow: previewGlass
                     ? previewIsDark
-                      ? 'inset 0 1px 0 rgba(255,255,255,0.18), 0 8px 20px -8px rgba(0,0,0,0.55)'
+                      ? 'inset 0 1px 0 rgba(255,255,255,0.15), 0 8px 20px -8px rgba(0,0,0,0.62)'
                       : 'inset 0 1px 0 rgba(255,255,255,0.95), 0 8px 20px -10px rgba(15,23,42,0.14)'
                     : 'none',
                 }}
               >
                 <div
                   className="mb-0.5 px-2 text-[9px] font-bold uppercase tracking-wider"
-                  style={{ color: previewIsDark ? '#94A3B8' : '#64748B' }}
+                  style={{ color: previewIsDark ? '#CBD5E1' : '#64748B' }}
                 >
                   Menu
                 </div>
@@ -213,7 +271,7 @@ export function TabAppearance({ userKey, userLabel, onToast }: TabAppearanceProp
                   style={{
                     background: previewGlass
                       ? previewIsDark
-                        ? `linear-gradient(135deg, ${previewAccent.brand}42, rgba(18,20,26,0.66))`
+                        ? `linear-gradient(135deg, ${previewAccent.brand}48, rgba(16,19,27,0.84))`
                         : `linear-gradient(135deg, ${previewAccent.brand}20, rgba(255,255,255,0.85))`
                       : previewIsDark
                         ? `${previewAccent.brand}42`
@@ -251,13 +309,13 @@ export function TabAppearance({ userKey, userLabel, onToast }: TabAppearanceProp
                 </div>
               </div>
 
-              {/* Mini Card + Tabela + Botão */}
+              {/* Mini Card + Tabela + Botão + Indicador do Cursor */}
               <div
                 className="flex flex-col gap-2.5 rounded-2xl border p-3"
                 style={{
                   backgroundColor: previewGlass
                     ? previewIsDark
-                      ? 'rgba(20,24,33,0.82)'
+                      ? 'rgba(20,24,33,0.88)'
                       : 'rgba(255,255,255,0.78)'
                     : previewIsDark
                       ? '#141821'
@@ -280,17 +338,33 @@ export function TabAppearance({ userKey, userLabel, onToast }: TabAppearanceProp
                     </div>
                     <div
                       className="text-[10px]"
-                      style={{ color: previewIsDark ? '#94A3B8' : '#64748B' }}
+                      style={{ color: previewIsDark ? '#CBD5E1' : '#64748B' }}
                     >
-                      Visual aplicado em cards, inputs e tabelas
+                      Visual aplicado em cards, inputs, tabelas e cursor
                     </div>
                   </div>
-                  <span
-                    className="inline-flex items-center rounded-full px-3 py-1 text-[10px] font-bold text-white shadow-xs"
-                    style={{ backgroundColor: previewAccent.brand }}
-                  >
-                    Salvar ajuste
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <div
+                      className="flex h-8 w-8 items-center justify-center rounded-lg border"
+                      style={{
+                        borderColor: previewIsDark ? 'rgba(255,255,255,0.12)' : '#E2E8F0',
+                        backgroundColor: previewIsDark ? 'rgba(255,255,255,0.04)' : '#F8FAFC',
+                      }}
+                      title={`Cursor ativo: ${activeCursorLabel}`}
+                    >
+                      <CursorPreviewGraphic
+                        style={prefs.cursorStyle}
+                        hovering
+                        accentHex={previewAccent.brand}
+                      />
+                    </div>
+                    <span
+                      className="inline-flex items-center rounded-full px-3 py-1 text-[10px] font-bold text-white shadow-xs"
+                      style={{ backgroundColor: previewAccent.brand }}
+                    >
+                      Salvar ajuste
+                    </span>
+                  </div>
                 </div>
 
                 <div
@@ -330,7 +404,10 @@ export function TabAppearance({ userKey, userLabel, onToast }: TabAppearanceProp
                     >
                       <div className={`${previewCellPad} font-semibold truncate`}>{model}</div>
                       <div className={`${previewCellPad} truncate`}>{rev}</div>
-                      <div className={`${previewCellPad} text-right font-bold`} style={{ color: previewAccent.text }}>
+                      <div
+                        className={`${previewCellPad} text-right font-bold`}
+                        style={{ color: previewAccent.text }}
+                      >
                         {status}
                       </div>
                     </div>
@@ -425,7 +502,144 @@ export function TabAppearance({ userKey, userLabel, onToast }: TabAppearanceProp
           </div>
         </div>
 
-        {/* 4. Tamanho de fonte + Densidade das tabelas */}
+        {/* 4. Cursor do mouse (desktop) — 5 estilos com prévia ao vivo de cada um */}
+        <div className="mt-6 border-t border-border/80 pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <MousePointer2 className="h-4 w-4 text-brand-text" />
+              <h3 className="text-xs font-bold uppercase tracking-wider text-ink-muted">
+                Cursor do mouse (desktop)
+              </h3>
+            </div>
+            <span className="text-[11px] text-ink-muted">
+              Apenas desktop com ponteiro fino · preserva inputs e celular
+            </span>
+          </div>
+
+          <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+            {CURSOR_STYLE_OPTIONS.map((opt) => {
+              const active = prefs.cursorStyle === opt.id;
+              const isHoveringCard = hoveredCursor === opt.id;
+              const isPressedCard = pressedCursor === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  onMouseEnter={() => setHoveredCursor(opt.id)}
+                  onMouseLeave={() => {
+                    setHoveredCursor((prev) => (prev === opt.id ? null : prev));
+                    setPressedCursor((prev) => (prev === opt.id ? null : prev));
+                  }}
+                  onMouseDown={() => setPressedCursor(opt.id)}
+                  onMouseUp={() => setPressedCursor(null)}
+                  onClick={() =>
+                    updatePref(
+                      {
+                        cursorStyle: opt.id,
+                        customCursorEnabled: opt.id !== 'off',
+                      },
+                      opt.id === 'off'
+                        ? 'Cursor normal do sistema restaurado.'
+                        : `Cursor: ${opt.label}.`
+                    )
+                  }
+                  className={`flex cursor-pointer flex-col justify-between gap-2.5 rounded-xl border p-3 text-left transition-colors ${
+                    active
+                      ? 'border-brand bg-brand-soft/60 ring-1 ring-brand/30'
+                      : 'border-border bg-card hover:border-brand/50'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div
+                      aria-label={`Prévia ao vivo do cursor ${opt.label}`}
+                      className="flex h-11 w-14 items-center justify-center rounded-lg border border-border bg-surface-neutral"
+                    >
+                      <CursorPreviewGraphic
+                        style={opt.id}
+                        hovering={active || isHoveringCard}
+                        pressed={isPressedCard}
+                        accentHex={prefs.accentColor}
+                      />
+                    </div>
+                    {active && <Check className="h-4 w-4 shrink-0 text-brand-text" />}
+                  </div>
+                  <div>
+                    <div className="text-xs font-bold text-ink">{opt.label}</div>
+                    <div className="mt-0.5 text-[11px] leading-snug text-ink-muted">{opt.desc}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 5. Sons de clique das abas + botão Testar som */}
+        <div className="mt-6 border-t border-border/80 pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {prefs.tabClickSoundStyle !== 'off' ? (
+                <Volume2 className="h-4 w-4 text-brand-text" />
+              ) : (
+                <VolumeX className="h-4 w-4 text-ink-muted" />
+              )}
+              <h3 className="text-xs font-bold uppercase tracking-wider text-ink-muted">
+                Som de clique das abas
+              </h3>
+            </div>
+            <button
+              type="button"
+              disabled={prefs.tabClickSoundStyle === 'off'}
+              onClick={() =>
+                playTabClickSound({ style: prefs.tabClickSoundStyle, force: true })
+              }
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold text-ink transition-colors hover:border-brand hover:text-brand-text disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <Play className="h-3.5 w-3.5 text-brand-text" />
+              Testar som
+            </button>
+          </div>
+
+          <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+            {CLICK_SOUND_OPTIONS.map((opt) => {
+              const active = prefs.tabClickSoundStyle === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    updatePref(
+                      {
+                        tabClickSoundStyle: opt.id,
+                        tabClickSoundEnabled: opt.id !== 'off',
+                      },
+                      opt.id === 'off'
+                        ? 'Som de clique das abas desativado.'
+                        : `Som das abas: ${opt.label} (volume baixo).`
+                    );
+                    if (opt.id !== 'off') {
+                      playTabClickSound({ style: opt.id, force: true });
+                    }
+                  }}
+                  className={`flex cursor-pointer items-start justify-between gap-2 rounded-xl border p-3 text-left transition-colors ${
+                    active
+                      ? 'border-brand bg-brand-soft/60 ring-1 ring-brand/30'
+                      : 'border-border bg-card hover:border-brand/50'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-ink">{opt.label}</div>
+                    <div className="mt-0.5 text-[11px] leading-snug text-ink-muted">{opt.desc}</div>
+                  </div>
+                  {active && <Check className="mt-0.5 h-4 w-4 shrink-0 text-brand-text" />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 6. Tamanho de fonte + Densidade das tabelas */}
         <div className="mt-6 grid grid-cols-1 gap-5 border-t border-border/80 pt-5 lg:grid-cols-2">
           <div>
             <div className="flex items-center gap-2">
@@ -499,7 +713,7 @@ export function TabAppearance({ userKey, userLabel, onToast }: TabAppearanceProp
           </div>
         </div>
 
-        {/* 5. Glass, Animações, Cursor Pigmeu e Som de clique */}
+        {/* 7. Efeito Glass + Animações */}
         <div className="mt-6 grid grid-cols-1 gap-3 border-t border-border/80 pt-5 sm:grid-cols-2">
           <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card p-4">
             <div className="flex items-start gap-3">
@@ -563,82 +777,6 @@ export function TabAppearance({ userKey, userLabel, onToast }: TabAppearanceProp
               <span
                 className={`inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${
                   prefs.animationsEnabled ? 'translate-x-5' : 'translate-x-0.5'
-                }`}
-              />
-            </button>
-          </div>
-
-          <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card p-4">
-            <div className="flex items-start gap-3">
-              <MousePointer2 className="mt-0.5 h-5 w-5 shrink-0 text-brand-text" />
-              <div>
-                <div className="text-sm font-bold text-ink">Cursor Pigmeu (desktop)</div>
-                <p className="text-xs text-ink-muted">
-                  Seta preta com borda branca e anel vermelho ao passar em botões. Ao desligar, volta ao cursor normal no site e no Gestor.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={prefs.customCursorEnabled}
-              aria-label="Alternar cursor personalizado"
-              onClick={() =>
-                updatePref(
-                  { customCursorEnabled: !prefs.customCursorEnabled },
-                  !prefs.customCursorEnabled
-                    ? 'Cursor Pigmeu ativado (desktop).'
-                    : 'Cursor normal restaurado.'
-                )
-              }
-              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors ${
-                prefs.customCursorEnabled ? 'bg-brand' : 'bg-ink/25'
-              }`}
-            >
-              <span
-                className={`inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${
-                  prefs.customCursorEnabled ? 'translate-x-5' : 'translate-x-0.5'
-                }`}
-              />
-            </button>
-          </div>
-
-          <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card p-4">
-            <div className="flex items-start gap-3">
-              {prefs.tabClickSoundEnabled ? (
-                <Volume2 className="mt-0.5 h-5 w-5 shrink-0 text-brand-text" />
-              ) : (
-                <VolumeX className="mt-0.5 h-5 w-5 shrink-0 text-ink-muted" />
-              )}
-              <div>
-                <div className="text-sm font-bold text-ink">Som de clique</div>
-                <p className="text-xs text-ink-muted">
-                  Clique curto e suave em volume baixo ao trocar de aba no Gestor (independe das animações).
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={prefs.tabClickSoundEnabled}
-              aria-label="Alternar som de clique nas abas"
-              onClick={() => {
-                const next = !prefs.tabClickSoundEnabled;
-                updatePref(
-                  { tabClickSoundEnabled: next },
-                  next ? 'Som de clique ativado (volume baixo).' : 'Som de clique desativado.'
-                );
-                if (next) {
-                  playTabClickSound({ force: true });
-                }
-              }}
-              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors ${
-                prefs.tabClickSoundEnabled ? 'bg-brand' : 'bg-ink/25'
-              }`}
-            >
-              <span
-                className={`inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${
-                  prefs.tabClickSoundEnabled ? 'translate-x-5' : 'translate-x-0.5'
                 }`}
               />
             </button>
