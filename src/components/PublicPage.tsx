@@ -1434,10 +1434,12 @@ export function PublicPage({
   const segmentNameMap = useMemo(() => {
     const map: Record<string, string> = {};
     for (const seg of data.segments || []) {
+      const rawName = String(seg.name || '').trim();
       map[seg.slug] =
-        seg.slug === 'off_road' && (!seg.name || seg.name === 'off_road' || seg.name === 'Street')
+        /^off[_\s-]*road$/i.test(seg.slug) &&
+        (!rawName || /^off[_\s-]*road$/i.test(rawName) || rawName === 'Street')
           ? 'Off Road'
-          : seg.name;
+          : rawName || seg.slug;
     }
     if (!map.off_road) map.off_road = 'Off Road';
     return map;
@@ -3139,7 +3141,7 @@ export function PublicPage({
                       >
                         <EditableText
                           textKey={`segment_${seg.slug}`}
-                          defaultText={seg.name}
+                          defaultText={segmentNameMap[seg.slug] || seg.name}
                           entry={vbConfig.siteContent[`segment_${seg.slug}`]}
                           isEditMode={isEditMode}
                           onCommit={handleCommitText}

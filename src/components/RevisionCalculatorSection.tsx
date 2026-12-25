@@ -42,6 +42,7 @@ import {
   isPartPricePending,
   NO_PARTS_INSPECTION_NOTICE,
 } from '../utils/pricing';
+import { modelCategoryLabel } from '../utils/modelOrder';
 import {
   DEFAULT_CALCULATOR_SETTINGS,
   LimitingCriterion,
@@ -420,7 +421,14 @@ export function RevisionCalculatorSection({
     const groups = new Map<string, { label: string; items: MotoModel[] }>();
     for (const model of models) {
       const slug = model.segment_slug || 'outros';
-      const label = segNameBySlug.get(slug) || slug;
+      const rawSegName = (segNameBySlug.get(slug) || '').trim();
+      const label =
+        /^off[_\s-]*road$/i.test(slug) &&
+        (!rawSegName || /^off[_\s-]*road$/i.test(rawSegName) || rawSegName === 'Street')
+          ? 'Off Road'
+          : !rawSegName || rawSegName === slug || /^off[_\s-]*road$/i.test(rawSegName)
+            ? modelCategoryLabel({ segment_slug: slug })
+            : rawSegName;
       if (!groups.has(slug)) {
         groups.set(slug, { label, items: [] });
       }
@@ -1521,11 +1529,16 @@ export function RevisionCalculatorSection({
                 <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
                   <div>
                     <p className="text-xs font-bold uppercase tracking-wider text-ink">
-                      {t.estimateGenericTitle(calculation.targetRevision.revisionNumber)}
-                      {selectedModel ? ` · Honda ${selectedModel.name}` : ''}
+                      {isSelectedModelConsultationOnly && selectedModel
+                        ? `Sob consulta · Honda ${selectedModel.name}`
+                        : `${t.estimateGenericTitle(calculation.targetRevision.revisionNumber)}${
+                            selectedModel ? ` · Honda ${selectedModel.name}` : ''
+                          }`}
                     </p>
                     <p className="mt-1.5 text-sm font-normal leading-relaxed text-gray-600 dark:text-gray-300">
-                      {t.estimateGenericDesc}
+                      {isSelectedModelConsultationOnly && selectedModel
+                        ? `Consulte nossa equipe para verificar preço, disponibilidade de peças e prazo de revisão para a Honda ${selectedModel.name}.`
+                        : t.estimateGenericDesc}
                     </p>
                   </div>
                   <button

@@ -396,40 +396,115 @@ export function isInspectionOnlyRevision(
   return !hasMandatory && summary.kitItems.length === 0;
 }
 
-export function isConsultationOnlyModel(
-  model: {
-    id: number;
-    segment_slug?: string | null;
+const CONSULTATION_OFF_ROAD_NAME_RE =
+  /\b(?:crf\s*250\s*f?|crf\s*300\s*f?|trx\s*420|crf\s*450)\b/i;
+
+export interface ConsultationCheckModel {
+  id: number;
+  name?: string | null;
+  segment_slug?: string | null;
+  labor_price?: number | null;
+  oil_liters?: number | null;
+  revisions?: readonly {
+    items?: readonly { price?: number | null; total?: number | null }[] | null;
+    parts?: readonly unknown[] | null;
     labor_price?: number | null;
-    oil_liters?: number | null;
-  },
+    total?: number | null;
+    price?: number | null;
+  }[] | null;
+}
+
+export function isUnderConsultation(
+  model: ConsultationCheckModel,
   revisionParts: readonly RevisionPart[] | null | undefined,
   revisionTmo?: readonly { model_id: number; tmo_hours: number }[] | null,
   partsMap?: Record<string, Part>
 ): boolean {
   if (!model) return false;
-  if (model.labor_price !== null && model.labor_price !== undefined && Number(model.labor_price) > 0) {
-    return false;
-  }
+
+  const isOffRoadConsultationName = CONSULTATION_OFF_ROAD_NAME_RE.test(
+    String(model.name || '')
+  );
+
+  // If the model carries template revision objects, check whether every revision is empty/zero-priced.
+  const hasTemplateRevisions =
+    Array.isArray(model.revisions) && model.revisions.length > 0;
+  const allTemplateRevisionsEmpty =
+    hasTemplateRevisions &&
+    model.revisions!.every((rev) => {
+      if (!rev) return true;
+      const itemCount =
+        (Array.isArray(rev.items) ? rev.items.length : 0) +
+        (Array.isArray(rev.parts) ? rev.parts.length : 0);
+      const revPrice = Number(rev.total ?? rev.price ?? 0);
+      const revLabor = Number(rev.labor_price ?? 0);
+      const itemsWithPrice = Array.isArray(rev.items)
+        ? rev.items.some((it) => Number(it?.total ?? it?.price ?? 0) > 0)
+        : false;
+      return itemCount === 0 && revPrice <= 0 && revLabor <= 0 && !itemsWithPrice;
+    });
+
+  const modelParts = (revisionParts || []).filter((rp) => rp && rp.model_id === model.id);
   const hasPositiveTmo = (revisionTmo || []).some(
     (row) => row && row.model_id === model.id && Number(row.tmo_hours) > 0
   );
-  if (hasPositiveTmo) return false;
+  const hasPositiveLabor =
+    model.labor_price !== null &&
+    model.labor_price !== undefined &&
+    Number(model.labor_price) > 0;
 
-  const modelParts = (revisionParts || []).filter((rp) => rp && rp.model_id === model.id);
-  if (modelParts.length === 0) {
+  let hasMandatoryOrKit = false;
+  let hasPositiveMandatoryOrKitPrice = false;
+
+  if (modelParts.length > 0) {
+    if (partsMap) {
+      for (const rp of modelParts) {
+        const part = partsMap[rp.part_code];
+        if (!part) continue;
+        if (isKitPart(part) || !part.is_optional) {
+          hasMandatoryOrKit = true;
+          if (Number(part.price) > 0) {
+            hasPositiveMandatoryOrKitPrice = true;
+          }
+        }
+      }
+    } else {
+      hasMandatoryOrKit = true;
+    }
+  }
+
+  // CRF 250F / CRF 300F / TRX 420 / CRF 450 without real mandatory/kit items stay under consultation,
+  // even when empty template revisions, TMO 0h rows, or placeholder labor exist.
+  if (isOffRoadConsultationName) {
+    if (!hasMandatoryOrKit) return true;
+    if (partsMap && !hasPositiveMandatoryOrKitPrice && !hasPositiveTmo) return true;
+    return false;
+  }
+
+  // Any model whose revisions array exists and has zero items/prices across every revision
+  // and no real linked revision_parts/TMO is under consultation.
+  if (allTemplateRevisionsEmpty && !hasMandatoryOrKit && !hasPositiveTmo) {
     return true;
   }
-  if (partsMap) {
-    const hasMandatoryOrKit = modelParts.some((rp) => {
-      const part = partsMap[rp.part_code];
-      if (!part) return false;
-      return isKitPart(part) || !part.is_optional;
-    });
-    return !hasMandatoryOrKit;
+
+  if (hasMandatoryOrKit) {
+    if (
+      partsMap &&
+      !hasPositiveMandatoryOrKitPrice &&
+      !hasPositiveTmo &&
+      !hasPositiveLabor &&
+      allTemplateRevisionsEmpty
+    ) {
+      return true;
+    }
+    return false;
   }
-  return false;
+
+  // No mandatory/kit items in revision_parts: only show pricing if there is real positive labor or TMO.
+  return !hasPositiveLabor && !hasPositiveTmo;
 }
+
+export const isConsultationOnlyModel = isUnderConsultation;
 
 export function computeModelRevision(
   modelId: number,
