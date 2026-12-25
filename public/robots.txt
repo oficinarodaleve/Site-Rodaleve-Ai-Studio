@@ -3,6 +3,7 @@ Allow: /
 Disallow: /gestor
 Disallow: /box
 Disallow: /relatorio
+Disallow: /seguradoras
 Disallow: /login
 Disallow: /admin
 Disallow: /api

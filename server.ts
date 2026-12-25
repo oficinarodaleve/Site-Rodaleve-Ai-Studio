@@ -414,10 +414,17 @@ app.use((req, res, next) => {
   const normalized = req.path.replace(/\/+$/, '');
   if (
     normalized === '/box' ||
+    normalized.startsWith('/box/') ||
     normalized === '/relatorio' ||
+    normalized.startsWith('/relatorio/') ||
     normalized === '/seguradoras' ||
+    normalized.startsWith('/seguradoras/') ||
     normalized === '/gestor' ||
-    normalized.startsWith('/gestor/')
+    normalized.startsWith('/gestor/') ||
+    normalized === '/login' ||
+    normalized.startsWith('/login/') ||
+    normalized === '/api' ||
+    normalized.startsWith('/api/')
   ) {
     res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
   }
@@ -6026,6 +6033,10 @@ function upsertHtmlJsonLd(html: string, jsonLdObj: unknown): string {
   return html.replace(/<\/head>/i, `    ${scriptTag}\n  </head>`);
 }
 
+function removeHtmlJsonLd(html: string): string {
+  return html.replace(/\s*<script\s+[^>]*type=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>\s*/gi, '\n    ');
+}
+
 function resolvePublicOrigin(
   seo: Parameters<typeof resolveCanonicalBaseUrl>[0],
   hostHeader: string | undefined
@@ -6169,49 +6180,74 @@ async function startServer() {
       const indexPath = path.join(distDir, 'index.html');
       try {
         let html = fs.readFileSync(indexPath, 'utf8');
-        const normalizedPath = req.path.replace(/\/+$/, '');
-        const isBoxRoute = normalizedPath === '/box';
-        const isRelatorioRoute = normalizedPath === '/relatorio';
-        const isSeguradorasRoute = normalizedPath === '/seguradoras';
-        if (isBoxRoute) {
-          html = html.replace(/<title>[\s\S]*?<\/title>/i, '<title>BOX | Rodaleve</title>');
-          html = upsertHtmlMeta(
-            html,
-            'name',
-            'description',
-            'BOX — Previsão e acompanhamento da oficina Rodaleve.'
-          );
-          html = upsertHtmlMeta(html, 'name', 'robots', 'noindex, nofollow');
-        } else if (isRelatorioRoute) {
-          html = html.replace(/<title>[\s\S]*?<\/title>/i, '<title>Oficina — Relatório | Rodaleve</title>');
-          html = upsertHtmlMeta(
-            html,
-            'name',
-            'description',
-            'Oficina Rodaleve — Performance da oficina, serviços e mercadorias.'
-          );
-          html = upsertHtmlMeta(html, 'name', 'robots', 'noindex, nofollow');
-        } else if (isSeguradorasRoute) {
+        const normalizedPath = req.path.replace(/\/+$/, '') || '/';
+        const restrictedMetaMap: Record<string, { title: string; description: string; canonicalPath: string }> = {
+          '/box': {
+            title: 'BOX | Rodaleve',
+            description: 'Acesso restrito — Acompanhamento interno de oficina Rodaleve.',
+            canonicalPath: '/box',
+          },
+          '/relatorio': {
+            title: 'Relatório Interno | Rodaleve',
+            description: 'Acesso restrito — Relatórios internos da oficina Rodaleve.',
+            canonicalPath: '/relatorio',
+          },
+          '/seguradoras': {
+            title: 'Seguradoras & Associações | Rodaleve',
+            description: 'Acesso restrito — Controle interno de seguradoras e associações Rodaleve.',
+            canonicalPath: '/seguradoras',
+          },
+          '/login': {
+            title: 'Acesso Restrito | Rodaleve',
+            description: 'Área de autenticação exclusiva da equipe autorizada da Rodaleve.',
+            canonicalPath: '/login',
+          },
+          '/gestor': {
+            title: 'Gestor | Rodaleve',
+            description: 'Acesso restrito à equipe autorizada da Rodaleve.',
+            canonicalPath: '/gestor',
+          },
+        };
+        const restrictedKey =
+          normalizedPath === '/gestor' || normalizedPath.startsWith('/gestor/')
+            ? '/gestor'
+            : normalizedPath === '/login' || normalizedPath.startsWith('/login/')
+              ? '/login'
+              : normalizedPath === '/box' || normalizedPath.startsWith('/box/')
+                ? '/box'
+                : normalizedPath === '/relatorio' || normalizedPath.startsWith('/relatorio/')
+                  ? '/relatorio'
+                  : normalizedPath === '/seguradoras' || normalizedPath.startsWith('/seguradoras/')
+                    ? '/seguradoras'
+                    : null;
+        const restrictedMeta = restrictedKey ? restrictedMetaMap[restrictedKey] : null;
+        if (restrictedMeta) {
+          const publicOrigin = resolvePublicOrigin(INITIAL_SEO_SETTINGS, req.get('host'));
+          const canonicalUrl = `${publicOrigin}${restrictedMeta.canonicalPath}`;
           html = html.replace(
             /<title>[\s\S]*?<\/title>/i,
-            '<title>Seguradoras &amp; Associações | Rodaleve</title>'
+            `<title>${escapeHtmlAttr(restrictedMeta.title)}</title>`
           );
-          html = upsertHtmlMeta(
-            html,
-            'name',
-            'description',
-            'Acesso restrito — Controle de OS de Seguradoras e Associações Rodaleve.'
-          );
+          html = upsertHtmlMeta(html, 'name', 'description', restrictedMeta.description);
           html = upsertHtmlMeta(html, 'name', 'robots', 'noindex, nofollow');
-        } else if (req.path.startsWith('/gestor')) {
-          html = html.replace(/<title>[\s\S]*?<\/title>/i, '<title>Gestor Rodaleve</title>');
-          html = upsertHtmlMeta(
-            html,
-            'name',
-            'description',
-            'Gestor Rodaleve — Acesso restrito a funcionários autorizados.'
-          );
-          html = upsertHtmlMeta(html, 'name', 'robots', 'noindex, nofollow');
+          html = removeHtmlMeta(html, 'name', 'keywords');
+          html = upsertHtmlCanonical(html, canonicalUrl);
+          html = upsertHtmlMeta(html, 'property', 'og:type', 'website');
+          html = upsertHtmlMeta(html, 'property', 'og:site_name', 'Rodaleve Honda');
+          html = upsertHtmlMeta(html, 'property', 'og:url', canonicalUrl);
+          html = upsertHtmlMeta(html, 'property', 'og:title', restrictedMeta.title);
+          html = upsertHtmlMeta(html, 'property', 'og:description', restrictedMeta.description);
+          html = removeHtmlMeta(html, 'property', 'og:image');
+          html = removeHtmlMeta(html, 'property', 'og:image:secure_url');
+          html = removeHtmlMeta(html, 'property', 'og:image:type');
+          html = removeHtmlMeta(html, 'property', 'og:image:width');
+          html = removeHtmlMeta(html, 'property', 'og:image:height');
+          html = removeHtmlMeta(html, 'property', 'og:image:alt');
+          html = upsertHtmlMeta(html, 'name', 'twitter:card', 'summary');
+          html = upsertHtmlMeta(html, 'name', 'twitter:title', restrictedMeta.title);
+          html = upsertHtmlMeta(html, 'name', 'twitter:description', restrictedMeta.description);
+          html = removeHtmlMeta(html, 'name', 'twitter:image');
+          html = removeHtmlJsonLd(html);
         } else {
           const payload = await buildPublicBootstrapPayload().catch(() => null);
           const seo = payload?.seo || INITIAL_SEO_SETTINGS;

@@ -263,6 +263,10 @@ export function comparePartCodes(a: string, b: string): number {
 export const DUPLICATE_REVISION_PART_MESSAGE =
   'Esta peça já foi adicionada nesta revisão. Caso precise de mais unidades, altere a quantidade na linha já existente.';
 
+export function formatPartCodeDisplay(code: string | null | undefined): string {
+  return String(code ?? '').replace(/-/g, '');
+}
+
 export function normalizeRevisionPartCodeKey(code: string): string {
   const trimmed = String(code || '').trim().toUpperCase();
   const compact = trimmed.replace(/[\s-]+/g, '');
@@ -390,6 +394,41 @@ export function isInspectionOnlyRevision(
 ): boolean {
   const hasMandatory = summary.items.some(({ part }) => !part.is_optional);
   return !hasMandatory && summary.kitItems.length === 0;
+}
+
+export function isConsultationOnlyModel(
+  model: {
+    id: number;
+    segment_slug?: string | null;
+    labor_price?: number | null;
+    oil_liters?: number | null;
+  },
+  revisionParts: readonly RevisionPart[] | null | undefined,
+  revisionTmo?: readonly { model_id: number; tmo_hours: number }[] | null,
+  partsMap?: Record<string, Part>
+): boolean {
+  if (!model) return false;
+  if (model.labor_price !== null && model.labor_price !== undefined && Number(model.labor_price) > 0) {
+    return false;
+  }
+  const hasPositiveTmo = (revisionTmo || []).some(
+    (row) => row && row.model_id === model.id && Number(row.tmo_hours) > 0
+  );
+  if (hasPositiveTmo) return false;
+
+  const modelParts = (revisionParts || []).filter((rp) => rp && rp.model_id === model.id);
+  if (modelParts.length === 0) {
+    return true;
+  }
+  if (partsMap) {
+    const hasMandatoryOrKit = modelParts.some((rp) => {
+      const part = partsMap[rp.part_code];
+      if (!part) return false;
+      return isKitPart(part) || !part.is_optional;
+    });
+    return !hasMandatoryOrKit;
+  }
+  return false;
 }
 
 export function computeModelRevision(

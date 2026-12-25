@@ -22,6 +22,7 @@ import {
   findRevisionPartIndexByCode,
   formatBRL,
   formatLitersPT,
+  formatPartCodeDisplay,
   formatTmoHours,
   isKitPart,
   isPartPricePending,
@@ -888,7 +889,7 @@ export function TabRevisions({
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <p className="text-xs font-semibold text-ink">
-                                    {part?.description || item.part_code}
+                                    {part?.description || formatPartCodeDisplay(item.part_code)}
                                     {part?.is_optional &&
                                       !(part.description || '').toLowerCase().includes('[opcional]') && (
                                         <span className="ml-1.5 text-[11px] font-normal text-ink-muted">
@@ -908,7 +909,7 @@ export function TabRevisions({
                                   )}
                                 </div>
                                 <p className="font-mono text-[11px] text-ink-muted">
-                                  {item.part_code} · Unitário:{' '}
+                                  {formatPartCodeDisplay(item.part_code)} · Unitário:{' '}
                                   {isPending
                                     ? 'Preço pendente'
                                     : part
@@ -934,7 +935,7 @@ export function TabRevisions({
                                     onChange={(e) =>
                                       handleQuantityChange(model.id, origIdx, Number(e.target.value))
                                     }
-                                    aria-label={`Quantidade de ${part?.description || item.part_code}`}
+                                    aria-label={`Quantidade de ${part?.description || formatPartCodeDisplay(item.part_code)}`}
                                     className={`w-20 rounded-lg border px-2.5 py-1.5 text-right text-xs font-semibold text-ink tabular-nums focus:outline-none ${
                                       isHighlighted
                                         ? 'border-brand bg-brand-soft ring-2 ring-brand/45'
@@ -1010,7 +1011,7 @@ export function TabRevisions({
                       >
                         {sortedParts.map((p) => (
                           <option key={p.code} value={p.code}>
-                            {p.code.replace(/-/g, '')} — {p.description} ({formatBRL(p.price)}
+                            {formatPartCodeDisplay(p.code)} — {p.description} ({formatBRL(p.price)}
                             {p.unit === 'ML' ? '/100ml' : `/${p.unit}`})
                           </option>
                         ))}

@@ -7,6 +7,7 @@ import {
   comparePartNamesPT,
   formatBRL,
   formatDateTimeBR,
+  formatPartCodeDisplay,
   isKitPart,
   isPartPricePending,
 } from '../../utils/pricing';
@@ -297,7 +298,7 @@ export function TabPricesParts({
     if (emptyUnitRow) {
       onToast(
         'error',
-        `Informe a unidade personalizada para a peça ${emptyUnitRow.code}.`
+        `Informe a unidade personalizada para a peça ${formatPartCodeDisplay(emptyUnitRow.code)}.`
       );
       return;
     }
@@ -369,7 +370,7 @@ export function TabPricesParts({
       await onSaved();
       onToast(
         'success',
-        `Preço de contingência (${formatBRL(fallbackVal)}) aplicado em ${targetRow.code}.`
+        `Preço de contingência (${formatBRL(fallbackVal)}) aplicado em ${formatPartCodeDisplay(targetRow.code)}.`
       );
     } catch (err) {
       onToast('error', err instanceof Error ? err.message : 'Erro ao aplicar contingência.');
@@ -481,7 +482,7 @@ export function TabPricesParts({
                     Peças operando em modo contingência ({syncLog.contingencyCodes.length}):
                   </p>
                   <p className="mt-0.5 font-mono text-[11px] break-words">
-                    {syncLog.contingencyCodes.join(', ')}
+                    {syncLog.contingencyCodes.map(formatPartCodeDisplay).join(', ')}
                   </p>
                 </div>
               )}
@@ -492,7 +493,7 @@ export function TabPricesParts({
                     Não encontradas no ERP MicroWork ({syncLog.notFoundCodes.length}):
                   </p>
                   <p className="mt-0.5 font-mono text-[11px] break-words">
-                    {syncLog.notFoundCodes.join(', ')}
+                    {syncLog.notFoundCodes.map(formatPartCodeDisplay).join(', ')}
                   </p>
                 </div>
               )}
@@ -503,7 +504,7 @@ export function TabPricesParts({
                     Sem registro para a empresa configurada ({syncLog.companyNotFoundCodes.length}):
                   </p>
                   <p className="mt-0.5 font-mono text-[11px] break-words">
-                    {syncLog.companyNotFoundCodes.join(', ')}
+                    {syncLog.companyNotFoundCodes.map(formatPartCodeDisplay).join(', ')}
                   </p>
                 </div>
               )}
@@ -514,7 +515,7 @@ export function TabPricesParts({
                     Com ValorBaseVenda zerado ou nulo no ERP ({syncLog.zeroOrNullCodes.length}):
                   </p>
                   <p className="mt-0.5 font-mono text-[11px] break-words">
-                    {syncLog.zeroOrNullCodes.join(', ')}
+                    {syncLog.zeroOrNullCodes.map(formatPartCodeDisplay).join(', ')}
                   </p>
                 </div>
               )}
@@ -527,7 +528,7 @@ export function TabPricesParts({
                   <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px]">
                     {syncLog.errorDetails.map((errItem, idx) => (
                       <li key={`${errItem.code}-${idx}`}>
-                        <span className="font-mono font-semibold">{errItem.code}</span>:{' '}
+                        <span className="font-mono font-semibold">{formatPartCodeDisplay(errItem.code)}</span>:{' '}
                         {errItem.detail}
                       </li>
                     ))}
@@ -541,7 +542,7 @@ export function TabPricesParts({
                     Códigos atualizados ({syncLog.updatedCodes.length}):
                   </p>
                   <p className="mt-0.5 font-mono text-[11px] break-words">
-                    {syncLog.updatedCodes.join(', ')}
+                    {syncLog.updatedCodes.map(formatPartCodeDisplay).join(', ')}
                   </p>
                 </div>
               )}
@@ -772,7 +773,7 @@ export function TabPricesParts({
                     <td className="px-4 py-2.5 align-top">
                       <input
                         type="text"
-                        value={row.code.replace(/-/g, '')}
+                        value={formatPartCodeDisplay(row.code)}
                         disabled={readOnly}
                         onChange={(e) =>
                           updateRow(row.original_code, { code: e.target.value })
@@ -926,7 +927,7 @@ export function TabPricesParts({
                               min={0}
                               disabled={readOnly}
                               placeholder="0,00"
-                              aria-label={`Preço manual de contingência para ${row.code}`}
+                              aria-label={`Preço manual de contingência para ${formatPartCodeDisplay(row.code)}`}
                               value={
                                 row.manual_fallback_price !== null &&
                                 row.manual_fallback_price !== undefined

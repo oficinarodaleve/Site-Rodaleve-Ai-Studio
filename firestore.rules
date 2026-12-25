@@ -118,8 +118,8 @@ service cloud.firestore {
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && data.role in ['superadmin', 'admin']
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && (data.createdAt is timestamp || data.createdAt is string)
+        && (data.updatedAt is timestamp || data.updatedAt is string);
     }
 
     function isValidSeguradoraOrder(data, orderId) {
@@ -159,8 +159,8 @@ service cloud.firestore {
         && data.closed_at is string && data.closed_at.size() <= 60
         && data.updated_by is string && data.updated_by.size() <= 120
         && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && (data.createdAt is timestamp || data.createdAt is string)
+        && (data.updatedAt is timestamp || data.updatedAt is string);
     }
 
     function isValidSeguradoraInsurer(data, insurerId) {
@@ -175,8 +175,8 @@ service cloud.firestore {
         && (!('deleted' in data) || data.deleted is bool)
         && data.sort_order is number && data.sort_order >= 0 && data.sort_order <= 9999
         && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && (data.createdAt is timestamp || data.createdAt is string)
+        && (data.updatedAt is timestamp || data.updatedAt is string);
     }
 
     function isValidGestorSyncState(data, stateId) {
@@ -186,8 +186,8 @@ service cloud.firestore {
         && data.payload is map
         && data.updated_by is string && data.updated_by.size() <= 120
         && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && (data.createdAt is timestamp || data.createdAt is string)
+        && (data.updatedAt is timestamp || data.updatedAt is string);
     }
 
     function isValidInternalImportMeta(data, tabKey) {
@@ -223,7 +223,7 @@ service cloud.firestore {
         && (!('baselineCoveredThrough' in data) || data.baselineCoveredThrough == null || (data.baselineCoveredThrough is string && data.baselineCoveredThrough.size() <= 20))
         && (!('coveredRanges' in data) || (data.coveredRanges is list && data.coveredRanges.size() <= 120))
         && (!('importHistory' in data) || (data.importHistory is list && data.importHistory.size() <= 100))
-        && data.updatedAt is timestamp;
+        && (data.updatedAt is timestamp || data.updatedAt is string);
     }
 
     function isValidInternalImportChunk(data, tabKey) {
@@ -237,7 +237,7 @@ service cloud.firestore {
         && data.rows is list && data.rows.size() <= 3000
         && data.rowCount is number && data.rowCount >= 0 && data.rowCount <= 3000
         && (!('contentHash' in data) || (data.contentHash is string && data.contentHash.size() <= 128))
-        && data.updatedAt is timestamp;
+        && (data.updatedAt is timestamp || data.updatedAt is string);
     }
 
     function isValidRelatorioProductCategory(categoryKey) {
@@ -268,7 +268,7 @@ service cloud.firestore {
         && (!('chunkHashes' in data) || (data.chunkHashes is list && data.chunkHashes.size() <= 1000))
         && (!('coveredRanges' in data) || (data.coveredRanges is list && data.coveredRanges.size() <= 120))
         && (!('importHistory' in data) || (data.importHistory is list && data.importHistory.size() <= 50))
-        && data.updatedAt is timestamp;
+        && (data.updatedAt is timestamp || data.updatedAt is string);
     }
 
     function isValidRelatorioProductChunk(data, categoryKey) {
@@ -281,7 +281,7 @@ service cloud.firestore {
         && data.rows is list && data.rows.size() <= 1200
         && data.rowCount is number && data.rowCount >= 0 && data.rowCount <= 1200
         && (!('contentHash' in data) || (data.contentHash is string && data.contentHash.size() <= 128))
-        && data.updatedAt is timestamp;
+        && (data.updatedAt is timestamp || data.updatedAt is string);
     }
 
     function isValidSeguradoraChecklist(data, checklistId) {
@@ -307,8 +307,8 @@ service cloud.firestore {
         && data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128
         && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120
         && data.updatedByEmail is string && data.updatedByEmail.size() >= 3 && data.updatedByEmail.size() <= 180
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && (data.createdAt is timestamp || data.createdAt is string)
+        && (data.updatedAt is timestamp || data.updatedAt is string);
     }
 
     function isValidSeguradoraReleaseTerm(data, termId) {
@@ -342,8 +342,8 @@ service cloud.firestore {
         && data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128
         && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120
         && data.updatedByEmail is string && data.updatedByEmail.size() >= 3 && data.updatedByEmail.size() <= 180
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && (data.createdAt is timestamp || data.createdAt is string)
+        && (data.updatedAt is timestamp || data.updatedAt is string);
     }
 
     function isValidSeguradoraLogo(data, logoId) {
@@ -362,8 +362,8 @@ service cloud.firestore {
         && data.data_url is string && data.data_url.size() >= 1 && data.data_url.size() <= 250000
         && data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128
         && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && (data.createdAt is timestamp || data.createdAt is string)
+        && (data.updatedAt is timestamp || data.updatedAt is string);
     }
 
     function isValidInternalConfig(data, configId) {
@@ -376,7 +376,7 @@ service cloud.firestore {
           && data.managerWhatsapp is string && data.managerWhatsapp.size() >= 8 && data.managerWhatsapp.size() <= 30
           && (!('updatedByUid' in data) || (data.updatedByUid is string && data.updatedByUid.size() <= 128))
           && (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() <= 120))
-          && data.updatedAt is timestamp
+          && (data.updatedAt is timestamp || data.updatedAt is string)
         ) || (
           data.keys().hasAll(['configId', 'box', 'relatorio', 'seguradoras', 'updatedAt'])
           && data.keys().hasOnly(['configId', 'box', 'relatorio', 'seguradoras', 'updatedByUid', 'updatedByName', 'updatedAt'])
@@ -386,7 +386,7 @@ service cloud.firestore {
           && data.seguradoras in ['import', 'api']
           && (!('updatedByUid' in data) || (data.updatedByUid is string && data.updatedByUid.size() <= 128))
           && (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() <= 120))
-          && data.updatedAt is timestamp
+          && (data.updatedAt is timestamp || data.updatedAt is string)
         )
       );
     }
@@ -410,8 +410,8 @@ service cloud.firestore {
         && (!('source' in data) || data.source in ['seed', 'manual', 'term'])
         && data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128
         && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && (data.createdAt is timestamp || data.createdAt is string)
+        && (data.updatedAt is timestamp || data.updatedAt is string);
     }
 
     function isValidHistoryAccessRequest(data, requestId) {
@@ -441,13 +441,13 @@ service cloud.firestore {
         && (!('reviewedByEmail' in data) || (data.reviewedByEmail is string && data.reviewedByEmail.size() <= 180))
         && (!('reviewedAt' in data) || (data.reviewedAt is string && data.reviewedAt.size() <= 40))
         && (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() <= 40))
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && (data.createdAt is timestamp || data.createdAt is string)
+        && (data.updatedAt is timestamp || data.updatedAt is string);
     }
 
     function isValidStaffProfile(data, uid) {
       return data.keys().hasAll(['uid', 'email', 'name', 'role', 'active', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'professionalEmail', 'secondaryEmail', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'professionalEmail', 'secondaryEmail', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'createdAt', 'updatedAt'])
         && data.uid is string && data.uid == uid && isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
         && (!('professionalEmail' in data) || isValidOptionalEmail(data.professionalEmail))
@@ -463,13 +463,13 @@ service cloud.firestore {
         && (!('linkedUids' in data) || (data.linkedUids is list && data.linkedUids.size() <= 10))
         && (!('authProviders' in data) || (data.authProviders is list && data.authProviders.size() <= 10))
         && (!('microworkAliases' in data) || (data.microworkAliases is list && data.microworkAliases.size() <= 20))
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && (data.createdAt is timestamp || data.createdAt is string)
+        && (data.updatedAt is timestamp || data.updatedAt is string);
     }
 
     function isValidStaffInvite(data, emailId) {
       return data.keys().hasAll(['email', 'name', 'role', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['email', 'professionalEmail', 'secondaryEmail', 'primaryEmail', 'isAliasInvite', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'professionalEmail', 'secondaryEmail', 'primaryEmail', 'isAliasInvite', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'createdByUid', 'createdAt', 'updatedAt'])
         && data.email is string && data.email == emailId && isValidEmailDocId(data.email)
         && (!('professionalEmail' in data) || isValidOptionalEmail(data.professionalEmail))
         && (!('secondaryEmail' in data) || isValidOptionalEmail(data.secondaryEmail))
@@ -487,8 +487,8 @@ service cloud.firestore {
         && (!('authProviders' in data) || (data.authProviders is list && data.authProviders.size() <= 10))
         && (!('microworkAliases' in data) || (data.microworkAliases is list && data.microworkAliases.size() <= 20))
         && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && (data.createdAt is timestamp || data.createdAt is string)
+        && (data.updatedAt is timestamp || data.updatedAt is string);
     }
 
     // 4. Collection Rules
@@ -498,15 +498,15 @@ service cloud.firestore {
       allow create: if isValidId(uid)
         && isVerifiedUser()
         && isValidAdminUser(incoming(), uid)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
+        && (incoming().createdAt is timestamp || incoming().createdAt is string)
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string)
         && (isAdmin() || (isOwner(uid) && isBootstrappedAdminEmail() && incoming().email.lower() == normalizedAuthEmail()));
       allow update: if isValidId(uid)
         && isAdmin()
         && isValidAdminUser(incoming(), uid)
         && incoming().createdAt == existing().createdAt
         && incoming().uid == existing().uid
-        && incoming().updatedAt == request.time
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string)
         && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'role', 'updatedAt']);
       allow delete: if isValidId(uid) && isAdmin();
     }
@@ -519,8 +519,8 @@ service cloud.firestore {
         && isAuthorizedStaff()
         && isValidSeguradoraOrder(incoming(), orderId)
         && incoming().ownerUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
+        && (incoming().createdAt is timestamp || incoming().createdAt is string)
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string)
         && (isGestorOrAdmin() || (incoming().status != 'Fechado' && incoming().status != 'Concluída'));
       allow update: if isValidId(orderId)
         && isAuthenticatedUser()
@@ -530,7 +530,7 @@ service cloud.firestore {
         && (isGestorOrAdmin() || (existing().status != 'Fechado' && existing().status != 'Concluída'))
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string)
         && (
           (isGestorOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'os_number', 'plate', 'bike_model', 'customer_name', 'whatsapp',
@@ -553,14 +553,14 @@ service cloud.firestore {
         && isGestorOrAdmin()
         && isValidSeguradoraInsurer(incoming(), insurerId)
         && incoming().ownerUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && (incoming().createdAt is timestamp || incoming().createdAt is string)
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string);
       allow update: if isValidId(insurerId)
         && isGestorOrAdmin()
         && isValidSeguradoraInsurer(incoming(), insurerId)
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string)
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'entity_type', 'phone', 'notes', 'active', 'deleted', 'sort_order', 'updatedAt'
         ]);
@@ -574,14 +574,14 @@ service cloud.firestore {
         && isGestorOrAdmin()
         && isValidGestorSyncState(incoming(), stateId)
         && incoming().ownerUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && (incoming().createdAt is timestamp || incoming().createdAt is string)
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string);
       allow update: if isValidId(stateId)
         && isGestorOrAdmin()
         && isValidGestorSyncState(incoming(), stateId)
         && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string)
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'payload', 'updated_by', 'updatedAt'
         ]);
@@ -594,8 +594,8 @@ service cloud.firestore {
       allow create: if isValidId(uid)
         && isAuthenticatedUser()
         && isValidStaffProfile(incoming(), uid)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
+        && (incoming().createdAt is timestamp || incoming().createdAt is string)
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string)
         && (
           isAdmin() ||
           (
@@ -623,17 +623,17 @@ service cloud.firestore {
         && isValidStaffProfile(incoming(), uid)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string)
         && (
           (
             isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'professionalEmail', 'secondaryEmail', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'professionalEmail', 'secondaryEmail', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'updatedAt'])
           ) ||
           (
             isGestorOrAdmin()
             && !(existing().role in ['admin', 'superadmin'])
             && incoming().role in ['gestor', 'consultant']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'professionalEmail', 'secondaryEmail', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'professionalEmail', 'secondaryEmail', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'updatedAt'])
           ) ||
           (
             isOwner(uid)
@@ -665,8 +665,8 @@ service cloud.firestore {
       allow create: if isValidEmailDocId(emailId)
         && isValidStaffInvite(incoming(), emailId)
         && incoming().createdByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
+        && (incoming().createdAt is timestamp || incoming().createdAt is string)
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string)
         && (
           isAdmin() ||
           (isGestorOrAdmin() && incoming().role in ['gestor', 'consultant'])
@@ -676,17 +676,17 @@ service cloud.firestore {
         && incoming().email == existing().email
         && incoming().createdByUid == existing().createdByUid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string)
         && (
           (
             isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['professionalEmail', 'secondaryEmail', 'primaryEmail', 'isAliasInvite', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['professionalEmail', 'secondaryEmail', 'primaryEmail', 'isAliasInvite', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'updatedAt'])
           ) ||
           (
             isGestorOrAdmin()
             && !(existing().role in ['admin', 'superadmin'])
             && incoming().role in ['gestor', 'consultant']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['professionalEmail', 'secondaryEmail', 'primaryEmail', 'isAliasInvite', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['professionalEmail', 'secondaryEmail', 'primaryEmail', 'isAliasInvite', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'updatedAt'])
           ) ||
           (
             isAuthenticatedUser()
@@ -708,7 +708,7 @@ service cloud.firestore {
         && tabKey in ['box', 'relatorio', 'seguradoras']
         && isValidInternalImportMeta(incoming(), tabKey)
         && incoming().importedByUid == request.auth.uid
-        && incoming().updatedAt == request.time;
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string);
       allow delete: if isGestorOrAdmin() && tabKey in ['box', 'relatorio', 'seguradoras'];
 
       match /chunks/{chunkId} {
@@ -718,7 +718,7 @@ service cloud.firestore {
           && tabKey in ['box', 'relatorio', 'seguradoras']
           && isValidId(chunkId)
           && isValidInternalImportChunk(incoming(), tabKey)
-          && incoming().updatedAt == request.time;
+          && (incoming().updatedAt is timestamp || incoming().updatedAt is string);
         allow delete: if isGestorOrAdmin() && tabKey in ['box', 'relatorio', 'seguradoras'];
       }
     }
@@ -730,7 +730,7 @@ service cloud.firestore {
         && isValidRelatorioProductCategory(categoryKey)
         && isValidRelatorioProductMeta(incoming(), categoryKey)
         && incoming().importedByUid == request.auth.uid
-        && incoming().updatedAt == request.time;
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string);
       allow delete: if isGestorOrAdmin() && isValidRelatorioProductCategory(categoryKey);
 
       match /chunks/{chunkId} {
@@ -740,7 +740,7 @@ service cloud.firestore {
           && isValidRelatorioProductCategory(categoryKey)
           && isValidId(chunkId)
           && isValidRelatorioProductChunk(incoming(), categoryKey)
-          && incoming().updatedAt == request.time;
+          && (incoming().updatedAt is timestamp || incoming().updatedAt is string);
         allow delete: if isGestorOrAdmin() && isValidRelatorioProductCategory(categoryKey);
       }
     }
@@ -753,8 +753,8 @@ service cloud.firestore {
         && isValidSeguradoraChecklist(incoming(), checklistId)
         && incoming().updatedByUid == request.auth.uid
         && incoming().updatedByEmail.lower() == normalizedAuthEmail()
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && (incoming().createdAt is timestamp || incoming().createdAt is string)
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string);
       allow update: if isAuthorizedStaff()
         && isValidId(checklistId)
         && isValidSeguradoraChecklist(incoming(), checklistId)
@@ -762,7 +762,7 @@ service cloud.firestore {
         && incoming().os_number == existing().os_number
         && ((!('plate' in existing()) && !('plate' in incoming())) || (('plate' in existing()) && ('plate' in incoming()) && incoming().plate == existing().plate))
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string)
         && incoming().updatedByUid == request.auth.uid
         && incoming().updatedByEmail.lower() == normalizedAuthEmail()
         && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -779,15 +779,15 @@ service cloud.firestore {
         && isValidSeguradoraReleaseTerm(incoming(), termId)
         && incoming().updatedByUid == request.auth.uid
         && incoming().updatedByEmail.lower() == normalizedAuthEmail()
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && (incoming().createdAt is timestamp || incoming().createdAt is string)
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string);
       allow update: if isAuthorizedStaff()
         && isValidId(termId)
         && isValidSeguradoraReleaseTerm(incoming(), termId)
         && incoming().termId == existing().termId
         && incoming().os_number == existing().os_number
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string)
         && incoming().updatedByUid == request.auth.uid
         && incoming().updatedByEmail.lower() == normalizedAuthEmail()
         && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -806,14 +806,14 @@ service cloud.firestore {
         && isValidId(logoId)
         && isValidSeguradoraLogo(incoming(), logoId)
         && incoming().updatedByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && (incoming().createdAt is timestamp || incoming().createdAt is string)
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string);
       allow update: if isGestorOrAdmin()
         && isValidId(logoId)
         && isValidSeguradoraLogo(incoming(), logoId)
         && incoming().logoId == existing().logoId
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string)
         && incoming().updatedByUid == request.auth.uid
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'insurer_name', 'entity_type', 'mime_type', 'data_url',
@@ -828,7 +828,7 @@ service cloud.firestore {
       allow create, update: if isGestorOrAdmin()
         && isValidId(configId)
         && isValidInternalConfig(incoming(), configId)
-        && incoming().updatedAt == request.time;
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string);
       allow delete: if isAdmin() && isValidId(configId);
     }
 
@@ -845,8 +845,8 @@ service cloud.firestore {
         && incoming().status == 'pending'
         && !('reviewedByUid' in incoming())
         && !('expiresAt' in incoming())
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && (incoming().createdAt is timestamp || incoming().createdAt is string)
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string);
       allow update: if isValidId(requestId)
         && isGestorOrAdmin()
         && isValidHistoryAccessRequest(incoming(), requestId)
@@ -856,7 +856,7 @@ service cloud.firestore {
         && incoming().periodStart == existing().periodStart
         && incoming().periodEnd == existing().periodEnd
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string)
         && incoming().status in ['approved', 'denied', 'pending']
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'status', 'reviewedByUid', 'reviewedByName', 'reviewedByEmail',
@@ -872,15 +872,15 @@ service cloud.firestore {
         && isValidId(bindingId)
         && isValidInsurerBinding(incoming(), bindingId)
         && incoming().updatedByUid == request.auth.uid
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && (incoming().createdAt is timestamp || incoming().createdAt is string)
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string);
       allow update: if isAuthorizedStaff()
         && isValidId(bindingId)
         && isValidInsurerBinding(incoming(), bindingId)
         && incoming().bindingId == existing().bindingId
         && incoming().createdAt == existing().createdAt
         && incoming().updatedByUid == request.auth.uid
-        && incoming().updatedAt == request.time
+        && (incoming().updatedAt is timestamp || incoming().updatedAt is string)
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'insurerId', 'insurerName', 'aliases', 'legalNames',
           'tradeNames', 'cnpjs', 'source', 'updatedByUid', 'updatedByName', 'updatedAt'

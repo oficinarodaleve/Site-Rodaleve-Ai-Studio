@@ -625,7 +625,8 @@ export default function App() {
     const isStandaloneRoute =
       normalizedPath === '/box' ||
       normalizedPath === '/relatorio' ||
-      normalizedPath === '/seguradoras';
+      normalizedPath === '/seguradoras' ||
+      normalizedPath === '/login';
     const langMeta = LANGUAGE_META[language] || LANGUAGE_META.pt;
     document.documentElement.lang = isGestorRoute || isStandaloneRoute ? 'pt-BR' : langMeta.htmlLang;
   }, [language, route]);
@@ -710,6 +711,7 @@ export default function App() {
   const isBox = !blockedInternalOnPublicHost && normalizedRoute === '/box';
   const isRelatorio = !blockedInternalOnPublicHost && normalizedRoute === '/relatorio';
   const isSeguradoras = !blockedInternalOnPublicHost && normalizedRoute === '/seguradoras';
+  const isLogin = !blockedInternalOnPublicHost && normalizedRoute === '/login';
 
   useEffect(() => {
     if (blockedInternalOnPublicHost && typeof window !== 'undefined') {
@@ -780,7 +782,7 @@ export default function App() {
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    if (isBox || isRelatorio || isSeguradoras || isGestor) {
+    if (isBox || isRelatorio || isSeguradoras || isGestor || isLogin) {
       let meta = document.head.querySelector('meta[name="robots"]') as HTMLMetaElement | null;
       if (!meta) {
         meta = document.createElement('meta');
@@ -789,11 +791,11 @@ export default function App() {
       }
       meta.setAttribute('content', 'noindex, nofollow');
     }
-  }, [isBox, isRelatorio, isSeguradoras, isGestor]);
+  }, [isBox, isRelatorio, isSeguradoras, isGestor, isLogin]);
 
   return (
     <>
-      {!isBox && !isRelatorio && !isSeguradoras && !isGestor && (
+      {!isBox && !isRelatorio && !isSeguradoras && !isGestor && !isLogin && (
         <SeoHeadSync
           seo={publicData?.seo ?? null}
           faqs={publicData?.faqs ?? []}
@@ -801,21 +803,23 @@ export default function App() {
         />
       )}
 
-      {(isBox || isRelatorio || isSeguradoras) && (
+      {(isBox || isRelatorio || isSeguradoras || isGestor || isLogin) && (
         <PanelSeoHeadSync
           pageSeo={
             isBox
               ? panelModules?.box_seo ?? null
               : isRelatorio
                 ? panelModules?.relatorio_seo ?? null
-                : panelModules?.seguradoras_seo ?? null
+                : isSeguradoras
+                  ? panelModules?.seguradoras_seo ?? null
+                  : null
           }
           seo={publicData?.seo ?? null}
-          routePath={normalizedRoute}
+          routePath={isGestor ? '/gestor' : normalizedRoute}
         />
       )}
 
-      {gmpQuotaExceeded && !isGestor && !isBox && !isRelatorio && !isSeguradoras && (
+      {gmpQuotaExceeded && !isGestor && !isLogin && !isBox && !isRelatorio && !isSeguradoras && (
         <div className="sticky top-0 z-50 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-center text-xs text-amber-900 shadow-sm md:text-sm">
           <span>
             Google Maps Platform quota reached. If you are the app owner, visit{' '}
@@ -964,11 +968,39 @@ export default function App() {
                 logoUrl={panelLogoUrl}
                 authUser={authUser}
                 seoConfig={panelModules?.box_seo}
+                catalogModels={publicData?.models || []}
                 onNavigate={navigate}
                 onPanelAuthExpired={handlePanelAuthExpired}
                 onLogoutPanel={handlePanelLogout}
               />
             )}
+          </Suspense>
+        </ErrorBoundary>
+      ) : isLogin ? (
+        <ErrorBoundary
+          screenName="Acesso Restrito | Rodaleve"
+          onReset={() => {
+            setError(null);
+          }}
+        >
+          <Suspense
+            fallback={
+              <div className="flex min-h-screen items-center justify-center bg-surface text-sm font-medium text-ink-muted">
+                Carregando acesso...
+              </div>
+            }
+          >
+            <AdminLogin
+              logoUrl={panelLogoUrl}
+              onSuccess={(loggedUser) => {
+                setAuthUser(loggedUser);
+                setIsAdminLoggedIn(
+                  loggedUser.role !== 'consultant' && loggedUser.role !== 'gestor'
+                );
+                navigate('/gestor');
+              }}
+              onBackToSite={() => navigate('/')}
+            />
           </Suspense>
         </ErrorBoundary>
       ) : isGestor ? (

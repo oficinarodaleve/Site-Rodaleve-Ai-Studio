@@ -209,6 +209,11 @@ test('adaptImportedRowsToRelatorioPayload derives distinct filters (including un
   assert.equal(Math.round(sumConsultores.maoDeObra * 100) / 100, payload.summary.vendasMaoDeObra);
   assert.equal(Math.round(sumConsultores.mercadorias * 100) / 100, payload.summary.vendasMercadorias);
 
+  const sumConsultorPassagens = payload.performanceConsultor.reduce((acc, row) => acc + row.passagens, 0);
+  const sumTecnicoPassagens = payload.performanceTecnico.reduce((acc, row) => acc + row.passagens, 0);
+  assert.equal(sumConsultorPassagens, payload.summary.passagens);
+  assert.equal(sumTecnicoPassagens, payload.summary.passagens);
+
   const filtered = adaptImportedRowsToRelatorioPayload(SAMPLE_BOX_RELATORIO_ROWS, {
     mes: 'ALL',
     dataInicial: '2026-12-19',
@@ -354,5 +359,82 @@ test('adaptImportedRowsToInsurerOrders lê aliases legados (Placa, placaVeiculo)
   assert.equal(orders[0].chassi, '9C2KC2200MR099901');
   assert.equal(orders[1].plate, '');
   assert.equal(orders[1].chassi, '9C2JC56789S000002');
+});
+
+test('adaptImportedRowsToRelatorioPayload conta 1 passagem por O.S. no total, consultores e técnicos mesmo com múltiplas linhas/pessoas', () => {
+  const multiRows: ImportedSpreadsheetRow[] = [
+    {
+      id: 'm1',
+      dedupKey: 'mk1',
+      cells: {
+        emissao: '18/12/2026 08:00',
+        numeroOs: '5001',
+        tipoOs: 'Revisão 1000km',
+        pessoa: 'Cliente X',
+        modelo: 'CG 160',
+        consultor: 'Consultor Primeiro',
+        tecnico: 'Técnico Primeiro, Técnico Segundo',
+        valorServico: '100,00',
+        valorMercadoria: '50,00',
+        valorTotal: '150,00',
+      },
+    },
+    {
+      id: 'm2',
+      dedupKey: 'mk2',
+      cells: {
+        emissao: '19/12/2026 09:00',
+        numeroOs: '5001',
+        tipoOs: 'Revisão 1000km',
+        pessoa: 'Cliente X',
+        modelo: 'CG 160',
+        consultor: 'Consultor Segundo',
+        tecnico: 'Técnico Terceiro',
+        valorServico: '40,00',
+        valorMercadoria: '10,00',
+        valorTotal: '50,00',
+      },
+    },
+  ];
+
+  const payload = adaptImportedRowsToRelatorioPayload(multiRows, {
+    mes: 'ALL',
+    dataInicial: '2026-12-18',
+    dataFinal: '2026-12-19',
+    consultor: 'TODOS',
+    tecnico: 'TODOS',
+    tipoOs: 'TODOS',
+  });
+
+  assert.equal(payload.summary.passagens, 1);
+  assert.equal(payload.summary.vendasMaoDeObra, 140);
+  assert.equal(payload.summary.vendasMercadorias, 60);
+  assert.equal(payload.summary.vendasGerais, 200);
+
+  const sumConsultorPassagens = payload.performanceConsultor.reduce((acc, r) => acc + r.passagens, 0);
+  const sumTecnicoPassagens = payload.performanceTecnico.reduce((acc, r) => acc + r.passagens, 0);
+  assert.equal(sumConsultorPassagens, 1);
+  assert.equal(sumTecnicoPassagens, 1);
+
+  assert.equal(
+    payload.performanceConsultor.find((r) => r.nome === 'Consultor Primeiro')?.passagens,
+    1
+  );
+  assert.equal(
+    payload.performanceConsultor.find((r) => r.nome === 'Consultor Segundo')?.passagens ?? 0,
+    0
+  );
+  assert.equal(
+    payload.performanceTecnico.find((r) => r.nome === 'Técnico Primeiro')?.passagens,
+    1
+  );
+  assert.equal(
+    payload.performanceTecnico.find((r) => r.nome === 'Técnico Segundo')?.passagens ?? 0,
+    0
+  );
+  assert.equal(
+    payload.performanceTecnico.find((r) => r.nome === 'Técnico Terceiro')?.passagens ?? 0,
+    0
+  );
 });
 

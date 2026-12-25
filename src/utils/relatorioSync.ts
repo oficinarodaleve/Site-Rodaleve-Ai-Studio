@@ -370,27 +370,13 @@ export async function buildRelatorioPayloadFromObterDados(
     { nome: string; passagens: number; vendas: number; maoDeObra: number; mercadorias: number }
   >();
   const seenOsGlobal = new Set<string>();
-  const seenOsDaily = new Map<string, Set<string>>();
-  const seenOsConsultor = new Map<string, Set<string>>();
+  const assignedOsDaily = new Set<string>();
+  const assignedOsConsultor = new Set<string>();
 
   for (let idx = 0; idx < rowsToAggregate.length; idx += 1) {
     const r = rowsToAggregate[idx];
     const osKey = (r.numeroOs || '').trim().toUpperCase() || `__row_${idx}`;
-    const isFirstOs = !seenOsGlobal.has(osKey);
     seenOsGlobal.add(osKey);
-
-    const rowCountIncrement =
-      r.qtdePassagem > 0
-        ? Math.round(r.qtdePassagem)
-        : r.contarPassagem > 0
-          ? Math.round(r.contarPassagem)
-          : r.qtdeOs > 0
-            ? Math.round(r.qtdeOs)
-            : r.contarOs > 0
-              ? Math.round(r.contarOs)
-              : isFirstOs
-                ? 1
-                : 0;
 
     const dateIso =
       extractIsoDateFromMwText(r.conclusao) ||
@@ -405,14 +391,9 @@ export async function buildRelatorioPayloadFromObterDados(
         dailyMap.set(dateIso, pt);
       }
       pt.faturamento = Math.round((pt.faturamento + r.valorTotal) * 100) / 100;
-      let dSet = seenOsDaily.get(dateIso);
-      if (!dSet) {
-        dSet = new Set<string>();
-        seenOsDaily.set(dateIso, dSet);
-      }
-      if (rowCountIncrement > 0 && !dSet.has(osKey)) {
-        dSet.add(osKey);
-        pt.passagens += rowCountIncrement;
+      if (!assignedOsDaily.has(osKey)) {
+        assignedOsDaily.add(osKey);
+        pt.passagens += 1;
       }
     }
 
@@ -425,16 +406,15 @@ export async function buildRelatorioPayloadFromObterDados(
     cEntry.vendas = Math.round((cEntry.vendas + r.valorTotal) * 100) / 100;
     cEntry.maoDeObra = Math.round((cEntry.maoDeObra + r.totalServico) * 100) / 100;
     cEntry.mercadorias = Math.round((cEntry.mercadorias + r.totalMercadoria) * 100) / 100;
-    let cSet = seenOsConsultor.get(cName);
-    if (!cSet) {
-      cSet = new Set<string>();
-      seenOsConsultor.set(cName, cSet);
-    }
-    if (rowCountIncrement > 0 && !cSet.has(osKey)) {
-      cSet.add(osKey);
-      cEntry.passagens += rowCountIncrement;
+    if (!assignedOsConsultor.has(osKey)) {
+      assignedOsConsultor.add(osKey);
+      cEntry.passagens += 1;
     }
   }
+
+  const consistentPassagens = seenOsGlobal.size;
+  const consistentTicket =
+    consistentPassagens > 0 ? Math.round((kpis.valorTotal / consistentPassagens) * 100) / 100 : 0;
 
   const cmvEstimado = Math.max(
     0,
@@ -450,8 +430,8 @@ export async function buildRelatorioPayloadFromObterDados(
       vendasGerais: kpis.valorTotal,
       vendasMaoDeObra: kpis.totalServico,
       vendasMercadorias: kpis.totalMercadoria,
-      passagens: kpis.passagens,
-      ticketPorPassagem: kpis.ticketPorPassagem,
+      passagens: consistentPassagens,
+      ticketPorPassagem: consistentTicket,
       revisoes: kpis.totalRevisao,
     },
     mixMercadorias: EMPTY_MIX_MERCADORIAS.map((item) =>

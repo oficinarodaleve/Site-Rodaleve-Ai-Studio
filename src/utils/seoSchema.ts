@@ -571,7 +571,7 @@ function escapeXml(value: string): string {
     .replace(/'/g, '&apos;');
 }
 
-const INTERNAL_DISALLOW_PATHS = ['/gestor', '/box', '/relatorio', '/seguradoras'];
+const INTERNAL_DISALLOW_PATHS = ['/gestor', '/login', '/box', '/relatorio', '/seguradoras', '/api'];
 
 export function ensureInternalRobotsDisallows(robotsText: string): string {
   const lines = robotsText.split(/\r?\n/);
@@ -606,7 +606,7 @@ export function buildSyncedRobotsTxt(baseUrl: string, existingRobots?: string | 
   const raw = (existingRobots || '').trim();
 
   if (!raw) {
-    return `User-agent: *\nAllow: /\nDisallow: /gestor\nDisallow: /box\nDisallow: /relatorio\nDisallow: /seguradoras\n\n${sitemapLine}`;
+    return `User-agent: *\nAllow: /\nDisallow: /gestor\nDisallow: /login\nDisallow: /box\nDisallow: /relatorio\nDisallow: /seguradoras\nDisallow: /api\n\n${sitemapLine}`;
   }
 
   const withSitemap = /^Sitemap:/im.test(raw)

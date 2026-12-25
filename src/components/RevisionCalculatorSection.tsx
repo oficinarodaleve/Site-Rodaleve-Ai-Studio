@@ -36,6 +36,7 @@ import {
   formatBRL,
   formatKitAlternativeText,
   formatTmoHours,
+  isConsultationOnlyModel,
   isFreeLaborRevision,
   isInspectionOnlyRevision,
   isPartPricePending,
@@ -477,8 +478,16 @@ export function RevisionCalculatorSection({
     return map;
   }, [revisionTmo]);
 
+  const isSelectedModelConsultationOnly = useMemo(
+    () =>
+      selectedModel
+        ? isConsultationOnlyModel(selectedModel, revisionParts, revisionTmo, partsMap)
+        : false,
+    [selectedModel, revisionParts, revisionTmo, partsMap]
+  );
+
   const buildEstimateForRevision = (revNum: number): ComputedRevisionSummary | null => {
-    if (!selectedModel) return null;
+    if (!selectedModel || isSelectedModelConsultationOnly) return null;
     const hasTab = revisionTabs.some((tab) => tab.revision_number === revNum);
     const summary = computeModelRevision(
       selectedModel.id,
@@ -501,7 +510,7 @@ export function RevisionCalculatorSection({
   };
 
   const modelEstimate = useMemo(() => {
-    if (!selectedModel || !targetRevisionNumber) return null;
+    if (!selectedModel || !targetRevisionNumber || isSelectedModelConsultationOnly) return null;
     const summary = computeModelRevision(
       selectedModel.id,
       targetRevisionNumber,
@@ -520,7 +529,15 @@ export function RevisionCalculatorSection({
       summary.laborCost > 0 ||
       (summary.tmoHours !== null && summary.tmoHours > 0);
     return hasLinkedParts && matchedTab ? summary : null;
-  }, [selectedModel, targetRevisionNumber, revisionParts, partsMap, matchedTab, tmoMap]);
+  }, [
+    selectedModel,
+    targetRevisionNumber,
+    isSelectedModelConsultationOnly,
+    revisionParts,
+    partsMap,
+    matchedTab,
+    tmoMap,
+  ]);
 
   const isEstimateInspectionOnly = useMemo(
     () => (modelEstimate ? isInspectionOnlyRevision(modelEstimate) : false),

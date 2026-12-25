@@ -386,6 +386,11 @@ export function adaptImportedRowsToRelatorioPayload(
   let revisoes = 0;
   const distinctOs = new Set<string>();
 
+  const allOsKeys = new Set<string>();
+  const assignedDayByOs = new Map<string, string>();
+  const assignedConsultorByOs = new Map<string, string>();
+  const assignedTecnicoByOs = new Map<string, string>();
+
   const dailyTotals = new Map<string, { faturamento: number; osSet: Set<string> }>();
   const consultorTotals = new Map<
     string,
@@ -411,6 +416,7 @@ export function adaptImportedRowsToRelatorioPayload(
     const numeroOs = cleanText(row.cells.numeroOs).toUpperCase();
     const osKey = numeroOs || `__ROW_${i}`;
     if (numeroOs) distinctOs.add(numeroOs);
+    allOsKeys.add(osKey);
 
     const tipoNorm = normalizeSearchText(row.cells.tipoOs);
     if (tipoNorm.includes('revis')) {
@@ -422,7 +428,10 @@ export function adaptImportedRowsToRelatorioPayload(
     if (dateIso) {
       const currDay = dailyTotals.get(dateIso) || { faturamento: 0, osSet: new Set<string>() };
       currDay.faturamento += vTotal;
-      currDay.osSet.add(osKey);
+      if (!assignedDayByOs.has(osKey)) {
+        assignedDayByOs.set(osKey, dateIso);
+        currDay.osSet.add(osKey);
+      }
       dailyTotals.set(dateIso, currDay);
     }
 
@@ -436,7 +445,10 @@ export function adaptImportedRowsToRelatorioPayload(
     currCons.maoDeObra += vServ;
     currCons.mercadorias += vMerc;
     consultorTotals.set(consultor, currCons);
-    addDistinctOs(consultorOs, consultor, osKey);
+    if (!assignedConsultorByOs.has(osKey)) {
+      assignedConsultorByOs.set(osKey, consultor);
+      addDistinctOs(consultorOs, consultor, osKey);
+    }
 
     const tecnicoNames = splitUniqueTecnicoNames(cleanText(row.cells.tecnico));
     const tecKeys = tecnicoNames.length > 0 ? tecnicoNames : ['Sem técnico'];
@@ -451,11 +463,15 @@ export function adaptImportedRowsToRelatorioPayload(
       currTec.maoDeObra += vServ / share;
       currTec.mercadorias += vMerc / share;
       tecnicoTotals.set(tec, currTec);
-      addDistinctOs(tecnicoOs, tec, osKey);
+    }
+    if (!assignedTecnicoByOs.has(osKey)) {
+      const firstTec = tecKeys[0];
+      assignedTecnicoByOs.set(osKey, firstTec);
+      addDistinctOs(tecnicoOs, firstTec, osKey);
     }
   }
 
-  const passagens = distinctOs.size > 0 ? distinctOs.size : filtered.length;
+  const passagens = allOsKeys.size;
   const vendasGeraisRounded = roundCurrency(vendasGerais);
   const vendasMaoDeObraRounded = roundCurrency(vendasMaoDeObra);
   const vendasMercadoriasRounded = roundCurrency(vendasMercadorias);
@@ -499,6 +515,7 @@ export function adaptImportedRowsToRelatorioPayload(
   if (Array.isArray(options?.unscopedRowsForTecnicos)) {
     const allTecTotals = new Map<string, { vendas: number; maoDeObra: number; mercadorias: number }>();
     const allTecOs = new Map<string, Set<string>>();
+    const assignedAllTecByOs = new Map<string, string>();
     const allTecRows = options.unscopedRowsForTecnicos;
 
     for (const row of allTecRows) {
@@ -542,7 +559,11 @@ export function adaptImportedRowsToRelatorioPayload(
         currTec.maoDeObra += vServ / share;
         currTec.mercadorias += vMerc / share;
         allTecTotals.set(tec, currTec);
-        addDistinctOs(allTecOs, tec, osKey);
+      }
+      if (!assignedAllTecByOs.has(osKey)) {
+        const firstTec = tecKeys[0];
+        assignedAllTecByOs.set(osKey, firstTec);
+        addDistinctOs(allTecOs, firstTec, osKey);
       }
     }
 

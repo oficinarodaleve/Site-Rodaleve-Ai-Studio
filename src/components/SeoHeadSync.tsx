@@ -170,6 +170,29 @@ export function SeoHeadSync({
   return null;
 }
 
+const RESTRICTED_ROUTE_SEO_DEFAULTS: Record<string, { title: string; description: string }> = {
+  '/gestor': {
+    title: 'Gestor | Rodaleve',
+    description: 'Acesso restrito à equipe autorizada da Rodaleve.',
+  },
+  '/login': {
+    title: 'Acesso Restrito | Rodaleve',
+    description: 'Área de autenticação exclusiva da equipe autorizada da Rodaleve.',
+  },
+  '/relatorio': {
+    title: 'Relatório Interno | Rodaleve',
+    description: 'Acesso restrito — Relatórios internos da oficina Rodaleve.',
+  },
+  '/seguradoras': {
+    title: 'Seguradoras & Associações | Rodaleve',
+    description: 'Acesso restrito — Controle interno de seguradoras e associações Rodaleve.',
+  },
+  '/box': {
+    title: 'BOX | Rodaleve',
+    description: 'Acesso restrito — Acompanhamento interno de oficina Rodaleve.',
+  },
+};
+
 export function PanelSeoHeadSync({
   pageSeo,
   seo,
@@ -180,49 +203,48 @@ export function PanelSeoHeadSync({
   routePath: string;
 }) {
   useEffect(() => {
-    if (!pageSeo) return;
     try {
+      const normalizedPath = (routePath || '/gestor').replace(/\/+$/, '') || '/gestor';
+      const fallbackKey = normalizedPath.startsWith('/gestor') ? '/gestor' : normalizedPath;
+      const fallback = RESTRICTED_ROUTE_SEO_DEFAULTS[fallbackKey] || {
+        title: 'Acesso Restrito | Rodaleve',
+        description: 'Acesso restrito à equipe autorizada da Rodaleve.',
+      };
+
       const currentOrigin =
         typeof window !== 'undefined' && window.location?.origin
           ? window.location.origin
           : undefined;
       const baseOrigin = seo ? resolveCanonicalBaseUrl(seo, currentOrigin) : currentOrigin || '';
       const canonicalUrl =
-        pageSeo.canonical_url?.trim() || (baseOrigin ? `${baseOrigin}${routePath}` : '');
+        pageSeo?.canonical_url?.trim() || (baseOrigin ? `${baseOrigin}${normalizedPath}` : '');
 
-      const title = pageSeo.meta_title?.trim() || 'Rodaleve Honda';
-      const desc = pageSeo.meta_description?.trim() || '';
-      const ogTitle = pageSeo.og_title?.trim() || title;
-      const ogDesc = pageSeo.og_description?.trim() || desc;
+      const title = pageSeo?.meta_title?.trim() || fallback.title;
+      const desc = pageSeo?.meta_description?.trim() || fallback.description;
+      const ogTitle = title;
+      const ogDesc = desc;
 
       document.title = title;
       upsertMeta('name', 'description', desc);
-      upsertMeta('name', 'keywords', pageSeo.meta_keywords?.trim() || '');
-      upsertMeta('name', 'robots', pageSeo.robots_policy || 'noindex, nofollow');
+      upsertMeta('name', 'robots', 'noindex, nofollow');
+      removeMeta('name', 'keywords');
 
       upsertMeta('property', 'og:type', 'website');
+      upsertMeta('property', 'og:site_name', 'Rodaleve Honda');
       if (canonicalUrl) upsertMeta('property', 'og:url', canonicalUrl);
       upsertMeta('property', 'og:title', ogTitle);
       upsertMeta('property', 'og:description', ogDesc);
 
-      const safeOgSource =
-        pageSeo.og_image && !isBase64DataImage(pageSeo.og_image)
-          ? pageSeo.og_image
-          : seo?.og_image && !isBase64DataImage(seo.og_image)
-            ? seo.og_image
-            : '';
-      const resolvedOgImage = safeOgSource
-        ? resolveAbsoluteMediaUrl(safeOgSource, canonicalUrl, currentOrigin)
-        : '';
-      if (resolvedOgImage) {
-        upsertMeta('property', 'og:image', resolvedOgImage);
-        upsertMeta('name', 'twitter:image', resolvedOgImage);
-      } else {
-        removeMeta('property', 'og:image');
-        removeMeta('name', 'twitter:image');
-      }
+      // Remove public/internal OG and Twitter images from restricted routes
+      removeMeta('property', 'og:image');
+      removeMeta('property', 'og:image:secure_url');
+      removeMeta('property', 'og:image:type');
+      removeMeta('property', 'og:image:width');
+      removeMeta('property', 'og:image:height');
+      removeMeta('property', 'og:image:alt');
+      removeMeta('name', 'twitter:image');
 
-      upsertMeta('name', 'twitter:card', 'summary_large_image');
+      upsertMeta('name', 'twitter:card', 'summary');
       upsertMeta('name', 'twitter:title', ogTitle);
       upsertMeta('name', 'twitter:description', ogDesc);
 
@@ -237,6 +259,11 @@ export function PanelSeoHeadSync({
       } else if (canonicalLink) {
         canonicalLink.remove();
       }
+
+      // Remove any public JSON-LD scripts on restricted routes
+      document.head
+        .querySelectorAll('script[type="application/ld+json"]')
+        .forEach((el) => el.remove());
     } catch {
       // Ignora erros transitórios ao atualizar head
     }

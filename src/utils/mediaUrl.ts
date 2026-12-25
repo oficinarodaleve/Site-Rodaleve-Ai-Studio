@@ -1,4 +1,4 @@
-export function withBasePath(path: string): string { const base = import.meta.env.BASE_URL || '/'; return base.replace(/\/$/, '') + '/' + path.replace(/^\//, ''); }
+export function withBasePath(path: string): string { const base = (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || '/'; return base.replace(/\/$/, '') + '/' + path.replace(/^\//, ''); }
 
 export const OFFICIAL_PUBLIC_ORIGIN = 'https://oficinarodaleve.github.io/Site-Rodaleve-Ai-Studio';
 export const DEFAULT_OFFICIAL_LOGO_LOCAL_PATH = '/uploads/1796435002485-4842f2d31830.png';
@@ -59,7 +59,11 @@ export function isOfficialOrDevOrigin(origin?: string): boolean {
  * Converte caminhos relativos de mídia (`/uploads/...` ou `/assets/aistudio/...`)
  * para a URL absoluta da origem oficial do AI Studio (`https://oficinarodaleve.ai.studio/...`).
  */
-const bundledMotoImages = import.meta.glob('../assets/images/moto_*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>; const bundledMotoByName = Object.fromEntries(Object.entries(bundledMotoImages).map(([path, url]) => [path.split('/').pop(), url])); export function toRemoteOfficialMediaUrl(rawUrl?: string | null): string {
+const bundledMotoImages = typeof window !== 'undefined'
+  ? (import.meta.glob('../assets/images/moto_*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>)
+  : ({} as Record<string, string>);
+const bundledMotoByName = Object.fromEntries(Object.entries(bundledMotoImages).map(([path, url]) => [path.split('/').pop(), url]));
+export function toRemoteOfficialMediaUrl(rawUrl?: string | null): string {
   const trimmed = String(rawUrl || '').trim();
   if (!trimmed) return ''; const motoFile = trimmed.split('/').pop()?.split('?')[0].replace(/\.jpe?g$/i, '.webp'); if (motoFile && bundledMotoByName[motoFile]) return bundledMotoByName[motoFile];
   if (/^https?:\/\//i.test(trimmed) || /^data:image\//i.test(trimmed)) {

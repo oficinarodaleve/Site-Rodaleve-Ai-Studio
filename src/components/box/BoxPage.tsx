@@ -36,7 +36,8 @@ import {
   parseTmoToMinutes,
   splitUniqueTecnicoNames,
 } from "../../utils/boxNormalize";
-import type { AdminUser, PanelPageSeoConfig } from "../../types";
+import type { AdminUser, MotoModel, PanelPageSeoConfig } from "../../types";
+import { matchCatalogModelForVehicle } from "../../utils/modelOrder";
 import { LocalExcelImportSection } from "../internal/LocalExcelImportSection";
 import { StaffFirebaseAuthCard } from "../internal/StaffFirebaseAuthCard";
 import {
@@ -87,6 +88,7 @@ export interface BoxPageProps {
   logoUrl?: string;
   authUser?: AdminUser | null;
   seoConfig?: PanelPageSeoConfig | null;
+  catalogModels?: MotoModel[];
   onNavigate?: (path: string) => void;
   onPanelAuthExpired?: () => void;
   onLogoutPanel?: () => void;
@@ -493,6 +495,7 @@ export function BoxPage({
   logoUrl,
   authUser,
   seoConfig,
+  catalogModels = [],
   onNavigate,
   onLogoutPanel,
 }: BoxPageProps) {
@@ -556,6 +559,7 @@ export function BoxPage({
     message: string;
   } | null>(null);
   const [logoImgFailed, setLogoImgFailed] = useState(false);
+  const [failedVehicleImgIds, setFailedVehicleImgIds] = useState<Record<string, boolean>>({});
 
   const mountedRef = useRef(true);
   const dataSourceRef = useRef<"import" | "api">(dataSource);
@@ -2630,8 +2634,40 @@ export function BoxPage({
                       <td className="py-3.5 px-3 align-top font-medium text-slate-800 max-w-[180px] break-words">
                         {item.cliente || "—"}
                       </td>
-                      <td className="py-3.5 px-3 align-top font-medium text-slate-700 max-w-[150px] break-words">
-                        {item.veiculo || "—"}
+                      <td className="py-3.5 px-3 align-top font-medium text-slate-700 max-w-[190px] break-words">
+                        {(() => {
+                          const matchedModel = matchCatalogModelForVehicle(
+                            item.veiculo,
+                            catalogModels
+                          );
+                          const modelImgUrl =
+                            matchedModel && !failedVehicleImgIds[matchedModel.id]
+                              ? matchedModel.image_url?.trim() || ""
+                              : "";
+                          return (
+                            <div className="flex items-center gap-2">
+                              {modelImgUrl && (
+                                <img
+                                  src={modelImgUrl}
+                                  alt={matchedModel?.name || item.veiculo || "Modelo"}
+                                  className="h-7 w-10 shrink-0 rounded border border-slate-200 bg-white object-contain p-0.5"
+                                  loading="lazy"
+                                  decoding="async"
+                                  referrerPolicy="no-referrer"
+                                  onError={() => {
+                                    if (!matchedModel) return;
+                                    setFailedVehicleImgIds((prev) =>
+                                      prev[matchedModel.id]
+                                        ? prev
+                                        : { ...prev, [matchedModel.id]: true }
+                                    );
+                                  }}
+                                />
+                              )}
+                              <span>{item.veiculo || "—"}</span>
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="py-3.5 px-3 align-top font-medium text-slate-700 tabular-nums whitespace-nowrap">
                         {item.placa || "—"}
@@ -2907,9 +2943,41 @@ export function BoxPage({
                   <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                     Modelo
                   </div>
-                  <div className="text-xs font-medium text-slate-800 mt-1 break-words">
-                    {selectedOrder.veiculo || "—"}
-                  </div>
+                  {(() => {
+                    const matchedModel = matchCatalogModelForVehicle(
+                      selectedOrder.veiculo,
+                      catalogModels
+                    );
+                    const modelImgUrl =
+                      matchedModel && !failedVehicleImgIds[matchedModel.id]
+                        ? matchedModel.image_url?.trim() || ""
+                        : "";
+                    return (
+                      <div className="mt-1 flex items-center gap-2.5">
+                        {modelImgUrl && (
+                          <img
+                            src={modelImgUrl}
+                            alt={matchedModel?.name || selectedOrder.veiculo || "Modelo"}
+                            className="h-14 w-20 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-1"
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            onError={() => {
+                              if (!matchedModel) return;
+                              setFailedVehicleImgIds((prev) =>
+                                prev[matchedModel.id]
+                                  ? prev
+                                  : { ...prev, [matchedModel.id]: true }
+                              );
+                            }}
+                          />
+                        )}
+                        <div className="text-xs font-medium text-slate-800 break-words">
+                          {selectedOrder.veiculo || "—"}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div>

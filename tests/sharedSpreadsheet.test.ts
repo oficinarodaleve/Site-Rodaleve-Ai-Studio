@@ -653,24 +653,38 @@ test('Escala 50k: dirty chunks incremental com limite configurável', () => {
   assert.deepEqual(dirty, [0, 1, 41]);
 });
 
-test('SEO & robots.txt: garante Disallow para /gestor, /box, /relatorio e /seguradoras', () => {
+test('SEO & robots.txt: garante Disallow para /gestor, /login, /box, /relatorio, /seguradoras e /api', () => {
   const synced = buildSyncedRobotsTxt('https://oficinarodaleve.com.br', '');
   assert.match(synced, /Disallow:\s*\/gestor/);
+  assert.match(synced, /Disallow:\s*\/login/);
   assert.match(synced, /Disallow:\s*\/box/);
   assert.match(synced, /Disallow:\s*\/relatorio/);
   assert.match(synced, /Disallow:\s*\/seguradoras/);
+  assert.match(synced, /Disallow:\s*\/api/);
 
   const legacyRobots = 'User-agent: *\nAllow: /\nDisallow: /gestor\n\nSitemap: https://old.example/sitemap.xml';
   const hardened = ensureInternalRobotsDisallows(legacyRobots);
+  assert.match(hardened, /Disallow:\s*\/login/);
   assert.match(hardened, /Disallow:\s*\/box/);
   assert.match(hardened, /Disallow:\s*\/relatorio/);
   assert.match(hardened, /Disallow:\s*\/seguradoras/);
+  assert.match(hardened, /Disallow:\s*\/api/);
 
   const staticRobots = fs.readFileSync(path.resolve(process.cwd(), 'public/robots.txt'), 'utf8');
   assert.match(staticRobots, /Disallow:\s*\/gestor/);
+  assert.match(staticRobots, /Disallow:\s*\/login/);
   assert.match(staticRobots, /Disallow:\s*\/box/);
   assert.match(staticRobots, /Disallow:\s*\/relatorio/);
   assert.match(staticRobots, /Disallow:\s*\/seguradoras/);
+  assert.match(staticRobots, /Disallow:\s*\/api/);
+
+  const headersFile = fs.readFileSync(path.resolve(process.cwd(), 'public/_headers'), 'utf8');
+  for (const route of ['/gestor', '/login', '/box', '/relatorio', '/seguradoras', '/api/*']) {
+    assert.ok(
+      headersFile.includes(`${route}\n  X-Robots-Tag: noindex, nofollow, noarchive`),
+      `public/_headers deve ter X-Robots-Tag para ${route}`
+    );
+  }
 });
 
 test('Segurança e rotas internas: Firestore rules RBAC, checklists de Seguradoras, server headers e App guard', () => {

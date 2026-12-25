@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Box,
+  ChevronDown,
   Droplets,
   Image as ImageIcon,
   Plus,
@@ -55,6 +56,7 @@ export function TabModelsPhotos({
   const [savingId, setSavingId] = useState<number | null>(null);
   const [uploadingId, setUploadingId] = useState<number | null>(null);
   const [uploading360StatusById, setUploading360StatusById] = useState<Record<number, string>>({});
+  const [isModelsListOpen, setIsModelsListOpen] = useState(false);
   const fileInputsRef = useRef<Record<number, HTMLInputElement | null>>({});
   const file360InputsRef = useRef<Record<number, HTMLInputElement | null>>({});
 
@@ -381,9 +383,10 @@ export function TabModelsPhotos({
       onToast('error', 'Sequência 360° contém URL inválida. Use caminhos /uploads/... ou URLs http(s).');
       return;
     }
+    const isNewOffRoad = newSegment === 'off_road';
     const parsedOil = Number(newOilLiters.replace(',', '.').trim());
     const validOilLiters =
-      newOilLiters.trim() && Number.isFinite(parsedOil) && parsedOil > 0
+      !isNewOffRoad && newOilLiters.trim() && Number.isFinite(parsedOil) && parsedOil > 0
         ? Number(parsedOil.toFixed(3))
         : null;
 
@@ -400,7 +403,7 @@ export function TabModelsPhotos({
           imagens_360: parseModel360Images(newImagens360Text),
           hidden: false,
           oil_liters: validOilLiters,
-          oil_sale_mode: newOilSaleMode,
+          oil_sale_mode: isNewOffRoad ? 'exact' : newOilSaleMode,
           template_key: newTemplateKey || undefined,
         }),
       });
@@ -432,7 +435,32 @@ export function TabModelsPhotos({
         </p>
       </div>
 
-      <div className="space-y-2.5">
+      <div className="rounded-2xl border border-border bg-card">
+        <button
+          type="button"
+          onClick={() => setIsModelsListOpen((prev) => !prev)}
+          aria-expanded={isModelsListOpen}
+          className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-surface/60"
+        >
+          <div className="min-w-0">
+            <span className="block text-sm font-bold text-ink">
+              Modelos cadastrados ({models.length})
+            </span>
+            <span className="block text-xs text-ink-muted">
+              {isModelsListOpen
+                ? 'Clique para recolher a lista de modelos'
+                : 'Clique para expandir e editar fotos, categorias ou visibilidade'}
+            </span>
+          </div>
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 text-ink-muted transition-transform duration-150 ${
+              isModelsListOpen ? 'rotate-180 text-brand-text' : ''
+            }`}
+          />
+        </button>
+
+        {isModelsListOpen && (
+        <div className="space-y-2.5 border-t border-border p-3.5">
         {sortModelsByDisplacement(models).map((m) => {
           const draft = drafts[m.id] || m;
           const oilText = oilLitersTextById[m.id] ?? (draft.oil_liters != null ? String(draft.oil_liters) : '');
@@ -746,7 +774,8 @@ export function TabModelsPhotos({
                 );
               })()}
 
-              {/* Controle do Óleo do Motor */}
+              {/* Controle do Óleo do Motor (oculto para modelos off_road/sob consulta sem óleo) */}
+              {draft.segment_slug !== 'off_road' && (
               <div className="hidden flex-wrap items-center gap-3 rounded-xl border border-border/80 bg-surface/65 px-3 py-2.5">
                 <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-ink">
                   <Droplets className="h-3.5 w-3.5 text-brand-text" />
@@ -795,9 +824,12 @@ export function TabModelsPhotos({
                   </span>
                 )}
               </div>
+              )}
             </details>
           );
         })}
+        </div>
+        )}
       </div>
 
       {/* Novo modelo */}
@@ -855,6 +887,8 @@ export function TabModelsPhotos({
               </option>
             ))}
           </select>
+          {newSegment !== 'off_road' && (
+          <>
           <input
             type="number"
             min="0"
@@ -878,6 +912,8 @@ export function TabModelsPhotos({
             <option value="exact">Exato (por litro/ml utilizado)</option>
             <option value="closed_bottle_1l">Apenas frasco fechado de 1L</option>
           </select>
+          </>
+          )}
           <button
             type="submit"
             disabled={adding}

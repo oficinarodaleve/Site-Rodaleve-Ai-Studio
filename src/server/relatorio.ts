@@ -621,6 +621,9 @@ function aggregateOrdersToRelatorio(
 
   const consultorStats = new Map<string, PerformancePersonRow>();
   const tecnicoStats = new Map<string, PerformancePersonRow>();
+  const assignedDayByOs = new Map<string, string>();
+  const assignedConsultorByOs = new Map<string, string>();
+  const assignedTecnicoByOs = new Map<string, string>();
   const productStats = new Map<string, TopProdutoRow>();
 
   let faturamentoPecas = 0;
@@ -640,9 +643,12 @@ function aggregateOrdersToRelatorio(
 
   for (let idx = 0; idx < filteredRows.length; idx += 1) {
     const row = filteredRows[idx];
-    const osNum =
+    const osNum = (
       pickString(row, ['N_eee__aaa_O_bbb_S_bbb_', 'NumeroOS', 'numero_os', 'OS', 'IdOS']) ||
-      `row-${idx}`;
+      `row-${idx}`
+    )
+      .trim()
+      .toUpperCase();
     const isNewOs = !distinctOsIds.has(osNum);
     distinctOsIds.add(osNum);
 
@@ -770,19 +776,28 @@ function aggregateOrdersToRelatorio(
         dailyMap.set(dateIso, point);
       }
       point.faturamento = roundMoney(point.faturamento + totalRow);
-      point.passagens += perRowCount;
+      if (!assignedDayByOs.has(osNum)) {
+        assignedDayByOs.set(osNum, dateIso);
+        point.passagens += 1;
+      }
     }
 
     const consultorName = extractConsultorDetailsFromRow(row, 0, extraPeopleMap).name || '—';
     const cStat = ensurePersonRow(consultorStats, consultorName);
-    cStat.passagens += perRowCount;
+    if (!assignedConsultorByOs.has(osNum)) {
+      assignedConsultorByOs.set(osNum, consultorName);
+      cStat.passagens += 1;
+    }
     cStat.vendas = roundMoney(cStat.vendas + totalRow);
     cStat.maoDeObra = roundMoney(cStat.maoDeObra + maoDeObra);
     cStat.mercadorias = roundMoney(cStat.mercadorias + mercadorias);
 
     const tecnicoName = extractTecnicoDetailsFromRow(row, 0, extraPeopleMap).name || '—';
     const tStat = ensurePersonRow(tecnicoStats, tecnicoName);
-    tStat.passagens += perRowCount;
+    if (!assignedTecnicoByOs.has(osNum)) {
+      assignedTecnicoByOs.set(osNum, tecnicoName);
+      tStat.passagens += 1;
+    }
     tStat.vendas = roundMoney(tStat.vendas + totalRow);
     tStat.maoDeObra = roundMoney(tStat.maoDeObra + maoDeObra);
     tStat.mercadorias = roundMoney(tStat.mercadorias + mercadorias);
@@ -880,12 +895,7 @@ function aggregateOrdersToRelatorio(
     }
   }
 
-  const passagens =
-    explicitPassagensSum > 0
-      ? explicitPassagensSum
-      : explicitOsCountSum > 0
-        ? explicitOsCountSum
-        : distinctOsIds.size;
+  const passagens = distinctOsIds.size;
   const vendasGeraisRounded = roundMoney(vendasGerais);
   const ticketPorPassagem = passagens > 0 ? roundMoney(vendasGeraisRounded / passagens) : 0;
 

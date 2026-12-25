@@ -248,8 +248,10 @@ export const INITIAL_MODELS: readonly InitialSeedModel[] = [
   { name: 'CRF 1100 Africa Twin DCT', segment_slug: 'street_trail', image_url: SEED_IMAGES.touring, hidden: 0, sort_order: 26, profile: 'africadct', oil_liters: 4.2, oil_sale_mode: 'exact' },
   { name: 'CBR 1000 RR-R Fireblade SP', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.cbr1000rrr, hidden: 0, sort_order: 27, profile: 'cbr1000rrr', oil_liters: 3.5, oil_sale_mode: 'exact' },
   { name: 'GL 1800 Gold Wing', segment_slug: 'street_trail', image_url: SEED_IMAGES.goldwing1800, hidden: 0, sort_order: 28, profile: 'goldwing1800', oil_liters: 4.4, oil_sale_mode: 'exact' },
-  { name: 'CRF 250', segment_slug: 'off_road', image_url: SEED_IMAGES.offroad, hidden: 0, sort_order: 29, profile: 'offroad' }, { name: 'CRF 300F', segment_slug: 'off_road', image_url: SEED_IMAGES.offroad, hidden: 0, sort_order: 30, profile: 'offroad' }, { name: 'CRF 450', segment_slug: 'off_road', image_url: SEED_IMAGES.offroad, hidden: 0, sort_order: 31, profile: 'offroad' },
-  { name: 'TRX', segment_slug: 'off_road', image_url: SEED_IMAGES.offroad, hidden: 1, sort_order: 30, profile: 'offroad' },
+  { name: 'CRF 250F', segment_slug: 'off_road', image_url: '', hidden: 0, sort_order: 29, profile: 'offroad', oil_liters: null },
+  { name: 'CRF 300F', segment_slug: 'off_road', image_url: '', hidden: 0, sort_order: 30, profile: 'offroad', oil_liters: null },
+  { name: 'TRX 420', segment_slug: 'off_road', image_url: '', hidden: 0, sort_order: 31, profile: 'offroad', oil_liters: null },
+  { name: 'CRF 450', segment_slug: 'off_road', image_url: '', hidden: 0, sort_order: 32, profile: 'offroad', oil_liters: null },
 ];
 
 const CSV_BY_CATALOG_KEY = new Map<string, CsvModelCatalogEntry>(
@@ -273,6 +275,19 @@ export function normalizeModelCatalogKey(modelName: string): string {
   if (clean.includes('bros 160') || clean.includes('nxr 160')) return 'nxrbros160';
   if (clean.includes('cg 160') || clean.includes('cg160')) return 'cg160';
   if (clean.includes('xre 190') || clean.includes('xre190')) return 'xre190';
+  if (
+    clean.includes('crf 250') ||
+    clean.includes('crf250') ||
+    clean.includes('crf 300') ||
+    clean.includes('crf300') ||
+    clean.includes('crf 450') ||
+    clean.includes('crf450') ||
+    clean.includes('trx 420') ||
+    clean.includes('trx420') ||
+    clean === 'trx'
+  ) {
+    return '';
+  }
   if (clean.includes('300f') || clean.includes('twister')) return 'cb300ftwister';
   if (clean.includes('sahara 300') || clean.includes('sahara300')) return 'sahara300';
   if (clean.includes('tornado') || clean.includes('xr 300l')) return 'xr300ltornado';
@@ -743,7 +758,7 @@ export const INITIAL_SEO_SETTINGS = {
   youtube_url: 'https://youtube.com/@rodalevehonda',
   facebook_url: 'https://www.facebook.com/concessionariarodaleve/',
   robots_policy: 'index, follow' as const,
-  robots_txt: `User-agent: *\nAllow: /\nDisallow: /gestor\nDisallow: /box\nDisallow: /relatorio\nDisallow: /seguradoras\n\nSitemap: https://oficinarodaleve.ai.studio/sitemap.xml`,
+  robots_txt: `User-agent: *\nAllow: /\nDisallow: /gestor\nDisallow: /login\nDisallow: /box\nDisallow: /relatorio\nDisallow: /seguradoras\nDisallow: /api\n\nSitemap: https://oficinarodaleve.ai.studio/sitemap.xml`,
   sitemap_xml: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url>\n    <loc>https://oficinarodaleve.ai.studio/</loc>\n    <changefreq>weekly</changefreq>\n    <priority>1.0</priority>\n  </url>\n</urlset>`,
   head_scripts: '',
   body_scripts: '',

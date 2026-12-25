@@ -64,7 +64,14 @@ test('buildEmbeddedPublicBootstrapData e buildEmbeddedAdminBootstrapData retorna
   assert.ok(pub.seo.units.length >= 2, 'deve conter unidades Rodaleve');
 
   const adm = buildEmbeddedAdminBootstrapData();
-  assert.ok(adm.models.length > pub.models.length, 'admin inclui modelos ocultos (CRF/TRX)');
+  assert.ok(adm.models.length >= pub.models.length, 'admin contém ao menos todos os modelos públicos');
+  for (const name of ['CRF 250F', 'CRF 300F', 'TRX 420', 'CRF 450']) {
+    const model = pub.models.find((m) => m.name === name);
+    assert.ok(model, `modelo sob consulta ${name} deve estar visível no catálogo público`);
+    assert.equal(model.segment_slug, 'off_road', `${name} deve estar em off_road`);
+    assert.equal(Boolean(model.hidden), false, `${name} deve estar visível`);
+    assert.equal(model.oil_liters ?? null, null, `${name} não deve ter quantidade de óleo`);
+  }
   assert.ok(adm.revision_tabs.length === 7, 'admin inclui todas as 7 revisões');
 });
 

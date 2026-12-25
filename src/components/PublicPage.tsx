@@ -74,6 +74,7 @@ import {
   formatPartQuantity,
   formatTmoHours,
   getLaborBadgeText,
+  isConsultationOnlyModel,
   isFreeLaborRevision,
   isInspectionOnlyRevision,
   isPartPricePending,
@@ -1433,8 +1434,12 @@ export function PublicPage({
   const segmentNameMap = useMemo(() => {
     const map: Record<string, string> = {};
     for (const seg of data.segments || []) {
-      map[seg.slug] = seg.name;
+      map[seg.slug] =
+        seg.slug === 'off_road' && (!seg.name || seg.name === 'off_road' || seg.name === 'Street')
+          ? 'Off Road'
+          : seg.name;
     }
+    if (!map.off_road) map.off_road = 'Off Road';
     return map;
   }, [data.segments]);
 
@@ -1727,12 +1732,14 @@ export function PublicPage({
     const q = searchQuery.trim().toLowerCase();
     if (!q) return groupModelsByCategory(quickJumpModels).flatMap((g) => g.models);
     const computedIds = new Set(computedModels.map((item) => item.model.id));
-    return groupModelsByCategory(quickJumpModels.filter(
-      (m) =>
-        m.name.toLowerCase().includes(q) ||
-        (segmentNameMap[m.segment_slug] || '').toLowerCase().includes(q) ||
-        computedIds.has(m.id)).flatMap((g) => g.models)
-    );
+    return groupModelsByCategory(
+      quickJumpModels.filter(
+        (m) =>
+          m.name.toLowerCase().includes(q) ||
+          (segmentNameMap[m.segment_slug] || '').toLowerCase().includes(q) ||
+          computedIds.has(m.id)
+      )
+    ).flatMap((g) => g.models);
   }, [quickJumpModels, searchQuery, computedModels, segmentNameMap]);
 
   const scrollToSection = useCallback((elementId: string) => {
@@ -2215,7 +2222,6 @@ export function PublicPage({
                   height={868}
                   loading="eager"
                   decoding="async"
-                  fetchPriority="high"
                   draggable={false}
                   referrerPolicy="no-referrer"
                   onError={() => {
@@ -2372,7 +2378,6 @@ export function PublicPage({
                   height={868}
                   loading="eager"
                   decoding="async"
-                  fetchPriority="high"
                   draggable={false}
                   referrerPolicy="no-referrer"
                   onError={() => {
@@ -3217,9 +3222,16 @@ export function PublicPage({
                     >
                       {visibleModels.slice(safeCarouselIndex, safeCarouselIndex + 1).map(
                         ({ model, summary, variantsGroup, activeVariantPdf, isVisuallyHidden }) => { const slideIdx = safeCarouselIndex;
-                        const categoryLabel = segmentNameMap[model.segment_slug] || 'Street';
+                        const categoryLabel =
+                          segmentNameMap[model.segment_slug] || modelCategoryLabel(model);
                         const revTitleUpper = `${dict.totalOfPrefix} ${revisionLabel.toUpperCase()}`;
-                        const isInspectionOnly = isInspectionOnlyRevision(summary);
+                        const isConsultationOnly = isConsultationOnlyModel(
+                          model,
+                          data.revision_parts,
+                          data.revision_tmo,
+                          partsMap
+                        );
+                        const isInspectionOnly = !isConsultationOnly && isInspectionOnlyRevision(summary);
                         const mandatoryItems = summary.items.filter(({ part }) => !part.is_optional);
                         const optionalItems = isInspectionOnly
                           ? []
@@ -3466,29 +3478,53 @@ export function PublicPage({
                                       </div>
                                       <div className="shrink-0 text-right">
                                         <p className="font-display text-xl font-extrabold text-brand-text tabular-nums sm:text-2xl">
-                                          {activeTotal > 0
-                                            ? formatBRL(activeTotal)
-                                            : isInspectionOnly
-                                              ? isFreeLabor
-                                                ? 'Gratuita'
-                                                : 'Sob consulta'
-                                              : summary.hasPendingPrices
-                                                ? 'Preço pendente'
-                                                : formatBRL(activeTotal)}
+                                          {isConsultationOnly
+                                            ? 'Sob consulta'
+                                            : activeTotal > 0
+                                              ? formatBRL(activeTotal)
+                                              : isInspectionOnly
+                                                ? isFreeLabor
+                                                  ? 'Gratuita'
+                                                  : 'Sob consulta'
+                                                : summary.hasPendingPrices
+                                                  ? 'Preço pendente'
+                                                  : formatBRL(activeTotal)}
                                         </p>
                                         <p className="text-[11px] font-semibold text-ink/75 tabular-nums">
-                                          {activeItemsCount}{' '}
-                                          {activeItemsCount === 1
-                                            ? dict.itemSingular
-                                            : dict.itemPlural}
-                                          {summary.hasPendingPrices
-                                            ? ` · + ${summary.pendingPriceCount} pend.`
-                                            : ''}
+                                          {isConsultationOnly
+                                            ? 'Consulte preço e prazo'
+                                            : `${activeItemsCount} ${
+                                                activeItemsCount === 1
+                                                  ? dict.itemSingular
+                                                  : dict.itemPlural
+                                              }${
+                                                summary.hasPendingPrices
+                                                  ? ` · + ${summary.pendingPriceCount} pend.`
+                                                  : ''
+                                              }`}
                                         </p>
                                       </div>
                                     </div>
 
-                                    <div className="flex items-center justify-between gap-3 mb-3"><button type="button" aria-label="Moto anterior" onClick={() => { const i = quickJumpModels.findIndex((m: any) => m.id === model.id); const p = quickJumpModels[(i - 1 + quickJumpModels.length) % quickJumpModels.length]; if (p) handleQuickSelectModel(String(p.id)); }} className="rounded-full border border-slate-300 px-4 py-2 text-sm font-bold hover:border-red-600 hover:text-red-700">← Anterior</button><span className="text-sm font-semibold text-center">{model.name}</span><button type="button" aria-label="Próxima moto" onClick={() => { const i = quickJumpModels.findIndex((m: any) => m.id === model.id); const p = quickJumpModels[(i + 1) % quickJumpModels.length]; if (p) handleQuickSelectModel(String(p.id)); }} className="rounded-full border border-slate-300 px-4 py-2 text-sm font-bold hover:border-red-600 hover:text-red-700">Próxima →</button></div><div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4"><label className="block text-left"><span className="block text-[11px] font-black uppercase tracking-widest text-red-700 mb-1.5">1 · Escolha a moto</span><select aria-label="1 - Escolha a moto" value={quickJumpModels.some((m: any) => m.id === model.id) ? model.id : ''} onChange={(e) => handleQuickSelectModel(e.target.value)} className="w-full rounded-xl border-2 border-red-600 bg-white px-3 py-3 text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-red-200"><option value="" disabled>Escolha a moto</option>{quickJumpModels.map((m: any) => (<option key={m.id} value={m.id}>{m.name}</option>))}</select></label><label className="block text-left"><span className="block text-[11px] font-black uppercase tracking-widest text-red-700 mb-1.5">2 · Escolha a revisão</span><select aria-label="2 - Escolha a revisão" value={selectedRevision} onChange={(e) => { const n = Number(e.target.value); const tab = visibleRevisionTabs.find((t: any) => t.revision_number === n); if (tab) selectRevisionTab(tab); }} className="w-full rounded-xl border-2 border-red-600 bg-white px-3 py-3 text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-red-200">{[[1, '1.000'], [2, '6.000'], [3, '12.000'], [4, '18.000'], [5, '24.000'], [6, '30.000'], [7, '36.000']].map(([n, km]: any) => (<option key={n} value={n}>{n}ª revisão · {km} km</option>))}</select></label></div>{variantsGroup && variantsGroup.variants.length > 1 && (
+                                    <div className="flex items-center justify-between gap-3 mb-3"><button type="button" aria-label="Moto anterior" onClick={() => { const i = quickJumpModels.findIndex((m: any) => m.id === model.id); const p = quickJumpModels[(i - 1 + quickJumpModels.length) % quickJumpModels.length]; if (p) handleQuickSelectModel(String(p.id)); }} className="rounded-full border border-slate-300 px-4 py-2 text-sm font-bold hover:border-red-600 hover:text-red-700">← Anterior</button><span className="text-sm font-semibold text-center">{model.name}</span><button type="button" aria-label="Próxima moto" onClick={() => { const i = quickJumpModels.findIndex((m: any) => m.id === model.id); const p = quickJumpModels[(i + 1) % quickJumpModels.length]; if (p) handleQuickSelectModel(String(p.id)); }} className="rounded-full border border-slate-300 px-4 py-2 text-sm font-bold hover:border-red-600 hover:text-red-700">Próxima →</button></div>
+                                    <div className={`grid grid-cols-1 ${isConsultationOnly ? '' : 'sm:grid-cols-2'} gap-3 mb-4`}>
+                                      <label className="block text-left">
+                                        <span className="block text-[11px] font-black uppercase tracking-widest text-red-700 mb-1.5">1 · Escolha a moto</span>
+                                        <select aria-label="1 - Escolha a moto" value={quickJumpModels.some((m: any) => m.id === model.id) ? model.id : ''} onChange={(e) => handleQuickSelectModel(e.target.value)} className="w-full rounded-xl border-2 border-red-600 bg-white px-3 py-3 text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-red-200">
+                                          <option value="" disabled>Escolha a moto</option>
+                                          {quickJumpModels.map((m: any) => (<option key={m.id} value={m.id}>{m.name}</option>))}
+                                        </select>
+                                      </label>
+                                      {!isConsultationOnly && (
+                                        <label className="block text-left">
+                                          <span className="block text-[11px] font-black uppercase tracking-widest text-red-700 mb-1.5">2 · Escolha a revisão</span>
+                                          <select aria-label="2 - Escolha a revisão" value={selectedRevision} onChange={(e) => { const n = Number(e.target.value); const tab = visibleRevisionTabs.find((t: any) => t.revision_number === n); if (tab) selectRevisionTab(tab); }} className="w-full rounded-xl border-2 border-red-600 bg-white px-3 py-3 text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-red-200">
+                                            {[[1, '1.000'], [2, '6.000'], [3, '12.000'], [4, '18.000'], [5, '24.000'], [6, '30.000'], [7, '36.000']].map(([n, km]: any) => (<option key={n} value={n}>{n}ª revisão · {km} km</option>))}
+                                          </select>
+                                        </label>
+                                      )}
+                                    </div>
+                                    {variantsGroup && variantsGroup.variants.length > 1 && (
                                       <div
                                         data-html2canvas-ignore="true"
                                         className="mt-2 flex flex-wrap items-center gap-1.5"
@@ -3520,6 +3556,7 @@ export function PublicPage({
                                       </div>
                                     )}
 
+                                    {!isConsultationOnly && (
                                     <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                                       <span
                                         className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] leading-tight ${
@@ -3557,6 +3594,7 @@ export function PublicPage({
                                         </button>
                                       )}
                                     </div>
+                                    )}
 
                                     {(vbConfig.htmlOverrides?.[`model_html_${model.id}`]?.trim() ||
                                       activeHtmlEditMode) && (
@@ -3608,7 +3646,14 @@ export function PublicPage({
                                     data-capture-scroll-list="true"
                                     className="max-h-[260px] flex-1 overflow-y-auto px-5"
                                   >
-                                    {isInspectionOnly ? (
+                                    {isConsultationOnly ? (
+                                      <div className="my-4 space-y-2 rounded-xl border border-border bg-surface/80 p-4 text-sm leading-relaxed text-ink">
+                                        <p className="font-bold text-ink">Sob consulta</p>
+                                        <p className="text-xs text-ink-muted">
+                                          Consulte nossa equipe para verificar preço, disponibilidade de peças e prazo de revisão para a Honda {model.name}.
+                                        </p>
+                                      </div>
+                                    ) : isInspectionOnly ? (
                                       <div className="my-3 space-y-2.5 rounded-xl border border-amber-300/70 bg-amber-50/70 p-3.5 text-xs leading-relaxed text-ink dark:border-amber-800/70 dark:bg-amber-950/35">
                                         <p className="font-medium text-ink">
                                           {NO_PARTS_INSPECTION_NOTICE}
@@ -3820,7 +3865,8 @@ export function PublicPage({
                                     )}
                                   </div>
 
-                                  {summary.oilSurplusNotice &&
+                                  {!isConsultationOnly &&
+                                    summary.oilSurplusNotice &&
                                     summary.oilSurplusNotice.surplusMl > 0 && (
                                       <p className="border-t border-border bg-surface/75 px-5 py-2 text-[11px] leading-snug text-ink/80">
                                         Óleo comercializado apenas em frascos fechados de 1L. O
@@ -3837,35 +3883,70 @@ export function PublicPage({
                                     >
                                       <div>
                                         <p className="text-[11px] font-bold uppercase tracking-wider text-on-brand">
-                                          {revTitleUpper}
+                                          {isConsultationOnly ? 'CONSULTA DE REVISÃO' : revTitleUpper}
                                         </p>
                                         <p className="text-[11px] text-on-brand/90 tabular-nums">
-                                          {isInspectionOnly
-                                            ? !isFreeLabor && summary.tmoHours !== null && summary.tmoHours > 0
-                                              ? `Somente mão de obra (TMO: ${formatTmoHours(summary.tmoHours)})`
-                                              : isFreeLabor
-                                                ? 'Apenas verificações · mão de obra gratuita'
-                                                : 'Somente mão de obra (complementos à parte)'
-                                            : `${dict.withoutOptionals}: ${formatBRL(summary.totalWithoutOptionals)}${
-                                                summary.hasPendingPrices
-                                                  ? ` (+ ${summary.pendingPriceCount} pend.)`
-                                                  : ''
-                                              }`}
+                                          {isConsultationOnly
+                                            ? 'Consulte preço e prazo com nossa equipe'
+                                            : isInspectionOnly
+                                              ? !isFreeLabor && summary.tmoHours !== null && summary.tmoHours > 0
+                                                ? `Somente mão de obra (TMO: ${formatTmoHours(summary.tmoHours)})`
+                                                : isFreeLabor
+                                                  ? 'Apenas verificações · mão de obra gratuita'
+                                                  : 'Somente mão de obra (complementos à parte)'
+                                              : `${dict.withoutOptionals}: ${formatBRL(summary.totalWithoutOptionals)}${
+                                                  summary.hasPendingPrices
+                                                    ? ` (+ ${summary.pendingPriceCount} pend.)`
+                                                    : ''
+                                                }`}
                                         </p>
                                       </div>
                                       <p className="font-display text-lg font-extrabold tracking-tight tabular-nums sm:text-xl">
-                                        {activeTotal > 0
-                                          ? formatBRL(activeTotal)
-                                          : isInspectionOnly
-                                            ? isFreeLabor
-                                              ? 'Gratuita'
-                                              : 'Sob consulta'
-                                            : summary.hasPendingPrices
-                                              ? 'Sob consulta'
-                                              : formatBRL(activeTotal)}
+                                        {isConsultationOnly
+                                          ? 'Sob consulta'
+                                          : activeTotal > 0
+                                            ? formatBRL(activeTotal)
+                                            : isInspectionOnly
+                                              ? isFreeLabor
+                                                ? 'Gratuita'
+                                                : 'Sob consulta'
+                                              : summary.hasPendingPrices
+                                                ? 'Sob consulta'
+                                                : formatBRL(activeTotal)}
                                       </p>
                                     </div>
 
+                                    {isConsultationOnly ? (
+                                      <a
+                                        href={buildWhatsAppHref(
+                                          primaryWhatsAppNumber,
+                                          `Olá, Rodaleve! Gostaria de consultar preço e prazo de revisão para a Honda ${model.name}.`
+                                        )}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        onClick={() => {
+                                          if (
+                                            !isEditMode &&
+                                            !activeHtmlEditMode &&
+                                            !isAdminLoggedIn &&
+                                            !isAdminTelemetryBlocked()
+                                          ) {
+                                            trackClickAnalyticsEvent({
+                                              eventType: 'whatsapp_click',
+                                              modelId: model.id,
+                                              modelName: `Honda ${model.name}`,
+                                              revisionNumber: selectedRevision,
+                                            });
+                                          }
+                                        }}
+                                        className="flex shrink-0 cursor-pointer items-center justify-center gap-2 bg-whatsapp px-5 py-3.5 text-sm font-bold text-on-whatsapp transition-colors hover:bg-whatsapp-hover sm:min-w-[235px]"
+                                      >
+                                        <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-on-whatsapp/10">
+                                          <WhatsAppIcon className="h-4 w-4" />
+                                        </span>
+                                        <span>Consultar no WhatsApp</span>
+                                      </a>
+                                    ) : (
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -3921,6 +4002,7 @@ export function PublicPage({
                                         <span>{dict.bookModelWhatsApp}</span>
                                       )}
                                     </button>
+                                    )}
                                   </div>
                                 </div>
                               </div>
