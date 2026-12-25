@@ -3222,7 +3222,7 @@ export function PublicPage({
                       }}
                       className="no-scrollbar flex flex-row items-stretch overflow-x-auto snap-x snap-mandatory scroll-smooth focus:outline-none"
                     >
-                      {visibleModels.slice(safeCarouselIndex, safeCarouselIndex + 1).map((
+                      {visibleModels.slice(safeCarouselIndex, safeCarouselIndex + 1).map(
                         ({ model, summary, variantsGroup, activeVariantPdf, isVisuallyHidden }) => { const slideIdx = safeCarouselIndex;
                         const categoryLabel = segmentNameMap[model.segment_slug] || 'Street';
                         const revTitleUpper = `${dict.totalOfPrefix} ${revisionLabel.toUpperCase()}`;
