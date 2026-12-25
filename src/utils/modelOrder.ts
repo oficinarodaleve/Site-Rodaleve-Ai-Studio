@@ -4,7 +4,7 @@ export function modelDisplacement(m: Pick<MotorcycleModel, "name"> & { displacem
   if (m.displacement_cc) return m.displacement_cc;
   const name = m.name.toLowerCase();
   for (const [k, v] of Object.entries(KNOWN)) if (name.includes(k)) return v;
-  const nums = [...name.matchAll(/\b(\d{2,4})\b/g)].map((x) => Number(x[1])).filter((n) => n >= 50 && n <= 2000);
+  const nums = [...name.matchAll(/(\d{2,4})/g)].map((x) => Number(x[1])).filter((n) => n >= 50 && n <= 2000);
   return nums.length ? Math.max(...nums) : 9999;
 }
 export function compareModelsByDisplacement(a: MotorcycleModel, b: MotorcycleModel): number {
