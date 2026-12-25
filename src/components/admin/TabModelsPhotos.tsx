@@ -452,11 +452,11 @@ export function TabModelsPhotos({
               : 0;
 
           return (
-            <div
+            <details
               key={m.id}
               className="space-y-3 rounded-2xl border border-border bg-card p-3.5"
             >
-              <div className="flex flex-wrap items-center justify-between gap-3">
+              <ummaryv className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-1 flex-wrap items-center gap-3">
                   <div className="relative flex h-14 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-white p-1">
                     {draft.image_url ? (
@@ -508,7 +508,7 @@ export function TabModelsPhotos({
                     />
                     Ocultar no site
                   </label>
-                </div>
+                </summary>
 
                 <div className="flex items-center gap-2">
                   <input
@@ -748,7 +748,7 @@ export function TabModelsPhotos({
               })()}
 
               {/* Controle do Óleo do Motor */}
-              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border/80 bg-surface/65 px-3 py-2.5">
+              <div className="hidden flex-wrap items-center gap-3 rounded-xl border border-border/80 bg-surface/65 px-3 py-2.5">
                 <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-ink">
                   <Droplets className="h-3.5 w-3.5 text-brand-text" />
                   <span>Óleo do Motor:</span>
@@ -796,7 +796,7 @@ export function TabModelsPhotos({
                   </span>
                 )}
               </div>
-            </div>
+            </details>
           );
         })}
       </div>
