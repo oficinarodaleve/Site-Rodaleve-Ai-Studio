@@ -2693,7 +2693,7 @@ export function PublicPage({
         );
 
         return (
-          <section id="catalogo-revisoes-card" className="w-full scroll-mt-24 bg-transparent">
+          <div id="catalogo-revisoes-card" className="w-full scroll-mt-24 bg-transparent">
             <main className="mx-auto w-full max-w-7xl px-4 pt-2.5 pb-5 sm:px-6 sm:pb-7 lg:px-8">
               {/* Barra integrada: Seletor de Revisão (▲ / ▼) + Seletor Inteligente Unificado + Atalhos + Segmentos */}
               <div style={{ display: 'none' }} className="glass-card relative z-30 rounded-2xl border p-3">
@@ -4030,14 +4030,14 @@ export function PublicPage({
                 </div>
               )}
             </main>
-          </section>
+          </div>
         );
       }
 
       case 'revision_calculator': {
         if (heroTab === 'faq' && !isEditMode) return null;
         const normalizedCalcSettings = normalizeCalculatorSettings(data.calculator_settings);
-        const noticeOil = 'O óleo e o filtro são cobrados conforme a tabela vigente da revisão.';
+        const noticeOil = { defaultText: 'O óleo e o filtro são cobrados conforme a tabela vigente da revisão.', entry: undefined };
         return (
           <>
             <div className="w-full border-t border-border/60 bg-transparent pt-4 pb-1">

@@ -94,7 +94,7 @@ export function EditableText({
 }: EditableTextProps) {
   const htmlCtx = useContext(HtmlEditorContext);
   const effectiveHtmlEditMode = isHtmlEditMode ?? htmlCtx.isHtmlEditMode;
-  const effectiveHtmlOverride = htmlOverride ?? htmlCtx.htmlOverrides?.[textKey];
+  const effectiveHtmlOverride = textKey.startsWith('notice_') ? undefined : htmlOverride ?? htmlCtx.htmlOverrides?.[textKey];
   const effectiveOpenHtml = onOpenHtmlEditor ?? htmlCtx.onOpenHtmlEditor;
 
   const [editing, setEditing] = useState(false);

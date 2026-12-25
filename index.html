@@ -49,7 +49,7 @@
         window.location.pathname.replace(/\/+$/, '') !== '/relatorio' &&
         !document.getElementById('__RODALEVE_BOOTSTRAP__')
       ) {
-        window.__rodaleveBootstrapPromise = fetch('/api/public/bootstrap');
+        window.__rodaleveBootstrapPromise = /(^|\.)(github\.io|pages\.dev)$/.test(window.location.hostname) ? Promise.resolve(null) : fetch('/api/public/bootstrap');
       }
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
