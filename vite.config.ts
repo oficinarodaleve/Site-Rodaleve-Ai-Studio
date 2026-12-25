@@ -6,7 +6,7 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
-    plugins: [
+    build: { target: 'es2020', cssCodeSplit: true, sourcemap: false, assetsInlineLimit: 4096, chunkSizeWarningLimit: 900, rollupOptions: { output: { manualChunks(id: string) { if (!id.includes('node_modules')) return undefined; if (id.includes('/firebase/') || id.includes('/@firebase/')) return 'firebase'; if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/scheduler/')) return 'react'; if (id.includes('/motion/') || id.includes('/framer-motion/')) return 'motion'; if (id.includes('/lucide-react/')) return 'icons'; return undefined; } } } }, plugins: [
       react(),
       tailwindcss(),
       // Copies src/assets into dist/ so root-relative URLs like
