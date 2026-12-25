@@ -7,6 +7,7 @@ export interface AppearancePreferences {
   fontSize: AppearanceFontSize;
   animationsEnabled: boolean;
   customCursorEnabled: boolean;
+  tabClickSoundEnabled: boolean;
 }
 
 export interface AccentPreset {
@@ -82,6 +83,7 @@ export const DEFAULT_APPEARANCE_PREFERENCES: AppearancePreferences = {
   fontSize: 'normal',
   animationsEnabled: true,
   customCursorEnabled: true,
+  tabClickSoundEnabled: true,
 };
 
 export const APPEARANCE_STORAGE_KEY = 'rodaleve_appearance_prefs_v1';
@@ -112,6 +114,10 @@ export function normalizeAppearancePreferences(
       typeof raw?.customCursorEnabled === 'boolean'
         ? raw.customCursorEnabled
         : DEFAULT_APPEARANCE_PREFERENCES.customCursorEnabled,
+    tabClickSoundEnabled:
+      typeof raw?.tabClickSoundEnabled === 'boolean'
+        ? raw.tabClickSoundEnabled
+        : DEFAULT_APPEARANCE_PREFERENCES.tabClickSoundEnabled,
   };
 }
 

@@ -138,21 +138,80 @@ test('Cursor Pigmeu respeita pointer fine, reduced-motion, pointer-events: none 
   assert.match(cssSrc, /data-animations='off'/);
 });
 
-test('Abas do Gestor usam efeito transparente Glass Board com foco visível e sem transição com animações desligadas', () => {
+test('Abas e sidebar do Gestor usam efeito glassmorphism flutuante em pill com ponto indicador, foco visível e sem transição com animações desligadas', () => {
   const cssSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/index.css'), 'utf8');
-  assert.match(cssSrc, /\.gestor-tab\s*\{/);
+  assert.match(cssSrc, /\.glass-sidebar\s*\{[\s\S]*?backdrop-filter:\s*blur\(22px\)/);
+  assert.match(cssSrc, /\.glass-sidebar::before\s*\{/);
+  assert.match(cssSrc, /\.dark \.glass-sidebar\s*\{/);
+  assert.match(cssSrc, /\.gestor-tab\s*\{[\s\S]*?border-radius:\s*9999px/);
   assert.match(cssSrc, /\.gestor-tab--active\s*\{/);
   assert.match(cssSrc, /\.dark \.gestor-tab--active\s*\{/);
-  assert.match(cssSrc, /backdrop-filter:\s*blur\(/);
+  assert.match(cssSrc, /\.gestor-tab-dot\s*\{/);
+  assert.match(cssSrc, /\.dark \.gestor-tab-dot\s*\{/);
+  assert.match(cssSrc, /backdrop-filter:\s*blur\(18px\)/);
   assert.match(cssSrc, /\.gestor-tab:focus-visible\s*\{/);
-  assert.match(cssSrc, /html\[data-animations='off'\]\s+\.gestor-tab\s*\{/);
+  assert.match(cssSrc, /html\[data-animations='off'\]\s+\.glass-sidebar/);
+  assert.match(cssSrc, /html\[data-animations='off'\]\s+\.gestor-tab/);
+  assert.match(cssSrc, /html\[data-animations='off'\]\s+\.gestor-tab-dot/);
 
   const adminSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/components/admin/AdminPanel.tsx'),
     'utf8'
   );
-  const matches = adminSrc.match(/gestor-tab--active/g) ?? [];
-  assert.equal(matches.length, 2, 'Deve aplicar nas abas mobile e desktop');
+  const activeMatches = adminSrc.match(/gestor-tab--active/g) ?? [];
+  assert.equal(activeMatches.length, 2, 'Deve aplicar nas abas mobile e desktop');
+  const dotMatches = adminSrc.match(/gestor-tab-dot/g) ?? [];
+  assert.equal(dotMatches.length, 2, 'Deve exibir ponto indicador nas abas mobile e desktop');
   assert.match(adminSrc, /aria-current=\{active \? 'page' : undefined\}/);
 });
+
+test('Som de clique das abas usa WebAudio suave, padrão ligado, toggle salvo e independe de animações', () => {
+  installMemoryStorage();
+  assert.equal(DEFAULT_APPEARANCE_PREFERENCES.tabClickSoundEnabled, true);
+
+  const offPrefs = saveAppearancePreferences({
+    animationsEnabled: false,
+    tabClickSoundEnabled: false,
+  });
+  assert.equal(offPrefs.tabClickSoundEnabled, false);
+  assert.equal(loadAppearancePreferences().tabClickSoundEnabled, false);
+
+  // Mesmo com animações desligadas, tabClickSoundEnabled pode estar ligado
+  const onNoAnim = saveAppearancePreferences({
+    animationsEnabled: false,
+    tabClickSoundEnabled: true,
+  });
+  assert.equal(onNoAnim.animationsEnabled, false);
+  assert.equal(onNoAnim.tabClickSoundEnabled, true);
+
+  const fallback = normalizeAppearancePreferences({
+    tabClickSoundEnabled: 'invalid' as unknown as boolean,
+  });
+  assert.equal(fallback.tabClickSoundEnabled, true);
+
+  const soundSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/utils/tabClickSound.ts'),
+    'utf8'
+  );
+  assert.match(soundSrc, /AudioContext/);
+  assert.match(soundSrc, /createOscillator/);
+  assert.match(soundSrc, /TAB_CLICK_SOUND_VOLUME\s*=\s*0\.045/);
+  assert.doesNotMatch(soundSrc, /new Audio\(|\.mp3|\.wav|\.ogg/);
+  assert.doesNotMatch(soundSrc, /prefers-reduced-motion|animationsEnabled/);
+
+  const appearanceSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/admin/TabAppearance.tsx'),
+    'utf8'
+  );
+  assert.match(appearanceSrc, /Som de clique/);
+  assert.match(appearanceSrc, /aria-checked=\{prefs\.tabClickSoundEnabled\}/);
+
+  const adminSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/admin/AdminPanel.tsx'),
+    'utf8'
+  );
+  const calls = adminSrc.match(/playTabClickSound\(\)/g) ?? [];
+  assert.equal(calls.length, 2, 'Deve tocar apenas na troca de aba (handleSelectTab e confirmação)');
+});
+
 

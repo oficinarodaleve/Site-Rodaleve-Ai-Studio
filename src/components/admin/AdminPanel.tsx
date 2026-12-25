@@ -63,6 +63,7 @@ import {
   writeStaffRoleHint,
 } from '../../utils/adminAuth';
 import { clearPanelToken } from '../../utils/panelAuth';
+import { playTabClickSound } from '../../utils/tabClickSound';
 import boxSyncConfig from '../../../box-sync-config.json';
 import {
   ParsedBackupResult,
@@ -730,6 +731,7 @@ export function AdminPanel({
     setTabDirty(false);
     setAutoSaveStatus('idle');
     setAutoSaveErrorMsg(null);
+    playTabClickSound();
     setActiveTab(target);
   };
 
@@ -1423,10 +1425,10 @@ export function AdminPanel({
           onClick={() => setMobileMenuOpen(false)}
         >
           <aside
-            className="glass-sidebar flex h-full w-72 max-w-[85vw] flex-col border-r p-4 shadow-2xl"
+            className="glass-sidebar relative flex h-full w-72 max-w-[85vw] flex-col overflow-hidden rounded-r-[26px] border-r p-4"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-border/60 pb-3">
+            <div className="flex items-center justify-between border-b border-slate-900/8 pb-3 dark:border-white/10">
               <span className="font-display text-sm font-extrabold uppercase tracking-wider text-brand-text">
                 Menu do Gestor
               </span>
@@ -1434,12 +1436,12 @@ export function AdminPanel({
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
                 aria-label="Fechar menu"
-                className="rounded-lg p-1.5 text-ink-muted hover:bg-surface-neutral hover:text-ink"
+                className="rounded-full p-1.5 text-ink-muted transition-colors hover:bg-white/60 hover:text-ink dark:hover:bg-white/10"
               >
                 <X className="h-4.5 w-4.5" />
               </button>
             </div>
-            <nav aria-label="Navegação do Gestor" className="mt-3 flex-1 space-y-1 overflow-y-auto pr-1">
+            <nav aria-label="Navegação do Gestor" className="mt-3 flex-1 space-y-1.5 overflow-y-auto px-1 py-1">
               {visibleTabs.map((t) => {
                 const Icon = t.icon;
                 const active = effectiveTab === t.id;
@@ -1449,7 +1451,7 @@ export function AdminPanel({
                     type="button"
                     aria-current={active ? 'page' : undefined}
                     onClick={() => handleSelectTab(t.id)}
-                    className={`gestor-tab flex w-full cursor-pointer items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-xs font-bold ${
+                    className={`gestor-tab flex w-full cursor-pointer items-center gap-3 rounded-full px-3.5 py-2.5 text-left text-xs font-bold ${
                       active ? 'gestor-tab--active' : ''
                     }`}
                   >
@@ -1458,7 +1460,8 @@ export function AdminPanel({
                         active ? 'text-brand-text' : 'text-ink-muted'
                       }`}
                     />
-                    <span className="truncate">{t.label}</span>
+                    <span className="min-w-0 flex-1 truncate">{t.label}</span>
+                    {active && <span aria-hidden="true" className="gestor-tab-dot h-2 w-2 shrink-0" />}
                   </button>
                 );
               })}
@@ -1475,13 +1478,13 @@ export function AdminPanel({
       >
         {/* Barra Lateral Esquerda Desktop (Fixa / Retrátil) */}
         <aside
-          className={`glass-sidebar sticky top-[88px] hidden shrink-0 flex-col rounded-2xl border p-3 transition-all duration-200 lg:flex ${
+          className={`glass-sidebar sticky top-[88px] hidden shrink-0 flex-col overflow-hidden rounded-[24px] border p-3 transition-[width] duration-200 lg:flex ${
             sidebarCollapsed ? 'w-[74px]' : 'w-64'
           }`}
           style={{ maxHeight: 'calc(100vh - 108px)' }}
         >
           <div
-            className={`mb-2 flex items-center border-b border-border/50 pb-2.5 ${
+            className={`mb-2.5 flex items-center border-b border-slate-900/8 pb-2.5 dark:border-white/10 ${
               sidebarCollapsed ? 'justify-center' : 'justify-between px-1.5'
             }`}
           >
@@ -1495,7 +1498,7 @@ export function AdminPanel({
               onClick={() => setSidebarCollapsed((c) => !c)}
               title={sidebarCollapsed ? 'Expandir barra lateral' : 'Recolher barra lateral'}
               aria-label={sidebarCollapsed ? 'Expandir barra lateral' : 'Recolher barra lateral'}
-              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-white/70 hover:text-brand-text dark:hover:bg-white/10"
+              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-colors hover:bg-white/65 hover:text-brand-text dark:hover:bg-white/10"
             >
               {sidebarCollapsed ? (
                 <PanelLeftOpen className="h-4 w-4" />
@@ -1507,7 +1510,7 @@ export function AdminPanel({
 
           <nav
             aria-label="Módulos do Gestor Rodaleve"
-            className="no-scrollbar flex-1 space-y-1 overflow-y-auto"
+            className="no-scrollbar flex-1 space-y-1.5 overflow-y-auto p-1"
           >
             {visibleTabs.map((t) => {
               const Icon = t.icon;
@@ -1519,8 +1522,8 @@ export function AdminPanel({
                   aria-current={active ? 'page' : undefined}
                   title={sidebarCollapsed ? t.label : undefined}
                   onClick={() => handleSelectTab(t.id)}
-                  className={`gestor-tab group flex w-full cursor-pointer items-center rounded-xl text-xs font-bold ${
-                    sidebarCollapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2.5 text-left'
+                  className={`gestor-tab group flex w-full cursor-pointer items-center rounded-full text-xs font-bold ${
+                    sidebarCollapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3.5 py-2.5 text-left'
                   } ${active ? 'gestor-tab--active' : ''}`}
                 >
                   <Icon
@@ -1528,7 +1531,15 @@ export function AdminPanel({
                       active ? 'text-brand-text' : 'text-ink-muted group-hover:text-brand-text'
                     }`}
                   />
-                  {!sidebarCollapsed && <span className="truncate">{t.label}</span>}
+                  {!sidebarCollapsed && <span className="min-w-0 flex-1 truncate">{t.label}</span>}
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className={`gestor-tab-dot shrink-0 ${
+                        sidebarCollapsed ? 'absolute right-2 top-2 h-1.5 w-1.5' : 'h-2 w-2'
+                      }`}
+                    />
+                  )}
                 </button>
               );
             })}
@@ -2054,6 +2065,7 @@ export function AdminPanel({
                   const target = pendingTabSwitch;
                   setPendingTabSwitch(null);
                   setTabDirty(false);
+                  playTabClickSound();
                   setActiveTab(target);
                 }}
                 className="rounded-xl bg-brand px-4 py-2 text-xs font-bold text-on-brand hover:bg-brand-hover"

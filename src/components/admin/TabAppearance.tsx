@@ -8,6 +8,8 @@ import {
   Sparkles,
   Sun,
   Type,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import {
   ACCENT_PRESETS,
@@ -18,6 +20,7 @@ import {
   resetAppearancePreferences,
   saveAppearancePreferences,
 } from '../../utils/appearancePreferences';
+import { playTabClickSound } from '../../utils/tabClickSound';
 
 interface TabAppearanceProps {
   onToast?: (type: 'success' | 'error', msg: string) => void;
@@ -204,8 +207,8 @@ export function TabAppearance({ onToast }: TabAppearanceProps) {
           </div>
         </div>
 
-        {/* 4. Animações e 5. Cursor Pigmeu */}
-        <div className="mt-6 grid grid-cols-1 gap-3 border-t border-border/80 pt-5 sm:grid-cols-2">
+        {/* 4. Animações, 5. Cursor Pigmeu e 6. Som de clique */}
+        <div className="mt-6 grid grid-cols-1 gap-3 border-t border-border/80 pt-5 sm:grid-cols-2 lg:grid-cols-3">
           <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card p-4">
             <div className="flex items-start gap-3">
               <Sparkles className="mt-0.5 h-5 w-5 shrink-0 text-brand-text" />
@@ -269,6 +272,47 @@ export function TabAppearance({ onToast }: TabAppearanceProps) {
               <span
                 className={`inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${
                   prefs.customCursorEnabled ? 'translate-x-5' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card p-4">
+            <div className="flex items-start gap-3">
+              {prefs.tabClickSoundEnabled ? (
+                <Volume2 className="mt-0.5 h-5 w-5 shrink-0 text-brand-text" />
+              ) : (
+                <VolumeX className="mt-0.5 h-5 w-5 shrink-0 text-ink-muted" />
+              )}
+              <div>
+                <div className="text-sm font-bold text-ink">Som de clique</div>
+                <p className="text-xs text-ink-muted">
+                  Clique curto e suave em volume baixo ao trocar de aba no Gestor (independe das animações).
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={prefs.tabClickSoundEnabled}
+              aria-label="Alternar som de clique nas abas"
+              onClick={() => {
+                const next = !prefs.tabClickSoundEnabled;
+                updatePref(
+                  { tabClickSoundEnabled: next },
+                  next ? 'Som de clique ativado (volume baixo).' : 'Som de clique desativado.'
+                );
+                if (next) {
+                  playTabClickSound({ force: true });
+                }
+              }}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors ${
+                prefs.tabClickSoundEnabled ? 'bg-brand' : 'bg-ink/25'
+              }`}
+            >
+              <span
+                className={`inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform ${
+                  prefs.tabClickSoundEnabled ? 'translate-x-5' : 'translate-x-0.5'
                 }`}
               />
             </button>
