@@ -3223,7 +3223,7 @@ export function PublicPage({
                         const mandatoryItems = summary.items.filter(({ part }) => !part.is_optional);
                         const optionalItems = isInspectionOnly
                           ? []
-                          : summary.items.filter(({ part }) => part.is_optional && !['1000019131','1000029101','1000107110'].includes(part.code) && (part.code !== '10000050051' || !/pop\s*110/i.test(model.name) || /\bes\b/i.test(activeVariantPdf || '')) && (part.code !== '06155LUB015' || !/(elite|adv\s*160|pcx|forza|x-adv|gold wing)/i.test(model.name)));
+                          : summary.items.filter(({ part }) => part.is_optional && (selectedRevision !== 1 || ['1000040100','06155LUB015'].includes(part.code)) && !['1000019131','1000029101','1000107110'].includes(part.code) && (part.code !== '10000050051' || !/pop\s*110/i.test(model.name) || /\bes\b/i.test(activeVariantPdf || '')) && (part.code !== '06155LUB015' || !/(elite|adv\s*160|pcx|forza|x-adv|gold wing)/i.test(model.name)));
                         const selectedOptionalCodes = optionalItems
                           .filter(({ part }) =>
                             isOptionalPartSelected(model.id, selectedRevision, part.code)
@@ -3772,7 +3772,7 @@ export function PublicPage({
                                                         <div className="min-w-0">
                                                           <p
                                                             className={`text-xs font-medium leading-snug text-ink sm:text-[13px] ${
-                                                              isChecked ? '' : 'line-through'
+                                                              isChecked ? '' : 'opacity-70'
                                                             }`}
                                                           >
                                                             {translatedDesc}
@@ -3790,7 +3790,7 @@ export function PublicPage({
                                                       </div>
                                                       <span
                                                         className={`shrink-0 text-xs font-bold text-ink tabular-nums sm:text-[13px] ${
-                                                          isChecked ? '' : 'line-through'
+                                                          isChecked ? '' : 'opacity-70'
                                                         }`}
                                                       >
                                                         {formatBRL(lineTotal)}
