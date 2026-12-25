@@ -2567,7 +2567,7 @@ export function PublicPage({
 
       case 'notice_box': {
         if (heroTab !== 'tabela' && !isEditMode) return null;
-        const noticeSectionHtml = vbConfig.htmlOverrides?.['section_html_notice_box']?.trim();
+        const noticeSectionHtml = undefined;
         const noticeLine1 = getLocalizedContent('notice_line_1');
         const noticeLine2 = getLocalizedContent('notice_line_2');
         return (
