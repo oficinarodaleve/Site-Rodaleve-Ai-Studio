@@ -116,7 +116,7 @@
     </script>
   <script>if(location.pathname.includes('gestor')){document.title='Gestor Rodaleve';var m=document.createElement('meta');m.name='robots';m.content='noindex,nofollow';document.head.appendChild(m);var d=document.querySelector('meta[name=description]');if(d)d.content='Acesso restrito à equipe Rodaleve.';var c=document.querySelector('link[rel=canonical]');if(c)c.href='https://oficina.rodaleve.com.br/gestor';}</script></head>
   <body class="bg-surface text-ink antialiased">
-    <div id="root"></div>
+    <div id="root"></div><script>window.addEventListener('error',function(e){var r=document.getElementById('root'); if(r&&r.innerHTML.length<10) r.innerHTML='<pre style=padding:20px>Erro: '+e.message+'</pre>';});</script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
