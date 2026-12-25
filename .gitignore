@@ -6,3 +6,12 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Dados operacionais/clientes nunca em public/
+public/assets/aistudio/painel_oculto*
+public/assets/**/*box*.md
+public/assets/**/*cliente*
+
+
+
+
