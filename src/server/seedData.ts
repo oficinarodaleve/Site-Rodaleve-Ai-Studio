@@ -30,11 +30,11 @@ export const INITIAL_SEGMENTS = [
 export const INITIAL_REVISION_TABS = [
   { revision_number: 1, label: '1ª Revisão', subtitle: '1.000 km ou 6 meses', visible: 1, sort_order: 1 },
   { revision_number: 2, label: '2ª Revisão', subtitle: '6.000 km ou 12 meses', visible: 1, sort_order: 2 },
-  { revision_number: 3, label: '3ª Revisão', subtitle: '12.000 km ou 18 meses', visible: 0, sort_order: 3 },
-  { revision_number: 4, label: '4ª Revisão', subtitle: '18.000 km ou 24 meses', visible: 0, sort_order: 4 },
-  { revision_number: 5, label: '5ª Revisão', subtitle: '24.000 km ou 30 meses', visible: 0, sort_order: 5 },
-  { revision_number: 6, label: '6ª Revisão', subtitle: '30.000 km ou 36 meses', visible: 0, sort_order: 6 },
-  { revision_number: 7, label: '7ª Revisão', subtitle: '36.000 km ou 42 meses', visible: 0, sort_order: 7 },
+  { revision_number: 3, label: '3ª Revisão', subtitle: '12.000 km ou 18 meses', visible: 1, sort_order: 3 },
+  { revision_number: 4, label: '4ª Revisão', subtitle: '18.000 km ou 24 meses', visible: 1, sort_order: 4 },
+  { revision_number: 5, label: '5ª Revisão', subtitle: '24.000 km ou 30 meses', visible:1, sort_order: 5 },
+  { revision_number: 6, label: '6ª Revisão', subtitle: '30.000 km ou 36 meses', visible: 1, sort_order: 6 },
+  { revision_number: 7, label: '7ª Revisão', subtitle: '36.000 km ou 42 meses', visible: 1, sort_order: 7 },
 ];
 
 export interface SeedPartItem {
