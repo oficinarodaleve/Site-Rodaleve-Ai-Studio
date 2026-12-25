@@ -376,7 +376,7 @@ export function PublicPage({
     'revisoes'
   );
   const [heroTab, setHeroTab] = useState<'tabela' | 'calculadora' | 'faq'>('tabela');
-  const [selectedRevision, setSelectedRevision] = useState<number>(
+  const [selectedRevision, setSelectedRevision] = useState<number>(1); const _initRevision = (
     () =>
       [1,2,3,4,5,6,7].map((n) => (data.revision_tabs || []).find((t) => t.revision_number === n) || { id: -n, revision_number: n, label: `${n}ª Revisão`, subtitle: n === 1 ? '1.000 km ou 6 meses' : `${n * 6}.000 km ou ${n * 6} meses`, visible: true, sort_order: n }).find((t) => t.visible !== false)?.revision_number ??
       data.revision_tabs?.[0]?.revision_number ??
