@@ -1,4 +1,5 @@
 @import "tailwindcss"; table thead, table thead tr, table thead th { background: linear-gradient(180deg,#ffffff,#f1f5f9) !important; color: #0f172a !important; border-bottom: 2px solid #c8102e !important; } table thead th button, table thead th select, table thead th input { color: #0f172a !important; background: transparent !important; } table thead th svg { color: #c8102e !important; opacity: 1 !important; }
+.dark table thead, .dark table thead tr, .dark table thead th { background: linear-gradient(180deg,#1d222e,#141821) !important; color: #f1f5f9 !important; border-bottom: 2px solid var(--brand, #c8102e) !important; } .dark table thead th button, .dark table thead th select, .dark table thead th input { color: #f1f5f9 !important; background: transparent !important; } .dark table thead th svg { color: var(--brand-text, #ff6b81) !important; opacity: 1 !important; }
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
@@ -478,5 +479,324 @@ html[data-animations='off'] .gestor-tab-dot {
   .gestor-tab-dot {
     transition: none !important;
   }
+}
+
+/* Página de Login (/login) — dark glassmorphism Rodaleve Honda */
+.login-glass-bg {
+  background-color: #08090c;
+  background-image:
+    radial-gradient(60% 48% at 14% 12%, rgba(200, 16, 46, 0.28) 0%, rgba(200, 16, 46, 0) 68%),
+    radial-gradient(52% 46% at 88% 86%, rgba(200, 16, 46, 0.2) 0%, rgba(200, 16, 46, 0) 70%),
+    radial-gradient(46% 40% at 78% 18%, rgba(148, 163, 184, 0.14) 0%, rgba(148, 163, 184, 0) 68%),
+    linear-gradient(160deg, #0b0d13 0%, #07080b 52%, #110b0e 100%);
+}
+
+.login-glass-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.028) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse 75% 65% at 50% 48%, #000 35%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 75% 65% at 50% 48%, #000 35%, transparent 100%);
+}
+
+.login-glass-card {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.1) 0%,
+    rgba(20, 23, 31, 0.66) 46%,
+    rgba(11, 13, 18, 0.78) 100%
+  );
+  backdrop-filter: blur(26px) saturate(160%);
+  -webkit-backdrop-filter: blur(26px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -1px 0 rgba(200, 16, 46, 0.2),
+    0 28px 64px -16px rgba(0, 0, 0, 0.78),
+    0 0 42px -18px rgba(200, 16, 46, 0.42);
+}
+
+.login-glass-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    110% 38% at 24% 0%,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0) 68%
+  );
+  z-index: 0;
+}
+
+.login-glass-card > * {
+  position: relative;
+  z-index: 1;
+}
+
+.login-glass-input {
+  background-color: rgba(5, 7, 11, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f8fafc;
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    background-color 160ms ease;
+}
+
+.login-glass-input::placeholder {
+  color: rgba(203, 213, 225, 0.55);
+}
+
+.login-glass-input:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.26);
+  background-color: rgba(8, 10, 16, 0.62);
+}
+
+.login-glass-input:focus-visible,
+.login-glass-input:focus {
+  outline: none;
+  border-color: rgba(255, 107, 129, 0.8);
+  background-color: rgba(8, 10, 16, 0.72);
+  box-shadow: 0 0 0 3px rgba(200, 16, 46, 0.28);
+}
+
+.login-glass-focus:focus-visible {
+  outline: 2px solid #ff6b81;
+  outline-offset: 2px;
+}
+
+.login-glass-primary-btn {
+  background: linear-gradient(135deg, #d81333 0%, #c8102e 55%, #a10d25 100%);
+  border: 1px solid rgba(255, 145, 162, 0.32);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 10px 26px -8px rgba(200, 16, 46, 0.62);
+  transition:
+    filter 160ms ease,
+    box-shadow 160ms ease,
+    opacity 160ms ease;
+}
+
+.login-glass-primary-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.3),
+    0 14px 30px -8px rgba(200, 16, 46, 0.76);
+}
+
+.login-glass-secondary-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f1f5f9;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  transition:
+    background 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    opacity 160ms ease;
+}
+
+.login-glass-secondary-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 107, 129, 0.55);
+  color: #ffffff;
+}
+
+html[data-animations='off'] .login-glass-bg *,
+html[data-animations='off'] .login-glass-card *,
+html[data-animations='off'] .login-glass-input,
+html[data-animations='off'] .login-glass-primary-btn,
+html[data-animations='off'] .login-glass-secondary-btn {
+  transition: none !important;
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-glass-bg *,
+  .login-glass-card *,
+  .login-glass-input,
+  .login-glass-primary-btn,
+  .login-glass-secondary-btn {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* =====================================================================
+ * Modo escuro refinado do Gestor (zero vazamento de branco, contraste AA)
+ * Tema claro permanece 100% inalterado.
+ * ===================================================================== */
+.dark .gestor-shell {
+  background-color: #0b0d13;
+  background-image:
+    radial-gradient(52% 42% at 8% 4%, rgba(200, 16, 46, 0.14) 0%, rgba(200, 16, 46, 0) 68%),
+    radial-gradient(48% 38% at 94% 92%, rgba(200, 16, 46, 0.09) 0%, rgba(200, 16, 46, 0) 72%);
+  color: #f1f5f9;
+}
+
+.dark .gestor-shell .glass-header {
+  background-color: rgba(15, 18, 25, 0.84);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  border-color: rgba(255, 255, 255, 0.11);
+  box-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.52);
+}
+
+.dark .gestor-shell .gestor-header-subnav {
+  background-color: rgba(6, 8, 12, 0.42);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.dark .gestor-shell .glass-card {
+  background-color: rgba(20, 24, 33, 0.86);
+  border-color: rgba(255, 255, 255, 0.11);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 14px 34px -10px rgba(0, 0, 0, 0.48);
+}
+
+.dark .gestor-shell .glass-soft {
+  background-color: rgba(24, 29, 40, 0.78);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+.dark .gestor-shell .glass-pill {
+  background-color: rgba(28, 33, 45, 0.82);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #e2e8f0;
+}
+
+.dark .gestor-shell table {
+  color: #e2e8f0;
+  background-color: transparent;
+}
+
+.dark .gestor-shell table tbody tr {
+  background-color: transparent;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.dark .gestor-shell table tbody tr:hover {
+  background-color: rgba(255, 255, 255, 0.045);
+}
+
+.dark .gestor-shell table tbody td {
+  color: #e2e8f0;
+  border-color: rgba(255, 255, 255, 0.07);
+}
+
+.dark .gestor-shell table tfoot tr,
+.dark .gestor-shell table tfoot td {
+  background-color: rgba(15, 18, 25, 0.75);
+  color: #f8fafc;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.dark .gestor-shell input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']),
+.dark .gestor-shell select,
+.dark .gestor-shell textarea {
+  background-color: rgba(11, 14, 20, 0.88);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #f8fafc;
+}
+
+.dark .gestor-shell input::placeholder,
+.dark .gestor-shell textarea::placeholder {
+  color: #94a3b8;
+}
+
+.dark .gestor-shell input:not([type='checkbox']):not([type='radio']):focus,
+.dark .gestor-shell select:focus,
+.dark .gestor-shell textarea:focus {
+  border-color: var(--brand-text, #ff6b81);
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand, #c8102e) 30%, transparent);
+}
+
+.dark .gestor-shell .gestor-tab {
+  color: #cbd5e1;
+}
+
+.dark .gestor-shell .gestor-tab:hover {
+  color: #f8fafc;
+}
+
+.dark .gestor-shell .gestor-tab--active {
+  color: #ffffff;
+}
+
+/* =====================================================================
+ * Efeito Glass desligado (superfícies sólidas legíveis claro & escuro)
+ * ===================================================================== */
+html[data-glass='off'] .glass-header,
+html[data-glass='off'] .glass-sidebar,
+html[data-glass='off'] .glass-card,
+html[data-glass='off'] .glass-soft,
+html[data-glass='off'] .glass-pill,
+html[data-glass='off'] .gestor-tab--active {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html[data-glass='off'] .glass-sidebar::before {
+  display: none !important;
+}
+
+html[data-glass='off'] .glass-header,
+html[data-glass='off'] .glass-sidebar,
+html[data-glass='off'] .glass-card {
+  background: #ffffff !important;
+  border-color: #e2e8f0 !important;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06) !important;
+}
+
+html[data-glass='off'] .glass-soft,
+html[data-glass='off'] .glass-pill {
+  background: #f1f5f9 !important;
+  border-color: #cbd5e1 !important;
+}
+
+html[data-glass='off'] .gestor-tab--active {
+  background: color-mix(in srgb, var(--brand, #c8102e) 11%, #ffffff) !important;
+  border-color: color-mix(in srgb, var(--brand, #c8102e) 45%, #cbd5e1) !important;
+  box-shadow: none !important;
+  color: var(--ink) !important;
+}
+
+html[data-glass='off'].dark .glass-header,
+html[data-glass='off'].dark .glass-sidebar,
+html[data-glass='off'].dark .glass-card {
+  background: #141821 !important;
+  border-color: #2b3240 !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35) !important;
+}
+
+html[data-glass='off'].dark .glass-soft,
+html[data-glass='off'].dark .glass-pill {
+  background: #1e2430 !important;
+  border-color: #323a4b !important;
+}
+
+html[data-glass='off'].dark .gestor-tab--active {
+  background: color-mix(in srgb, var(--brand, #c8102e) 28%, #1a1f2b) !important;
+  border-color: color-mix(in srgb, var(--brand-text, #ff6b81) 60%, #334155) !important;
+  box-shadow: none !important;
+  color: #ffffff !important;
+}
+
+/* =====================================================================
+ * Densidade das tabelas do Gestor (confortável / compacta)
+ * ===================================================================== */
+html[data-table-density='compact'] .gestor-shell table th,
+html[data-table-density='compact'] .gestor-shell table td {
+  padding-top: 0.38rem !important;
+  padding-bottom: 0.38rem !important;
+  line-height: 1.25rem;
 }
 

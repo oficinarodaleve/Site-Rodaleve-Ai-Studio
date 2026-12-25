@@ -1,10 +1,13 @@
 export type GestorThemeMode = 'light' | 'dark';
 export type AppearanceFontSize = 'compact' | 'normal' | 'large';
+export type AppearanceTableDensity = 'comfortable' | 'compact';
 
 export interface AppearancePreferences {
   gestorTheme: GestorThemeMode;
   accentColor: string;
   fontSize: AppearanceFontSize;
+  tableDensity: AppearanceTableDensity;
+  glassEnabled: boolean;
   animationsEnabled: boolean;
   customCursorEnabled: boolean;
   tabClickSoundEnabled: boolean;
@@ -81,19 +84,76 @@ export const DEFAULT_APPEARANCE_PREFERENCES: AppearancePreferences = {
   gestorTheme: 'light',
   accentColor: '#C8102E',
   fontSize: 'normal',
+  tableDensity: 'comfortable',
+  glassEnabled: true,
   animationsEnabled: true,
   customCursorEnabled: true,
   tabClickSoundEnabled: true,
 };
 
 export const APPEARANCE_STORAGE_KEY = 'rodaleve_appearance_prefs_v1';
+export const APPEARANCE_ACTIVE_USER_KEY = 'rodaleve_appearance_active_user_v1';
 export const APPEARANCE_CHANGE_EVENT = 'rodaleve-appearance-change';
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
+let inMemoryActiveUserKey = '';
+
 function sanitizeAccentColor(raw: unknown): string {
   const str = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
   return HEX_COLOR_RE.test(str) ? str : DEFAULT_APPEARANCE_PREFERENCES.accentColor;
+}
+
+export function normalizeAppearanceUserKey(rawUserKey?: string | null): string {
+  const clean = String(rawUserKey || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9@._-]/g, '_')
+    .slice(0, 120);
+  return clean;
+}
+
+export function getAppearanceStorageKey(userKey?: string | null): string {
+  const normalized = normalizeAppearanceUserKey(userKey);
+  return normalized ? `${APPEARANCE_STORAGE_KEY}:u:${normalized}` : APPEARANCE_STORAGE_KEY;
+}
+
+function getEffectiveActiveUserKey(): string {
+  if (inMemoryActiveUserKey) return inMemoryActiveUserKey;
+  if (typeof window === 'undefined') return '';
+  try {
+    return normalizeAppearanceUserKey(window.localStorage?.getItem(APPEARANCE_ACTIVE_USER_KEY));
+  } catch {
+    return '';
+  }
+}
+
+function emitAppearanceChange(detail: AppearancePreferences): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent(APPEARANCE_CHANGE_EVENT, { detail }));
+  } catch {
+    // Ignore event errors in non-DOM tests
+  }
+}
+
+export function setActiveAppearanceUser(userKey?: string | null): AppearancePreferences {
+  const normalized = normalizeAppearanceUserKey(userKey);
+  inMemoryActiveUserKey = normalized;
+  if (typeof window !== 'undefined') {
+    try {
+      if (normalized) {
+        window.localStorage?.setItem(APPEARANCE_ACTIVE_USER_KEY, normalized);
+      } else {
+        window.localStorage?.removeItem(APPEARANCE_ACTIVE_USER_KEY);
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
+  const resolved = loadAppearancePreferences(normalized || undefined);
+  emitAppearanceChange(resolved);
+  return resolved;
 }
 
 export function normalizeAppearancePreferences(
@@ -102,10 +162,17 @@ export function normalizeAppearancePreferences(
   const gestorTheme: GestorThemeMode = raw?.gestorTheme === 'dark' ? 'dark' : 'light';
   const fontSize: AppearanceFontSize =
     raw?.fontSize === 'compact' || raw?.fontSize === 'large' ? raw.fontSize : 'normal';
+  const tableDensity: AppearanceTableDensity =
+    raw?.tableDensity === 'compact' ? 'compact' : 'comfortable';
   return {
     gestorTheme,
     accentColor: sanitizeAccentColor(raw?.accentColor),
     fontSize,
+    tableDensity,
+    glassEnabled:
+      typeof raw?.glassEnabled === 'boolean'
+        ? raw.glassEnabled
+        : DEFAULT_APPEARANCE_PREFERENCES.glassEnabled,
     animationsEnabled:
       typeof raw?.animationsEnabled === 'boolean'
         ? raw.animationsEnabled
@@ -121,52 +188,64 @@ export function normalizeAppearancePreferences(
   };
 }
 
-export function loadAppearancePreferences(): AppearancePreferences {
+export function loadAppearancePreferences(userKey?: string | null): AppearancePreferences {
   if (typeof window === 'undefined') return DEFAULT_APPEARANCE_PREFERENCES;
+  const resolvedUserKey =
+    userKey !== undefined ? normalizeAppearanceUserKey(userKey) : getEffectiveActiveUserKey();
+
   try {
+    if (resolvedUserKey) {
+      const userRaw = window.localStorage?.getItem(getAppearanceStorageKey(resolvedUserKey));
+      if (userRaw) {
+        return normalizeAppearancePreferences(JSON.parse(userRaw) as Partial<AppearancePreferences>);
+      }
+      // Usuário específico sem preferência salva ainda -> retorna padrão (não vaza config de outro usuário)
+      return DEFAULT_APPEARANCE_PREFERENCES;
+    }
+
     const raw = window.localStorage?.getItem(APPEARANCE_STORAGE_KEY);
     if (!raw) return DEFAULT_APPEARANCE_PREFERENCES;
-    const parsed = JSON.parse(raw) as Partial<AppearancePreferences> | null;
-    return normalizeAppearancePreferences(parsed);
+    return normalizeAppearancePreferences(JSON.parse(raw) as Partial<AppearancePreferences>);
   } catch {
     return DEFAULT_APPEARANCE_PREFERENCES;
   }
 }
 
-export function saveAppearancePreferences(next: Partial<AppearancePreferences>): AppearancePreferences {
+export function saveAppearancePreferences(
+  next: Partial<AppearancePreferences>,
+  userKey?: string | null
+): AppearancePreferences {
+  const resolvedUserKey =
+    userKey !== undefined ? normalizeAppearanceUserKey(userKey) : getEffectiveActiveUserKey();
+
   const merged = normalizeAppearancePreferences({
-    ...loadAppearancePreferences(),
+    ...loadAppearancePreferences(resolvedUserKey || undefined),
     ...next,
   });
+
   if (typeof window !== 'undefined') {
+    const targetKey = getAppearanceStorageKey(resolvedUserKey || undefined);
     try {
-      window.localStorage?.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(merged));
+      window.localStorage?.setItem(targetKey, JSON.stringify(merged));
     } catch {
       // Ignore storage restrictions
     }
-    try {
-      window.dispatchEvent(new CustomEvent(APPEARANCE_CHANGE_EVENT, { detail: merged }));
-    } catch {
-      // Ignore event errors in non-DOM tests
-    }
+    emitAppearanceChange(merged);
   }
   return merged;
 }
 
-export function resetAppearancePreferences(): AppearancePreferences {
+export function resetAppearancePreferences(userKey?: string | null): AppearancePreferences {
+  const resolvedUserKey =
+    userKey !== undefined ? normalizeAppearanceUserKey(userKey) : getEffectiveActiveUserKey();
+
   if (typeof window !== 'undefined') {
     try {
-      window.localStorage?.removeItem(APPEARANCE_STORAGE_KEY);
+      window.localStorage?.removeItem(getAppearanceStorageKey(resolvedUserKey || undefined));
     } catch {
       // Ignore
     }
-    try {
-      window.dispatchEvent(
-        new CustomEvent(APPEARANCE_CHANGE_EVENT, { detail: DEFAULT_APPEARANCE_PREFERENCES })
-      );
-    } catch {
-      // Ignore
-    }
+    emitAppearanceChange(DEFAULT_APPEARANCE_PREFERENCES);
   }
   return DEFAULT_APPEARANCE_PREFERENCES;
 }
@@ -221,6 +300,8 @@ export function applyAppearancePreferences(
   root.style.setProperty('--brand-text', tokens.text);
 
   root.setAttribute('data-font-size', prefs.fontSize);
+  root.setAttribute('data-table-density', prefs.tableDensity);
+  root.setAttribute('data-glass', prefs.glassEnabled ? 'on' : 'off');
   root.setAttribute('data-animations', prefs.animationsEnabled ? 'on' : 'off');
   root.setAttribute('data-cursor', prefs.customCursorEnabled ? 'on' : 'off');
 }

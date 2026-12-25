@@ -297,81 +297,90 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
   const busy = loadingGoogle || loadingEmailAuth;
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-surface px-4 py-12">
-      {/* Halos suaves para profundidade Glass Board */}
+    <div className="login-glass-bg relative flex min-h-screen flex-col items-center justify-center overflow-hidden px-4 py-10 sm:py-14">
+      {/* Malha sutil e halos vermelhos Honda suaves para profundidade do glass */}
+      <div aria-hidden="true" className="login-glass-grid pointer-events-none fixed inset-0" />
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden">
         <div
-          className="absolute -top-28 -left-24 h-[420px] w-[420px] rounded-full"
+          className="absolute -top-36 -left-28 h-[460px] w-[460px] rounded-full"
           style={{
-            background: 'radial-gradient(circle, rgba(218,37,29,0.07) 0%, rgba(218,37,29,0) 70%)',
-            filter: 'blur(64px)',
+            background: 'radial-gradient(circle, rgba(200,16,46,0.24) 0%, rgba(200,16,46,0) 70%)',
+            filter: 'blur(72px)',
           }}
         />
         <div
-          className="absolute -bottom-28 -right-24 h-[460px] w-[460px] rounded-full"
+          className="absolute -right-28 -bottom-36 h-[500px] w-[500px] rounded-full"
           style={{
-            background: 'radial-gradient(circle, rgba(148,163,184,0.14) 0%, rgba(148,163,184,0) 72%)',
-            filter: 'blur(72px)',
+            background: 'radial-gradient(circle, rgba(200,16,46,0.18) 0%, rgba(200,16,46,0) 72%)',
+            filter: 'blur(82px)',
           }}
         />
       </div>
 
-      <div className="glass-card relative z-10 w-full max-w-md rounded-2xl border p-8 shadow-sm">
+      <main className="login-glass-card relative z-10 w-full max-w-[440px] rounded-[28px] p-6 sm:p-9">
         <div className="flex flex-col items-center text-center">
           {resolvedLogoSrc && !logoImgFailed ? (
-            <img
-              src={resolvedLogoSrc}
-              alt="Rodaleve Honda"
-              referrerPolicy="no-referrer"
-              onError={() => setLogoImgFailed(true)}
-              className="mx-auto h-auto max-h-14 w-auto max-w-[220px] select-none object-contain"
-            />
+            <div className="inline-flex items-center justify-center rounded-2xl bg-white/95 px-5 py-2.5 shadow-[0_10px_28px_-10px_rgba(0,0,0,0.65)] ring-1 ring-white/50">
+              <img
+                src={resolvedLogoSrc}
+                alt="Rodaleve Honda"
+                referrerPolicy="no-referrer"
+                onError={() => setLogoImgFailed(true)}
+                className="mx-auto h-auto max-h-12 w-auto max-w-[210px] select-none object-contain"
+              />
+            </div>
           ) : (
-            <div className="mx-auto flex items-center justify-center gap-2.5 select-none">
+            <div className="mx-auto flex select-none items-center justify-center gap-2.5">
               <div
                 aria-hidden="true"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#C8102E] shadow-[0_8px_22px_-6px_rgba(200,16,46,0.7)] ring-1 ring-white/25"
               >
-                <span className="font-display text-xl font-black leading-none tracking-tight text-on-brand">
+                <span className="font-display text-xl font-black leading-none tracking-tight text-white">
                   R
                 </span>
               </div>
               <div className="flex flex-col text-left leading-none">
-                <span className="font-display text-2xl font-black tracking-tight text-brand-text">
+                <span className="font-display text-2xl font-black tracking-tight text-white">
                   RODALEVE
                 </span>
-                <span className="mt-1 text-[9px] font-bold uppercase tracking-widest text-ink-muted">
+                <span className="mt-1 text-[9px] font-bold uppercase tracking-[0.22em] text-slate-300/85">
                   CONCESSIONÁRIA HONDA
                 </span>
               </div>
             </div>
           )}
-          <p className="mt-3 text-sm text-ink-muted">
+          <p className="mt-4 max-w-[340px] text-[13px] leading-relaxed text-slate-300/90">
             Acesso restrito — Gestor, BOX, Relatórios e Seguradoras (Consultores, Gestores e Administradores)
           </p>
         </div>
 
-        <div className="mt-5 space-y-4">
+        <div className="mt-6 space-y-4">
           {error && (
-            <div className="rounded-xl border border-brand/30 bg-brand-soft px-3.5 py-2.5 text-xs font-medium text-brand-text">
+            <div
+              role="alert"
+              className="rounded-xl border border-red-400/40 bg-red-500/15 px-3.5 py-2.5 text-xs font-medium text-red-100 backdrop-blur-md"
+            >
               {error}
             </div>
           )}
 
           {infoMessage && (
-            <div className="rounded-xl border border-emerald-300/70 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-medium text-emerald-800 dark:text-emerald-300">
+            <div
+              role="status"
+              className="rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3.5 py-2.5 text-xs font-medium text-emerald-100 backdrop-blur-md"
+            >
               {infoMessage}
             </div>
           )}
 
           {/* Bloco Principal Firebase (Google + E-mail/Senha para Consultor, Gestor e Admin) */}
-          <div className="space-y-3 rounded-xl border border-border bg-surface-neutral/70 p-4">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-ink">
+          <div className="space-y-3.5 rounded-2xl border border-white/12 bg-white/[0.045] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-white">
                 Acesso na nuvem (Equipe Autorizada)
               </span>
-              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-ink-muted">
-                <ShieldCheck className="h-3.5 w-3.5 text-brand-text" />
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-300/85">
+                <ShieldCheck className="h-3.5 w-3.5 text-[#FF6B81]" />
                 Consultor · Gestor · Admin
               </span>
             </div>
@@ -380,7 +389,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
               type="button"
               onClick={() => void handleGoogleSignIn()}
               disabled={busy}
-              className="flex w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl bg-brand px-4 py-2.5 text-sm font-bold text-on-brand shadow-xs transition-colors hover:bg-brand-hover disabled:opacity-60"
+              className="login-glass-primary-btn login-glass-focus flex w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl px-4 py-2.5 text-sm font-bold disabled:opacity-60"
             >
               <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                 <path
@@ -392,11 +401,11 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
             </button>
 
             <div className="relative flex items-center py-0.5">
-              <div className="grow border-t border-border" />
-              <span className="mx-3 shrink-0 text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+              <div className="grow border-t border-white/12" />
+              <span className="mx-3 shrink-0 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 ou entre com e-mail e senha
               </span>
-              <div className="grow border-t border-border" />
+              <div className="grow border-t border-white/12" />
             </div>
 
             <div className="flex flex-wrap gap-1.5">
@@ -408,10 +417,10 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
                   setError(null);
                   setInfoMessage(null);
                 }}
-                className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                className={`login-glass-focus cursor-pointer rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
                   emailAuthMode === 'login'
-                    ? 'bg-card text-brand-text shadow-xs border border-brand/30'
-                    : 'text-ink-muted hover:text-ink'
+                    ? 'border border-[#FF6B81]/50 bg-[#C8102E]/25 text-white shadow-[0_0_14px_-4px_rgba(200,16,46,0.7)]'
+                    : 'border border-transparent text-slate-300/80 hover:bg-white/10 hover:text-white'
                 }`}
               >
                 Entrar
@@ -424,10 +433,10 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
                   setError(null);
                   setInfoMessage(null);
                 }}
-                className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                className={`login-glass-focus cursor-pointer rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
                   emailAuthMode === 'first_access'
-                    ? 'bg-card text-brand-text shadow-xs border border-brand/30'
-                    : 'text-ink-muted hover:text-ink'
+                    ? 'border border-[#FF6B81]/50 bg-[#C8102E]/25 text-white shadow-[0_0_14px_-4px_rgba(200,16,46,0.7)]'
+                    : 'border border-transparent text-slate-300/80 hover:bg-white/10 hover:text-white'
                 }`}
               >
                 1º acesso — Criar minha senha
@@ -440,19 +449,19 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
                   setError(null);
                   setInfoMessage(null);
                 }}
-                className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                className={`login-glass-focus cursor-pointer rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
                   emailAuthMode === 'reset'
-                    ? 'bg-card text-brand-text shadow-xs border border-brand/30'
-                    : 'text-ink-muted hover:text-ink'
+                    ? 'border border-[#FF6B81]/50 bg-[#C8102E]/25 text-white shadow-[0_0_14px_-4px_rgba(200,16,46,0.7)]'
+                    : 'border border-transparent text-slate-300/80 hover:bg-white/10 hover:text-white'
                 }`}
               >
                 Esqueci minha senha
               </button>
             </div>
 
-            <form onSubmit={(e) => void handleFirebaseEmailSubmit(e)} className="space-y-2.5">
+            <form onSubmit={(e) => void handleFirebaseEmailSubmit(e)} className="space-y-3">
               <div className="relative">
-                <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
+                <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="email"
                   value={fbEmail}
@@ -461,7 +470,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
                   required
                   disabled={busy}
                   placeholder="seu.email@empresa.com.br"
-                  className="w-full rounded-xl border border-border bg-surface py-2 pl-9 pr-3 text-xs text-ink placeholder:text-ink-muted/70 focus:border-brand focus:outline-none disabled:opacity-60"
+                  className="login-glass-input w-full rounded-xl py-2.5 pl-9 pr-3 text-xs disabled:opacity-60"
                 />
               </div>
 
@@ -472,13 +481,13 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
                   onChange={(e) => setFbDisplayName(e.target.value)}
                   disabled={busy}
                   placeholder="Seu nome completo (opcional)"
-                  className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-ink placeholder:text-ink-muted/70 focus:border-brand focus:outline-none disabled:opacity-60"
+                  className="login-glass-input w-full rounded-xl px-3.5 py-2.5 text-xs disabled:opacity-60"
                 />
               )}
 
               {emailAuthMode !== 'reset' && (
                 <div className="relative">
-                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
+                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                   <input
                     type={showFbPassword ? 'text' : 'password'}
                     value={fbPassword}
@@ -491,15 +500,15 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
                         ? 'Crie sua senha (mín. 6 caracteres)'
                         : 'Digite sua senha'
                     }
-                    className="w-full rounded-xl border border-border bg-surface py-2 pl-9 pr-9 text-xs text-ink placeholder:text-ink-muted/70 focus:border-brand focus:outline-none disabled:opacity-60"
+                    className="login-glass-input w-full rounded-xl py-2.5 pl-9 pr-10 text-xs disabled:opacity-60"
                   />
                   <button
                     type="button"
                     onClick={() => setShowFbPassword((v) => !v)}
                     aria-label="Mostrar ou ocultar senha"
-                    className="absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer text-ink-muted hover:text-ink"
+                    className="login-glass-focus absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer rounded-md p-1 text-slate-400 transition-colors hover:text-white"
                   >
-                    {showFbPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                    {showFbPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
               )}
@@ -513,16 +522,16 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
                   required
                   disabled={busy}
                   placeholder="Confirmar nova senha"
-                  className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-ink placeholder:text-ink-muted/70 focus:border-brand focus:outline-none disabled:opacity-60"
+                  className="login-glass-input w-full rounded-xl px-3.5 py-2.5 text-xs disabled:opacity-60"
                 />
               )}
 
               <button
                 type="submit"
                 disabled={busy}
-                className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border bg-card px-4 py-2 text-xs font-bold text-ink transition-colors hover:border-brand/50 hover:text-brand-text disabled:opacity-60"
+                className="login-glass-secondary-btn login-glass-focus flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold disabled:opacity-60"
               >
-                <Mail className="h-3.5 w-3.5 text-brand-text" />
+                <Mail className="h-3.5 w-3.5 text-[#FF6B81]" />
                 {loadingEmailAuth
                   ? 'Processando...'
                   : emailAuthMode === 'first_access'
@@ -537,13 +546,13 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
           <button
             type="button"
             onClick={onBackToSite}
-            className="mt-5 inline-flex w-full cursor-pointer items-center justify-center gap-1.5 text-xs font-semibold text-ink-muted hover:text-ink"
+            className="login-glass-focus mt-2 inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold text-slate-300/85 transition-colors hover:text-white"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             Voltar para o site público
           </button>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

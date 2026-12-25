@@ -5,7 +5,6 @@ import {
   ArrowRight,
   Box,
   ChevronDown,
-  Droplets,
   Image as ImageIcon,
   Plus,
   RotateCw,
@@ -13,7 +12,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { MotoModel, OilSaleMode, Segment, UpcomingModelTemplate } from '../../types';
+import { MotoModel, Segment, UpcomingModelTemplate } from '../../types';
 import { adminFetch, uploadAdminImageFile } from '../../utils/adminAuth';
 import { saveGestorDraftCache } from '../../utils/gestorBackup';
 import { isValidModel3dInput } from '../../utils/model3d';
@@ -23,7 +22,7 @@ import {
   parseModel360Images,
   sortFilesNaturallyByName,
 } from '../../utils/model360';
-import { formatLitersPT } from '../../utils/pricing';
+import { resolveOffRoadModelLocalImage } from '../../utils/mediaUrl';
 
 interface TabModelsPhotosProps {
   models: MotoModel[];
@@ -51,7 +50,6 @@ export function TabModelsPhotos({
   onAutoSaveError,
 }: TabModelsPhotosProps) {
   const [drafts, setDrafts] = useState<Record<number, MotoModel>>({});
-  const [oilLitersTextById, setOilLitersTextById] = useState<Record<number, string>>({});
   const [framesTextById, setFramesTextById] = useState<Record<number, string>>({});
   const [savingId, setSavingId] = useState<number | null>(null);
   const [uploadingId, setUploadingId] = useState<number | null>(null);
@@ -63,8 +61,6 @@ export function TabModelsPhotos({
   // New model form
   const [newName, setNewName] = useState('');
   const [newSegment, setNewSegment] = useState(segments[0]?.slug || 'cub_scooter');
-  const [newOilLiters, setNewOilLiters] = useState('');
-  const [newOilSaleMode, setNewOilSaleMode] = useState<OilSaleMode>('exact');
   const [newTemplateKey, setNewTemplateKey] = useState<string>('');
   const [newTemplateImageUrl, setNewTemplateImageUrl] = useState<string>('');
   const [newModel3dUrl, setNewModel3dUrl] = useState<string>('');
@@ -82,7 +78,6 @@ export function TabModelsPhotos({
 
   useEffect(() => {
     const map: Record<number, MotoModel> = {};
-    const oilTextMap: Record<number, string> = {};
     const framesMap: Record<number, string> = {};
     for (const m of models) {
       const normalized360 = parseModel360Images(m.imagens_360);
@@ -90,15 +85,10 @@ export function TabModelsPhotos({
         ...m,
         modelo_3d_url: m.modelo_3d_url || '',
         imagens_360: normalized360,
-        oil_liters: m.oil_liters ?? null,
-        oil_sale_mode: m.oil_sale_mode === 'closed_bottle_1l' ? 'closed_bottle_1l' : 'exact',
       };
-      oilTextMap[m.id] =
-        m.oil_liters !== null && m.oil_liters !== undefined ? String(m.oil_liters) : '';
       framesMap[m.id] = formatModel360InputText(normalized360);
     }
     setDrafts(map);
-    setOilLitersTextById(oilTextMap);
     setFramesTextById(framesMap);
   }, [models]);
 
@@ -107,10 +97,6 @@ export function TabModelsPhotos({
     for (const m of models) {
       const d = drafts[m.id];
       if (!d) continue;
-      const origLiters = m.oil_liters ?? null;
-      const draftLiters = d.oil_liters ?? null;
-      const origMode = m.oil_sale_mode === 'closed_bottle_1l' ? 'closed_bottle_1l' : 'exact';
-      const draftMode = d.oil_sale_mode === 'closed_bottle_1l' ? 'closed_bottle_1l' : 'exact';
       const orig360 = JSON.stringify(parseModel360Images(m.imagens_360));
       const draft360 = JSON.stringify(parseModel360Images(d.imagens_360));
       if (
@@ -119,15 +105,23 @@ export function TabModelsPhotos({
         d.image_url !== m.image_url ||
         (d.modelo_3d_url || '') !== (m.modelo_3d_url || '') ||
         draft360 !== orig360 ||
-        Boolean(d.hidden) !== Boolean(m.hidden) ||
-        draftLiters !== origLiters ||
-        draftMode !== origMode
+        Boolean(d.hidden) !== Boolean(m.hidden)
       ) {
         dirty.push(m.id);
       }
     }
     return dirty;
   }, [models, drafts]);
+
+  // Omit oil_liters and oil_sale_mode so saving photo/name/category never erases oil settings.
+  const buildModelSavePayload = (draft: MotoModel) => ({
+    name: draft.name,
+    segment_slug: draft.segment_slug,
+    image_url: draft.image_url,
+    modelo_3d_url: draft.modelo_3d_url || '',
+    imagens_360: parseModel360Images(draft.imagens_360),
+    hidden: Boolean(draft.hidden),
+  });
 
   useEffect(() => {
     onDirtyChange?.(dirtyModelIds.length > 0);
@@ -158,7 +152,7 @@ export function TabModelsPhotos({
           const res = await adminFetch(`/api/admin/models/${id}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(draft),
+            body: JSON.stringify(buildModelSavePayload(draft)),
           });
           if (!res.ok) throw new Error('Erro ao salvar modelo.');
           savedAny = true;
@@ -230,7 +224,7 @@ export function TabModelsPhotos({
       const saveRes = await adminFetch(`/api/admin/models/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(nextModel),
+        body: JSON.stringify(buildModelSavePayload(nextModel)),
       });
       if (!saveRes.ok) {
         throw new Error('Frames enviados, mas falhou ao vincular ao modelo.');
@@ -274,19 +268,6 @@ export function TabModelsPhotos({
     }
   };
 
-  const handleOilLitersChange = (id: number, rawInput: string) => {
-    setOilLitersTextById((prev) => ({ ...prev, [id]: rawInput }));
-    const normalized = rawInput.replace(',', '.').trim();
-    if (!normalized) {
-      updateDraft(id, { oil_liters: null });
-      return;
-    }
-    const parsed = Number(normalized);
-    if (Number.isFinite(parsed) && parsed > 0) {
-      updateDraft(id, { oil_liters: Number(parsed.toFixed(3)) });
-    }
-  };
-
   const handleSaveModel = async (id: number) => {
     const draft = drafts[id];
     if (!draft) return;
@@ -304,7 +285,7 @@ export function TabModelsPhotos({
       const res = await adminFetch(`/api/admin/models/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(draft),
+        body: JSON.stringify(buildModelSavePayload(draft)),
       });
       if (!res.ok) throw new Error('Erro ao salvar modelo.');
       await onSaved();
@@ -330,7 +311,7 @@ export function TabModelsPhotos({
       const saveRes = await adminFetch(`/api/admin/models/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(nextModel),
+        body: JSON.stringify(buildModelSavePayload(nextModel)),
       });
       if (!saveRes.ok) {
         const errBody = (await saveRes.json().catch(() => ({}))) as { error?: string };
@@ -363,8 +344,6 @@ export function TabModelsPhotos({
         ? tpl.segment_slug
         : segments[0]?.slug || tpl.segment_slug
     );
-    setNewOilLiters(String(tpl.oil_liters));
-    setNewOilSaleMode(tpl.oil_sale_mode === 'LITRO' ? 'closed_bottle_1l' : 'exact');
     setNewTemplateKey(tpl.key);
     setNewTemplateImageUrl(tpl.image_url);
   };
@@ -383,12 +362,6 @@ export function TabModelsPhotos({
       onToast('error', 'Sequência 360° contém URL inválida. Use caminhos /uploads/... ou URLs http(s).');
       return;
     }
-    const isNewOffRoad = newSegment === 'off_road';
-    const parsedOil = Number(newOilLiters.replace(',', '.').trim());
-    const validOilLiters =
-      !isNewOffRoad && newOilLiters.trim() && Number.isFinite(parsedOil) && parsedOil > 0
-        ? Number(parsedOil.toFixed(3))
-        : null;
 
     setAdding(true);
     try {
@@ -402,21 +375,17 @@ export function TabModelsPhotos({
           modelo_3d_url: newModel3dUrl.trim(),
           imagens_360: parseModel360Images(newImagens360Text),
           hidden: false,
-          oil_liters: validOilLiters,
-          oil_sale_mode: isNewOffRoad ? 'exact' : newOilSaleMode,
           template_key: newTemplateKey || undefined,
         }),
       });
       if (!res.ok) throw new Error('Erro ao adicionar modelo.');
       setNewName('');
-      setNewOilLiters('');
-      setNewOilSaleMode('exact');
       setNewTemplateKey('');
       setNewTemplateImageUrl('');
       setNewModel3dUrl('');
       setNewImagens360Text('');
       await onSaved();
-      onToast('success', 'Novo modelo cadastrado.');
+      onToast('success', 'Novo modelo cadastrado. Ajuste óleo, mão de obra e TMO na aba Mão de Obra, TMO e Óleo.');
     } catch (e) {
       onToast('error', e instanceof Error ? e.message : 'Erro ao adicionar.');
     } finally {
@@ -431,7 +400,7 @@ export function TabModelsPhotos({
           Modelos e fotos
         </h1>
         <p className="mt-1 text-sm text-ink-muted">
-          Categoria, foto, visibilidade e regras de cálculo do óleo de cada moto no site.
+          Categoria, foto, galeria 360°, modelo 3D e visibilidade de cada moto no site. Óleo, TMO e mão de obra ficam na aba Mão de Obra, TMO e Óleo.
         </p>
       </div>
 
@@ -463,21 +432,6 @@ export function TabModelsPhotos({
         <div className="space-y-2.5 border-t border-border p-3.5">
         {sortModelsByDisplacement(models).map((m) => {
           const draft = drafts[m.id] || m;
-          const oilText = oilLitersTextById[m.id] ?? (draft.oil_liters != null ? String(draft.oil_liters) : '');
-          const oilSaleMode: OilSaleMode =
-            draft.oil_sale_mode === 'closed_bottle_1l' ? 'closed_bottle_1l' : 'exact';
-          const effectiveLiters =
-            draft.oil_liters !== null && draft.oil_liters !== undefined && draft.oil_liters > 0
-              ? draft.oil_liters
-              : null;
-          const previewBottles =
-            effectiveLiters !== null
-              ? Math.max(1, Math.ceil(Number((effectiveLiters - 1e-9).toFixed(6))))
-              : null;
-          const previewSurplusMl =
-            effectiveLiters !== null && previewBottles !== null
-              ? Math.max(0, Math.round((previewBottles - effectiveLiters) * 1000))
-              : 0;
 
           return (
             <details
@@ -487,16 +441,21 @@ export function TabModelsPhotos({
               <summary className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-1 flex-wrap items-center gap-3">
                   <div className="relative flex h-14 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-white p-1">
-                    {draft.image_url ? (
-                      <img
-                        src={draft.image_url}
-                        alt={draft.name}
-                        referrerPolicy="no-referrer"
-                        className="h-full w-full object-contain drop-shadow-[0_6px_8px_rgba(15,23,42,0.18)]"
-                      />
-                    ) : (
-                      <ImageIcon className="h-5 w-5 text-ink-muted" />
-                    )}
+                    {(() => {
+                      const previewImgUrl =
+                        resolveOffRoadModelLocalImage(draft.name, draft.image_url) ||
+                        draft.image_url;
+                      return previewImgUrl ? (
+                        <img
+                          src={previewImgUrl}
+                          alt={draft.name}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-contain drop-shadow-[0_6px_8px_rgba(15,23,42,0.18)]"
+                        />
+                      ) : (
+                        <ImageIcon className="h-5 w-5 text-ink-muted" />
+                      );
+                    })()}
                     {Boolean(draft.modelo_3d_url?.trim()) ? (
                       <span className="absolute right-1 top-1 rounded bg-brand px-1 py-0.5 text-[9px] font-bold leading-none text-on-brand">
                         3D
@@ -774,57 +733,6 @@ export function TabModelsPhotos({
                 );
               })()}
 
-              {/* Controle do Óleo do Motor (oculto para modelos off_road/sob consulta sem óleo) */}
-              {draft.segment_slug !== 'off_road' && (
-              <div className="hidden flex-wrap items-center gap-3 rounded-xl border border-border/80 bg-surface/65 px-3 py-2.5">
-                <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-ink">
-                  <Droplets className="h-3.5 w-3.5 text-brand-text" />
-                  <span>Óleo do Motor:</span>
-                </div>
-
-                <label className="flex items-center gap-2 text-xs font-medium text-ink">
-                  <span className="text-[11px] text-ink-muted">
-                    Quantidade de óleo no motor (Litros):
-                  </span>
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    placeholder="Ex: 0.9, 2.7, 4.2"
-                    value={oilText}
-                    onChange={(e) => handleOilLitersChange(m.id, e.target.value)}
-                    className="w-28 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-ink tabular-nums focus:border-brand focus:outline-none"
-                  />
-                </label>
-
-                <label className="flex flex-1 min-w-[240px] items-center gap-2 text-xs font-medium text-ink">
-                  <span className="shrink-0 text-[11px] text-ink-muted">
-                    Modo de venda do óleo:
-                  </span>
-                  <select
-                    value={oilSaleMode}
-                    onChange={(e) =>
-                      updateDraft(m.id, {
-                        oil_sale_mode:
-                          e.target.value === 'closed_bottle_1l' ? 'closed_bottle_1l' : 'exact',
-                      })
-                    }
-                    className="w-full max-w-[270px] rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-ink focus:border-brand focus:outline-none"
-                  >
-                    <option value="exact">Exato (por litro/ml utilizado)</option>
-                    <option value="closed_bottle_1l">Apenas frasco fechado de 1L</option>
-                  </select>
-                </label>
-
-                {oilSaleMode === 'closed_bottle_1l' && effectiveLiters !== null && previewBottles !== null && (
-                  <span className="rounded-lg bg-brand-soft px-2.5 py-1 text-[11px] font-semibold text-brand-text tabular-nums">
-                    {previewBottles} {previewBottles === 1 ? 'frasco' : 'frascos'} de 1L (
-                    {formatLitersPT(effectiveLiters)}L no motor
-                    {previewSurplusMl > 0 ? ` + ${previewSurplusMl}ml de sobra` : ''})
-                  </span>
-                )}
-              </div>
-              )}
             </details>
           );
         })}
@@ -887,33 +795,6 @@ export function TabModelsPhotos({
               </option>
             ))}
           </select>
-          {newSegment !== 'off_road' && (
-          <>
-          <input
-            type="number"
-            min="0"
-            step="any"
-            value={newOilLiters}
-            onChange={(e) => setNewOilLiters(e.target.value)}
-            placeholder="Óleo (L) ex: 1.0"
-            aria-label="Quantidade de óleo no motor (Litros)"
-            className="w-32 rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink tabular-nums focus:border-brand focus:outline-none"
-          />
-          <select
-            value={newOilSaleMode}
-            onChange={(e) =>
-              setNewOilSaleMode(
-                e.target.value === 'closed_bottle_1l' ? 'closed_bottle_1l' : 'exact'
-              )
-            }
-            aria-label="Modo de venda do óleo"
-            className="rounded-xl border border-border bg-card px-3 py-2 text-xs font-medium text-ink focus:border-brand focus:outline-none"
-          >
-            <option value="exact">Exato (por litro/ml utilizado)</option>
-            <option value="closed_bottle_1l">Apenas frasco fechado de 1L</option>
-          </select>
-          </>
-          )}
           <button
             type="submit"
             disabled={adding}

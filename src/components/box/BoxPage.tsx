@@ -38,8 +38,10 @@ import {
 } from "../../utils/boxNormalize";
 import type { AdminUser, MotoModel, PanelPageSeoConfig } from "../../types";
 import { matchCatalogModelForVehicle } from "../../utils/modelOrder";
+import { resolveOffRoadModelLocalImage } from "../../utils/mediaUrl";
 import { LocalExcelImportSection } from "../internal/LocalExcelImportSection";
 import { StaffFirebaseAuthCard } from "../internal/StaffFirebaseAuthCard";
+import { StaffAvatar } from "../internal/StaffAvatar";
 import {
   adaptImportedRowsToBoxOrders,
   sumFinancialTotals,
@@ -2642,7 +2644,12 @@ export function BoxPage({
                           );
                           const modelImgUrl =
                             matchedModel && !failedVehicleImgIds[matchedModel.id]
-                              ? matchedModel.image_url?.trim() || ""
+                              ? resolveOffRoadModelLocalImage(
+                                  matchedModel.name,
+                                  matchedModel.image_url
+                                ) ||
+                                matchedModel.image_url?.trim() ||
+                                ""
                               : "";
                           return (
                             <div className="flex items-center gap-2">
@@ -2673,14 +2680,35 @@ export function BoxPage({
                         {item.placa || "—"}
                       </td>
                       <td className="py-3.5 px-3 align-top text-slate-700 max-w-[170px] break-words">
-                        {item.consultor || "—"}
+                        {item.consultor && item.consultor !== "—" ? (
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <StaffAvatar
+                              name={item.consultor}
+                              username={item.consultorApelido}
+                              roleLabel="Consultor"
+                              size="xs"
+                            />
+                            <span className="min-w-0 break-words">{item.consultor}</span>
+                          </div>
+                        ) : (
+                          "—"
+                        )}
                       </td>
                       <td className="py-3.5 px-3 align-top text-slate-600 min-w-[260px] max-w-[480px] whitespace-pre-line break-words leading-relaxed">
                         {item.solicitacao || "—"}
                       </td>
                       <td className="py-3.5 px-3 align-top max-w-[190px] break-words">
                         {item.tecnico && item.tecnico !== "—" && item.tecnico !== "SEM TÉCNICO" ? (
-                          <span className="font-medium text-slate-700">{item.tecnico}</span>
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <StaffAvatar
+                              name={item.tecnico}
+                              roleLabel="Técnico"
+                              size="xs"
+                            />
+                            <span className="min-w-0 break-words font-medium text-slate-700">
+                              {item.tecnico}
+                            </span>
+                          </div>
                         ) : (
                           <span className="inline-flex items-center rounded bg-amber-50 border border-amber-200/80 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 whitespace-nowrap">
                             SEM TÉCNICO
@@ -2925,8 +2953,16 @@ export function BoxPage({
                   <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                     Consultor
                   </div>
-                  <div className="text-xs font-medium text-slate-800 mt-1 break-words">
-                    {selectedOrder.consultor || "—"}
+                  <div className="mt-1 flex min-w-0 items-center gap-2 text-xs font-medium text-slate-800 break-words">
+                    {selectedOrder.consultor && selectedOrder.consultor !== "—" && (
+                      <StaffAvatar
+                        name={selectedOrder.consultor}
+                        username={selectedOrder.consultorApelido}
+                        roleLabel="Consultor"
+                        size="sm"
+                      />
+                    )}
+                    <span className="min-w-0 break-words">{selectedOrder.consultor || "—"}</span>
                   </div>
                 </div>
 
@@ -2950,7 +2986,12 @@ export function BoxPage({
                     );
                     const modelImgUrl =
                       matchedModel && !failedVehicleImgIds[matchedModel.id]
-                        ? matchedModel.image_url?.trim() || ""
+                        ? resolveOffRoadModelLocalImage(
+                            matchedModel.name,
+                            matchedModel.image_url
+                          ) ||
+                          matchedModel.image_url?.trim() ||
+                          ""
                         : "";
                     return (
                       <div className="mt-1 flex items-center gap-2.5">
@@ -3005,15 +3046,24 @@ export function BoxPage({
                     Técnico
                   </div>
                   <div
-                    className={`text-xs font-semibold mt-1 break-words ${
+                    className={`mt-1 flex min-w-0 items-center gap-2 text-xs font-semibold break-words ${
                       selectedOrder.tecnico && selectedOrder.tecnico !== "—"
                         ? "text-slate-800"
                         : "text-amber-600"
                     }`}
                   >
-                    {selectedOrder.tecnico && selectedOrder.tecnico !== "—"
-                      ? selectedOrder.tecnico
-                      : "SEM TÉCNICO"}
+                    {selectedOrder.tecnico && selectedOrder.tecnico !== "—" && (
+                      <StaffAvatar
+                        name={selectedOrder.tecnico}
+                        roleLabel="Técnico"
+                        size="sm"
+                      />
+                    )}
+                    <span className="min-w-0 break-words">
+                      {selectedOrder.tecnico && selectedOrder.tecnico !== "—"
+                        ? selectedOrder.tecnico
+                        : "SEM TÉCNICO"}
+                    </span>
                   </div>
                 </div>
 

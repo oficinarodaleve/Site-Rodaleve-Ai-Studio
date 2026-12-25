@@ -58,6 +58,7 @@ import {
 } from '../../lib/staffPhotoCache';
 import { StaffAccessPanel } from './StaffAccessPanel';
 import { StaffFirebaseAuthCard } from '../internal/StaffFirebaseAuthCard';
+import { StaffAvatar } from '../internal/StaffAvatar';
 import { LocalExcelImportSection } from '../internal/LocalExcelImportSection';
 import {
   adaptImportedRowsToInsurerOrders,
@@ -3597,18 +3598,16 @@ export function TabSeguradoras({
                               ? user.avatar_url
                               : '');
                           return (
-                            <span className="inline-flex items-center gap-1.5 text-ink-muted">
-                              {consultantAvatar ? (
-                                <img
-                                  src={consultantAvatar}
-                                  alt={order.consultant_name || order.consultant_username}
-                                  className="h-4 w-4 rounded-full border border-border/80 object-cover"
-                                />
-                              ) : (
-                                <UserCheck className="h-3.5 w-3.5" />
-                              )}
-                              Consultor:{' '}
-                              <strong className="text-ink">
+                            <span className="inline-flex min-w-0 items-center gap-1.5 text-ink-muted">
+                              <StaffAvatar
+                                name={order.consultant_name || order.consultant_username}
+                                username={order.consultant_username}
+                                photoUrl={consultantAvatar}
+                                roleLabel="Consultor"
+                                size="xs"
+                              />
+                              <span>Consultor:</span>
+                              <strong className="truncate text-ink">
                                 {order.consultant_name ||
                                   order.consultant_username ||
                                   'Não definido'}

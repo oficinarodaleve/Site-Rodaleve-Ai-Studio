@@ -127,6 +127,7 @@ import {
   DEFAULT_OFFICIAL_LOGO_LOCAL_PATH,
   DEFAULT_OFFICIAL_LOGO_REMOTE_URL,
   getLocalWebpSiblingUrl, getResponsiveUploadImage, HERO_FACADE_SRC, HERO_FACADE_SRCSET, isHeroFacadeUrl,
+  resolveOffRoadModelLocalImage,
   toRemoteOfficialMediaUrl,
 } from '../utils/mediaUrl';
 import { CookieConsentBanner, triggerOpenCookieBanner } from './CookieConsentBanner';
@@ -3257,10 +3258,15 @@ export function PublicPage({
                         const failedUrl = failedModelImageIds[model.id];
                         const useFallbackImg = Boolean(failedUrl && failedUrl === model.image_url);
                         const retriedRemoteUrl = remoteRetryModelImageIds[model.id];
+                        const offRoadImgUrl = resolveOffRoadModelLocalImage(
+                          model.name,
+                          model.image_url
+                        );
+                        const baseModelImgUrl = offRoadImgUrl || model.image_url;
                         const resolvedModelImgUrl =
-                          retriedRemoteUrl && retriedRemoteUrl === model.image_url
-                            ? toRemoteOfficialMediaUrl(model.image_url)
-                            : model.image_url;
+                          retriedRemoteUrl && retriedRemoteUrl === baseModelImgUrl
+                            ? toRemoteOfficialMediaUrl(baseModelImgUrl)
+                            : baseModelImgUrl;
                         const imgSources = getOptimizedMotoImageSources(
                           resolvedModelImgUrl,
                           useFallbackImg ? model.segment_slug : undefined

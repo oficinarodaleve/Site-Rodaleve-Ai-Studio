@@ -1,14 +1,46 @@
-import { sortModelsByDisplacement } from '../../utils/modelOrder';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Clock, Info, Plus, Save, Search, Trash2, Wrench } from 'lucide-react';
-import { MotoModel, RevisionTab, RevisionTmo } from '../../types';
+import {
+  ChevronDown,
+  Clock,
+  Droplets,
+  Info,
+  Save,
+  Search,
+  Trash2,
+  Wrench,
+} from 'lucide-react';
+import {
+  MotoModel,
+  OilSaleMode,
+  Part,
+  RevisionPart,
+  RevisionTab,
+  RevisionTmo,
+} from '../../types';
 import { adminFetch } from '../../utils/adminAuth';
-import { formatBRL, normalizeLaborPrice, normalizeTmoHours } from '../../utils/pricing';
+import { resolveOffRoadModelLocalImage } from '../../utils/mediaUrl';
+import { sortModelsByDisplacement } from '../../utils/modelOrder';
+import {
+  FREE_LABOR_MAX_REVISION,
+  calculateOilItemLine,
+  formatBRL,
+  formatLitersPT,
+  formatPartCodeDisplay,
+  isEngineOilPart,
+  isFreeLaborRevision,
+  isUnderConsultation,
+  normalizeLaborPrice,
+  normalizeOilLiters,
+  normalizeOilSaleMode,
+  normalizeTmoHours,
+} from '../../utils/pricing';
 
 interface TabLaborProps {
   models: MotoModel[];
   revisionTabs?: RevisionTab[];
   revisionTmo?: RevisionTmo[];
+  parts?: Part[];
+  revisionParts?: RevisionPart[];
   onSaved: () => Promise<void>;
   onToast: (type: 'success' | 'error', msg: string) => void;
   autoSaveEnabled?: boolean;
@@ -18,27 +50,38 @@ interface TabLaborProps {
   onAutoSaveError?: (msg?: string) => void;
 }
 
-function formatInputValue(price: number | null | undefined): string {
-  const normalized = normalizeLaborPrice(price);
-  if (normalized === null) return '';
-  return normalized.toFixed(2).replace('.', ',');
+function formatMoneyInput(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return '';
+  return Number(value).toFixed(2).replace('.', ',');
 }
 
-function parseDraftInput(raw: string): { valid: boolean; value: number | null } {
+function parseMoneyInput(raw: string): { valid: boolean; value: number | null } {
   const trimmed = raw.trim();
   if (!trimmed) return { valid: true, value: null };
   const cleaned = trimmed.replace(/[R$\s]/gi, '');
-  let normalizedStr = cleaned;
+  let normalized = cleaned;
   if (cleaned.includes(',') && cleaned.includes('.')) {
-    normalizedStr = cleaned.replace(/\./g, '').replace(',', '.');
+    normalized = cleaned.replace(/\./g, '').replace(',', '.');
   } else if (cleaned.includes(',')) {
-    normalizedStr = cleaned.replace(',', '.');
+    normalized = cleaned.replace(',', '.');
   }
-  const num = Number(normalizedStr);
-  if (!Number.isFinite(num) || num < 0) {
-    return { valid: false, value: null };
-  }
+  const num = Number(normalized);
+  if (!Number.isFinite(num) || num < 0) return { valid: false, value: null };
   return { valid: true, value: Number(num.toFixed(2)) };
+}
+
+function formatLitersInput(value: number | null | undefined): string {
+  const norm = normalizeOilLiters(value);
+  if (norm === null) return '';
+  return norm.toString().replace('.', ',');
+}
+
+function parseLitersInput(raw: string): { valid: boolean; value: number | null } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { valid: true, value: null };
+  const num = Number(trimmed.replace(',', '.'));
+  if (!Number.isFinite(num) || num <= 0 || num > 50) return { valid: false, value: null };
+  return { valid: true, value: Number(num.toFixed(3)) };
 }
 
 function formatTmoInput(hours: number | null | undefined): string {
@@ -47,47 +90,88 @@ function formatTmoInput(hours: number | null | undefined): string {
   return norm.toString().replace('.', ',');
 }
 
-function parseTmoDraftInput(raw: string): { valid: boolean; value: number | null } {
+function parseTmoInput(raw: string): { valid: boolean; value: number | null } {
   const trimmed = raw.trim();
   if (!trimmed) return { valid: true, value: null };
   const cleaned = trimmed.replace(/\s*h$/i, '').replace(',', '.');
   const num = Number(cleaned);
-  if (!Number.isFinite(num) || num < 0) {
-    return { valid: false, value: null };
-  }
+  if (!Number.isFinite(num) || num < 0) return { valid: false, value: null };
   return { valid: true, value: Number(Math.min(999, num).toFixed(2)) };
+}
+
+function isMultiLiterPackPart(part: Part): boolean {
+  if (part.unit !== 'UN') return false;
+  const match = /(\d+(?:[.,]\d+)?)\s*l\b/i.exec(part.description || '');
+  if (!match) return false;
+  const parsed = Number(match[1].replace(',', '.'));
+  return Number.isFinite(parsed) && parsed > 1.05;
+}
+
+function getOilUnitLabel(part: Part | undefined): string {
+  if (!part) return 'R$';
+  if (part.unit === 'ML') return 'R$ / 100 ml';
+  if (isMultiLiterPackPart(part)) return 'R$ / embalagem';
+  if (part.unit === 'L') return 'R$ / litro';
+  return 'R$ / frasco 1L';
+}
+
+function getOilRevisionQuantity(
+  part: Part,
+  oilLiters: number | null,
+  oilSaleMode: OilSaleMode
+): number {
+  const effective = oilLiters !== null && oilLiters > 0 ? oilLiters : 1;
+  if (part.unit === 'ML') {
+    return Math.max(1, Math.round(effective * 1000));
+  }
+  if (isMultiLiterPackPart(part)) {
+    return 1;
+  }
+  if (oilSaleMode === 'closed_bottle_1l') {
+    return Math.max(1, Math.ceil(Number((effective - 1e-9).toFixed(6))));
+  }
+  return Number(effective.toFixed(3));
 }
 
 export function TabLabor({
   models,
   revisionTabs = [],
   revisionTmo = [],
+  parts = [],
+  revisionParts = [],
   onSaved,
   onToast,
-  autoSaveEnabled = true,
   onDirtyChange,
   onAutoSaveStart,
   onAutoSaveComplete,
   onAutoSaveError,
 }: TabLaborProps) {
-  const [search, setSearch] = useState('');
-  const [drafts, setDrafts] = useState<Record<number, string>>({});
-  const [tmoDrafts, setTmoDrafts] = useState<Record<string, string>>({});
-  const [savingId, setSavingId] = useState<number | null>(null);
-  const [deletingId, setDeletingId] = useState<number | null>(null);
-  const [savingAllTmo, setSavingAllTmo] = useState(false);
-
-  // Quick add/update form
-  const [quickModelId, setQuickModelId] = useState<number>(() => models[0]?.id ?? 0);
-  const [quickValue, setQuickValue] = useState('');
-  const [savingQuick, setSavingQuick] = useState(false);
+  const orderedModels = useMemo(() => sortModelsByDisplacement(models), [models]);
 
   const orderedRevisionNumbers = useMemo(() => {
     if (revisionTabs.length > 0) {
-      return revisionTabs.map((t) => t.revision_number);
+      return [...revisionTabs]
+        .sort((a, b) => a.revision_number - b.revision_number)
+        .map((t) => t.revision_number);
     }
     return [1, 2, 3, 4, 5, 6, 7];
   }, [revisionTabs]);
+
+  const partsMap = useMemo(() => {
+    const map: Record<string, Part> = {};
+    for (const p of parts) {
+      map[p.code] = p;
+    }
+    return map;
+  }, [parts]);
+
+  const engineOilParts = useMemo(
+    () =>
+      parts
+        .filter((p) => isEngineOilPart(p))
+        .sort((a, b) => a.description.localeCompare(b.description, 'pt-BR')),
+    [parts]
+  );
 
   const savedTmoMap = useMemo(() => {
     const map: Record<string, number> = {};
@@ -97,622 +181,990 @@ export function TabLabor({
     return map;
   }, [revisionTmo]);
 
-  useEffect(() => {
-    const next: Record<number, string> = {};
-    for (const m of models) {
-      next[m.id] = formatInputValue(m.labor_price);
-    }
-    setDrafts(next);
-    if (models.length > 0 && !models.some((m) => m.id === quickModelId)) {
-      setQuickModelId(models[0].id);
-    }
-  }, [models, quickModelId]);
+  // Selected model state
+  const [selectedModelId, setSelectedModelId] = useState<number>(
+    () => orderedModels[0]?.id ?? 0
+  );
+  const [manualOilEnabledByModel, setManualOilEnabledByModel] = useState<
+    Record<number, boolean>
+  >({});
 
+  // Drafts for selected model
+  const [laborDraft, setLaborDraft] = useState('');
+  const [oilLitersDraft, setOilLitersDraft] = useState('');
+  const [oilSaleModeDraft, setOilSaleModeDraft] = useState<OilSaleMode>('exact');
+  const [primaryOilCodeDraft, setPrimaryOilCodeDraft] = useState('');
+  const [oilPriceDraft, setOilPriceDraft] = useState('');
+  const [revOilCodeDrafts, setRevOilCodeDrafts] = useState<Record<number, string>>({});
+  const [tmoDrafts, setTmoDrafts] = useState<Record<number, string>>({});
+
+  const [saving, setSaving] = useState(false);
+  const [clearingLabor, setClearingLabor] = useState(false);
+  const [isOverviewOpen, setIsOverviewOpen] = useState(false);
+  const [overviewSearch, setOverviewSearch] = useState('');
+
+  // Keep selected model valid when list updates
   useEffect(() => {
-    const nextTmo: Record<string, string> = {};
-    for (const m of models) {
-      for (const revNum of orderedRevisionNumbers) {
-        const key = `${m.id}_${revNum}`;
-        nextTmo[key] = formatTmoInput(savedTmoMap[key]);
+    if (orderedModels.length === 0) return;
+    if (!orderedModels.some((m) => m.id === selectedModelId)) {
+      setSelectedModelId(orderedModels[0].id);
+    }
+  }, [orderedModels, selectedModelId]);
+
+  const selectedModel = useMemo(
+    () => orderedModels.find((m) => m.id === selectedModelId) ?? orderedModels[0] ?? null,
+    [orderedModels, selectedModelId]
+  );
+
+  // Saved oil part link per revision for selected model
+  const savedModelOilByRev = useMemo(() => {
+    const map: Record<number, RevisionPart | null> = {};
+    if (!selectedModel) return map;
+    for (const revNum of orderedRevisionNumbers) {
+      const matching = revisionParts.filter(
+        (rp) => rp.model_id === selectedModel.id && rp.revision_number === revNum
+      );
+      const oilRow =
+        matching.find((rp) => {
+          const part = partsMap[rp.part_code];
+          return part && !part.is_optional && isEngineOilPart(part);
+        }) ||
+        matching.find((rp) => isEngineOilPart(partsMap[rp.part_code])) ||
+        null;
+      map[revNum] = oilRow;
+    }
+    return map;
+  }, [selectedModel, orderedRevisionNumbers, revisionParts, partsMap]);
+
+  const savedPrimaryOilCode = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const revNum of orderedRevisionNumbers) {
+      const row = savedModelOilByRev[revNum];
+      if (!row?.part_code) continue;
+      counts.set(row.part_code, (counts.get(row.part_code) ?? 0) + 1);
+    }
+    let bestCode = '';
+    let bestCount = 0;
+    for (const [code, count] of counts.entries()) {
+      if (count > bestCount) {
+        bestCode = code;
+        bestCount = count;
       }
     }
-    setTmoDrafts(nextTmo);
-  }, [models, orderedRevisionNumbers, savedTmoMap]);
+    return bestCode;
+  }, [orderedRevisionNumbers, savedModelOilByRev]);
 
-  const dirtyModelIds = useMemo(() => {
+  const hasSavedOilLink = Boolean(savedPrimaryOilCode);
+
+  const isSelectedConsultationWithoutOil = useMemo(() => {
+    if (!selectedModel) return false;
+    const savedLiters = normalizeOilLiters(selectedModel.oil_liters);
+    if (hasSavedOilLink || savedLiters !== null) return false;
+    return (
+      selectedModel.segment_slug === 'off_road' ||
+      isUnderConsultation(selectedModel, revisionParts, revisionTmo, partsMap)
+    );
+  }, [selectedModel, hasSavedOilLink, revisionParts, revisionTmo, partsMap]);
+
+  const showOilFields =
+    !isSelectedConsultationWithoutOil ||
+    Boolean(selectedModel && manualOilEnabledByModel[selectedModel.id]);
+
+  // Reset drafts whenever the selected model or persisted data changes
+  useEffect(() => {
+    if (!selectedModel) return;
+    setLaborDraft(formatMoneyInput(normalizeLaborPrice(selectedModel.labor_price)));
+    setOilLitersDraft(formatLitersInput(selectedModel.oil_liters));
+    setOilSaleModeDraft(normalizeOilSaleMode(selectedModel.oil_sale_mode));
+    setPrimaryOilCodeDraft(savedPrimaryOilCode);
+
+    const nextRevOil: Record<number, string> = {};
+    const nextTmo: Record<number, string> = {};
+    for (const revNum of orderedRevisionNumbers) {
+      nextRevOil[revNum] = savedModelOilByRev[revNum]?.part_code || '';
+      nextTmo[revNum] = formatTmoInput(savedTmoMap[`${selectedModel.id}_${revNum}`]);
+    }
+    setRevOilCodeDrafts(nextRevOil);
+    setTmoDrafts(nextTmo);
+  }, [
+    selectedModel,
+    orderedRevisionNumbers,
+    savedPrimaryOilCode,
+    savedModelOilByRev,
+    savedTmoMap,
+  ]);
+
+  // Keep oil price input synced with the currently selected primary oil part
+  const selectedOilPart = primaryOilCodeDraft ? partsMap[primaryOilCodeDraft] : undefined;
+  useEffect(() => {
+    if (!selectedOilPart) {
+      setOilPriceDraft('');
+      return;
+    }
+    setOilPriceDraft(formatMoneyInput(selectedOilPart.price));
+  }, [selectedOilPart]);
+
+  // Validations
+  const parsedLabor = useMemo(() => parseMoneyInput(laborDraft), [laborDraft]);
+  const parsedOilLiters = useMemo(() => parseLitersInput(oilLitersDraft), [oilLitersDraft]);
+  const parsedOilPrice = useMemo(() => parseMoneyInput(oilPriceDraft), [oilPriceDraft]);
+
+  // Dirty checks
+  const modelOilDirty = useMemo(() => {
+    if (!selectedModel) return false;
+    const savedLiters = normalizeOilLiters(selectedModel.oil_liters);
+    const savedMode = normalizeOilSaleMode(selectedModel.oil_sale_mode);
+    return (
+      !parsedOilLiters.valid ||
+      parsedOilLiters.value !== savedLiters ||
+      oilSaleModeDraft !== savedMode
+    );
+  }, [selectedModel, parsedOilLiters, oilSaleModeDraft]);
+
+  const laborDirty = useMemo(() => {
+    if (!selectedModel) return false;
+    const savedLabor = normalizeLaborPrice(selectedModel.labor_price);
+    return !parsedLabor.valid || parsedLabor.value !== savedLabor;
+  }, [selectedModel, parsedLabor]);
+
+  const oilPriceDirty = useMemo(() => {
+    if (!selectedOilPart) return false;
+    if (!parsedOilPrice.valid) return true;
+    if (parsedOilPrice.value === null) return false;
+    return Math.abs(parsedOilPrice.value - Number(selectedOilPart.price)) > 0.0001;
+  }, [selectedOilPart, parsedOilPrice]);
+
+  const dirtyOilRevNumbers = useMemo(() => {
+    if (!selectedModel) return [];
     const dirty: number[] = [];
-    for (const m of models) {
-      const currentNorm = normalizeLaborPrice(m.labor_price);
-      const parsed = parseDraftInput(drafts[m.id] ?? '');
-      if (!parsed.valid) {
-        dirty.push(m.id);
+    for (const revNum of orderedRevisionNumbers) {
+      const origCode = savedModelOilByRev[revNum]?.part_code || '';
+      const nextCode = revOilCodeDrafts[revNum] || '';
+      if (origCode !== nextCode) {
+        dirty.push(revNum);
         continue;
       }
-      if (parsed.value !== currentNorm) {
-        dirty.push(m.id);
+      // If oil liters or sale mode changed on a revision with linked oil, sync its revision_parts qty
+      if (nextCode && modelOilDirty && parsedOilLiters.valid) {
+        const part = partsMap[nextCode];
+        const origQty = savedModelOilByRev[revNum]?.quantity;
+        if (part && origQty !== undefined) {
+          const nextQty = getOilRevisionQuantity(
+            part,
+            parsedOilLiters.value,
+            oilSaleModeDraft
+          );
+          if (Math.abs(nextQty - Number(origQty)) > 0.0001) {
+            dirty.push(revNum);
+          }
+        }
       }
     }
     return dirty;
-  }, [models, drafts]);
-
-  const dirtyTmoKeys = useMemo(() => {
-    const keys: string[] = [];
-    for (const m of models) {
-      for (const revNum of orderedRevisionNumbers) {
-        const key = `${m.id}_${revNum}`;
-        const savedVal = normalizeTmoHours(savedTmoMap[key]);
-        const parsed = parseTmoDraftInput(tmoDrafts[key] ?? '');
-        if (!parsed.valid || parsed.value !== savedVal) {
-          keys.push(key);
-        }
-      }
-    }
-    return keys;
-  }, [models, orderedRevisionNumbers, savedTmoMap, tmoDrafts]);
-
-  useEffect(() => {
-    onDirtyChange?.(dirtyModelIds.length > 0 || dirtyTmoKeys.length > 0);
-  }, [dirtyModelIds.length, dirtyTmoKeys.length, onDirtyChange]);
-
-  useEffect(() => {
-    if (
-      !autoSaveEnabled ||
-      dirtyModelIds.length === 0 ||
-      savingId !== null ||
-      deletingId !== null ||
-      savingQuick
-    ) {
-      return;
-    }
-
-    const validDirty = dirtyModelIds.filter((id) => parseDraftInput(drafts[id] ?? '').valid);
-    if (validDirty.length === 0) return;
-
-    const timer = window.setTimeout(async () => {
-      onAutoSaveStart?.();
-      try {
-        for (const id of validDirty) {
-          const parsed = parseDraftInput(drafts[id] ?? '');
-          if (!parsed.valid) continue;
-          const res =
-            parsed.value === null
-              ? await adminFetch(`/api/admin/models/${id}/labor`, { method: 'DELETE' })
-              : await adminFetch(`/api/admin/models/${id}/labor`, {
-                  method: 'PUT',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ labor_price: parsed.value }),
-                });
-          if (!res.ok) {
-            throw new Error('Erro ao salvar mão de obra.');
-          }
-        }
-        await onSaved();
-        onAutoSaveComplete?.();
-      } catch {
-        onAutoSaveError?.('Erro ao salvar mão de obra — tente novamente');
-      }
-    }, 900);
-
-    return () => window.clearTimeout(timer);
   }, [
-    autoSaveEnabled,
-    dirtyModelIds,
-    drafts,
-    savingId,
-    deletingId,
-    savingQuick,
-    onSaved,
-    onAutoSaveStart,
-    onAutoSaveComplete,
-    onAutoSaveError,
+    selectedModel,
+    orderedRevisionNumbers,
+    savedModelOilByRev,
+    revOilCodeDrafts,
+    modelOilDirty,
+    parsedOilLiters,
+    oilSaleModeDraft,
+    partsMap,
   ]);
 
+  const dirtyTmoRevNumbers = useMemo(() => {
+    if (!selectedModel) return [];
+    const dirty: number[] = [];
+    for (const revNum of orderedRevisionNumbers) {
+      const savedVal = normalizeTmoHours(savedTmoMap[`${selectedModel.id}_${revNum}`]);
+      const parsed = parseTmoInput(tmoDrafts[revNum] ?? '');
+      if (!parsed.valid || parsed.value !== savedVal) {
+        dirty.push(revNum);
+      }
+    }
+    return dirty;
+  }, [selectedModel, orderedRevisionNumbers, savedTmoMap, tmoDrafts]);
+
+  const hasUnsavedChanges =
+    modelOilDirty ||
+    laborDirty ||
+    oilPriceDirty ||
+    dirtyOilRevNumbers.length > 0 ||
+    dirtyTmoRevNumbers.length > 0;
+
   useEffect(() => {
-    if (!autoSaveEnabled || dirtyTmoKeys.length === 0 || savingAllTmo) {
+    onDirtyChange?.(hasUnsavedChanges);
+  }, [hasUnsavedChanges, onDirtyChange]);
+
+  const handlePrimaryOilTypeChange = (nextCode: string) => {
+    setPrimaryOilCodeDraft(nextCode);
+    setRevOilCodeDrafts((prev) => {
+      const next = { ...prev };
+      let updatedAny = false;
+      for (const revNum of orderedRevisionNumbers) {
+        if (prev[revNum] || savedModelOilByRev[revNum]) {
+          next[revNum] = nextCode;
+          updatedAny = true;
+        }
+      }
+      // If model had no oil row yet and admin explicitly picked an oil, apply to all revisions
+      if (!updatedAny && nextCode) {
+        for (const revNum of orderedRevisionNumbers) {
+          next[revNum] = nextCode;
+        }
+      }
+      return next;
+    });
+  };
+
+  // Preview oil calculation matching public simulator (exact or closed_bottle_1l)
+  const effectivePreviewPart = useMemo(() => {
+    if (!selectedOilPart) return undefined;
+    const price =
+      parsedOilPrice.valid && parsedOilPrice.value !== null
+        ? parsedOilPrice.value
+        : Number(selectedOilPart.price);
+    return { ...selectedOilPart, price };
+  }, [selectedOilPart, parsedOilPrice]);
+
+  const oilPreview = useMemo(() => {
+    if (!effectivePreviewPart) return null;
+    const liters = parsedOilLiters.valid ? parsedOilLiters.value : null;
+    const qty = getOilRevisionQuantity(effectivePreviewPart, liters, oilSaleModeDraft);
+    return calculateOilItemLine(effectivePreviewPart, qty, liters, oilSaleModeDraft);
+  }, [effectivePreviewPart, parsedOilLiters, oilSaleModeDraft]);
+
+  const handleSaveSelectedModel = async () => {
+    if (!selectedModel) return;
+    if (!parsedLabor.valid) {
+      onToast('error', 'Informe um valor de mão de obra válido (ex.: 180,00).');
       return;
     }
-    const validEntries: Array<{
-      model_id: number;
-      revision_number: number;
-      tmo_hours: number | null;
-    }> = [];
-    for (const key of dirtyTmoKeys) {
-      const parsed = parseTmoDraftInput(tmoDrafts[key] ?? '');
-      if (!parsed.valid) return;
-      const [mIdStr, revStr] = key.split('_');
-      validEntries.push({
-        model_id: Number(mIdStr),
-        revision_number: Number(revStr),
-        tmo_hours: parsed.value,
-      });
+    if (!parsedOilLiters.valid) {
+      onToast('error', 'Informe uma quantidade de óleo em litros válida (ex.: 1,5).');
+      return;
     }
-    if (validEntries.length === 0) return;
+    if (selectedOilPart && oilPriceDirty && (!parsedOilPrice.valid || parsedOilPrice.value === null)) {
+      onToast('error', 'Informe um preço válido para o óleo selecionado.');
+      return;
+    }
+    for (const revNum of orderedRevisionNumbers) {
+      if (!parseTmoInput(tmoDrafts[revNum] ?? '').valid) {
+        onToast('error', `TMO inválido na ${revNum}ª revisão.`);
+        return;
+      }
+    }
 
-    const timer = window.setTimeout(async () => {
-      onAutoSaveStart?.();
-      try {
+    setSaving(true);
+    onAutoSaveStart?.();
+    try {
+      // 1) Update oil_liters & oil_sale_mode on model (preserving all other model fields)
+      if (modelOilDirty) {
+        const res = await adminFetch(`/api/admin/models/${selectedModel.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: selectedModel.name,
+            segment_slug: selectedModel.segment_slug,
+            image_url: selectedModel.image_url,
+            modelo_3d_url: selectedModel.modelo_3d_url || '',
+            imagens_360: selectedModel.imagens_360 || [],
+            hidden: Boolean(selectedModel.hidden),
+            oil_liters: parsedOilLiters.value,
+            oil_sale_mode: oilSaleModeDraft,
+          }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json.error || 'Erro ao salvar óleo do modelo.');
+      }
+
+      // 2) Update labor_price on model
+      if (laborDirty) {
+        const res =
+          parsedLabor.value === null
+            ? await adminFetch(`/api/admin/models/${selectedModel.id}/labor`, {
+                method: 'DELETE',
+              })
+            : await adminFetch(`/api/admin/models/${selectedModel.id}/labor`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ labor_price: parsedLabor.value }),
+              });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json.error || 'Erro ao salvar mão de obra.');
+      }
+
+      // 3) Update real oil Part price in catalog (without duplicating part)
+      if (selectedOilPart && oilPriceDirty && parsedOilPrice.value !== null) {
+        const res = await adminFetch('/api/admin/parts/batch', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            changes: [
+              {
+                original_code: selectedOilPart.code,
+                code: selectedOilPart.code,
+                description: selectedOilPart.description,
+                unit: selectedOilPart.unit,
+                price: parsedOilPrice.value,
+                mode: selectedOilPart.mode,
+                is_optional: Boolean(selectedOilPart.is_optional),
+                descricao_recomendacao: selectedOilPart.descricao_recomendacao || '',
+              },
+            ],
+          }),
+        });
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json.error || 'Erro ao atualizar preço do óleo.');
+      }
+
+      // 4) Update per-revision oil links / quantities (preserving all non-oil parts & TMO)
+      for (const revNum of dirtyOilRevNumbers) {
+        const nextOilCode = revOilCodeDrafts[revNum] || '';
+        const existingRevRows = revisionParts.filter(
+          (rp) => rp.model_id === selectedModel.id && rp.revision_number === revNum
+        );
+        const nonOilItems = existingRevRows
+          .filter((rp) => !isEngineOilPart(partsMap[rp.part_code]))
+          .map((rp) => ({ part_code: rp.part_code, quantity: rp.quantity }));
+
+        const nextItems = [...nonOilItems];
+        if (nextOilCode && partsMap[nextOilCode]) {
+          const nextQty = getOilRevisionQuantity(
+            partsMap[nextOilCode],
+            parsedOilLiters.value,
+            oilSaleModeDraft
+          );
+          nextItems.push({ part_code: nextOilCode, quantity: nextQty });
+        }
+
+        const parsedTmoForRev = parseTmoInput(tmoDrafts[revNum] ?? '');
+        const res = await adminFetch(
+          `/api/admin/revisions/${selectedModel.id}/${revNum}`,
+          {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              items: nextItems,
+              tmo_hours: parsedTmoForRev.valid ? parsedTmoForRev.value : null,
+            }),
+          }
+        );
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(json.error || `Erro ao atualizar óleo da ${revNum}ª revisão.`);
+        }
+      }
+
+      // 5) Save remaining dirty TMOs not already sent in step 4
+      const tmoEntries = dirtyTmoRevNumbers
+        .filter((revNum) => !dirtyOilRevNumbers.includes(revNum))
+        .map((revNum) => ({
+          model_id: selectedModel.id,
+          revision_number: revNum,
+          tmo_hours: parseTmoInput(tmoDrafts[revNum] ?? '').value,
+        }));
+      if (tmoEntries.length > 0) {
         const res = await adminFetch('/api/admin/tmo/batch', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ entries: validEntries }),
+          body: JSON.stringify({ entries: tmoEntries }),
         });
-        if (!res.ok) throw new Error('Erro ao salvar TMO.');
-        await onSaved();
-        onAutoSaveComplete?.();
-      } catch {
-        onAutoSaveError?.('Erro ao salvar TMO — tente novamente');
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json.error || 'Erro ao salvar TMOs.');
       }
-    }, 900);
 
-    return () => window.clearTimeout(timer);
-  }, [
-    autoSaveEnabled,
-    dirtyTmoKeys,
-    tmoDrafts,
-    savingAllTmo,
-    onSaved,
-    onAutoSaveStart,
-    onAutoSaveComplete,
-    onAutoSaveError,
-  ]);
+      await onSaved();
+      onAutoSaveComplete?.();
+      onToast(
+        'success',
+        `Configurações de mão de obra, TMO e óleo de ${selectedModel.name} salvas.`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao salvar alterações.';
+      onAutoSaveError?.(msg);
+      onToast('error', msg);
+    } finally {
+      setSaving(false);
+    }
+  };
 
-  const filteredModels = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return models;
-    return models.filter(
-      (m) =>
-        m.name.toLowerCase().includes(q) ||
-        (m.segment_slug || '').toLowerCase().includes(q)
-    );
-  }, [models, search]);
+  const handleClearLabor = async () => {
+    if (!selectedModel) return;
+    setClearingLabor(true);
+    try {
+      const res = await adminFetch(`/api/admin/models/${selectedModel.id}/labor`, {
+        method: 'DELETE',
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Erro ao remover mão de obra.');
+      setLaborDraft('');
+      await onSaved();
+      onToast('success', `Mão de obra removida de ${selectedModel.name}.`);
+    } catch (err) {
+      onToast('error', err instanceof Error ? err.message : 'Erro ao remover mão de obra.');
+    } finally {
+      setClearingLabor(false);
+    }
+  };
 
   const activeLaborCount = useMemo(
     () => models.filter((m) => normalizeLaborPrice(m.labor_price) !== null).length,
     [models]
   );
 
-  const handleSaveRow = async (model: MotoModel) => {
-    const parsed = parseDraftInput(drafts[model.id] ?? '');
-    if (!parsed.valid) {
-      onToast('error', `Informe um valor numérico válido para ${model.name}.`);
-      return;
-    }
-    setSavingId(model.id);
-    try {
-      const res =
-        parsed.value === null
-          ? await adminFetch(`/api/admin/models/${model.id}/labor`, { method: 'DELETE' })
-          : await adminFetch(`/api/admin/models/${model.id}/labor`, {
-              method: 'PUT',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ labor_price: parsed.value }),
-            });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(json.error || 'Erro ao salvar valor de mão de obra.');
-      }
-      await onSaved();
-      onToast(
-        'success',
-        parsed.value === null
-          ? `Mão de obra removida para ${model.name}.`
-          : `Mão de obra de ${model.name} salva: ${formatBRL(parsed.value)} (3ª+ revisão).`
-      );
-    } catch (e) {
-      onToast('error', e instanceof Error ? e.message : 'Erro ao salvar mão de obra.');
-    } finally {
-      setSavingId(null);
-    }
-  };
+  const overviewModels = useMemo(() => {
+    const q = overviewSearch.trim().toLowerCase();
+    if (!q) return orderedModels;
+    return orderedModels.filter(
+      (m) =>
+        m.name.toLowerCase().includes(q) ||
+        (m.segment_slug || '').toLowerCase().includes(q)
+    );
+  }, [orderedModels, overviewSearch]);
 
-  const handleDeleteRow = async (model: MotoModel) => {
-    setDeletingId(model.id);
-    try {
-      const res = await adminFetch(`/api/admin/models/${model.id}/labor`, {
-        method: 'DELETE',
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(json.error || 'Erro ao excluir valor de mão de obra.');
-      }
-      setDrafts((prev) => ({ ...prev, [model.id]: '' }));
-      await onSaved();
-      onToast('success', `Valor de mão de obra excluído para ${model.name}.`);
-    } catch (e) {
-      onToast('error', e instanceof Error ? e.message : 'Erro ao excluir.');
-    } finally {
-      setDeletingId(null);
-    }
-  };
+  const previewImgUrl = selectedModel
+    ? resolveOffRoadModelLocalImage(selectedModel.name, selectedModel.image_url) ||
+      selectedModel.image_url
+    : '';
 
-  const handleQuickSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!quickModelId) {
-      onToast('error', 'Selecione um modelo de motocicleta.');
-      return;
-    }
-    const parsed = parseDraftInput(quickValue);
-    if (!parsed.valid || parsed.value === null) {
-      onToast('error', 'Digite um valor em R$ válido (ex.: 180,00).');
-      return;
-    }
-    setSavingQuick(true);
-    try {
-      const res = await adminFetch(`/api/admin/models/${quickModelId}/labor`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ labor_price: parsed.value }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(json.error || 'Erro ao salvar mão de obra.');
+  const modelUsageCountForOil = useMemo(() => {
+    if (!selectedOilPart) return 0;
+    const modelIds = new Set<number>();
+    for (const rp of revisionParts) {
+      if (rp.part_code === selectedOilPart.code) {
+        modelIds.add(rp.model_id);
       }
-      const modelName = models.find((m) => m.id === quickModelId)?.name || 'modelo';
-      setQuickValue('');
-      await onSaved();
-      onToast(
-        'success',
-        `Mão de obra de ${modelName} atualizada para ${formatBRL(parsed.value)}.`
-      );
-    } catch (err) {
-      onToast('error', err instanceof Error ? err.message : 'Erro ao salvar mão de obra.');
-    } finally {
-      setSavingQuick(false);
     }
-  };
+    return modelIds.size;
+  }, [selectedOilPart, revisionParts]);
 
-  const handleSaveAllTmo = async () => {
-    const entries: Array<{
-      model_id: number;
-      revision_number: number;
-      tmo_hours: number | null;
-    }> = [];
-    for (const key of dirtyTmoKeys) {
-      const parsed = parseTmoDraftInput(tmoDrafts[key] ?? '');
-      if (!parsed.valid) {
-        onToast('error', 'Existe algum campo de TMO com valor inválido.');
-        return;
-      }
-      const [mIdStr, revStr] = key.split('_');
-      entries.push({
-        model_id: Number(mIdStr),
-        revision_number: Number(revStr),
-        tmo_hours: parsed.value,
-      });
-    }
-    if (entries.length === 0) {
-      onToast('success', 'Nenhuma alteração pendente na tabela de TMO.');
-      return;
-    }
-    setSavingAllTmo(true);
-    try {
-      const res = await adminFetch('/api/admin/tmo/batch', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entries }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || 'Erro ao salvar TMOs.');
-      await onSaved();
-      onToast('success', 'TMOs (horas) salvos e sincronizados com as revisões.');
-    } catch (e) {
-      onToast('error', e instanceof Error ? e.message : 'Erro ao salvar TMO.');
-    } finally {
-      setSavingAllTmo(false);
-    }
-  };
+  const activeLaborNumber =
+    parsedLabor.valid && parsedLabor.value !== null ? parsedLabor.value : null;
 
   return (
-    <div className="space-y-6">
-      {/* Cabeçalho e regra operacional */}
-      <div className="rounded-2xl border border-border bg-card p-6 shadow-xs">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand-text">
-              <Wrench className="h-5 w-5" />
+    <div className="space-y-4">
+      {/* Cabeçalho compacto + Seletor de moto (ordem de cilindrada) */}
+      <div className="glass-card rounded-2xl border border-border bg-card p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand-text">
+              <Wrench className="h-4 w-4" />
             </div>
-            <div>
-              <h2 className="font-display text-lg font-bold text-ink">
-                Mão de Obra, TMO e Óleo por Motocicleta
-              </h2>
-              <p className="mt-0.5 text-xs text-ink-muted">
-                Defina o valor fixo da mão de obra (R$) e o tempo de mão de obra (TMO em horas) de cada revisão.
+            <div className="min-w-0">
+              <h1 className="font-display text-lg font-bold leading-tight text-ink sm:text-xl">
+                Mão de Obra, TMO e Óleo
+              </h1>
+              <p className="text-xs text-ink-muted">
+                Selecione a moto para ajustar óleo, TMO (1ª a 7ª) e mão de obra em um único painel.
               </p>
             </div>
           </div>
-          <div className="rounded-xl border border-border bg-surface-neutral px-3.5 py-2 text-right">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
-              Modelos configurados
-            </p>
-            <p className="font-display text-base font-extrabold text-ink tabular-nums">
-              {activeLaborCount} / {models.length}
-            </p>
-          </div>
-        </div>
 
-        <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-border bg-surface-neutral px-4 py-3 text-xs leading-relaxed text-ink">
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-brand-text" />
-          <p>
-            <strong>Regra de aplicação automática:</strong> O valor cadastrado aplica-se a todas as revisões do modelo,{' '}
-            <strong>mas só é somado e cobrado a partir da 3ª revisão</strong>. Na{' '}
-            <strong>1ª e 2ª revisão</strong> a mão de obra permanece gratuita conforme o manual Honda.
-          </p>
-        </div>
-
-        {/* Cadastro / atualização rápida + Busca */}
-        <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <form
-            onSubmit={handleQuickSave}
-            className="flex flex-wrap items-end gap-2.5 rounded-xl border border-border bg-surface p-3.5 lg:col-span-8"
-          >
-            <div className="min-w-[180px] flex-1">
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-ink-muted">
-                Modelo da motocicleta
-              </label>
-              <select
-                value={quickModelId}
-                onChange={(e) => setQuickModelId(Number(e.target.value))}
-                className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink focus:border-brand focus:outline-none"
-              >
-                {sortModelsByDisplacement(models).map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="w-36">
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-ink-muted">
-                Valor (R$)
-              </label>
-              <input
-                type="text"
-                inputMode="decimal"
-                value={quickValue}
-                onChange={(e) => setQuickValue(e.target.value)}
-                placeholder="Ex.: 180,00"
-                className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink tabular-nums focus:border-brand focus:outline-none"
-              />
-            </div>
+          <div className="flex items-center gap-2">
+            <span className="rounded-xl border border-border bg-surface-neutral px-3 py-1.5 text-[11px] font-bold text-ink tabular-nums">
+              M.O.: {activeLaborCount}/{models.length}
+            </span>
             <button
-              type="submit"
-              disabled={savingQuick || models.length === 0}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-xs font-bold text-on-brand transition-colors hover:bg-brand-hover disabled:opacity-50"
+              type="button"
+              disabled={saving || !hasUnsavedChanges || !selectedModel}
+              onClick={() => void handleSaveSelectedModel()}
+              className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition-colors disabled:opacity-45 ${
+                hasUnsavedChanges
+                  ? 'bg-brand text-on-brand hover:bg-brand-hover'
+                  : 'bg-ink text-on-ink'
+              }`}
             >
-              <Plus className="h-3.5 w-3.5" />
-              {savingQuick ? 'Salvando...' : 'Salvar / Adicionar'}
+              <Save className="h-3.5 w-3.5" />
+              {saving
+                ? 'Salvando...'
+                : hasUnsavedChanges
+                  ? 'Salvar alterações'
+                  : 'Salvo'}
             </button>
-          </form>
-
-          <div className="flex flex-col justify-end lg:col-span-4">
-            <label className="block text-[11px] font-bold uppercase tracking-wider text-ink-muted">
-              Buscar modelo
-            </label>
-            <div className="relative mt-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Buscar modelo..."
-                className="w-full rounded-xl border border-border bg-card py-2 pl-9 pr-3 text-xs text-ink focus:border-brand focus:outline-none"
-              />
-            </div>
           </div>
         </div>
-      </div>
 
-      {/* Tabela de valores por modelo */}
-      <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-xs">
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-xs">
-            <thead>
-              <tr className="border-b border-border bg-surface text-[11px] font-bold uppercase tracking-wider text-ink-muted">
-                <th className="px-5 py-3.5">Modelo</th>
-                <th className="px-5 py-3.5">Valor Mão de Obra (3ª+ revisão)</th>
-                <th className="px-5 py-3.5">Status</th>
-                <th className="px-5 py-3.5 text-right">Ações</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/70">
-              {filteredModels.length === 0 ? (
-                <tr>
-                  <td colSpan={4} className="px-5 py-10 text-center text-ink-muted">
-                    Nenhum modelo encontrado para &ldquo;{search}&rdquo;.
-                  </td>
-                </tr>
+        {/* Seletor da motocicleta */}
+        <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-surface/70 p-3">
+          <div className="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-white p-1">
+            {previewImgUrl ? (
+              <img
+                src={previewImgUrl}
+                alt={selectedModel?.name || 'Moto'}
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-contain drop-shadow-[0_4px_6px_rgba(15,23,42,0.18)]"
+              />
+            ) : (
+              <span className="text-[10px] font-bold text-ink-muted">Moto</span>
+            )}
+          </div>
+
+          <label className="min-w-[200px] flex-1">
+            <span className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+              Motocicleta (ordem de cilindrada)
+            </span>
+            <select
+              aria-label="Selecionar motocicleta"
+              value={selectedModel?.id ?? 0}
+              onChange={(e) => setSelectedModelId(Number(e.target.value))}
+              className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs font-bold text-ink focus:border-brand focus:outline-none"
+            >
+              {orderedModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                  {m.segment_slug === 'off_road' ? ' (Off Road)' : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {isSelectedConsultationWithoutOil && (
+              <span className="rounded-lg border border-border bg-surface-neutral px-2.5 py-1 text-[11px] font-bold text-ink-muted">
+                Sob consulta · sem óleo
+              </span>
+            )}
+            {hasUnsavedChanges && (
+              <span className="rounded-lg border border-brand/30 bg-brand-soft px-2.5 py-1 text-[11px] font-bold text-brand-text">
+                Alterações pendentes
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Painel compacto: Óleo do motor + Mão de obra */}
+        {selectedModel && (
+          <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-12">
+            {/* Bloco Óleo */}
+            <div className="rounded-xl border border-border bg-surface/60 p-3.5 lg:col-span-7">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-ink">
+                  <Droplets className="h-4 w-4 text-brand-text" />
+                  <span>Óleo do motor</span>
+                </div>
+                {oilPreview && showOilFields && (
+                  <span className="rounded-lg bg-brand-soft px-2 py-0.5 text-[11px] font-bold text-brand-text tabular-nums">
+                    Prévia: {formatBRL(oilPreview.lineTotal)}
+                    {oilPreview.oilMeta?.saleMode === 'closed_bottle_1l' &&
+                      oilPreview.oilMeta.bottles > 0 &&
+                      ` (${oilPreview.oilMeta.bottles} frasco${oilPreview.oilMeta.bottles > 1 ? 's' : ''} 1L${
+                        oilPreview.oilMeta.surplusMl > 0
+                          ? ` · +${oilPreview.oilMeta.surplusMl}ml sobra`
+                          : ''
+                      })`}
+                  </span>
+                )}
+              </div>
+
+              {!showOilFields ? (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-2.5 text-xs text-ink-muted">
+                  <div className="flex items-center gap-2">
+                    <Info className="h-4 w-4 shrink-0 text-brand-text" />
+                    <span>
+                      Modelo sob consulta sem óleo cadastrado — continua sem óleo no simulador público.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setManualOilEnabledByModel((prev) => ({
+                        ...prev,
+                        [selectedModel.id]: true,
+                      }))
+                    }
+                    className="rounded-lg border border-border bg-surface px-2.5 py-1 text-[11px] font-semibold text-ink hover:border-brand hover:text-brand-text"
+                  >
+                    Configurar óleo
+                  </button>
+                </div>
               ) : (
-                sortModelsByDisplacement(filteredModels).map((model) => {
-                  const savedLabor = normalizeLaborPrice(model.labor_price);
-                  const draftStr = drafts[model.id] ?? '';
-                  const parsed = parseDraftInput(draftStr);
-                  const isActive = savedLabor !== null;
-                  const isDirty = dirtyModelIds.includes(model.id);
+                <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="block text-[11px] font-semibold text-ink-muted">
+                      Quantidade de óleo (L)
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      aria-label="Quantidade de óleo em litros"
+                      value={oilLitersDraft}
+                      onChange={(e) => setOilLitersDraft(e.target.value)}
+                      placeholder="Ex.: 0,8 · 1,5 · 2,7"
+                      className={`mt-1 w-full rounded-lg border px-2.5 py-1.5 text-xs font-bold text-ink tabular-nums focus:outline-none ${
+                        parsedOilLiters.valid
+                          ? 'border-border bg-card focus:border-brand'
+                          : 'border-brand bg-brand-soft'
+                      }`}
+                    />
+                  </label>
 
-                  return (
-                    <tr key={model.id} className="hover:bg-surface/60">
-                      <td className="px-5 py-3.5">
-                        <div className="flex items-center gap-3">
-                          {model.image_url ? (
-                            <img
-                              src={model.image_url}
-                              alt={model.name}
-                              width={44}
-                              height={32}
-                              className="h-8 w-11 shrink-0 rounded-lg border border-border bg-white object-contain p-0.5"
+                  <label className="block">
+                    <span className="block text-[11px] font-semibold text-ink-muted">
+                      Modo de venda do óleo
+                    </span>
+                    <select
+                      aria-label="Modo de venda do óleo"
+                      value={oilSaleModeDraft}
+                      onChange={(e) =>
+                        setOilSaleModeDraft(
+                          e.target.value === 'closed_bottle_1l' ? 'closed_bottle_1l' : 'exact'
+                        )
+                      }
+                      className="mt-1 w-full rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-ink focus:border-brand focus:outline-none"
+                    >
+                      <option value="exact">Exato (por litro/ml utilizado)</option>
+                      <option value="closed_bottle_1l">Frasco fechado de 1L</option>
+                    </select>
+                  </label>
+
+                  <label className="block">
+                    <span className="block text-[11px] font-semibold text-ink-muted">
+                      Tipo do óleo (cadastro único)
+                    </span>
+                    <select
+                      aria-label="Tipo do óleo"
+                      value={primaryOilCodeDraft}
+                      onChange={(e) => handlePrimaryOilTypeChange(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-ink focus:border-brand focus:outline-none"
+                    >
+                      <option value="">Sem óleo vinculado</option>
+                      {engineOilParts.map((part) => (
+                        <option key={part.code} value={part.code}>
+                          {part.description} ({formatPartCodeDisplay(part.code)})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="block">
+                    <span className="flex items-center justify-between gap-1 text-[11px] font-semibold text-ink-muted">
+                      <span>Preço do óleo ({getOilUnitLabel(selectedOilPart)})</span>
+                      {selectedOilPart?.unit === 'ML' &&
+                        parsedOilPrice.valid &&
+                        parsedOilPrice.value !== null && (
+                          <span className="text-[10px] font-bold text-brand-text tabular-nums">
+                            = {formatBRL(parsedOilPrice.value * 10)}/L
+                          </span>
+                        )}
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      aria-label="Preço do óleo"
+                      disabled={!selectedOilPart}
+                      value={oilPriceDraft}
+                      onChange={(e) => setOilPriceDraft(e.target.value)}
+                      placeholder={selectedOilPart ? '0,00' : 'Selecione o tipo'}
+                      className={`mt-1 w-full rounded-lg border px-2.5 py-1.5 text-xs font-bold text-ink tabular-nums focus:outline-none disabled:opacity-50 ${
+                        parsedOilPrice.valid
+                          ? 'border-border bg-card focus:border-brand'
+                          : 'border-brand bg-brand-soft'
+                      }`}
+                    />
+                  </label>
+
+                  {selectedOilPart && (
+                    <p className="text-[10px] leading-snug text-ink-muted sm:col-span-2">
+                      Peça <span className="font-mono font-semibold text-ink">{formatPartCodeDisplay(selectedOilPart.code)}</span>
+                      {modelUsageCountForOil > 1
+                        ? ` — compartilhada com ${modelUsageCountForOil} modelos (alterar o preço atualiza todos, sem duplicar cadastro).`
+                        : ' — alterar o preço atualiza diretamente a tabela de peças.'}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Bloco Mão de obra */}
+            <div className="flex flex-col justify-between rounded-xl border border-border bg-surface/60 p-3.5 lg:col-span-5">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-ink">
+                    <Wrench className="h-4 w-4 text-brand-text" />
+                    <span>Valor da mão de obra</span>
+                  </div>
+                  {normalizeLaborPrice(selectedModel.labor_price) !== null && (
+                    <button
+                      type="button"
+                      disabled={clearingLabor || saving}
+                      onClick={() => void handleClearLabor()}
+                      className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-2 py-1 text-[10px] font-semibold text-ink-muted hover:border-brand/40 hover:bg-brand-soft hover:text-brand-text disabled:opacity-45"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      {clearingLabor ? 'Removendo...' : 'Limpar'}
+                    </button>
+                  )}
+                </div>
+
+                <label className="mt-3 block">
+                  <span className="block text-[11px] font-semibold text-ink-muted">
+                    Valor cobrado a partir da 3ª revisão (R$)
+                  </span>
+                  <div className="mt-1 flex items-center gap-2">
+                    <span className="text-xs font-bold text-ink-muted">R$</span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      aria-label={`Valor de mão de obra para ${selectedModel.name}`}
+                      value={laborDraft}
+                      onChange={(e) => setLaborDraft(e.target.value)}
+                      placeholder="Ex.: 180,00"
+                      className={`w-full rounded-lg border px-2.5 py-1.5 text-xs font-bold text-ink tabular-nums focus:outline-none ${
+                        parsedLabor.valid
+                          ? 'border-border bg-card focus:border-brand'
+                          : 'border-brand bg-brand-soft'
+                      }`}
+                    />
+                  </div>
+                </label>
+              </div>
+
+              <div className="mt-3 rounded-lg border border-border bg-card px-3 py-2 text-[11px] leading-snug text-ink-muted">
+                <strong className="text-ink">1ª e 2ª revisão: gratuita (desabilitada / R$ 0,00).</strong>{' '}
+                O valor acima é somado automaticamente <strong className="text-brand-text">somente da 3ª revisão em diante</strong>.
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Tabela compacta 1ª a 7ª revisão (TMO + Mão de obra + Óleo por revisão) */}
+        {selectedModel && (
+          <div className="mt-4 overflow-hidden rounded-xl border border-border bg-card">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface/60 px-3.5 py-2.5">
+              <div className="flex items-center gap-2 text-xs font-bold text-ink">
+                <Clock className="h-3.5 w-3.5 text-brand-text" />
+                <span>Revisões 1ª a 7ª — TMO, mão de obra e óleo por revisão</span>
+              </div>
+              <span className="text-[11px] text-ink-muted">
+                Sincroniza com Revisões, site público e WhatsApp
+              </span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-b border-border text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                    <th className="px-3 py-2 whitespace-nowrap">Revisão</th>
+                    <th className="px-3 py-2 whitespace-nowrap">Mão de obra</th>
+                    <th className="px-3 py-2 text-center whitespace-nowrap">TMO (h)</th>
+                    {showOilFields && (
+                      <>
+                        <th className="px-3 py-2 whitespace-nowrap">Óleo desta revisão</th>
+                        <th className="px-3 py-2 text-right whitespace-nowrap">Prévia óleo</th>
+                      </>
+                    )}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/70">
+                  {orderedRevisionNumbers.map((revNum) => {
+                    const isFree = isFreeLaborRevision(revNum);
+                    const tmoVal = tmoDrafts[revNum] ?? '';
+                    const parsedTmo = parseTmoInput(tmoVal);
+                    const revOilCode = revOilCodeDrafts[revNum] || '';
+                    const revOilPartRaw = revOilCode ? partsMap[revOilCode] : undefined;
+                    const revOilPart =
+                      revOilPartRaw &&
+                      selectedOilPart &&
+                      revOilPartRaw.code === selectedOilPart.code &&
+                      parsedOilPrice.valid &&
+                      parsedOilPrice.value !== null
+                        ? { ...revOilPartRaw, price: parsedOilPrice.value }
+                        : revOilPartRaw;
+                    const revOilLiters = parsedOilLiters.valid ? parsedOilLiters.value : null;
+                    const revOilLine = revOilPart
+                      ? calculateOilItemLine(
+                          revOilPart,
+                          getOilRevisionQuantity(revOilPart, revOilLiters, oilSaleModeDraft),
+                          revOilLiters,
+                          oilSaleModeDraft
+                        )
+                      : null;
+
+                    return (
+                      <tr key={`rev-grid-${revNum}`} className="hover:bg-surface/50">
+                        <td className="px-3 py-2 font-bold text-ink whitespace-nowrap">
+                          {revNum}ª revisão
+                        </td>
+
+                        <td className="px-3 py-2 whitespace-nowrap">
+                          {isFree ? (
+                            <input
+                              type="text"
+                              disabled
+                              readOnly
+                              value="Gratuita (R$ 0,00)"
+                              aria-label={`Mão de obra da ${revNum}ª revisão gratuita e desabilitada`}
+                              className="w-36 cursor-not-allowed rounded-lg border border-border bg-surface-neutral px-2.5 py-1 text-[11px] font-semibold text-ink-muted opacity-80"
                             />
                           ) : (
-                            <div className="flex h-8 w-11 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-neutral text-[10px] font-bold text-ink-muted">
-                              Moto
-                            </div>
+                            <span className="inline-flex w-36 items-center rounded-lg border border-brand/25 bg-brand-soft/60 px-2.5 py-1 text-[11px] font-bold text-brand-text tabular-nums">
+                              {activeLaborNumber !== null
+                                ? `${formatBRL(activeLaborNumber)} (3ª+)`
+                                : 'Não definido'}
+                            </span>
                           )}
-                          <div>
-                            <p className="font-bold text-ink">{model.name}</p>
-                            {isDirty && (
-                              <p className="text-[10px] font-semibold text-brand-text">
-                                Alteração pendente
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                      </td>
+                        </td>
 
-                      <td className="px-5 py-3.5">
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold text-ink-muted">R$</span>
+                        <td className="px-3 py-2 text-center">
                           <input
                             type="text"
                             inputMode="decimal"
-                            aria-label={`Valor de mão de obra para ${model.name}`}
-                            value={draftStr}
+                            value={tmoVal}
                             onChange={(e) =>
-                              setDrafts((prev) => ({ ...prev, [model.id]: e.target.value }))
+                              setTmoDrafts((prev) => ({
+                                ...prev,
+                                [revNum]: e.target.value,
+                              }))
                             }
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                void handleSaveRow(model);
-                              }
-                            }}
-                            placeholder="0,00"
-                            className={`w-32 rounded-xl border px-3 py-1.5 font-semibold text-ink tabular-nums focus:outline-none ${
-                              parsed.valid
-                                ? 'border-border bg-card focus:border-brand'
-                                : 'border-brand bg-brand-soft'
+                            placeholder="—"
+                            aria-label={`TMO ${selectedModel.name} ${revNum}ª revisão`}
+                            className={`w-16 rounded-lg border px-2 py-1 text-center text-xs font-bold text-ink tabular-nums focus:outline-none ${
+                              !parsedTmo.valid
+                                ? 'border-brand bg-brand-soft'
+                                : 'border-border bg-card focus:border-brand'
                             }`}
                           />
-                        </div>
-                      </td>
+                        </td>
 
-                      <td className="px-5 py-3.5">
-                        {isActive ? (
-                          <span className="inline-flex items-center rounded-full border border-brand/25 bg-brand-soft px-2.5 py-0.5 text-[11px] font-bold text-brand-text">
-                            Ativo (3ª em +) · {formatBRL(savedLabor)}
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center rounded-full border border-border bg-surface-neutral px-2.5 py-0.5 text-[11px] font-semibold text-ink-muted">
-                            Não definido
-                          </span>
+                        {showOilFields && (
+                          <>
+                            <td className="px-3 py-2 min-w-[210px]">
+                              <select
+                                aria-label={`Óleo da ${revNum}ª revisão para ${selectedModel.name}`}
+                                value={revOilCode}
+                                onChange={(e) =>
+                                  setRevOilCodeDrafts((prev) => ({
+                                    ...prev,
+                                    [revNum]: e.target.value,
+                                  }))
+                                }
+                                className="w-full rounded-lg border border-border bg-card px-2 py-1 text-[11px] font-semibold text-ink focus:border-brand focus:outline-none"
+                              >
+                                <option value="">Sem óleo nesta revisão</option>
+                                {engineOilParts.map((part) => (
+                                  <option key={part.code} value={part.code}>
+                                    {part.description} ({formatPartCodeDisplay(part.code)})
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+
+                            <td className="px-3 py-2 text-right font-semibold text-ink tabular-nums whitespace-nowrap">
+                              {revOilLine ? formatBRL(revOilLine.lineTotal) : '—'}
+                            </td>
+                          </>
                         )}
-                      </td>
-
-                      <td className="px-5 py-3.5 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={savingId === model.id || deletingId === model.id || !parsed.valid}
-                            onClick={() => void handleSaveRow(model)}
-                            className="inline-flex items-center gap-1 rounded-xl bg-ink px-3 py-1.5 text-[11px] font-bold text-on-ink transition-colors hover:bg-brand hover:text-on-brand disabled:opacity-45"
-                          >
-                            <Save className="h-3 w-3" />
-                            {savingId === model.id ? 'Salvando...' : 'Salvar'}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={!isActive || deletingId === model.id || savingId === model.id}
-                            onClick={() => void handleDeleteRow(model)}
-                            title="Remover valor de mão de obra cadastrado"
-                            className="inline-flex items-center gap-1 rounded-xl border border-border bg-card px-2.5 py-1.5 text-[11px] font-semibold text-ink-muted transition-colors hover:border-brand/30 hover:bg-brand-soft hover:text-brand-text disabled:opacity-40"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                            {deletingId === model.id ? 'Excluindo...' : 'Excluir'}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Tabela TMO (Tempo de Mão de Obra em Horas) 1ª à 7ª Revisão */}
-      <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface-neutral text-brand-text">
-              <Clock className="h-4 w-4" />
-            </div>
-            <div>
-              <h3 className="font-display text-base font-bold text-ink">
-                TMO por Revisão (Tempo em Horas — 1ª a 7ª)
-              </h3>
-              <p className="text-[11px] text-ink-muted">
-                Sincronizado automaticamente com a aba &ldquo;Revisões&rdquo;, com o site público e com o resumo do WhatsApp.
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            disabled={savingAllTmo || dirtyTmoKeys.length === 0}
-            onClick={() => void handleSaveAllTmo()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-xs font-bold text-on-brand transition-colors hover:bg-brand-hover disabled:opacity-45"
-          >
-            <Save className="h-3.5 w-3.5" />
-            {savingAllTmo
-              ? 'Salvando TMOs...'
-              : dirtyTmoKeys.length > 0
-                ? `Salvar TMOs (${dirtyTmoKeys.length})`
-                : 'TMOs atualizados'}
-          </button>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-xs">
-            <thead>
-              <tr className="border-b border-border bg-surface text-[11px] font-bold uppercase tracking-wider text-ink-muted">
-                <th className="sticky left-0 z-10 bg-surface px-4 py-3">Modelo</th>
-                {orderedRevisionNumbers.map((revNum) => (
-                  <th key={revNum} className="px-2.5 py-3 text-center whitespace-nowrap">
-                    {revNum}ª (h)
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/70">
-              {sortModelsByDisplacement(filteredModels).map((model) => (
-                <tr key={`tmo-row-${model.id}`} className="hover:bg-surface/60">
-                  <td className="sticky left-0 z-10 bg-card px-4 py-2.5 font-bold text-ink whitespace-nowrap">
-                    {model.name}
-                  </td>
-                  {orderedRevisionNumbers.map((revNum) => {
-                    const key = `${model.id}_${revNum}`;
-                    const draftVal = tmoDrafts[key] ?? '';
-                    const parsed = parseTmoDraftInput(draftVal);
-                    const isCellDirty = dirtyTmoKeys.includes(key);
-                    return (
-                      <td key={key} className="px-2 py-2 text-center">
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          value={draftVal}
-                          onChange={(e) =>
-                            setTmoDrafts((prev) => ({
-                              ...prev,
-                              [key]: e.target.value,
-                            }))
-                          }
-                          placeholder="—"
-                          aria-label={`TMO ${model.name} ${revNum}ª revisão`}
-                          className={`w-16 rounded-lg border px-2 py-1 text-center text-xs font-semibold text-ink tabular-nums focus:outline-none ${
-                            !parsed.valid
-                              ? 'border-brand bg-brand-soft'
-                              : isCellDirty
-                                ? 'border-brand/60 bg-brand-soft/40 focus:border-brand'
-                                : 'border-border bg-card focus:border-brand'
-                          }`}
-                        />
-                      </td>
+                      </tr>
                     );
                   })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                </tbody>
+              </table>
+            </div>
+            <div className="border-t border-border/70 bg-surface/40 px-3.5 py-2 text-[10px] text-ink-muted">
+              Atenção: a 1ª e a 2ª revisão mantêm mão de obra gratuita (desabilitada) conforme regra de {FREE_LABOR_MAX_REVISION} revisões gratuitas do manual Honda.
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Visão geral recolhível de todos os modelos */}
+      <div className="glass-card overflow-hidden rounded-2xl border border-border bg-card">
+        <button
+          type="button"
+          onClick={() => setIsOverviewOpen((prev) => !prev)}
+          aria-expanded={isOverviewOpen}
+          className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-surface/60"
+        >
+          <div className="min-w-0">
+            <span className="block text-sm font-bold text-ink">
+              Visão geral de todos os modelos ({orderedModels.length})
+            </span>
+            <span className="block text-xs text-ink-muted">
+              {isOverviewOpen
+                ? 'Clique em um modelo para editá-lo no painel acima'
+                : 'Expandir resumo rápido de óleo, mão de obra e TMO'}
+            </span>
+          </div>
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 text-ink-muted transition-transform duration-150 ${
+              isOverviewOpen ? 'rotate-180 text-brand-text' : ''
+            }`}
+          />
+        </button>
+
+        {isOverviewOpen && (
+          <div className="border-t border-border">
+            <div className="p-3">
+              <div className="relative max-w-xs">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-muted" />
+                <input
+                  type="text"
+                  value={overviewSearch}
+                  onChange={(e) => setOverviewSearch(e.target.value)}
+                  placeholder="Filtrar modelo..."
+                  className="w-full rounded-xl border border-border bg-card py-1.5 pl-8 pr-3 text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead>
+                  <tr className="border-y border-border text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                    <th className="px-4 py-2">Modelo</th>
+                    <th className="px-3 py-2 whitespace-nowrap">Óleo</th>
+                    <th className="px-3 py-2 whitespace-nowrap">Modo</th>
+                    <th className="px-3 py-2 text-right whitespace-nowrap">M.O. (3ª+)</th>
+                    <th className="px-3 py-2 text-center whitespace-nowrap">TMOs</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/70">
+                  {overviewModels.map((m) => {
+                    const labor = normalizeLaborPrice(m.labor_price);
+                    const liters = normalizeOilLiters(m.oil_liters);
+                    const mode = normalizeOilSaleMode(m.oil_sale_mode);
+                    const tmoCount = orderedRevisionNumbers.filter(
+                      (rev) => normalizeTmoHours(savedTmoMap[`${m.id}_${rev}`]) !== null
+                    ).length;
+                    const active = selectedModel?.id === m.id;
+                    return (
+                      <tr
+                        key={`overview-${m.id}`}
+                        onClick={() => {
+                          setSelectedModelId(m.id);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className={`cursor-pointer transition-colors ${
+                          active ? 'bg-brand-soft/45' : 'hover:bg-surface/60'
+                        }`}
+                      >
+                        <td className="px-4 py-2 font-bold text-ink whitespace-nowrap">
+                          {m.name}
+                        </td>
+                        <td className="px-3 py-2 text-ink-muted tabular-nums whitespace-nowrap">
+                          {liters !== null ? `${formatLitersPT(liters)}L` : 'Sem óleo'}
+                        </td>
+                        <td className="px-3 py-2 text-ink-muted whitespace-nowrap">
+                          {liters === null
+                            ? '—'
+                            : mode === 'closed_bottle_1l'
+                              ? 'Frasco 1L'
+                              : 'Exato'}
+                        </td>
+                        <td className="px-3 py-2 text-right font-semibold text-ink tabular-nums whitespace-nowrap">
+                          {labor !== null ? formatBRL(labor) : '—'}
+                        </td>
+                        <td className="px-3 py-2 text-center text-ink-muted tabular-nums whitespace-nowrap">
+                          {tmoCount}/{orderedRevisionNumbers.length}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

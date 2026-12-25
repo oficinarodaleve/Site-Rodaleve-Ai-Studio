@@ -42,6 +42,8 @@ import {
 import {
   deduplicateRevisionItems,
 } from './src/utils/pricing.ts';
+import { createModelImageHandler } from './src/server/modelImageAllowlist.ts';
+import { resolveOffRoadModelLocalImage } from './src/utils/mediaUrl.ts';
 import {
   aggregateAnalyticsDashboard,
   isRestrictedTelemetryPath,
@@ -464,11 +466,13 @@ function parseOilSaleMode(raw: unknown): 'exact' | 'closed_bottle_1l' {
 }
 
 function formatModelRow(row: typeof models.$inferSelect) {
+  const rawImageUrl = row.imageUrl || '';
+  const resolvedImageUrl = resolveOffRoadModelLocalImage(row.name, rawImageUrl) || rawImageUrl;
   return {
     id: row.id,
     name: row.name,
     segment_slug: row.segmentSlug,
-    image_url: row.imageUrl || '',
+    image_url: resolvedImageUrl,
     modelo_3d_url: row.modelo3dUrl || '',
     imagens_360: parseModel360Images(row.imagens360),
     hidden: Boolean(row.hidden),
@@ -1435,6 +1439,9 @@ app.get('/api/public/bootstrap', async (_req, res) => {
     res.status(500).json({ error: 'Falha ao carregar os dados públicos da tabela.' });
   }
 });
+
+// Allowlisted proxy for official Honda off-road transparent images (no SSRF)
+app.get('/api/model-image/:slug', createModelImageHandler());
 
 // Rate limit map for public click analytics ingestion
 const analyticsTrackWindow = new Map<string, { count: number; resetAt: number }>();

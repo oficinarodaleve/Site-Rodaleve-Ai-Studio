@@ -181,16 +181,22 @@ export function getResponsiveUploadImage(url?: string | null): { src: string; sr
 }
 
 export const OFF_ROAD_LOCAL_MODEL_IMAGES: Record<string, string> = {
-  crf250f: '/models/crf-250f.png',
-  crf300f: '/models/crf-300f.webp',
-  trx420: '/models/trx-420.webp',
-  crf450: '/models/crf-450.webp',
+  crf250f: '/api/model-image/crf-250f',
+  crf300f: '/api/model-image/crf-300f',
+  trx420: '/api/model-image/trx-420',
+  crf450: '/api/model-image/crf-450',
 };
 
 export function isBrokenHondaHotlink(url?: string | null): boolean {
   const clean = String(url || '').trim().toLowerCase();
   if (!clean) return false;
-  return /^https?:\/\/(?:www\.)?honda\.com\.br\/motos\/sites\/hda\/files\//.test(clean);
+  if (/^https?:\/\/(?:www\.)?honda\.com\.br\/motos\/sites\/hda\/files\//.test(clean)) {
+    return true;
+  }
+  if (/^\/models\/(?:crf-250f|crf-300f|trx-420|crf-450)\.(?:png|webp)(?:[?#].*)?$/.test(clean)) {
+    return true;
+  }
+  return false;
 }
 
 export function resolveOffRoadModelLocalImage(
@@ -198,7 +204,7 @@ export function resolveOffRoadModelLocalImage(
   currentImageUrl?: string | null
 ): string | null {
   const current = String(currentImageUrl || '').trim();
-  // Never overwrite a manual upload or non-Honda URL already saved by the user.
+  // Never overwrite a manual upload or custom non-Honda URL already saved by the user.
   if (current && !isBrokenHondaHotlink(current)) return null;
   const compact = String(modelName || '')
     .toLowerCase()

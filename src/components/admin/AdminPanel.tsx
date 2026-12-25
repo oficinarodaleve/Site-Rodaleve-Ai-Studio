@@ -64,6 +64,7 @@ import {
 } from '../../utils/adminAuth';
 import { clearPanelToken } from '../../utils/panelAuth';
 import { playTabClickSound } from '../../utils/tabClickSound';
+import { setActiveAppearanceUser } from '../../utils/appearancePreferences';
 import boxSyncConfig from '../../../box-sync-config.json';
 import {
   ParsedBackupResult,
@@ -341,6 +342,13 @@ export function AdminPanel({
   const [adminData, setAdminData] = useState<AdminBootstrap | null>(null);
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
+
+  const appearanceUserKey = user
+    ? user.email || user.username || (user.id ? String(user.id) : '')
+    : '';
+  useEffect(() => {
+    setActiveAppearanceUser(appearanceUserKey || null);
+  }, [appearanceUserKey]);
 
   const [autoSaveEnabled, setAutoSaveEnabled] = useState<boolean>(() => getAutoSavePreference());
   const [tabDirty, setTabDirty] = useState(false);
@@ -1118,7 +1126,7 @@ export function AdminPanel({
   const activeTabMeta = visibleTabs.find((t) => t.id === effectiveTab) || visibleTabs[0] || TABS[0];
 
   return (
-    <div className="relative min-h-screen overflow-x-clip bg-surface text-ink">
+    <div className="gestor-shell relative min-h-screen overflow-x-clip bg-surface text-ink">
       {/* Halos atmosféricos suaves para profundidade Glass Board */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden">
         <div
@@ -1357,7 +1365,7 @@ export function AdminPanel({
         </div>
 
         {/* Faixa de navegação interna padronizada */}
-        <div className="border-t border-border/60 bg-white/35 backdrop-blur-xs">
+        <div className="gestor-header-subnav border-t border-border/60 bg-white/35 backdrop-blur-xs dark:border-white/10 dark:bg-black/30">
           <nav
             aria-label="Navegação interna"
             className="mx-auto flex max-w-[1680px] items-center gap-5 overflow-x-auto no-scrollbar px-4 py-1.5 text-xs font-medium text-ink-muted sm:px-6 sm:text-sm"
@@ -1620,6 +1628,8 @@ export function AdminPanel({
                   models={adminData.models}
                   revisionTabs={adminData.revision_tabs}
                   revisionTmo={adminData.revision_tmo}
+                  parts={adminData.parts}
+                  revisionParts={adminData.revision_parts}
                   onSaved={handleSavedAndRefresh}
                   onToast={showToast}
                   autoSaveEnabled={autoSaveEnabled}
@@ -1764,7 +1774,11 @@ export function AdminPanel({
                 />
               )}
               {!isConsultant && effectiveTab === 'aparencia' && (
-                <TabAppearance onToast={showToast} />
+                <TabAppearance
+                  userKey={appearanceUserKey}
+                  userLabel={user.name || user.email}
+                  onToast={showToast}
+                />
               )}
             </React.Fragment>
           </ErrorBoundary>

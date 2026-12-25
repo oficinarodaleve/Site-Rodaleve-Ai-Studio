@@ -9,6 +9,7 @@ import {
   resetAppearancePreferences,
   resolveAccentTokens,
   saveAppearancePreferences,
+  setActiveAppearanceUser,
 } from '../src/utils/appearancePreferences.ts';
 import {
   isBrokenHondaHotlink,
@@ -71,36 +72,59 @@ test('X-ADV 750 está nomeado e ordenado entre NC 750X DCT e XL 750 Transalp', (
   );
 });
 
-test('resolveOffRoadModelLocalImage substitui apenas foto vazia ou hotlink Honda quebrado', () => {
+test('resolveOffRoadModelLocalImage aponta para /api/model-image/<slug> apenas quando vazia, hotlink Honda ou /models legado', () => {
   assert.equal(
     isBrokenHondaHotlink(
-      'https://www.honda.com.br/motos/sites/hda/files/2025-09/CRF-300F-vermelha-1.webp'
+      'https://www.honda.com.br/motos/sites/hda/files/styles/product_112x72/public/2025-08/Imagem-Home-Honda-CRF-300F-Vermelho-Extreme-Red_0.webp'
     ),
     true
   );
+  assert.equal(isBrokenHondaHotlink('/models/crf-250f.png'), true);
   assert.equal(isBrokenHondaHotlink('/uploads/minha-foto.webp'), false);
+  assert.equal(isBrokenHondaHotlink('/api/model-image/crf-250f'), false);
 
-  assert.equal(resolveOffRoadModelLocalImage('CRF 250F', ''), '/models/crf-250f.png');
+  assert.equal(resolveOffRoadModelLocalImage('CRF 250F', ''), '/api/model-image/crf-250f');
+  assert.equal(
+    resolveOffRoadModelLocalImage('CRF 250F', '/models/crf-250f.png'),
+    '/api/model-image/crf-250f'
+  );
   assert.equal(
     resolveOffRoadModelLocalImage(
       'CRF 300F',
       'https://www.honda.com.br/motos/sites/hda/files/2025-09/CRF-300F-vermelha-1.webp'
     ),
-    '/models/crf-300f.webp'
+    '/api/model-image/crf-300f'
   );
-  assert.equal(resolveOffRoadModelLocalImage('TRX 420', ''), '/models/trx-420.webp');
-  assert.equal(resolveOffRoadModelLocalImage('CRF 450', ''), '/models/crf-450.webp');
+  assert.equal(resolveOffRoadModelLocalImage('TRX 420', ''), '/api/model-image/trx-420');
+  assert.equal(resolveOffRoadModelLocalImage('CRF 450', ''), '/api/model-image/crf-450');
   assert.equal(
     resolveOffRoadModelLocalImage('CRF 250F', '/uploads/foto-manual-usuario.png'),
     null
   );
+  assert.equal(
+    resolveOffRoadModelLocalImage('CRF 250F', '/api/model-image/crf-250f'),
+    null
+  );
+
+  for (const [name, expectedUrl] of [
+    ['CRF 250F', '/api/model-image/crf-250f'],
+    ['CRF 300F', '/api/model-image/crf-300f'],
+    ['TRX 420', '/api/model-image/trx-420'],
+    ['CRF 450', '/api/model-image/crf-450'],
+  ] as const) {
+    const seed = INITIAL_MODELS.find((m) => m.name === name);
+    assert.equal(seed?.image_url, expectedUrl, `${name} deve apontar para ${expectedUrl}`);
+  }
 });
 
 test('Preferências de Aparência persistem, derivam tokens e restauram padrão claro Honda', () => {
   installMemoryStorage();
+  setActiveAppearanceUser(null);
   assert.deepEqual(loadAppearancePreferences(), DEFAULT_APPEARANCE_PREFERENCES);
   assert.equal(DEFAULT_APPEARANCE_PREFERENCES.gestorTheme, 'light');
   assert.equal(DEFAULT_APPEARANCE_PREFERENCES.accentColor, '#C8102E');
+  assert.equal(DEFAULT_APPEARANCE_PREFERENCES.tableDensity, 'comfortable');
+  assert.equal(DEFAULT_APPEARANCE_PREFERENCES.glassEnabled, true);
 
   const saved = saveAppearancePreferences({
     gestorTheme: 'dark',
@@ -167,6 +191,7 @@ test('Abas e sidebar do Gestor usam efeito glassmorphism flutuante em pill com p
 
 test('Som de clique das abas usa WebAudio suave, padrão ligado, toggle salvo e independe de animações', () => {
   installMemoryStorage();
+  setActiveAppearanceUser(null);
   assert.equal(DEFAULT_APPEARANCE_PREFERENCES.tabClickSoundEnabled, true);
 
   const offPrefs = saveAppearancePreferences({
@@ -214,4 +239,111 @@ test('Som de clique das abas usa WebAudio suave, padrão ligado, toggle salvo e 
   assert.equal(calls.length, 2, 'Deve tocar apenas na troca de aba (handleSelectTab e confirmação)');
 });
 
+test('Página de login usa visual dark glass Rodaleve, foco visível, reduced-motion e preserva auth/SEO noindex', () => {
+  const cssSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/index.css'), 'utf8');
+  assert.match(cssSrc, /\.login-glass-bg\s*\{/);
+  assert.match(cssSrc, /\.login-glass-card\s*\{[\s\S]*?backdrop-filter:\s*blur\(26px\)/);
+  assert.match(cssSrc, /\.login-glass-input\s*\{/);
+  assert.match(cssSrc, /\.login-glass-primary-btn\s*\{/);
+  assert.match(cssSrc, /\.login-glass-focus:focus-visible\s*\{/);
+  assert.match(cssSrc, /html\[data-animations='off'\]\s+\.login-glass-bg \*/);
 
+  const loginSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/admin/AdminLogin.tsx'),
+    'utf8'
+  );
+  assert.match(loginSrc, /login-glass-bg/);
+  assert.match(loginSrc, /login-glass-card/);
+  assert.match(loginSrc, /autoComplete="email"/);
+  assert.match(loginSrc, /autoComplete=\{emailAuthMode === 'first_access' \? 'new-password' : 'current-password'\}/);
+  assert.match(loginSrc, /aria-label="Mostrar ou ocultar senha"/);
+  assert.match(loginSrc, /role="alert"/);
+  assert.match(loginSrc, /Rodaleve Honda/);
+
+  const seoSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/utils/seoSchema.ts'),
+    'utf8'
+  );
+  assert.match(seoSrc, /'\/login'/);
+});
+
+test('Aparência por usuário, densidade de tabela, toggle glass, prévia ao vivo e correção do modo escuro', () => {
+  installMemoryStorage();
+  setActiveAppearanceUser(null);
+
+  // Persistência e normalização de tableDensity e glassEnabled
+  const normalizedBad = normalizeAppearancePreferences({
+    tableDensity: 'huge' as 'comfortable',
+    glassEnabled: 'nope' as unknown as boolean,
+  });
+  assert.equal(normalizedBad.tableDensity, 'comfortable');
+  assert.equal(normalizedBad.glassEnabled, true);
+
+  // Isolamento por usuário e restauração sem apagar outro usuário
+  saveAppearancePreferences(
+    {
+      gestorTheme: 'dark',
+      accentColor: '#1D4ED8',
+      tableDensity: 'compact',
+      glassEnabled: false,
+    },
+    'user-a@rodaleve.com'
+  );
+  saveAppearancePreferences(
+    {
+      gestorTheme: 'light',
+      accentColor: '#15803D',
+      tableDensity: 'comfortable',
+      glassEnabled: true,
+    },
+    'user-b@rodaleve.com'
+  );
+
+  // Usuário sem preferência salva recebe o padrão (sem vazar de outro usuário)
+  assert.deepEqual(
+    loadAppearancePreferences('user-c@rodaleve.com'),
+    DEFAULT_APPEARANCE_PREFERENCES
+  );
+
+  // Restaurar A preserva B
+  const resetA = resetAppearancePreferences('user-a@rodaleve.com');
+  assert.deepEqual(resetA, DEFAULT_APPEARANCE_PREFERENCES);
+  assert.deepEqual(
+    loadAppearancePreferences('user-a@rodaleve.com'),
+    DEFAULT_APPEARANCE_PREFERENCES
+  );
+  const stillB = loadAppearancePreferences('user-b@rodaleve.com');
+  assert.equal(stillB.accentColor, '#15803D');
+  assert.equal(stillB.tableDensity, 'comfortable');
+  assert.equal(stillB.glassEnabled, true);
+
+  // CSS: modo escuro sem thead branco vazando, shell escuro coerente, glass off sólido e densidade compacta
+  const cssSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/index.css'), 'utf8');
+  assert.match(cssSrc, /\.dark table thead,\s*\.dark table thead tr,\s*\.dark table thead th\s*\{/);
+  assert.match(cssSrc, /\.dark \.gestor-shell\s*\{/);
+  assert.match(cssSrc, /\.dark \.gestor-shell \.gestor-header-subnav\s*\{/);
+  assert.match(cssSrc, /html\[data-glass='off'\]/);
+  assert.match(cssSrc, /html\[data-table-density='compact'\] \.gestor-shell table th/);
+
+  // TabAppearance: prévia ao vivo, densidade, glass e confirmação inline sem window.confirm
+  const appearanceSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/admin/TabAppearance.tsx'),
+    'utf8'
+  );
+  assert.match(appearanceSrc, /Prévia ao vivo/);
+  assert.match(appearanceSrc, /Densidade das tabelas/);
+  assert.match(appearanceSrc, /Efeito Glass/);
+  assert.match(appearanceSrc, /aria-checked=\{prefs\.glassEnabled\}/);
+  assert.match(appearanceSrc, /role="alertdialog"/);
+  assert.doesNotMatch(appearanceSrc, /window\.confirm\s*\(/);
+
+  // AdminPanel: conecta gestor-shell, subnav escuro, usuário ativo e userKey
+  const adminSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/admin/AdminPanel.tsx'),
+    'utf8'
+  );
+  assert.match(adminSrc, /setActiveAppearanceUser/);
+  assert.match(adminSrc, /gestor-shell/);
+  assert.match(adminSrc, /gestor-header-subnav/);
+  assert.match(adminSrc, /<TabAppearance[\s\S]*?userKey=\{appearanceUserKey\}/);
+});

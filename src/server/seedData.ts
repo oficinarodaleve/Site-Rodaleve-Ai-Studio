@@ -248,10 +248,10 @@ export const INITIAL_MODELS: readonly InitialSeedModel[] = [
   { name: 'CRF 1100 Africa Twin DCT', segment_slug: 'street_trail', image_url: SEED_IMAGES.touring, hidden: 0, sort_order: 26, profile: 'africadct', oil_liters: 4.2, oil_sale_mode: 'exact' },
   { name: 'CBR 1000 RR-R Fireblade SP', segment_slug: 'cub_scooter', image_url: SEED_IMAGES.cbr1000rrr, hidden: 0, sort_order: 27, profile: 'cbr1000rrr', oil_liters: 3.5, oil_sale_mode: 'exact' },
   { name: 'GL 1800 Gold Wing', segment_slug: 'street_trail', image_url: SEED_IMAGES.goldwing1800, hidden: 0, sort_order: 28, profile: 'goldwing1800', oil_liters: 4.4, oil_sale_mode: 'exact' },
-  { name: 'CRF 250F', segment_slug: 'off_road', image_url: '', hidden: 0, sort_order: 29, profile: 'offroad', oil_liters: null },
-  { name: 'CRF 300F', segment_slug: 'off_road', image_url: '', hidden: 0, sort_order: 30, profile: 'offroad', oil_liters: null },
-  { name: 'TRX 420', segment_slug: 'off_road', image_url: '', hidden: 0, sort_order: 31, profile: 'offroad', oil_liters: null },
-  { name: 'CRF 450', segment_slug: 'off_road', image_url: '', hidden: 0, sort_order: 32, profile: 'offroad', oil_liters: null },
+  { name: 'CRF 250F', segment_slug: 'off_road', image_url: '/api/model-image/crf-250f', hidden: 0, sort_order: 29, profile: 'offroad', oil_liters: null },
+  { name: 'CRF 300F', segment_slug: 'off_road', image_url: '/api/model-image/crf-300f', hidden: 0, sort_order: 30, profile: 'offroad', oil_liters: null },
+  { name: 'TRX 420', segment_slug: 'off_road', image_url: '/api/model-image/trx-420', hidden: 0, sort_order: 31, profile: 'offroad', oil_liters: null },
+  { name: 'CRF 450', segment_slug: 'off_road', image_url: '/api/model-image/crf-450', hidden: 0, sort_order: 32, profile: 'offroad', oil_liters: null },
 ];
 
 const CSV_BY_CATALOG_KEY = new Map<string, CsvModelCatalogEntry>(

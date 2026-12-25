@@ -24,6 +24,7 @@ import type { AdminUser, PanelPageSeoConfig } from "../../types";
 import { LocalExcelImportSection } from "../internal/LocalExcelImportSection";
 import { ProductSalesSection } from "./ProductSalesSection";
 import { StaffFirebaseAuthCard } from "../internal/StaffFirebaseAuthCard";
+import { StaffAvatar } from "../internal/StaffAvatar";
 import {
   buildConsolidatedMixMercadorias,
   buildConsolidatedTopProdutos,
@@ -2005,7 +2006,12 @@ export function RelatorioPage({
                   <tbody className="divide-y divide-slate-100 text-xs">
                     {performanceConsultor.map((row) => (
                       <tr key={row.nome} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-2.5 px-4 font-medium text-slate-800">{row.nome}</td>
+                        <td className="py-2.5 px-4 font-medium text-slate-800">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <StaffAvatar name={row.nome} roleLabel="Consultor" size="xs" />
+                            <span className="min-w-0 truncate">{row.nome}</span>
+                          </div>
+                        </td>
                         <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
                           {row.passagens.toLocaleString("pt-BR")}
                         </td>
@@ -2080,7 +2086,12 @@ export function RelatorioPage({
                 <tbody className="divide-y divide-slate-100 text-xs">
                   {performanceTecnico.map((row) => (
                     <tr key={row.nome} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-2.5 px-4 font-medium text-slate-800">{row.nome}</td>
+                      <td className="py-2.5 px-4 font-medium text-slate-800">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <StaffAvatar name={row.nome} roleLabel="Técnico" size="xs" />
+                          <span className="min-w-0 truncate">{row.nome}</span>
+                        </div>
+                      </td>
                       <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
                         {row.passagens.toLocaleString("pt-BR")}
                       </td>
