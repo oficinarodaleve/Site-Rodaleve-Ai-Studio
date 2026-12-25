@@ -3,6 +3,7 @@ import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 
+
 type GmpWindow = Window & {
   gm_authFailure?: () => void;
   __rodaleveGmpAuthFailed?: boolean;
@@ -49,3 +50,4 @@ createRoot(document.getElementById('root')!).render(
     <App />
   </ErrorBoundary>
 );
+import './premium.css';
