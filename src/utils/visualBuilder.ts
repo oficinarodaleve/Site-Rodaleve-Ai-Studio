@@ -66,10 +66,10 @@ export const DEFAULT_SITE_CONTENT: Record<string, string> = {
   nav_faq: 'Dúvidas Frequentes',
   nav_units: 'Unidades',
   header_cta: 'Agendar revisão',
-  hero_eyebrow: 'Tabela de Manutenção Rodaleve',
-  hero_title: 'Revisão Honda Rodaleve',
+  hero_eyebrow: 'Concessionária Autorizada Honda',
+  hero_title: 'Faça a revisão da sua moto na Rodaleve',
   hero_subtitle:
-    'Em Vitória da Conquista e Guanambi: peças originais Honda nas revisões da 1ª à 7ª, calculadora por modelo e km. Agende pelo WhatsApp.',
+    'Consulte preço por modelo, calcule pelo quilômetro, escolha a unidade mais perto de você e agende pelo WhatsApp.',
   hero_tab_table: 'Tabela por Modelo',
   hero_tab_calculator: 'Calculadora de Revisões',
   hero_tab_faq: 'Perguntas Frequentes',
