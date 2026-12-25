@@ -33,7 +33,7 @@ export const DEFAULT_SECTIONS: PageSectionBlock[] = [
   {
     id: 'notice_box',
     type: 'notice_box',
-    label: 'Aviso das Revisões (1ª a 6ª)',
+    label: 'Aviso das Revisões (1ª a 7ª)',
     visible: true,
   },
   {
@@ -78,7 +78,7 @@ export const DEFAULT_SITE_CONTENT: Record<string, string> = {
   notice_line_1:
     '1ª e 2ª revisão: mão de obra gratuita. Cobramos só as peças utilizadas.',
   notice_line_2:
-    '3ª a 6ª revisão: peças e mão de obra conforme tabela vigente.',
+    '3ª a 7ª revisão: peças e mão de obra conforme tabela vigente.',
   notice_oil_condition:
     'A troca de óleo da revisão é gratuita, desde que a revisão seja realizada na nossa concessionária e que a moto tenha sido comprada conosco e esteja dentro do prazo estipulado pela montadora, conforme o manual do proprietário.',
   filter_all_label: 'Todos os modelos',
