@@ -402,7 +402,7 @@ export function PublicPage({
     (modelId: number, revisionNumber: number, partCode: string): boolean => {
       const key = `${modelId}_${revisionNumber}`;
       const map = optionalOverridesByKey[key];
-      if (!map || map[partCode] === undefined) return true;
+      if (!map || map[partCode] === undefined) return ['1000040100','1000034100','06155LUB015'].includes(partCode);
       return map[partCode];
     },
     [optionalOverridesByKey]
@@ -412,7 +412,7 @@ export function PublicPage({
       const key = `${modelId}_${revisionNumber}`;
       setOptionalOverridesByKey((prev) => {
         const currentMap = prev[key] || {};
-        const currentVal = currentMap[partCode] !== undefined ? currentMap[partCode] : true;
+        const currentVal = currentMap[partCode] !== undefined ? currentMap[partCode] : ['1000040100','1000034100','06155LUB015'].includes(partCode);
         return {
           ...prev,
           [key]: {
@@ -3223,7 +3223,7 @@ export function PublicPage({
                         const mandatoryItems = summary.items.filter(({ part }) => !part.is_optional);
                         const optionalItems = isInspectionOnly
                           ? []
-                          : summary.items.filter(({ part }) => part.is_optional);
+                          : summary.items.filter(({ part }) => part.is_optional && !['1000019131','1000029101','1000107110'].includes(part.code) && (part.code !== '10000050051' || !/pop\s*110/i.test(model.name) || /\bes\b/i.test(activeVariantPdf || '')) && (part.code !== '06155LUB015' || !/(elite|adv\s*160|pcx|forza|x-adv|gold wing)/i.test(model.name)));
                         const selectedOptionalCodes = optionalItems
                           .filter(({ part }) =>
                             isOptionalPartSelected(model.id, selectedRevision, part.code)

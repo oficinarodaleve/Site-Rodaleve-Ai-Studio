@@ -228,7 +228,7 @@ export default function App() {
       }
 
       if (!res) {
-        res = await fetchWithRetry(() => fetch('/api/public/bootstrap'), 1, 300);
+        res = await fetchWithRetry(() => fetch(/(^|\.)(github\.io|pages\.dev)$/.test(window.location.hostname) ? `${OFFICIAL_PUBLIC_ORIGIN}/api/public/bootstrap` : '/api/public/bootstrap'), 1, 300);
       }
 
       if (!res.ok || !isJsonResponse(res)) {
