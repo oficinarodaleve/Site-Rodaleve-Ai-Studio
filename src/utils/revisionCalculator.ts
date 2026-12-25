@@ -337,9 +337,9 @@ export function getToleranceKmForRevision(
 ): number {
   const n = Math.max(1, Math.floor(revisionNumber));
   if (n === 1) {
-    return Math.max(50, Math.round(settings.first_revision_km * 0.1));
+    return 0;
   }
-  return Math.max(100, Math.round(settings.subsequent_km_step * 0.1));
+  return 0;
 }
 
 /**

@@ -88,7 +88,7 @@ export function TabRevisions({
   const [cloningAll, setCloningAll] = useState(false);
 
   const [expandedModelId, setExpandedModelId] = useState<number | null>(
-    models[0]?.id ?? null
+    null
   );
   const [draftItemsByModel, setDraftItemsByModel] = useState<
     Record<number, Array<{ part_code: string; quantity: number }>>

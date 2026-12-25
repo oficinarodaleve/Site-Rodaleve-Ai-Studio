@@ -2209,7 +2209,7 @@ export function PublicPage({
                   <source srcSet={DEFAULT_HERO_FACADE_WEBP_LOCAL_PATH} type="image/webp" />
                 )}
                 <img
-                  src={heroFacadeSrc} srcSet={heroFacadeSrc === HERO_FACADE_SRC ? HERO_FACADE_SRCSET : undefined} sizes="100vw" fetchPriority="high"
+                  src={heroFacadeSrc} srcSet={heroFacadeSrc === HERO_FACADE_SRC ? HERO_FACADE_SRCSET : undefined} sizes="(max-width: 768px) 100vw, 720px" fetchPriority="high"
                   alt="Fachada da concessionária autorizada Rodaleve Honda — oficina de revisão programada para motos em Vitória da Conquista e Guanambi"
                   width={1156}
                   height={868}
@@ -2366,7 +2366,7 @@ export function PublicPage({
                   <source srcSet={DEFAULT_HERO_FACADE_WEBP_LOCAL_PATH} type="image/webp" />
                 )}
                 <img
-                  src={heroFacadeSrc} srcSet={heroFacadeSrc === HERO_FACADE_SRC ? HERO_FACADE_SRCSET : undefined} sizes="100vw" fetchPriority="high"
+                  src={heroFacadeSrc} srcSet={heroFacadeSrc === HERO_FACADE_SRC ? HERO_FACADE_SRCSET : undefined} sizes="(max-width: 768px) 100vw, 720px" fetchPriority="high"
                   alt="Fachada da concessionária autorizada Rodaleve Honda — oficina de revisão programada para motos em Vitória da Conquista e Guanambi"
                   width={1156}
                   height={868}
@@ -3488,7 +3488,7 @@ export function PublicPage({
                                       </div>
                                     </div>
 
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4"><label className="block text-left"><span className="block text-[11px] font-black uppercase tracking-widest text-red-700 mb-1.5">1 · Escolha a moto</span><select aria-label="1 - Escolha a moto" value={quickJumpModels.some((m: any) => m.id === model.id) ? model.id : ''} onChange={(e) => handleQuickSelectModel(e.target.value)} className="w-full rounded-xl border-2 border-red-600 bg-white px-3 py-3 text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-red-200"><option value="" disabled>Escolha a moto</option>{quickJumpModels.map((m: any) => (<option key={m.id} value={m.id}>{m.name}</option>))}</select></label><label className="block text-left"><span className="block text-[11px] font-black uppercase tracking-widest text-red-700 mb-1.5">2 · Escolha a revisão</span><select aria-label="2 - Escolha a revisão" value={selectedRevision} onChange={(e) => { const n = Number(e.target.value); const tab = visibleRevisionTabs.find((t: any) => t.revision_number === n); if (tab) selectRevisionTab(tab); }} className="w-full rounded-xl border-2 border-red-600 bg-white px-3 py-3 text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-red-200">{[[1, '1.000'], [2, '6.000'], [3, '12.000'], [4, '18.000'], [5, '24.000'], [6, '30.000'], [7, '36.000']].map(([n, km]: any) => (<option key={n} value={n}>{n}ª revisão · {km} km</option>))}</select></label></div>{variantsGroup && variantsGroup.variants.length > 1 && (
+                                    <div className="flex items-center justify-between gap-3 mb-3"><button type="button" aria-label="Moto anterior" onClick={() => { const i = quickJumpModels.findIndex((m: any) => m.id === model.id); const p = quickJumpModels[(i - 1 + quickJumpModels.length) % quickJumpModels.length]; if (p) handleQuickSelectModel(String(p.id)); }} className="rounded-full border border-slate-300 px-4 py-2 text-sm font-bold hover:border-red-600 hover:text-red-700">← Anterior</button><span className="text-sm font-semibold text-center">{model.name}</span><button type="button" aria-label="Próxima moto" onClick={() => { const i = quickJumpModels.findIndex((m: any) => m.id === model.id); const p = quickJumpModels[(i + 1) % quickJumpModels.length]; if (p) handleQuickSelectModel(String(p.id)); }} className="rounded-full border border-slate-300 px-4 py-2 text-sm font-bold hover:border-red-600 hover:text-red-700">Próxima →</button></div><div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4"><label className="block text-left"><span className="block text-[11px] font-black uppercase tracking-widest text-red-700 mb-1.5">1 · Escolha a moto</span><select aria-label="1 - Escolha a moto" value={quickJumpModels.some((m: any) => m.id === model.id) ? model.id : ''} onChange={(e) => handleQuickSelectModel(e.target.value)} className="w-full rounded-xl border-2 border-red-600 bg-white px-3 py-3 text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-red-200"><option value="" disabled>Escolha a moto</option>{quickJumpModels.map((m: any) => (<option key={m.id} value={m.id}>{m.name}</option>))}</select></label><label className="block text-left"><span className="block text-[11px] font-black uppercase tracking-widest text-red-700 mb-1.5">2 · Escolha a revisão</span><select aria-label="2 - Escolha a revisão" value={selectedRevision} onChange={(e) => { const n = Number(e.target.value); const tab = visibleRevisionTabs.find((t: any) => t.revision_number === n); if (tab) selectRevisionTab(tab); }} className="w-full rounded-xl border-2 border-red-600 bg-white px-3 py-3 text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-red-200">{[[1, '1.000'], [2, '6.000'], [3, '12.000'], [4, '18.000'], [5, '24.000'], [6, '30.000'], [7, '36.000']].map(([n, km]: any) => (<option key={n} value={n}>{n}ª revisão · {km} km</option>))}</select></label></div>{variantsGroup && variantsGroup.variants.length > 1 && (
                                       <div
                                         data-html2canvas-ignore="true"
                                         className="mt-2 flex flex-wrap items-center gap-1.5"
@@ -4195,7 +4195,7 @@ export function PublicPage({
       case 'faq_section': {
         const faqTitleContent = getLocalizedContent('faq_title');
         const faqSubtitleContent = getLocalizedContent('faq_subtitle');
-        const faqItems = orderedDisplayFaqs;
+        const faqItems = orderedDisplayFaqs.map((faq: any) => /toler/i.test(faq.question || '') ? { ...faq, question: 'Qual é o prazo das revisões para manter a garantia?', answer: 'A 1ª revisão deve ser feita com 1.000 km ou 6 meses, o que ocorrer primeiro; atrasar pode colocar a garantia em risco. As demais revisões são a cada 6.000 km ou 6 meses, o que ocorrer primeiro.' } : faq);
         const normalizeFaqText = (value: string) =>
           (value || '')
             .toLowerCase()

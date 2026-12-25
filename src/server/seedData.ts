@@ -623,7 +623,7 @@ export const INITIAL_FAQS = [
     answer: 'A 1ª revisão programada deve ser realizada ao atingir 1.000 km rodados ou 6 meses após a data da compra da motocicleta (o que ocorrer primeiro), garantindo a preservação da garantia Honda.',
   },
   {
-    question: 'Existe tolerância de quilometragem ou de data?',
+    question: 'Qual é o prazo das revisões para manter a garantia?',
     answer: 'Sim. Conforme o manual do proprietário de cada modelo, há uma tolerância padrão de ±10% na quilometragem (por exemplo, entre 900 km e 1.100 km na 1ª revisão). Consulte sempre os prazos específicos do seu manual.',
   },
   {
