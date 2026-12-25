@@ -57,9 +57,9 @@ export function isOfficialOrDevOrigin(origin?: string): boolean {
  * Converte caminhos relativos de mídia (`/uploads/...` ou `/assets/aistudio/...`)
  * para a URL absoluta da origem oficial do AI Studio (`https://oficinarodaleve.ai.studio/...`).
  */
-export function toRemoteOfficialMediaUrl(rawUrl?: string | null): string {
+const bundledMotoImages = import.meta.glob('../assets/images/moto_*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>; const bundledMotoByName = Object.fromEntries(Object.entries(bundledMotoImages).map(([path, url]) => [path.split('/').pop(), url])); export function toRemoteOfficialMediaUrl(rawUrl?: string | null): string {
   const trimmed = String(rawUrl || '').trim();
-  if (!trimmed) return '';
+  if (!trimmed) return ''; const motoFile = trimmed.split('/').pop()?.split('?')[0].replace(/\.jpe?g$/i, '.webp'); if (motoFile && bundledMotoByName[motoFile]) return bundledMotoByName[motoFile];
   if (/^https?:\/\//i.test(trimmed) || /^data:image\//i.test(trimmed)) {
     return trimmed;
   }
@@ -80,7 +80,7 @@ export function resolvePublicMediaUrl(
   options?: { forceRemote?: boolean; fallbackOrigin?: string }
 ): string {
   const trimmed = String(rawUrl || '').trim();
-  if (!trimmed) return '';
+  if (!trimmed) return ''; const motoFile = trimmed.split('/').pop()?.split('?')[0].replace(/\.jpe?g$/i, '.webp'); if (motoFile && bundledMotoByName[motoFile]) return bundledMotoByName[motoFile];
   if (/^https?:\/\//i.test(trimmed) || /^data:image\//i.test(trimmed)) {
     return trimmed;
   }
