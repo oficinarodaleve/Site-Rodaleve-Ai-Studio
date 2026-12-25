@@ -57,7 +57,7 @@ export function PanelLockScreen({ title, logoUrl, seoConfig, onUnlocked }: Panel
   const [isSetupMode, setIsSetupMode] = useState(false);
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [submitting, setSubmitting] = useState(false);
+  const [submitting, setSubmitting] = useState(false); const [success, setSuccess] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [logoFailed, setLogoFailed] = useState(false);
 
@@ -76,7 +76,7 @@ export function PanelLockScreen({ title, logoUrl, seoConfig, onUnlocked }: Panel
         const status = await fetchPanelStatus();
         if (!active) return;
         if (status.unlocked) {
-          onUnlocked();
+          setSuccess(true); setTimeout(onUnlocked, 650);
           return;
         }
         setIsSetupMode(!status.configured);
@@ -124,7 +124,7 @@ export function PanelLockScreen({ title, logoUrl, seoConfig, onUnlocked }: Panel
           setErrorMessage(res.error || "Não foi possível definir a senha inicial.");
           return;
         }
-        onUnlocked();
+        setSuccess(true); setTimeout(onUnlocked, 650);
         return;
       }
 
@@ -138,7 +138,7 @@ export function PanelLockScreen({ title, logoUrl, seoConfig, onUnlocked }: Panel
         setErrorMessage(res.error || "Senha incorreta. Tente novamente.");
         return;
       }
-      onUnlocked();
+      setSuccess(true); setTimeout(onUnlocked, 650);
     } catch {
       setErrorMessage("Erro de comunicação ao validar a senha. Tente novamente.");
     } finally {
@@ -200,7 +200,7 @@ export function PanelLockScreen({ title, logoUrl, seoConfig, onUnlocked }: Panel
             />
           </div>
 
-          {isSetupMode && (
+          {password ? (() => { const s = Math.min(4, (password.length >= 6 ? 1 : 0) + (password.length >= 10 ? 1 : 0) + (/[A-Z]/.test(password) && /[a-z]/.test(password) ? 1 : 0) + (/\d/.test(password) || /[^A-Za-z0-9]/.test(password) ? 1 : 0)); const labels = ['Muito fraca','Fraca','Média','Forte','Excelente']; const colors = ['#dc2626','#f97316','#eab308','#22c55e','#15803d']; return (<div className="rl-strength" aria-live="polite"><div className="rl-strength-track"><div className="rl-strength-bar" style={{ transform: `scaleX(${(s + 1) / 5})`, backgroundColor: colors[s] }} /></div><p className="rl-strength-label">Força da senha: {labels[s]}</p></div>); })() : null} {isSetupMode && (
             <div className="relative">
               <Lock
                 aria-hidden="true"
