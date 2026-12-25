@@ -1599,14 +1599,14 @@ export function PublicPage({
 
   const getLocalizedContent = useCallback(
     (key: string, fallbackPt?: string) => {
-      const basePt = fallbackPt ?? DEFAULT_SITE_CONTENT[key] ?? '';
+      const forcedPtKeys = ['hero_title', 'hero_subtitle', 'hero_badge', 'notice_line_1', 'notice_line_2', 'notice_oil_condition']; const basePt = forcedPtKeys.includes(key) ? (DEFAULT_SITE_CONTENT[key] ?? '') : (fallbackPt ?? DEFAULT_SITE_CONTENT[key] ?? '');
       const savedEntry = vbConfig.siteContent?.[key];
       if (language === 'pt') {
-        return { defaultText: basePt, entry: savedEntry };
+        return { defaultText: basePt, entry: forcedPtKeys.includes(key) ? undefined : savedEntry };
       }
       const translated = SITE_CONTENT_TRANSLATIONS[language]?.[key];
       if (!translated) {
-        return { defaultText: basePt, entry: savedEntry };
+        return { defaultText: basePt, entry: forcedPtKeys.includes(key) ? undefined : savedEntry };
       }
       const savedText = typeof savedEntry?.text === 'string' ? savedEntry.text : '';
       const matchesDefaultPt = !savedEntry || savedText.trim() === basePt.trim();
@@ -2703,7 +2703,7 @@ export function PublicPage({
           <section id="catalogo-revisoes-card" className="w-full scroll-mt-24 bg-transparent">
             <main className="mx-auto w-full max-w-7xl px-4 pt-2.5 pb-5 sm:px-6 sm:pb-7 lg:px-8">
               {/* Barra integrada: Seletor de Revisão (▲ / ▼) + Seletor Inteligente Unificado + Atalhos + Segmentos */}
-              <div className="glass-card relative z-30 rounded-2xl border p-3">
+              <div style={{ display: 'none' }} className="glass-card relative z-30 rounded-2xl border p-3">
                 <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:gap-2.5">
                   {/* Seletor compacto de Revisão Desejada com setas ▲ e ▼ */}
                   {visibleRevisionTabs.length > 0 && (
@@ -3192,7 +3192,7 @@ export function PublicPage({
                       disabled={!canPrevModel}
                       aria-label={dict.prevModel}
                       title={dict.prevModel}
-                      className="glass-card hidden md:flex absolute left-0 top-1/2 z-20 h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border text-ink transition-all hover:border-brand hover:text-brand-text disabled:cursor-not-allowed disabled:opacity-30"
+                      className="glass-card hidden absolute left-0 top-1/2 z-20 h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border text-ink transition-all hover:border-brand hover:text-brand-text disabled:cursor-not-allowed disabled:opacity-30"
                     >
                       <ChevronLeft className="h-5 w-5" />
                     </button>
@@ -3222,8 +3222,8 @@ export function PublicPage({
                       }}
                       className="no-scrollbar flex flex-row items-stretch overflow-x-auto snap-x snap-mandatory scroll-smooth focus:outline-none"
                     >
-                      {visibleModels.map(
-                        ({ model, summary, variantsGroup, activeVariantPdf, isVisuallyHidden }, slideIdx) => {
+                      {visibleModels.slice(safeCarouselIndex, safeCarouselIndex + 1).map((
+                        ({ model, summary, variantsGroup, activeVariantPdf, isVisuallyHidden }) => { const slideIdx = safeCarouselIndex;
                         const categoryLabel = segmentNameMap[model.segment_slug] || 'Street';
                         const revTitleUpper = `${dict.totalOfPrefix} ${revisionLabel.toUpperCase()}`;
                         const isInspectionOnly = isInspectionOnlyRevision(summary);
@@ -3495,7 +3495,7 @@ export function PublicPage({
                                       </div>
                                     </div>
 
-                                    {variantsGroup && variantsGroup.variants.length > 1 && (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4"><label className="block text-left"><span className="block text-[11px] font-black uppercase tracking-widest text-red-700 mb-1.5">1 · Escolha a moto</span><select aria-label="1 - Escolha a moto" value={quickJumpModels.some((m: any) => m.id === model.id) ? model.id : ''} onChange={(e) => handleQuickSelectModel(e.target.value)} className="w-full rounded-xl border-2 border-red-600 bg-white px-3 py-3 text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-red-200"><option value="" disabled>Escolha a moto</option>{quickJumpModels.map((m: any) => (<option key={m.id} value={m.id}>{m.name}</option>))}</select></label><label className="block text-left"><span className="block text-[11px] font-black uppercase tracking-widest text-red-700 mb-1.5">2 · Escolha a revisão</span><select aria-label="2 - Escolha a revisão" value={selectedRevision} onChange={(e) => { const n = Number(e.target.value); const tab = visibleRevisionTabs.find((t: any) => t.revision_number === n); if (tab) selectRevisionTab(tab); }} className="w-full rounded-xl border-2 border-red-600 bg-white px-3 py-3 text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-red-200">{[[1, '1.000'], [2, '6.000'], [3, '12.000'], [4, '18.000'], [5, '24.000'], [6, '30.000'], [7, '36.000']].map(([n, km]: any) => (<option key={n} value={n}>{n}ª revisão · {km} km</option>))}</select></label></div>{variantsGroup && variantsGroup.variants.length > 1 && (
                                       <div
                                         data-html2canvas-ignore="true"
                                         className="mt-2 flex flex-wrap items-center gap-1.5"
@@ -3944,14 +3944,14 @@ export function PublicPage({
                       disabled={!canNextModel}
                       aria-label={dict.nextModel}
                       title={dict.nextModel}
-                      className="glass-card hidden md:flex absolute right-0 top-1/2 z-20 h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border text-ink transition-all hover:border-brand hover:text-brand-text disabled:cursor-not-allowed disabled:opacity-30"
+                      className="glass-card hidden absolute right-0 top-1/2 z-20 h-11 w-11 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border text-ink transition-all hover:border-brand hover:text-brand-text disabled:cursor-not-allowed disabled:opacity-30"
                     >
                       <ChevronRight className="h-5 w-5" />
                     </button>
                   </div>
 
                   {/* Paginação discreta abaixo do carrossel (funcional no desktop e mobile) */}
-                  {totalModels > 1 && (
+                  {false && totalModels > 1 && (
                     <div className="mt-3 flex items-center justify-between gap-3 md:px-14">
                       <button
                         type="button"
