@@ -169,7 +169,7 @@ export function getResponsiveUploadImage(url?: string | null): { src: string; sr
   if (url == null || url === "") return { src: "" };
   if (isHeroFacadeUrl(url)) return { src: HERO_FACADE_SRC, srcSet: HERO_FACADE_SRCSET };
   const match = url.match(/uploads\/([^/?#]+)\.(png|jpe?g)(?:[?#].*)?$/i);
-  if (match == null) return { src: resolveMediaUrl(url) };
+  if (match == null) return { src: resolvePublicMediaUrl(url) };
   const stem = match[1];
   const src480 = withBasePath("uploads/" + stem + "-480.webp");
   const src860 = withBasePath("uploads/" + stem + "-860.webp");
