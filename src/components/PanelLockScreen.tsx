@@ -235,10 +235,10 @@ export function PanelLockScreen({ title, logoUrl, seoConfig, onUnlocked }: Panel
             className="w-full h-11 rounded-lg bg-[#dc2626] hover:bg-[#b91c1c] disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-semibold transition-colors cursor-pointer"
           >
             {submitting
-              ? "Validando..."
+              ? "Entrando…"
               : isSetupMode
                 ? "Definir senha e entrar"
-                : "Entrar"}
+                : success ? "✓ Sucesso!" : "Entrar"}
           </button>
         </form>
       </div>
