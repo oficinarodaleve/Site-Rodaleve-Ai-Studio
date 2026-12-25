@@ -347,7 +347,7 @@ export function RevisionCalculatorSection({
 
   const copy = useMemo(() => {
     const firstKm = formatKmPT(settings.first_revision_km);
-    const firstTol = getToleranceKmForRevision(1, settings);
+    
     const firstMinKm = formatKmPT(Math.max(0, settings.first_revision_km - firstTol));
     const firstMaxKm = formatKmPT(settings.first_revision_km + firstTol);
 
@@ -364,8 +364,8 @@ export function RevisionCalculatorSection({
         ruleBadge: `1st at ${firstKm} km or ${settings.first_revision_months} mo · Next every ${stepKm} km or ${settings.subsequent_months_step} mo`,
         saleDateHelp:
           "Enter the sale date printed in the owner's manual or on the motorcycle purchase invoice.",
-        rule1Desc: `${firstKm} km or ${settings.first_revision_months} months (${firstMinKm}–${firstMaxKm} km)`,
-        rule2Desc: `${secondKm} km or ${secondMonths} months (±${stepTol} km)`,
+        rule1Desc: `${firstKm} km or ${settings.first_revision_months} months`,
+        rule2Desc: `${secondKm} km or ${secondMonths} months`,
         ruleNDesc: `+${stepKm} km or +${settings.subsequent_months_step} months per cycle`,
         timelineHint: `1st at ${firstKm} km or ${settings.first_revision_months} months · Subsequent every ${stepKm} km or ${settings.subsequent_months_step} months.`,
         warrantyOk:
@@ -385,8 +385,8 @@ export function RevisionCalculatorSection({
         ruleBadge: `1ª en ${firstKm} km o ${settings.first_revision_months}m · Siguientes cada ${stepKm} km o ${settings.subsequent_months_step}m`,
         saleDateHelp:
           'Indica la fecha de venta que consta en el manual del propietario o en la factura de compra.',
-        rule1Desc: `${firstKm} km o ${settings.first_revision_months} meses (${firstMinKm}–${firstMaxKm} km)`,
-        rule2Desc: `${secondKm} km o ${secondMonths} meses (±${stepTol} km)`,
+        rule1Desc: `${firstKm} km o ${settings.first_revision_months} meses`,
+        rule2Desc: `${secondKm} km o ${secondMonths} meses`,
         ruleNDesc: `+${stepKm} km o +${settings.subsequent_months_step} meses por ciclo`,
         timelineHint: `1ª con ${firstKm} km o ${settings.first_revision_months} meses · Siguientes cada ${stepKm} km o ${settings.subsequent_months_step} meses.`,
         warrantyOk:
@@ -404,8 +404,8 @@ export function RevisionCalculatorSection({
       subtitle: settings.subtitle_text,
       ruleBadge: settings.rule_badge_text,
       saleDateHelp: settings.sale_date_help_text,
-      rule1Desc: `${firstKm} km ou ${settings.first_revision_months} meses (${firstMinKm} a ${firstMaxKm} km)`,
-      rule2Desc: `${secondKm} km ou ${secondMonths} meses (± ${stepTol} km)`,
+      rule1Desc: `${firstKm} km ou ${settings.first_revision_months} meses`,
+      rule2Desc: `${secondKm} km ou ${secondMonths} meses`,
       ruleNDesc: `+${stepKm} km ou +${settings.subsequent_months_step} meses por ciclo`,
       timelineHint: `1ª com ${firstKm} km ou ${settings.first_revision_months} meses · Seguintes a cada ${stepKm} km ou ${settings.subsequent_months_step} meses.`,
       warrantyOk: settings.warranty_ok_text,

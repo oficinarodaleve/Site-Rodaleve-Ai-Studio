@@ -122,9 +122,9 @@ export const SITE_CONTENT_TRANSLATIONS: Record<Exclude<SiteLanguage, 'pt'>, Reco
     notice_line_1:
       '1st and 2nd service: free labor. You only pay for the parts used.',
     notice_line_2:
-      '3rd to 6th service: parts and labor according to the current price table.',
+      '3rd to 7th service: parts and labor according to the current price table.',
     notice_oil_condition:
-      "The service oil change is free, provided that the service is performed at our dealership, the motorcycle was purchased from us, and it is within the manufacturer's stipulated deadline as stated in the owner's manual.",
+      "Oil and filter are charged according to the current table, provided that the service is performed at our dealership, the motorcycle was purchased from us, and it is within the manufacturer's stipulated deadline as stated in the owner's manual.",
     filter_all_label: 'All models',
     faq_title: 'Frequently Asked Questions about Honda Services',
     faq_subtitle:
@@ -163,7 +163,7 @@ export const SITE_CONTENT_TRANSLATIONS: Record<Exclude<SiteLanguage, 'pt'>, Reco
     notice_line_2:
       '3ª a 7ª revisión: piezas y mano de obra según la tabla vigente.',
     notice_oil_condition:
-      'El cambio de aceite de la revisión es gratuito, siempre que la revisión se realice en nuestro concesionario, la motocicleta haya sido comprada con nosotros y esté dentro del plazo estipulado por el fabricante, conforme al manual del propietario.',
+      'El aceite y el filtro se cobran según la tabla vigente, siempre que la revisión se realice en nuestro concesionario, la motocicleta haya sido comprada con nosotros y esté dentro del plazo estipulado por el fabricante, conforme al manual del propietario.',
     filter_all_label: 'Todos los modelos',
     faq_title: 'Preguntas Frecuentes sobre Revisiones Honda',
     faq_subtitle:

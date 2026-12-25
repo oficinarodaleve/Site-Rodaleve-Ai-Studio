@@ -37,7 +37,7 @@ export const HTML_CATEGORY_LABELS: Record<HtmlTargetCategory, string> = {
 };
 
 function getTextDefault(key: string, vbConfig: VisualBuilderConfig): string {
-  return vbConfig.siteContent?.[key]?.text || DEFAULT_SITE_CONTENT[key] || '';
+  if (key.startsWith('notice_')) return DEFAULT_SITE_CONTENT[key] || ''; return vbConfig.siteContent?.[key]?.text || DEFAULT_SITE_CONTENT[key] || '';
 }
 
 export function buildNoticeBoxDefaultHtml(vbConfig: VisualBuilderConfig): string {
