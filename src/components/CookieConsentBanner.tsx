@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Cookie } from 'lucide-react';
 import { SiteLanguage, UI_TRANSLATIONS } from '../utils/i18n';
 
-export const COOKIE_CONSENT_STORAGE_KEY = 'site_cookie_consent';
+export const COOKIE_CONSENT_STORAGE_KEY = 'site_cookie_consent';export const COOKIE_POLICY_VERSION_KEY = 'site_cookie_consent_policy_version';export const COOKIE_POLICY_VERSION = '1';
 export const OPEN_COOKIE_BANNER_EVENT = 'rodaleve:open-cookie-banner';
 
 export type CookieConsentChoice = 'granted' | 'denied';
@@ -11,7 +11,7 @@ export function readStoredCookieConsent(): CookieConsentChoice | null {
   if (typeof window === 'undefined') return null;
   try {
     const val = window.localStorage?.getItem(COOKIE_CONSENT_STORAGE_KEY);
-    if (val === 'granted' || val === 'denied') return val;
+    const ver = window.localStorage?.getItem(COOKIE_POLICY_VERSION_KEY); if ((val === 'granted' || val === 'denied') && (!ver || ver === COOKIE_POLICY_VERSION)) { if (!ver) window.localStorage?.setItem(COOKIE_POLICY_VERSION_KEY, COOKIE_POLICY_VERSION); return val; }
   } catch {
     // Ignore storage access restriction
   }
@@ -21,7 +21,7 @@ export function readStoredCookieConsent(): CookieConsentChoice | null {
 export function applyGoogleConsentUpdate(state: CookieConsentChoice): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage?.setItem(COOKIE_CONSENT_STORAGE_KEY, state);
+    window.localStorage?.setItem(COOKIE_CONSENT_STORAGE_KEY, state); window.localStorage?.setItem(COOKIE_POLICY_VERSION_KEY, COOKIE_POLICY_VERSION);
   } catch {
     // Ignore storage quota / iframe restrictions
   }
