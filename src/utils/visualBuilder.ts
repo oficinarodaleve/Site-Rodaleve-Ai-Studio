@@ -224,7 +224,7 @@ export function mergeWithDefaultVisualConfig(
   }
   if (
     rawSiteContent.notice_line_2?.text?.trim() ===
-    '3ª a 6ª revisão: a mão de obra e o valor das peças utilizadas são cobrados conforme tabela vigente. A troca de óleo da revisão é gratuita, desde que a revisão seja realizada na nossa concessionária e que a moto tenha sido comprada conosco e esteja dentro do prazo estipulado pela montadora, conforme o manual do proprietário.'
+    '3ª a 7ª revisão: a mão de obra e o valor das peças utilizadas são cobrados conforme tabela vigente. A troca de óleo da revisão é gratuita, desde que a revisão seja realizada na nossa concessionária e que a moto tenha sido comprada conosco e esteja dentro do prazo estipulado pela montadora, conforme o manual do proprietário.'
   ) {
     rawSiteContent.notice_line_2 = {
       ...rawSiteContent.notice_line_2,
