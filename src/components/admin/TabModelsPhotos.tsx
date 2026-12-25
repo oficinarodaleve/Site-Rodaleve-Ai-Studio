@@ -456,7 +456,7 @@ export function TabModelsPhotos({
               key={m.id}
               className="space-y-3 rounded-2xl border border-border bg-card p-3.5"
             >
-              <ummaryv className="flex flex-wrap items-center justify-between gap-3">
+              <summary className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-1 flex-wrap items-center gap-3">
                   <div className="relative flex h-14 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-white p-1">
                     {draft.image_url ? (
@@ -508,7 +508,7 @@ export function TabModelsPhotos({
                     />
                     Ocultar no site
                   </label>
-                </summary>
+                </div></summary>
 
                 <div className="flex items-center gap-2">
                   <input
