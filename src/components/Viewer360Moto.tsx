@@ -171,7 +171,7 @@ export function Viewer360Moto({
               setFailedSet((prev) => ({ ...prev, [currentSrc]: true }));
               onImageError?.(currentSrc);
             }}
-            className="h-full w-full select-none object-contain"
+            className="h-full w-full select-none object-contain drop-shadow-[0_14px_18px_rgba(15,23,42,0.20)]"
           />
         </picture>
       ) : (
@@ -188,7 +188,7 @@ export function Viewer360Moto({
             setFailedSet((prev) => ({ ...prev, [currentSrc]: true }));
             onImageError?.(currentSrc);
           }}
-          className="h-full w-full select-none object-contain"
+          className="h-full w-full select-none object-contain drop-shadow-[0_14px_18px_rgba(15,23,42,0.20)]"
         />
       )}
 

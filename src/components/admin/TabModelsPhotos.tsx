@@ -492,7 +492,7 @@ export function TabModelsPhotos({
                         src={draft.image_url}
                         alt={draft.name}
                         referrerPolicy="no-referrer"
-                        className="h-full w-full object-contain"
+                        className="h-full w-full object-contain drop-shadow-[0_6px_8px_rgba(15,23,42,0.18)]"
                       />
                     ) : (
                       <ImageIcon className="h-5 w-5 text-ink-muted" />

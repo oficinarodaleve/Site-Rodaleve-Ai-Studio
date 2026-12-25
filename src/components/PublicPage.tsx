@@ -4121,25 +4121,8 @@ export function PublicPage({
       case 'revision_calculator': {
         if (heroTab === 'faq' && !isEditMode) return null;
         const normalizedCalcSettings = normalizeCalculatorSettings(data.calculator_settings);
-        const noticeOil = { defaultText: 'O óleo e o filtro são cobrados conforme a tabela vigente da revisão.', entry: undefined };
         return (
           <>
-            <div className="w-full border-t border-border/60 bg-transparent pt-4 pb-1">
-              <div className="mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8">
-                <div className="glass-soft flex items-start gap-2.5 rounded-xl border px-4 py-2.5 text-xs leading-relaxed text-ink-muted sm:items-center">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-brand-text sm:mt-0" />
-                  <EditableText
-                    as="p"
-                    textKey="notice_oil_condition"
-                    defaultText={noticeOil.defaultText}
-                    entry={noticeOil.entry}
-                    isEditMode={isEditMode}
-                    onCommit={handleCommitText}
-                    className="flex-1"
-                  />
-                </div>
-              </div>
-            </div>
             <RevisionCalculatorSection
               models={quickJumpModels}
               segments={data.segments || []}

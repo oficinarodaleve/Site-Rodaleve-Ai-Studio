@@ -274,3 +274,118 @@
   }
 }
 
+/* Preferências de Aparência (Gestor > Aparência) */
+html[data-font-size='compact'] {
+  font-size: 14.5px;
+}
+
+html[data-font-size='normal'] {
+  font-size: 16px;
+}
+
+html[data-font-size='large'] {
+  font-size: 17.5px;
+}
+
+html[data-animations='off'] *,
+html[data-animations='off'] *::before,
+html[data-animations='off'] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* Cursor Pigmeu — somente desktop com ponteiro fino; nunca altera inputs ou touch */
+@media (pointer: fine) and (hover: hover) {
+  html.pigmeu-cursor-active,
+  html.pigmeu-cursor-active *:not(input):not(textarea):not(select):not([contenteditable='true']):not([contenteditable='']) {
+    cursor: none !important;
+  }
+
+  html.pigmeu-cursor-active input:not([type='button']):not([type='submit']):not([type='reset']):not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']),
+  html.pigmeu-cursor-active textarea,
+  html.pigmeu-cursor-active select,
+  html.pigmeu-cursor-active [contenteditable='true'],
+  html.pigmeu-cursor-active [contenteditable=''] {
+    cursor: text !important;
+  }
+
+  html.pigmeu-cursor-active select {
+    cursor: default !important;
+  }
+}
+
+/* Abas do Gestor — efeito transparente Glass Board ao selecionar */
+.gestor-tab {
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--ink-muted);
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    box-shadow 180ms ease;
+}
+
+.gestor-tab:hover {
+  background-color: rgba(255, 255, 255, 0.56);
+  border-color: rgba(15, 23, 42, 0.08);
+  color: var(--ink);
+}
+
+.dark .gestor-tab:hover {
+  background-color: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.1);
+  color: var(--ink);
+}
+
+.gestor-tab:focus-visible {
+  outline: 2px solid var(--brand, #C8102E);
+  outline-offset: 2px;
+}
+
+.gestor-tab--active {
+  background-color: color-mix(in srgb, var(--brand, #C8102E) 10%, rgba(255, 255, 255, 0.62));
+  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  backdrop-filter: blur(14px) saturate(135%);
+  border-color: color-mix(in srgb, var(--brand, #C8102E) 42%, rgba(255, 255, 255, 0.72));
+  color: var(--ink);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    0 4px 16px -4px color-mix(in srgb, var(--brand, #C8102E) 32%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--brand, #C8102E) 12%, transparent);
+}
+
+.gestor-tab--active:hover {
+  background-color: color-mix(in srgb, var(--brand, #C8102E) 14%, rgba(255, 255, 255, 0.68));
+  border-color: color-mix(in srgb, var(--brand, #C8102E) 52%, rgba(255, 255, 255, 0.78));
+  color: var(--ink);
+}
+
+.dark .gestor-tab--active {
+  background-color: color-mix(in srgb, var(--brand, #C8102E) 18%, rgba(23, 26, 33, 0.62));
+  border-color: color-mix(in srgb, var(--brand-text, #FF6B81) 52%, rgba(255, 255, 255, 0.14));
+  color: var(--ink);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 6px 20px -4px color-mix(in srgb, var(--brand, #C8102E) 44%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--brand-text, #FF6B81) 18%, transparent);
+}
+
+.dark .gestor-tab--active:hover {
+  background-color: color-mix(in srgb, var(--brand, #C8102E) 24%, rgba(23, 26, 33, 0.68));
+  border-color: color-mix(in srgb, var(--brand-text, #FF6B81) 62%, rgba(255, 255, 255, 0.2));
+  color: var(--ink);
+}
+
+html[data-animations='off'] .gestor-tab {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gestor-tab {
+    transition: none !important;
+  }
+}
+

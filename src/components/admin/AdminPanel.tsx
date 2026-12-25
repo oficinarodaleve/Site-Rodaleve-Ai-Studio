@@ -114,6 +114,7 @@ import { TabIntegrations } from './TabIntegrations';
 import { TabLabor } from './TabLabor';
 import { TabModelsPhotos } from './TabModelsPhotos';
 import { TabPricesParts } from './TabPricesParts';
+import { TabAppearance } from './TabAppearance';
 import { TabRevisions } from './TabRevisions';
 import { TabSeoIdentity } from './TabSeoIdentity';
 
@@ -130,7 +131,8 @@ type GestorTab =
   | 'integracoes'
   | 'box_relatorio'
   | 'editor_html'
-  | 'cliques_origem';
+  | 'cliques_origem'
+  | 'aparencia';
 
 interface AdminBootstrap {
   models: MotoModel[];
@@ -205,6 +207,7 @@ const TABS: Array<{ id: GestorTab; label: string; icon: React.ComponentType<{ cl
   { id: 'box_relatorio', label: 'BOX, Relatório & Seguradoras', icon: Monitor },
   { id: 'editor_html', label: 'Editor HTML', icon: Code2 },
   { id: 'cliques_origem', label: 'Cliques & Origem', icon: BarChart3 },
+  { id: 'aparencia', label: 'Aparência', icon: Paintbrush },
 ];
 
 interface ActionTooltipProps {
@@ -321,6 +324,7 @@ export function AdminPanel({
       if (tabParam === 'box_relatorio') return 'box_relatorio';
       if (tabParam === 'editor_html') return 'editor_html';
       if (tabParam === 'cliques_origem') return 'cliques_origem';
+      if (tabParam === 'aparencia') return 'aparencia';
     }
     return 'revisoes';
   });
@@ -1443,14 +1447,17 @@ export function AdminPanel({
                   <button
                     key={t.id}
                     type="button"
+                    aria-current={active ? 'page' : undefined}
                     onClick={() => handleSelectTab(t.id)}
-                    className={`flex w-full cursor-pointer items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-xs font-bold transition-all ${
-                      active
-                        ? 'bg-brand text-on-brand shadow-sm'
-                        : 'text-ink-muted hover:bg-white/60 hover:text-ink dark:hover:bg-white/10'
+                    className={`gestor-tab flex w-full cursor-pointer items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-xs font-bold ${
+                      active ? 'gestor-tab--active' : ''
                     }`}
                   >
-                    <Icon className="h-4 w-4 shrink-0" />
+                    <Icon
+                      className={`h-4 w-4 shrink-0 ${
+                        active ? 'text-brand-text' : 'text-ink-muted'
+                      }`}
+                    />
                     <span className="truncate">{t.label}</span>
                   </button>
                 );
@@ -1509,19 +1516,16 @@ export function AdminPanel({
                 <button
                   key={t.id}
                   type="button"
+                  aria-current={active ? 'page' : undefined}
                   title={sidebarCollapsed ? t.label : undefined}
                   onClick={() => handleSelectTab(t.id)}
-                  className={`group flex w-full cursor-pointer items-center rounded-xl text-xs font-bold transition-all ${
+                  className={`gestor-tab group flex w-full cursor-pointer items-center rounded-xl text-xs font-bold ${
                     sidebarCollapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2.5 text-left'
-                  } ${
-                    active
-                      ? 'bg-brand text-on-brand shadow-[0_6px_16px_rgba(200,16,46,0.24)]'
-                      : 'text-ink-muted hover:bg-white/65 hover:text-ink dark:hover:bg-white/10'
-                  }`}
+                  } ${active ? 'gestor-tab--active' : ''}`}
                 >
                   <Icon
                     className={`h-4 w-4 shrink-0 ${
-                      active ? 'text-on-brand' : 'text-ink-muted group-hover:text-brand-text'
+                      active ? 'text-brand-text' : 'text-ink-muted group-hover:text-brand-text'
                     }`}
                   />
                   {!sidebarCollapsed && <span className="truncate">{t.label}</span>}
@@ -1747,6 +1751,9 @@ export function AdminPanel({
                   models={adminData.models}
                   onToast={showToast}
                 />
+              )}
+              {!isConsultant && effectiveTab === 'aparencia' && (
+                <TabAppearance onToast={showToast} />
               )}
             </React.Fragment>
           </ErrorBoundary>

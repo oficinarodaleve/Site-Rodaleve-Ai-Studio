@@ -9,7 +9,14 @@ import {
 } from './utils/adminAuth';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { PublicPage } from './components/PublicPage';
+import { PigmeuCursor } from './components/PigmeuCursor';
 import { PanelSeoHeadSync, SeoHeadSync } from './components/SeoHeadSync';
+import {
+  APPEARANCE_CHANGE_EVENT,
+  type AppearancePreferences,
+  applyAppearancePreferences,
+  loadAppearancePreferences,
+} from './utils/appearancePreferences';
 import { fetchWithRetry, normalizePublicBootstrapData } from './utils/bootstrapNormalize';
 import {
   LANGUAGE_META,
@@ -178,6 +185,9 @@ export default function App() {
       return false;
     }
   });
+  const [appearancePrefs, setAppearancePrefs] = useState<AppearancePreferences>(() =>
+    loadAppearancePreferences()
+  );
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState<boolean>(
     () => Boolean(getAdminToken()) || readAdminHint()
@@ -597,27 +607,45 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const syncAppearance = () => setAppearancePrefs(loadAppearancePreferences());
+    window.addEventListener(APPEARANCE_CHANGE_EVENT, syncAppearance);
+    window.addEventListener('storage', syncAppearance);
+    return () => {
+      window.removeEventListener(APPEARANCE_CHANGE_EVENT, syncAppearance);
+      window.removeEventListener('storage', syncAppearance);
+    };
+  }, []);
+
+  useEffect(() => {
     const root = document.documentElement;
     const normalizedPath = route.replace(/\/+$/, '');
+    const isGestorRoute = route.startsWith('/gestor');
     const isStandaloneLightRoute =
       normalizedPath === '/box' ||
       normalizedPath === '/relatorio' ||
       normalizedPath === '/seguradoras';
-    if (darkMode && !route.startsWith('/gestor') && !isStandaloneLightRoute) {
+    const isDarkActive = isStandaloneLightRoute
+      ? false
+      : isGestorRoute
+        ? appearancePrefs.gestorTheme === 'dark'
+        : darkMode;
+    if (isDarkActive) {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
     }
+    applyAppearancePreferences(appearancePrefs, { isDarkActive });
     try {
       window.localStorage?.setItem('rodaleve_theme', darkMode ? 'dark' : 'light');
     } catch {
       // Ignora bloqueio de storage em iframe/sandbox
     }
-  }, [darkMode, route]);
+  }, [darkMode, route, appearancePrefs]);
 
   useEffect(() => {
     applyVisualAppearanceTokens(publicData?.visual_builder, publicData?.extra_config);
-  }, [publicData?.visual_builder, publicData?.extra_config]);
+    applyAppearancePreferences(appearancePrefs);
+  }, [publicData?.visual_builder, publicData?.extra_config, appearancePrefs]);
 
   useEffect(() => {
     const isGestorRoute = route.startsWith('/gestor');
@@ -795,6 +823,10 @@ export default function App() {
 
   return (
     <>
+      <PigmeuCursor
+        enabled={appearancePrefs.customCursorEnabled}
+        animationsEnabled={appearancePrefs.animationsEnabled}
+      />
       {!isBox && !isRelatorio && !isSeguradoras && !isGestor && !isLogin && (
         <SeoHeadSync
           seo={publicData?.seo ?? null}

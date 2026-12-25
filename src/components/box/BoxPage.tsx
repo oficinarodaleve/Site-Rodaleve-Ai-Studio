@@ -2650,7 +2650,7 @@ export function BoxPage({
                                 <img
                                   src={modelImgUrl}
                                   alt={matchedModel?.name || item.veiculo || "Modelo"}
-                                  className="h-7 w-10 shrink-0 rounded border border-slate-200 bg-white object-contain p-0.5"
+                                  className="h-7 w-10 shrink-0 rounded border border-slate-200 bg-white object-contain p-0.5 drop-shadow-[0_3px_4px_rgba(15,23,42,0.16)]"
                                   loading="lazy"
                                   decoding="async"
                                   referrerPolicy="no-referrer"
@@ -2958,7 +2958,7 @@ export function BoxPage({
                           <img
                             src={modelImgUrl}
                             alt={matchedModel?.name || selectedOrder.veiculo || "Modelo"}
-                            className="h-14 w-20 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-1"
+                            className="h-14 w-20 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-1 drop-shadow-[0_6px_8px_rgba(15,23,42,0.18)]"
                             loading="lazy"
                             decoding="async"
                             referrerPolicy="no-referrer"

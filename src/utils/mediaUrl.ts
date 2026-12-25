@@ -179,3 +179,33 @@ export function getResponsiveUploadImage(url?: string | null): { src: string; sr
   const src860 = withBasePath("uploads/" + stem + "-860.webp");
   return { src: src860, srcSet: src480 + " 480w, " + src860 + " 860w" };
 }
+
+export const OFF_ROAD_LOCAL_MODEL_IMAGES: Record<string, string> = {
+  crf250f: '/models/crf-250f.png',
+  crf300f: '/models/crf-300f.webp',
+  trx420: '/models/trx-420.webp',
+  crf450: '/models/crf-450.webp',
+};
+
+export function isBrokenHondaHotlink(url?: string | null): boolean {
+  const clean = String(url || '').trim().toLowerCase();
+  if (!clean) return false;
+  return /^https?:\/\/(?:www\.)?honda\.com\.br\/motos\/sites\/hda\/files\//.test(clean);
+}
+
+export function resolveOffRoadModelLocalImage(
+  modelName?: string | null,
+  currentImageUrl?: string | null
+): string | null {
+  const current = String(currentImageUrl || '').trim();
+  // Never overwrite a manual upload or non-Honda URL already saved by the user.
+  if (current && !isBrokenHondaHotlink(current)) return null;
+  const compact = String(modelName || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+  if (compact.includes('crf250')) return OFF_ROAD_LOCAL_MODEL_IMAGES.crf250f;
+  if (compact.includes('crf300')) return OFF_ROAD_LOCAL_MODEL_IMAGES.crf300f;
+  if (compact.includes('trx420') || compact === 'trx') return OFF_ROAD_LOCAL_MODEL_IMAGES.trx420;
+  if (compact.includes('crf450')) return OFF_ROAD_LOCAL_MODEL_IMAGES.crf450;
+  return null;
+}

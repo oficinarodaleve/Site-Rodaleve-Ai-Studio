@@ -64,7 +64,7 @@ test('Modelos faltantes + FORZA 350 possuem segmento válido, foto PNG real em p
     { name: 'CBR 650R', segment: 'cub_scooter', png: '/images/motos/cbr-650r.png' },
     { name: 'CB 1000R/Black Edition', segment: 'cub_scooter', png: '/images/motos/cb-1000r-black-edition.png' },
     { name: 'CBR 1000 RR-R Fireblade SP', segment: 'cub_scooter', png: '/images/motos/cbr-1000-rr-r-fireblade-sp.png' },
-    { name: 'X-ADV', segment: 'street_trail', png: '/images/motos/x-adv.png' },
+    { name: 'X-ADV 750', segment: 'street_trail', png: '/images/motos/x-adv.png' },
     { name: 'GL 1800 Gold Wing', segment: 'street_trail', png: '/images/motos/gl-1800-gold-wing.png' },
   ];
 
@@ -191,7 +191,7 @@ test('Todos os 27 modelos do bootstrap possuem peças oficiais 1-7 e TMO exato d
 test('Seletor de variantes (ex.: X-ADV 2022~2025 vs 2026) aplica peças e pendências reais sem duplicar card', () => {
   const adm = buildEmbeddedAdminBootstrapData();
   const partsMap = Object.fromEntries(adm.parts.map((p) => [p.code, p]));
-  const xadv = adm.models.find((m) => m.name === 'X-ADV');
+  const xadv = adm.models.find((m) => m.name === 'X-ADV 750');
   assert.ok(xadv);
 
   const variants = getClientVariantsForModel(xadv.name);
