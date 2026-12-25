@@ -632,7 +632,7 @@ export const INITIAL_FAQS = [
   },
   {
     question: 'Perco a garantia se atrasar uma revisão?',
-    answer: 'Realizar a revisão fora do prazo ou acima da tolerância prevista no manual do proprietário pode acarretar a perda da garantia contratual. Recomendamos acompanhar o odômetro e as datas regularmente.',
+    answer: 'Realizar a revisão fora do prazo ou fora do prazo previsto no manual do proprietário pode acarretar a perda da garantia contratual. Recomendamos acompanhar o odômetro e as datas regularmente.',
   },
   {
     question: 'Qual o prazo da garantia da minha moto?',
