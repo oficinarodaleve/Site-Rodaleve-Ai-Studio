@@ -24,7 +24,7 @@ const OFFICIAL_URL = 'https://oficina.rodaleve.com.br';
 const GESTOR_URL = 'https://oficinarodaleve.ai.studio/gestor';
 const CNAME_TARGET = 'site-oficina-rodaleve.pages.dev';
 
-export default function TabDomain({ seo, onSaved, onToast, onExportZip, exportingZip, onDirtyChange }: TabDomainProps) {
+export function TabDomain({ seo, onSaved, onToast, onExportZip, exportingZip, onDirtyChange }: TabDomainProps) {
   const [saving, setSaving] = useState(false);
   const config = useMemo(() => normalizeDomainConfig(seo.domain_config), [seo.domain_config]);
   useEffect(() => { onDirtyChange?.(false); }, [onDirtyChange]);
@@ -58,7 +58,7 @@ export default function TabDomain({ seo, onSaved, onToast, onExportZip, exportin
     <div className="space-y-5 text-base">
       <section className={card}>
         <h2 className="flex items-center gap-3 text-2xl font-black"><Globe className="h-7 w-7 text-red-600" />Domínio e Hospedagem</h2>
-        <p className="mt-2 text-lg"><strong>Decisão final: Cloudflare Pages.</strong> Sem Vercel e sem workers.dev.</p>
+        <p className="mt-2 text-lg"><strong>Decisão final: Cloudflare Pages.</strong> Hospedagem definida.</p>
         <div className="mt-4 space-y-3">
           {row('Site publicado (Cloudflare Pages)', PAGES_URL, PAGES_URL)}
           {row('Domínio oficial (pendente DNS)', OFFICIAL_URL)}
