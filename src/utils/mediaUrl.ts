@@ -1,6 +1,6 @@
 export function withBasePath(path: string): string { const base = import.meta.env.BASE_URL || '/'; return base.replace(/\/$/, '') + '/' + path.replace(/^\//, ''); }
 
-export const OFFICIAL_PUBLIC_ORIGIN = 'https://oficinarodaleve.ai.studio';
+export const OFFICIAL_PUBLIC_ORIGIN = 'https://oficinarodaleve.github.io/Site-Rodaleve-Ai-Studio';
 export const DEFAULT_OFFICIAL_LOGO_LOCAL_PATH = '/uploads/1796435002485-4842f2d31830.png';
 export const DEFAULT_OFFICIAL_LOGO_WEBP_LOCAL_PATH = '/uploads/1796435002485-4842f2d31830.webp';
 export const DEFAULT_OFFICIAL_LOGO_REMOTE_URL = `${OFFICIAL_PUBLIC_ORIGIN}${DEFAULT_OFFICIAL_LOGO_LOCAL_PATH}`;
