@@ -1377,6 +1377,32 @@ export function UnitsMapSection({
   const [originInput, setOriginInput] = useState('');
   const [activeOrigin, setActiveOrigin] = useState<string | google.maps.LatLngLiteral | null>(null);
   const [routeSummary, setRouteSummary] = useState<{ distanceKm: string; durationMin: number } | null>(null);
+  // Resumo de distancia/tempo abaixo de Tracar rota mesmo sem a chave do Google Maps (mapa em iframe): calcula via OSRM.
+  useEffect(() => {
+    if (!activeOrigin) { setRouteSummary(null); return; }
+    const dest = units.find((u) => u.id === selectedTab) || units[0];
+    if (!dest || !dest.lat || !dest.lng) return;
+    const controller = new AbortController();
+    (async () => {
+      try {
+        let origin: { lat: number; lng: number } | null = typeof activeOrigin !== 'string' ? activeOrigin : null;
+        if (!origin) {
+          const geoRes = await fetch('https://photon.komoot.io/api/?limit=1&q=' + encodeURIComponent(activeOrigin as string), { signal: controller.signal });
+          const geo = await geoRes.json();
+          const coords = geo?.features?.[0]?.geometry?.coordinates;
+          if (Array.isArray(coords)) origin = { lat: coords[1], lng: coords[0] };
+        }
+        if (!origin) return;
+        const routeRes = await fetch('https://router.project-osrm.org/route/v1/driving/' + origin.lng + ',' + origin.lat + ';' + dest.lng + ',' + dest.lat + '?overview=false', { signal: controller.signal });
+        const route = await routeRes.json();
+        const leg = route?.routes?.[0];
+        if (leg && typeof leg.distance === 'number' && typeof leg.duration === 'number') {
+          setRouteSummary({ distanceKm: (leg.distance / 1000).toFixed(1).replace('.', ','), durationMin: Math.max(1, Math.round(leg.duration / 60)) });
+        }
+      } catch { /* mantem o resumo do mapa, se houver */ }
+    })();
+    return () => controller.abort();
+  }, [activeOrigin, selectedTab, units]);
   const [routeError, setRouteError] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
   const [geocodedCoords, setGeocodedCoords] = useState<Record<string, google.maps.LatLngLiteral>>({});
@@ -1680,7 +1706,7 @@ export function UnitsMapSection({
               <div className="mt-3 flex items-center justify-between rounded-xl border border-border bg-card px-3.5 py-2.5 text-xs text-ink">
                 <span className="font-medium">{dict.routeCalculated(travelMode)}</span>
                 <span className="font-mono font-semibold tabular-nums">
-                  {routeSummary.distanceKm} km · ~{routeSummary.durationMin} min
+                  {routeSummary.distanceKm} km · ~{routeSummary.durationMin >= 60 ? Math.floor(routeSummary.durationMin / 60) + ' h ' + (routeSummary.durationMin % 60) + ' min' : routeSummary.durationMin + ' min'}
                 </span>
               </div>
             )}
