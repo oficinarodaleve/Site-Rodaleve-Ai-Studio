@@ -1010,7 +1010,7 @@ export function TabRevisions({
                       >
                         {sortedParts.map((p) => (
                           <option key={p.code} value={p.code}>
-                            {p.code} — {p.description} ({formatBRL(p.price)}
+                            {p.code.replace(/-/g, '')} — {p.description} ({formatBRL(p.price)}
                             {p.unit === 'ML' ? '/100ml' : `/${p.unit}`})
                           </option>
                         ))}

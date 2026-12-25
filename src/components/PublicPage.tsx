@@ -3655,10 +3655,10 @@ export function PublicPage({
                                               const oilCodeSubtext = oilMeta?.isEngineOil
                                                 ? oilMeta.saleMode === 'closed_bottle_1l'
                                                   ? oilMeta.surplusMl > 0
-                                                    ? `${dict.codePrefix} ${part.code} • ${oilMeta.bottles} ${oilMeta.bottles === 1 ? 'frasco' : 'frascos'} de 1L (${formatLitersPT(oilMeta.oilLiters)}L no motor + ${oilMeta.surplusMl}ml de sobra entregue ao cliente)`
-                                                    : `${dict.codePrefix} ${part.code} • ${oilMeta.bottles} ${oilMeta.bottles === 1 ? 'frasco' : 'frascos'} de 1L (${formatLitersPT(oilMeta.oilLiters)}L)`
-                                                  : `${dict.codePrefix} ${part.code} · ${formatExactOilQuantity(oilMeta.oilLiters)}`
-                                                : `${dict.codePrefix} ${part.code}${
+                                                    ? `${dict.codePrefix} ${part.code.replace(/-/g, '')} • ${oilMeta.bottles} ${oilMeta.bottles === 1 ? 'frasco' : 'frascos'} de 1L (${formatLitersPT(oilMeta.oilLiters)}L no motor + ${oilMeta.surplusMl}ml de sobra entregue ao cliente)`
+                                                    : `${dict.codePrefix} ${part.code.replace(/-/g, '')} • ${oilMeta.bottles} ${oilMeta.bottles === 1 ? 'frasco' : 'frascos'} de 1L (${formatLitersPT(oilMeta.oilLiters)}L)`
+                                                  : `${dict.codePrefix} ${part.code.replace(/-/g, '')} · ${formatExactOilQuantity(oilMeta.oilLiters)}`
+                                                : `${dict.codePrefix} ${part.code.replace(/-/g, '')}${
                                                     part.unit === 'ML' || revisionPart.quantity > 1
                                                       ? ` · ${formatPartQuantity(part, revisionPart.quantity)}`
                                                       : ''
@@ -3744,7 +3744,7 @@ export function PublicPage({
                                                       language
                                                     )
                                                   );
-                                                  const subtext = `${dict.codePrefix} ${part.code}${
+                                                  const subtext = `${dict.codePrefix} ${part.code.replace(/-/g, '')}${
                                                     part.unit === 'ML' || revisionPart.quantity > 1
                                                       ? ` · ${formatPartQuantity(part, revisionPart.quantity)}`
                                                       : ''

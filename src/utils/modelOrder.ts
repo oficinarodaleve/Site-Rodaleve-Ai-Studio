@@ -2,7 +2,7 @@ import type { MotorcycleModel } from "../types";
 const KNOWN: Record<string, number> = { "pop 110": 110, "biz 125": 125, "elite 125": 125, "pcx 160": 160, "adv 160": 160, "x-adv": 750, "nc 750": 750, "africa twin": 1100, "crf 1100": 1100, "gold wing": 1800, "gl 1800": 1800 };
 export function modelDisplacement(m: Pick<MotorcycleModel, "name"> & { displacement_cc?: number | null }): number {
   if (m.displacement_cc) return m.displacement_cc;
-  const name = m.name.toLowerCase();
+  const name = m.name.trim().toLowerCase(); if (name === 'gl') return 1800; if (name === 'trx') return 420;
   for (const [k, v] of Object.entries(KNOWN)) if (name.includes(k)) return v;
   const nums = [...name.matchAll(/(\d{2,4})/g)].map((x) => Number(x[1])).filter((n) => n >= 50 && n <= 2000);
   return nums.length ? Math.max(...nums) : 9999;
@@ -12,7 +12,7 @@ export function compareModelsByDisplacement(a: MotorcycleModel, b: MotorcycleMod
 }
 export function sortModelsByDisplacement<T extends MotorcycleModel>(models: T[]): T[] {
   const seen = new Set<string>();
-  return [...models].filter((m) => { const k = m.name.trim().toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }).sort(compareModelsByDisplacement);
+  return [...models].filter((m) => { const k = m.name.trim().toLowerCase().replace(/[^a-z0-9]/g, '').replace(/(twister|abs|cbs)$/, ''); if (seen.has(k)) return false; seen.add(k); return true; }).sort(compareModelsByDisplacement);
 }
 export function modelCategoryLabel(m: MotorcycleModel): string {
   const raw = String((m as any).category || m.segment_slug || "Outras").trim();

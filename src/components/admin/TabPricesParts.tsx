@@ -772,7 +772,7 @@ export function TabPricesParts({
                     <td className="px-4 py-2.5 align-top">
                       <input
                         type="text"
-                        value={row.code}
+                        value={row.code.replace(/-/g, '')}
                         disabled={readOnly}
                         onChange={(e) =>
                           updateRow(row.original_code, { code: e.target.value })
