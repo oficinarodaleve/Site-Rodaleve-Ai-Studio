@@ -1,0 +1,50 @@
+/* Rodaleve Premium — visual apenas. Inspirado em glass UI; codigo original. */
+:root{--rl-red:#e40521;--rl-red2:#ff2a3d;--rl-ink:#111114;--rl-line:rgba(17,17,20,.1);--rl-shadow:0 18px 45px -18px rgba(0,0,0,.35),0 4px 14px -6px rgba(0,0,0,.18);--rl-ease:cubic-bezier(.22,1,.36,1)}
+html{font-size:106.25%;scroll-behavior:smooth}
+body{text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased}
+::selection{background:var(--rl-red);color:#fff}
+:focus-visible{outline:3px solid rgba(228,5,33,.55)!important;outline-offset:2px}
+button,a,input,select,textarea{transition:transform .28s var(--rl-ease),opacity .28s var(--rl-ease),box-shadow .28s var(--rl-ease),background-color .28s,border-color .28s,color .28s}
+button:active{transform:translateY(1px) scale(.985)}
+input,select,textarea{font-size:1rem!important;min-height:2.75rem}
+input:focus,select:focus,textarea:focus{border-color:var(--rl-red)!important;box-shadow:0 0 0 4px rgba(228,5,33,.16)!important;transform:translateY(-1px)}
+[class*="backdrop-blur"]{backdrop-filter:blur(18px) saturate(1.5);-webkit-backdrop-filter:blur(18px) saturate(1.5)}
+[class*="rounded-2xl"],[class*="rounded-3xl"]{box-shadow:var(--rl-shadow)}
+@media(hover:hover){[class*="rounded-2xl"]:hover,[class*="rounded-3xl"]:hover{transform:translateY(-3px)}}
+@keyframes rl-rise{from{opacity:0;transform:translateY(14px) scale(.99)}to{opacity:1;transform:none}}
+@keyframes rl-shine{from{transform:translateX(-130%) skewX(-18deg)}to{transform:translateX(240%) skewX(-18deg)}}
+@keyframes rl-spin{to{transform:rotate(360deg)}}
+main>*,section{animation:rl-rise .55s var(--rl-ease) both}
+form:has(input[type="password"]){position:relative;overflow:hidden;background:linear-gradient(160deg,rgba(255,255,255,.94),rgba(255,255,255,.7))!important;backdrop-filter:blur(22px) saturate(1.6);-webkit-backdrop-filter:blur(22px) saturate(1.6);border:1px solid rgba(255,255,255,.75)!important;border-radius:28px!important;box-shadow:0 30px 70px -25px rgba(0,0,0,.55),inset 0 1px 0 #fff!important;padding:clamp(1.25rem,5vw,2.25rem)!important;animation:rl-rise .7s var(--rl-ease) both}
+form:has(input[type="password"])::before{content:"";position:absolute;inset:0 auto 0 0;width:45%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);animation:rl-shine 2.8s var(--rl-ease) .4s 1 both;pointer-events:none}
+form:has(input[type="password"])::after{content:"";position:absolute;top:0;left:8%;right:8%;height:4px;border-radius:99px;background:linear-gradient(90deg,transparent,var(--rl-red),var(--rl-red2),transparent)}
+form:has(input[type="password"]) label{font-weight:700;color:var(--rl-ink)}
+form:has(input[type="password"]) input{background:rgba(255,255,255,.9)!important;border-radius:16px!important;padding:.9rem 1rem!important}
+form:has(input[type="password"]) button[type="submit"],.rl-login-btn{position:relative;overflow:hidden;background:linear-gradient(135deg,var(--rl-red2),var(--rl-red) 55%,#a80018)!important;color:#fff!important;font-weight:800!important;font-size:1.05rem!important;border-radius:16px!important;min-height:3.25rem;box-shadow:0 16px 32px -12px rgba(228,5,33,.65)!important}
+.rl-login-btn[data-state="loading"]{opacity:.88;pointer-events:none}
+.rl-login-btn[data-state="success"]{background:linear-gradient(135deg,#16a34a,#15803d)!important}
+.rl-spinner{display:inline-block;width:1.05em;height:1.05em;border-radius:50%;border:3px solid rgba(255,255,255,.35);border-top-color:#fff;vertical-align:-.2em;margin-right:.5em;animation:rl-spin .7s linear infinite}
+.rl-strength{margin-top:.55rem}.rl-strength-track{height:8px;border-radius:99px;background:rgba(17,17,20,.12);overflow:hidden}
+.rl-strength-bar{height:100%;border-radius:99px;transform-origin:left;transition:transform .45s var(--rl-ease),background-color .3s}
+.rl-strength-label{font-size:.85rem;font-weight:700;margin-top:.3rem;color:#3f3f46}
+aside,nav{scrollbar-width:none}aside::-webkit-scrollbar,nav::-webkit-scrollbar{display:none}
+aside{background:linear-gradient(180deg,rgba(255,255,255,.88),rgba(255,255,255,.64))!important;backdrop-filter:blur(20px) saturate(1.5);-webkit-backdrop-filter:blur(20px) saturate(1.5)}
+aside a,aside button,nav a,nav button{border-radius:14px!important;font-weight:650}
+aside a:hover,aside button:hover,nav a:hover,nav button:hover{transform:translateX(3px)}
+[role="tablist"]{display:flex;gap:.4rem;padding:.4rem;border-radius:18px;background:rgba(255,255,255,.62);backdrop-filter:blur(16px) saturate(1.4);-webkit-backdrop-filter:blur(16px) saturate(1.4);border:1px solid var(--rl-line);overflow-x:auto;scrollbar-width:none}
+[role="tab"]{border-radius:13px!important;padding:.65rem 1rem!important;font-weight:750;white-space:nowrap;min-height:2.75rem}
+[role="tab"][aria-selected="true"]{background:linear-gradient(135deg,var(--rl-red2),var(--rl-red))!important;color:#fff!important;box-shadow:0 12px 24px -10px rgba(228,5,33,.65);transform:translateY(-1px)}
+[class*="tabular-nums"],td,th{font-variant-numeric:tabular-nums}
+.rl-kpi,[class*="grid"]>[class*="rounded"]{position:relative;overflow:hidden}
+.rl-kpi::before,[class*="grid"]>[class*="rounded"]::before{content:"";position:absolute;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,var(--rl-red),transparent 70%);opacity:.85;pointer-events:none}
+.recharts-wrapper{font-size:.9rem}.recharts-cartesian-grid line{stroke:rgba(17,17,20,.07)}
+.recharts-tooltip-wrapper{filter:drop-shadow(0 14px 24px rgba(0,0,0,.22))}
+table{border-collapse:separate;border-spacing:0}
+thead th{position:sticky;top:0;background:rgba(17,17,20,.94)!important;color:#fff!important;font-size:.92rem;z-index:2}
+tbody tr{transition:background-color .2s}
+tbody tr:nth-child(even){background:rgba(228,5,33,.035)}
+tbody tr:hover{background:rgba(228,5,33,.08)}
+td{font-size:.98rem;padding-top:.8rem!important;padding-bottom:.8rem!important}
+#revisoes [role="tab"],#calculadora [role="tab"]{min-width:3.4rem;text-align:center}
+@media(max-width:640px){html{font-size:112.5%}button{min-height:2.75rem}td,th{white-space:nowrap}form:has(input[type="password"]){border-radius:24px!important}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
