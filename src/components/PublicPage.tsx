@@ -367,7 +367,8 @@ export function PublicPage({
   onPublicDataChanged,
 }: PublicPageProps) {
   const activeHtmlEditMode = Boolean(isHtmlEditMode && isAdminLoggedIn && !isEditMode);
-  const isStaffLoggedIn = Boolean(isAdminLoggedIn || authUser);
+  // Botoes internos (BOX/Relatorio/Seguradoras) so para funcionario/admin logado; visitante publico nao ve. Gestor/Editar HTML/Editar Site Visualmente seguem so para admin (isAdminLoggedIn).
+  const isStaffLoggedIn = Boolean(isAdminLoggedIn || (authUser && authUser.role !== 'cliente'));
   const isConsultant = Boolean(authUser?.role === 'consultant' && !isAdminLoggedIn);
   const isGestor = Boolean(authUser?.role === 'gestor' && !isAdminLoggedIn);
   const dict = UI_TRANSLATIONS[language];
