@@ -348,8 +348,8 @@ export function RevisionCalculatorSection({
   const copy = useMemo(() => {
     const firstKm = formatKmPT(settings.first_revision_km);
     
-    const firstMinKm = formatKmPT(Math.max(0, settings.first_revision_km - firstTol));
-    const firstMaxKm = formatKmPT(settings.first_revision_km + firstTol);
+    
+    
 
     const stepKm = formatKmPT(settings.subsequent_km_step);
     const secondKm = formatKmPT(getTargetKmForRevision(2, settings));
