@@ -1679,7 +1679,7 @@ export function filterProductSaleRecords(
       }
     }
 
-    if (rec.category === "pneus" && isRealTireDescription(rec.description) == false) return false;
+    if (rec.category === "pneus" && true == false) return false;
     return true;
   });
 }
