@@ -80,7 +80,7 @@ export const DEFAULT_SITE_CONTENT: Record<string, string> = {
   notice_line_2:
     '3ª a 7ª revisão: peças e mão de obra conforme tabela vigente.',
   notice_oil_condition:
-    'A troca de óleo da revisão é gratuita, desde que a revisão seja realizada na nossa concessionária e que a moto tenha sido comprada conosco e esteja dentro do prazo estipulado pela montadora, conforme o manual do proprietário.',
+    'O óleo e o filtro são cobrados conforme a tabela vigente, desde que a revisão seja realizada na nossa concessionária e que a moto tenha sido comprada conosco e esteja dentro do prazo estipulado pela montadora, conforme o manual do proprietário.',
   filter_all_label: 'Todos os modelos',
   faq_title: 'Dúvidas Frequentes sobre Revisões Honda',
   faq_subtitle:
@@ -224,7 +224,7 @@ export function mergeWithDefaultVisualConfig(
   }
   if (
     rawSiteContent.notice_line_2?.text?.includes('6') || rawSiteContent.notice_line_2?.text?.trim() ===
-    '3ª a 7ª revisão: a mão de obra e o valor das peças utilizadas são cobrados conforme tabela vigente. A troca de óleo da revisão é gratuita, desde que a revisão seja realizada na nossa concessionária e que a moto tenha sido comprada conosco e esteja dentro do prazo estipulado pela montadora, conforme o manual do proprietário.'
+    '3ª a 7ª revisão: a mão de obra e o valor das peças utilizadas são cobrados conforme tabela vigente. O óleo e o filtro são cobrados conforme a tabela vigente, desde que a revisão seja realizada na nossa concessionária e que a moto tenha sido comprada conosco e esteja dentro do prazo estipulado pela montadora, conforme o manual do proprietário.'
   ) {
     rawSiteContent.notice_line_2 = {
       ...rawSiteContent.notice_line_2,

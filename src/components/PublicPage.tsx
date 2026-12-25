@@ -4037,7 +4037,7 @@ export function PublicPage({
       case 'revision_calculator': {
         if (heroTab === 'faq' && !isEditMode) return null;
         const normalizedCalcSettings = normalizeCalculatorSettings(data.calculator_settings);
-        const noticeOil = getLocalizedContent('notice_oil_condition');
+        const noticeOil = 'O óleo e o filtro são cobrados conforme a tabela vigente da revisão.';
         return (
           <>
             <div className="w-full border-t border-border/60 bg-transparent pt-4 pb-1">
