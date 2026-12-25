@@ -556,7 +556,6 @@ export function TabModelsPhotos({
                     <Trash2 className="h-4 w-4" />
                   </button>
                 </div>
-              </div>
 
               {/* Imagem estática (URL) + Link do Modelo 3D (URL ou Embed) */}
               <div className="grid gap-2.5 rounded-xl border border-border/80 bg-surface/50 px-3 py-2.5 sm:grid-cols-2">
