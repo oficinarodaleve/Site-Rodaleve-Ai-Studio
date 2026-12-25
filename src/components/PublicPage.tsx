@@ -2562,7 +2562,7 @@ export function PublicPage({
         if (heroTab !== 'tabela' && !isEditMode) return null;
         const noticeSectionHtml = undefined;
         const noticeLine1 = getLocalizedContent('notice_line_1');
-        const noticeLine2 = getLocalizedContent('notice_line_2');
+        const noticeLine2 = { defaultText: '3ª revisão em diante: mão de obra e peças cobradas conforme tabela vigente. Óleo e filtro cobrados conforme tabela.', entry: undefined };
         return (
           <section className="w-full bg-transparent">
             <div className="mx-auto w-full max-w-7xl px-4 pt-3 pb-1 sm:px-6 lg:px-8">
