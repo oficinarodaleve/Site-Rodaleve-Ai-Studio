@@ -1,6 +1,6 @@
 import { sanitizePlateAndChassi } from './seguradoras.ts';
 
-export type LocalImportTabKey = 'box' | 'relatorio' | 'seguradoras';
+export type LocalImportTabKey = 'box' | 'relatorio' | 'seguradoras' | 'osAberto';
 
 export type SpreadsheetColumnType = 'text' | 'date' | 'currency';
 
@@ -289,7 +289,7 @@ export const BOX_RELATORIO_COLUMNS: SpreadsheetColumnDef[] = [
   },
 ];
 
-export const SEGURADORAS_COLUMNS: SpreadsheetColumnDef[] = [
+export const OS_ABERTO_COLUMNS: SpreadsheetColumnDef[] = [{key:'situacaoApontamento',label:'Situação',type:'text',minWidthClass:'min-w-[140px]',aliases:['situacao','status','situacao apontamento']},{key:'emissao',label:'Emissão',type:'date',minWidthClass:'min-w-[112px]',aliases:['emissao','data emissao']},{key:'dataEntrega',label:'Entrega',type:'date',optional:true,minWidthClass:'min-w-[112px]',aliases:['data entrega','entrega','previsao entrega']},{key:'numeroOs',label:'NºOS',type:'text',minWidthClass:'min-w-[96px]',aliases:['n os','no os','nro os','numero os','os']},{key:'tipoOs',label:'Tipo',type:'text',optional:true,minWidthClass:'min-w-[120px]',aliases:['tipo os','tipo o s','tipo']},{key:'pessoa',label:'Pessoa',type:'text',optional:true,minWidthClass:'min-w-[220px]',aliases:['pessoa','cliente','nome cliente']},{key:'modelo',label:'Modelo',type:'text',optional:true,minWidthClass:'min-w-[160px]',aliases:['modelo','veiculo','modelo veiculo']},{key:'placa',label:'Placa',type:'text',optional:true,minWidthClass:'min-w-[110px]',aliases:['placa']},{key:'chassi',label:'Chassi',type:'text',optional:true,minWidthClass:'min-w-[170px]',aliases:['chassi','chassis','vin']},{key:'solicitacaoCliente',label:'Solicitação',type:'text',optional:true,minWidthClass:'min-w-[260px]',aliases:['solicitacao cliente','solicitacao']},{key:'tecnico',label:'Técnico',type:'text',optional:true,minWidthClass:'min-w-[170px]',aliases:['tecnico','mecanico']},{key:'tmoServico',label:'TMO',type:'text',optional:true,alignRight:true,minWidthClass:'min-w-[108px]',aliases:['tmo servico','tmo']},{key:'valorServico',label:'Total Serviço',type:'currency',optional:true,alignRight:true,minWidthClass:'min-w-[126px]',aliases:['total servico','valor servico']},{key:'valorMercadoria',label:'Mercadoria',type:'currency',optional:true,alignRight:true,minWidthClass:'min-w-[136px]',aliases:['total mercadoria','valor mercadoria','mercadoria']},{key:'valorTotal',label:'Valor',type:'currency',optional:true,alignRight:true,minWidthClass:'min-w-[126px]',aliases:['valor total','valor','total']},{key:'consultor',label:'Consultor',optional:true,type:'text',minWidthClass:'min-w-[170px]',aliases:['consultor','consultora','vendedor']}]; export const SEGURADORAS_COLUMNS: SpreadsheetColumnDef[] = [
   {
     key: 'emissao',
     label: 'Emissão',
