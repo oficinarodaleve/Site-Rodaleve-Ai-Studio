@@ -2234,8 +2234,8 @@ export function RelatorioPage({
         </section>
 
       </>)}
-        {activeRelatorioTab === 'comissoes' && <ComissoesBonificacoesSection rows={payloadBase.performanceConsultor} productRecords={allProductRecords} filters={filters} consultantScope={consultantScope} canManage={canManageImport} />}
-        {activeRelatorioTab === 'os-aberto' && <OsEmAbertoSection rows={payloadBase.performanceConsultor} consultantScope={consultantScope} canManage={canManageImport} currentUser={effectiveAuthUser} firebaseAuthenticated={firebaseSignedIn} />}
+        {activeRelatorioTab === 'comissoes' && <ComissoesBonificacoesSection rows={reportData.performanceConsultor} productRecords={allProductRecords} filters={filters} consultantScope={consultantScope} canManage={canManageImport} />}
+        {activeRelatorioTab === 'os-aberto' && <OsEmAbertoSection rows={reportData.performanceConsultor} consultantScope={consultantScope} canManage={canManageImport} currentUser={effectiveAuthUser} firebaseAuthenticated={firebaseSignedIn} />}
       </main>
 
       {/* Rodapé discreto */}
