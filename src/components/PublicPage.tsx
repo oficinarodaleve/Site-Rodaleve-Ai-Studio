@@ -3526,7 +3526,7 @@ export function PublicPage({
                                         <label className="block text-left">
                                           <span className="block text-[11px] font-black uppercase tracking-widest text-red-700 mb-1.5">2 · Escolha a revisão</span>
                                           <select aria-label="2 - Escolha a revisão" value={selectedRevision} onChange={(e) => { const n = Number(e.target.value); const tab = visibleRevisionTabs.find((t: any) => t.revision_number === n); if (tab) selectRevisionTab(tab); }} className="w-full rounded-xl border-2 border-red-600 bg-white px-3 py-3 text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-red-200">
-                                            {[[1, '1.000'], [2, '6.000'], [3, '12.000'], [4, '18.000'], [5, '24.000'], [6, '30.000'], [7, '36.000']].map(([n, km]: any) => (<option key={n} value={n}>{n}ª revisão · {km} km</option>))}
+                                            {visibleRevisionTabs.map((t: any) => (<option key={t.revision_number} value={t.revision_number}>{t.label} · {t.subtitle}</option>))}
                                           </select>
                                         </label>
                                       )}
