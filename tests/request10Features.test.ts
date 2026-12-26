@@ -105,7 +105,7 @@ test('Item 2: Login preserva layout sem espremer placeholder, logos claro/escuro
   assert.match(loginSrc, /image-93c0c412\.png/);
   assert.match(loginSrc, /resolveBrandLogoSrc/);
   assert.match(logoSrc, /1001238866_1_xwkq\.png/);
-  assert.match(logoSrc, /image-650653bc\.png/);
+  assert.match(logoSrc, /1001238874_3_uqxf\.png/);
   assert.match(loginSrc, /login-glass-input--with-icon/);
 });
 
@@ -283,7 +283,7 @@ test('Ajuste final 1: O.S. em Aberto nunca exibe mensagem de relatório vazio qu
   );
 });
 
-test('Ajuste final 2: Login garante padding >= 3.5rem com !important, isola premium.css e alterna logos /image-650653bc.png e /1001238866_1_xwkq.png via helper único', () => {
+test('Ajuste final 2: Login garante padding >= 3.5rem com !important, isola premium.css e alterna logos /1001238874_3_uqxf.png e /1001238866_1_xwkq.png via helper único', () => {
   const premiumSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/premium.css'), 'utf8');
   const indexSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/index.css'), 'utf8');
   const loginSrc = fs.readFileSync(

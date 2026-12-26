@@ -7,9 +7,9 @@ import { withBasePath } from './mediaUrl.ts';
 export const LIGHT_BRAND_LOGO_PATH = '/1001238866_1_xwkq.png';
 
 /**
- * Logo oficial da Rodaleve no modo escuro (public/image-650653bc.png).
+ * Logo oficial da Rodaleve no modo escuro (public/1001238874_3_uqxf.png).
  */
-export const DARK_BRAND_LOGO_PATH = '/image-650653bc.png';
+export const DARK_BRAND_LOGO_PATH = '/1001238874_3_uqxf.png';
 
 export function resolveBrandLogoSrc(isDark: boolean): string {
   return withBasePath(isDark ? DARK_BRAND_LOGO_PATH : LIGHT_BRAND_LOGO_PATH);

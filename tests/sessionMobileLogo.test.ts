@@ -178,14 +178,14 @@ test('Mobile 360-430px: CSS e shells BOX/Relatórios/Seguradoras/Gestor garantem
   }
 });
 
-test('Logo modo claro/escuro centralizada usa public/1001238866_1_xwkq.png no claro e /image-650653bc.png no escuro', () => {
+test('Logo modo claro/escuro centralizada usa public/1001238866_1_xwkq.png no claro e public/1001238874_3_uqxf.png no escuro', () => {
   assert.equal(LIGHT_BRAND_LOGO_PATH, '/1001238866_1_xwkq.png');
-  assert.equal(DARK_BRAND_LOGO_PATH, '/image-650653bc.png');
+  assert.equal(DARK_BRAND_LOGO_PATH, '/1001238874_3_uqxf.png');
   assert.ok(resolveBrandLogoSrc(false).endsWith('/1001238866_1_xwkq.png'));
-  assert.ok(resolveBrandLogoSrc(true).endsWith('/image-650653bc.png'));
+  assert.ok(resolveBrandLogoSrc(true).endsWith('/1001238874_3_uqxf.png'));
 
   const lightLogoDisk = path.resolve(process.cwd(), 'public/1001238866_1_xwkq.png');
-  const darkLogoDisk = path.resolve(process.cwd(), 'public/image-650653bc.png');
+  const darkLogoDisk = path.resolve(process.cwd(), 'public/1001238874_3_uqxf.png');
   assert.ok(fs.existsSync(lightLogoDisk) && fs.statSync(lightLogoDisk).size > 0);
   assert.ok(fs.existsSync(darkLogoDisk) && fs.statSync(darkLogoDisk).size > 0);
 

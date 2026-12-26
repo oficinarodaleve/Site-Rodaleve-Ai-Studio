@@ -717,7 +717,8 @@ export function AdminPanel({
     customGestorLogo.includes('rodaleve-gestor-logo.svg') ||
     customGestorLogo.includes('image-76606ec4.png') ||
     customGestorLogo.includes('image-650653bc.png') ||
-    customGestorLogo.includes('1001238866_1_xwkq.png');
+    customGestorLogo.includes('1001238866_1_xwkq.png') ||
+    customGestorLogo.includes('1001238874_3_uqxf.png');
   const activeGestorLogo =
     isDarkBrandTheme || isDefaultOrLegacyLogo ? brandLogoSrc : customGestorLogo;
   const activeGestorTitle = adminData?.seo?.gestor_title || DEFAULT_GESTOR_TITLE;

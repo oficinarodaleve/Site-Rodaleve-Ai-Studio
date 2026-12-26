@@ -1454,6 +1454,7 @@ export function PublicPage({
     rawEffectiveLogoUrl.includes('image-76606ec4.png') ||
     rawEffectiveLogoUrl.includes('image-650653bc.png') ||
     rawEffectiveLogoUrl.includes('1001238866_1_xwkq.png') ||
+    rawEffectiveLogoUrl.includes('1001238874_3_uqxf.png') ||
     rawEffectiveLogoUrl.includes('1796435002485-4842f2d31830');
 
   const usesCentralBrandLogo = pendingLogoUrl === undefined && (isDarkBrandTheme || isDefaultOrLegacyPublicLogo);
