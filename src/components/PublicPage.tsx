@@ -1460,9 +1460,8 @@ export function PublicPage({
         .filter((t) => t.revision_number >= 1 && t.revision_number <= 7)
         .sort(
           (a, b) =>
-            (a.sort_order ?? a.revision_number) - (b.sort_order ?? b.revision_number)
-        ),
-    [data.revision_tabs]
+            (a.sort_order ?? a.revision_number) - (b.sort_order ?? b.revision_number)).map((t) => { if (!(computedModels[safeCarouselIndex]?.model?.name || '').toUpperCase().includes('TRX 420')) return t; const schedule = [['Inicial','150 km • 20 h • 1 mês'],['1ª Revisão','1.000 km • 100 h • 6 meses'],['2ª Revisão','2.000 km • 200 h • 12 meses'],['3ª Revisão','3.000 km • 300 h • 18 meses'],['4ª Revisão','4.000 km • 400 h • 24 meses'],['5ª Revisão','5.000 km • 500 h • 30 meses'],['6ª Revisão','6.000 km • 600 h • 36 meses']][t.revision_number - 1]; return schedule ? { ...t, label: schedule[0], subtitle: schedule[1] } : t; }),
+    [data.revision_tabs, computedModels, safeCarouselIndex]
   );
 
   useEffect(() => {

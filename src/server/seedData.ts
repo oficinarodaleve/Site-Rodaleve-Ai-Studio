@@ -344,7 +344,7 @@ export const DEFAULT_TMO_BY_MODEL_KEY: Record<string, number[]> = Object.fromEnt
   CSV_MODELS_CATALOG.map((entry) => [entry.catalog_key, [...entry.tmo_by_revision]])
 );
 
-export function getDefaultTmoByModelName(modelName: string): number[] | null {
+export function getDefaultTmoByModelName(modelName: string): number[] | null { if (modelName.toUpperCase().includes('TRX 420')) return [2, 2, 2, 2, 2, 2, 2];
   const key = normalizeModelCatalogKey(modelName);
   if (key && DEFAULT_TMO_BY_MODEL_KEY[key]) {
     return [...DEFAULT_TMO_BY_MODEL_KEY[key]];
