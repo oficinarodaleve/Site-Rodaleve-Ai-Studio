@@ -202,7 +202,7 @@ service cloud.firestore {
           'valorTotal', 'chunkCount', 'chunkRowCounts', 'chunkHashes', 'chunkDateBounds', 'statusCounts', 'lastReport',
           'baselineCoveredThrough', 'coveredRanges', 'importHistory', 'updatedAt'
         ])
-        && data.tabKey in ['box', 'relatorio', 'seguradoras']
+        && data.tabKey in ['box', 'relatorio', 'seguradoras', 'osAberto']
         && data.tabKey == tabKey
         && data.importedByUid is string && data.importedByUid.size() >= 1 && data.importedByUid.size() <= 128
         && data.importedByName is string && data.importedByName.size() >= 1 && data.importedByName.size() <= 120
@@ -229,7 +229,7 @@ service cloud.firestore {
     function isValidInternalImportChunk(data, tabKey) {
       return data.keys().hasAll(['tabKey', 'chunkIndex', 'rows', 'rowCount', 'updatedAt'])
         && data.keys().hasOnly(['tabKey', 'chunkIndex', 'v', 'cols', 'rows', 'rowCount', 'contentHash', 'updatedAt'])
-        && data.tabKey in ['box', 'relatorio', 'seguradoras']
+        && data.tabKey in ['box', 'relatorio', 'seguradoras', 'osAberto']
         && data.tabKey == tabKey
         && data.chunkIndex is number && data.chunkIndex >= 0 && data.chunkIndex < 5000
         && (!('v' in data) || (data.v is number && data.v >= 1 && data.v <= 10))
@@ -427,7 +427,7 @@ service cloud.firestore {
           'reviewedAt', 'expiresAt', 'createdAt', 'updatedAt'
         ])
         && data.requestId is string && data.requestId == requestId && isValidId(data.requestId)
-        && data.tabKey in ['box', 'relatorio', 'seguradoras']
+        && data.tabKey in ['box', 'relatorio', 'seguradoras', 'osAberto']
         && data.periodStart is string && data.periodStart.size() >= 8 && data.periodStart.size() <= 20
         && data.periodEnd is string && data.periodEnd.size() >= 8 && data.periodEnd.size() <= 20
         && data.requesterUid is string && data.requesterUid.size() >= 1 && data.requesterUid.size() <= 128
@@ -702,24 +702,24 @@ service cloud.firestore {
     }
 
     match /internal_imports/{tabKey} {
-      allow get: if isAuthorizedStaff() && tabKey in ['box', 'relatorio', 'seguradoras'];
+      allow get: if isAuthorizedStaff() && tabKey in ['box', 'relatorio', 'seguradoras', 'osAberto'];
       allow list: if isAuthorizedStaff();
       allow create, update: if isAuthorizedStaff()
-        && tabKey in ['box', 'relatorio', 'seguradoras']
+        && tabKey in ['box', 'relatorio', 'seguradoras', 'osAberto']
         && isValidInternalImportMeta(incoming(), tabKey)
         && incoming().importedByUid == request.auth.uid
         && (incoming().updatedAt is timestamp || incoming().updatedAt is string);
-      allow delete: if isGestorOrAdmin() && tabKey in ['box', 'relatorio', 'seguradoras'];
+      allow delete: if isGestorOrAdmin() && tabKey in ['box', 'relatorio', 'seguradoras', 'osAberto'];
 
       match /chunks/{chunkId} {
-        allow get: if isAuthorizedStaff() && tabKey in ['box', 'relatorio', 'seguradoras'] && isValidId(chunkId);
-        allow list: if isAuthorizedStaff() && tabKey in ['box', 'relatorio', 'seguradoras'];
+        allow get: if isAuthorizedStaff() && tabKey in ['box', 'relatorio', 'seguradoras', 'osAberto'] && isValidId(chunkId);
+        allow list: if isAuthorizedStaff() && tabKey in ['box', 'relatorio', 'seguradoras', 'osAberto'];
         allow create, update: if isAuthorizedStaff()
-          && tabKey in ['box', 'relatorio', 'seguradoras']
+          && tabKey in ['box', 'relatorio', 'seguradoras', 'osAberto']
           && isValidId(chunkId)
           && isValidInternalImportChunk(incoming(), tabKey)
           && (incoming().updatedAt is timestamp || incoming().updatedAt is string);
-        allow delete: if isGestorOrAdmin() && tabKey in ['box', 'relatorio', 'seguradoras'];
+        allow delete: if isGestorOrAdmin() && tabKey in ['box', 'relatorio', 'seguradoras', 'osAberto'];
       }
     }
 
