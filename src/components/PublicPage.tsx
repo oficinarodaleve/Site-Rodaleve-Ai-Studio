@@ -432,8 +432,8 @@ export function PublicPage({
   const [visitorPrefs, setVisitorPrefs] = useState<VisitorAppearancePreferences>(() =>
     loadVisitorAppearancePreferences()
   );
-  useEffect(() => {
   const [appearanceOpen, setAppearanceOpen] = useState(false);
+  useEffect(() => {
     const syncVisitorPrefs = () => setVisitorPrefs(loadVisitorAppearancePreferences());
     window.addEventListener(VISITOR_APPEARANCE_CHANGE_EVENT, syncVisitorPrefs);
     window.addEventListener('storage', syncVisitorPrefs);
