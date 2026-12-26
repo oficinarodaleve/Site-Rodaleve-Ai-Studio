@@ -40,11 +40,11 @@ interface AdminLoginProps {
   onBackToSite: () => void;
 }
 
-const DEFAULT_RODALEVE_LOGO_SRC = '/rodaleve-gestor-logo.svg';
+const DEFAULT_RODALEVE_LOGO_SRC = '/image-76606ec4.png'; const DARK_RODALEVE_LOGO_SRC = '/image-650653bc.png'; function isDarkTheme(){try{return document.documentElement.classList.contains('dark')||document.documentElement.dataset.theme==='dark'||localStorage.getItem('rodaleve-theme')==='dark'||window.matchMedia('(prefers-color-scheme: dark)').matches;}catch{return false;}}
 
 function resolveSafeLogoSrc(rawUrl?: string): string {
   const trimmed = (rawUrl || '').trim();
-  if (!trimmed) return DEFAULT_RODALEVE_LOGO_SRC;
+  if (!trimmed) return isDarkTheme() ? DARK_RODALEVE_LOGO_SRC : DEFAULT_RODALEVE_LOGO_SRC;
   if (trimmed.startsWith('/') || trimmed.startsWith('data:image/')) {
     return trimmed;
   }
@@ -56,7 +56,7 @@ function resolveSafeLogoSrc(rawUrl?: string): string {
   } catch {
     // Fallback para logo padrão
   }
-  return DEFAULT_RODALEVE_LOGO_SRC;
+  return isDarkTheme() ? DARK_RODALEVE_LOGO_SRC : DEFAULT_RODALEVE_LOGO_SRC;
 }
 
 function readCachedBootstrapLogo(): string {
@@ -461,7 +461,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
 
             <form onSubmit={(e) => void handleFirebaseEmailSubmit(e)} className="space-y-3">
               <div className="relative">
-                <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <Mail className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="email"
                   value={fbEmail}
@@ -470,7 +470,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
                   required
                   disabled={busy}
                   placeholder="seu.email@empresa.com.br"
-                  className="login-glass-input w-full rounded-xl py-2.5 pl-9 pr-3 text-xs disabled:opacity-60"
+                  className="login-glass-input w-full rounded-xl py-2.5 pl-12 pr-3 text-xs disabled:opacity-60"
                 />
               </div>
 
@@ -487,7 +487,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
 
               {emailAuthMode !== 'reset' && (
                 <div className="relative">
-                  <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <Lock className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                   <input
                     type={showFbPassword ? 'text' : 'password'}
                     value={fbPassword}
@@ -500,7 +500,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
                         ? 'Crie sua senha (mín. 6 caracteres)'
                         : 'Digite sua senha'
                     }
-                    className="login-glass-input w-full rounded-xl py-2.5 pl-9 pr-10 text-xs disabled:opacity-60"
+                    className="login-glass-input w-full rounded-xl py-2.5 pl-12 pr-10 text-xs disabled:opacity-60"
                   />
                   <button
                     type="button"
