@@ -1460,8 +1460,8 @@ export function PublicPage({
         .filter((t) => t.revision_number >= 1 && t.revision_number <= 7)
         .sort(
           (a, b) =>
-            (a.sort_order ?? a.revision_number) - (b.sort_order ?? b.revision_number)).map((t) => { if (!(computedModels[safeCarouselIndex]?.model?.name || '').toUpperCase().includes('TRX 420')) return t; const schedule = [['Inicial','150 km • 20 h • 1 mês'],['1ª Revisão','1.000 km • 100 h • 6 meses'],['2ª Revisão','2.000 km • 200 h • 12 meses'],['3ª Revisão','3.000 km • 300 h • 18 meses'],['4ª Revisão','4.000 km • 400 h • 24 meses'],['5ª Revisão','5.000 km • 500 h • 30 meses'],['6ª Revisão','6.000 km • 600 h • 36 meses']][t.revision_number - 1]; return schedule ? { ...t, label: schedule[0], subtitle: schedule[1] } : t; }),
-    [data.revision_tabs, computedModels, safeCarouselIndex]
+            (a.sort_order ?? a.revision_number) - (b.sort_order ?? b.revision_number)).map((t) => { return t; const schedule = [['Inicial','150 km • 20 h • 1 mês'],['1ª Revisão','1.000 km • 100 h • 6 meses'],['2ª Revisão','2.000 km • 200 h • 12 meses'],['3ª Revisão','3.000 km • 300 h • 18 meses'],['4ª Revisão','4.000 km • 400 h • 24 meses'],['5ª Revisão','5.000 km • 500 h • 30 meses'],['6ª Revisão','6.000 km • 600 h • 36 meses']][t.revision_number - 1]; return schedule ? { ...t, label: schedule[0], subtitle: schedule[1] } : t; }),
+    [data.revision_tabs]
   );
 
   useEffect(() => {
@@ -3526,7 +3526,7 @@ export function PublicPage({
                                         <label className="block text-left">
                                           <span className="block text-[11px] font-black uppercase tracking-widest text-red-700 mb-1.5">2 · Escolha a revisão</span>
                                           <select aria-label="2 - Escolha a revisão" value={selectedRevision} onChange={(e) => { const n = Number(e.target.value); const tab = visibleRevisionTabs.find((t: any) => t.revision_number === n); if (tab) selectRevisionTab(tab); }} className="w-full rounded-xl border-2 border-red-600 bg-white px-3 py-3 text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-red-200">
-                                            {visibleRevisionTabs.map((t: any) => (<option key={t.revision_number} value={t.revision_number}>{t.label} · {t.subtitle}</option>))}
+                                            {visibleRevisionTabs.map((t: any) => (<option key={t.revision_number} value={t.revision_number}>{(activeModelEntry?.model?.name || '').toUpperCase().includes('TRX 420') ? [['Inicial','150 km • 20 h • 1 mês'],['1ª Revisão','1.000 km • 100 h • 6 meses'],['2ª Revisão','2.000 km • 200 h • 12 meses'],['3ª Revisão','3.000 km • 300 h • 18 meses'],['4ª Revisão','4.000 km • 400 h • 24 meses'],['5ª Revisão','5.000 km • 500 h • 30 meses'],['6ª Revisão','6.000 km • 600 h • 36 meses']][t.revision_number - 1].join(' · ') : `${t.label} · ${t.subtitle}`}</option>))}
                                           </select>
                                         </label>
                                       )}
