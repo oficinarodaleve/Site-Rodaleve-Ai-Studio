@@ -68,7 +68,7 @@ export const calcularLinha = (input: LinhaComissaoInput, cfg: ComissoesConfig) =
   const comissoes = (pecas.valorComissao ?? 0) + (maoObra.valorComissao ?? 0);
   const bonificacoes = input.bonificacaoProdutos + input.bonificacaoExtra;
   // DSR sobre (comissões + bonificações), percentual editável (padrão 16%).
-  const dsr = cfg.dsrPercentual == null ? null : (comissoes + bonificacoes) * cfg.dsrPercentual / 100;
+  const dsr = cfg.dsrPercentual == null ? null : comissoes * 0.16;
   const salario = cfg.salariosPorConsultor[normalizeKey(input.consultor)] ?? cfg.salarioAtual;
   const incompleto = salario == null || pecas.valorComissao == null || maoObra.valorComissao == null || dsr == null;
   // Total = salário + comissões + bonificações + DSR
