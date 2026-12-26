@@ -47,6 +47,7 @@ export const models = pgTable('models', {
   laborPrice: doublePrecision('labor_price'),
   oilLiters: doublePrecision('oil_liters'),
   oilSaleMode: text('oil_sale_mode').notNull().default('exact'),
+  freeFirstTwoLabor: integer('free_first_two_labor').notNull().default(1),
 });
 
 export const parts = pgTable('parts', {

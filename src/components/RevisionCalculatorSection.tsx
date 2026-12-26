@@ -39,6 +39,8 @@ import {
   formatKitAlternativeText,
   formatTmoHours,
   isConsultationOnlyModel,
+  defaultFreeFirstTwoLaborForModel,
+  getLaborPolicyTexts,
   isFreeLaborRevision,
   isInspectionOnlyRevision,
   isPartPricePending,
@@ -509,6 +511,8 @@ export function RevisionCalculatorSection({
         oilLiters: selectedModel.oil_liters,
         oilSaleMode: selectedModel.oil_sale_mode,
         tmoHours: tmoMap[`${selectedModel.id}_${revNum}`] ?? null,
+        modelName: selectedModel.name,
+        freeFirstTwoLabor: selectedModel.free_first_two_labor,
       }
     );
     const hasLinkedData =
@@ -531,6 +535,8 @@ export function RevisionCalculatorSection({
         oilLiters: selectedModel.oil_liters,
         oilSaleMode: selectedModel.oil_sale_mode,
         tmoHours: tmoMap[`${selectedModel.id}_${targetRevisionNumber}`] ?? null,
+        modelName: selectedModel.name,
+        freeFirstTwoLabor: selectedModel.free_first_two_labor,
       }
     );
     const hasLinkedParts =
@@ -805,7 +811,10 @@ export function RevisionCalculatorSection({
     ? getWarrantyStatusMeta(calculation.targetRevision)
     : null;
   const TargetStatusIcon = targetWarrantyMeta?.icon ?? ShieldCheck;
-  const laborTexts = LABOR_POLICY_TEXTS[language] || LABOR_POLICY_TEXTS.pt;
+  const selectedModelFreeFirstTwo = selectedModel
+    ? (selectedModel.free_first_two_labor ?? defaultFreeFirstTwoLaborForModel(selectedModel.name))
+    : true;
+  const laborTexts = getLaborPolicyTexts(language, selectedModelFreeFirstTwo);
   const canShowDownloadInfoBtn = Boolean(
     calculation && targetWarrantyMeta && selectedModelValue.trim().length > 0
   );
@@ -1427,7 +1436,11 @@ export function RevisionCalculatorSection({
                           {estimateDisplayTotal > 0
                             ? formatBRL(estimateDisplayTotal)
                             : isEstimateInspectionOnly
-                              ? isFreeLaborRevision(targetRevisionNumber)
+                              ? isFreeLaborRevision(
+                                  targetRevisionNumber,
+                                  selectedModel.name,
+                                  selectedModel.free_first_two_labor
+                                )
                                 ? 'Mão de obra gratuita'
                                 : 'Sob consulta'
                               : modelEstimate.hasPendingPrices
@@ -1443,7 +1456,11 @@ export function RevisionCalculatorSection({
                                   ? ` · + ${modelEstimate.pendingPriceCount} pend.`
                                   : ''
                               } · `}
-                          {isFreeLaborRevision(targetRevisionNumber)
+                          {isFreeLaborRevision(
+                            targetRevisionNumber,
+                            selectedModel.name,
+                            selectedModel.free_first_two_labor
+                          )
                             ? laborTexts.freeBadge
                             : modelEstimate.laborCost > 0
                               ? `${laborTexts.laborItemLabel}: ${formatBRL(modelEstimate.laborCost)}`

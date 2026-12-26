@@ -1,6 +1,7 @@
 import {
   type AppearanceClickSoundStyle,
   loadAppearancePreferences,
+  loadVisitorAppearancePreferences,
 } from './appearancePreferences';
 
 type AudioContextCtor = typeof AudioContext;
@@ -31,10 +32,30 @@ export const TAB_CLICK_SOUND_VOLUME = 0.045;
 export interface PlayTabClickOptions {
   /** Estilo explícito (ex.: prévia ao clicar em "Testar som"). */
   style?: AppearanceClickSoundStyle;
+  /** Escopo de leitura da preferência ('gestor' | 'visitor' | 'auto'). */
+  scope?: 'auto' | 'gestor' | 'visitor';
   /** Ignora a verificação de desativado ao testar explicitamente. */
   force?: boolean;
   /** Sobrescreve o volume padrão (clamp 0–0.2 para manter sempre baixo). */
   volume?: number;
+}
+
+function resolveSavedClickSoundStyle(
+  scope: 'auto' | 'gestor' | 'visitor' = 'auto'
+): AppearanceClickSoundStyle {
+  const resolvedScope =
+    scope === 'auto'
+      ? typeof window !== 'undefined' && !window.location.pathname.startsWith('/gestor')
+        ? 'visitor'
+        : 'gestor'
+      : scope;
+  if (resolvedScope === 'visitor') {
+    return loadVisitorAppearancePreferences().tabClickSoundStyle;
+  }
+  const prefs = loadAppearancePreferences();
+  return !prefs.tabClickSoundEnabled || prefs.tabClickSoundStyle === 'off'
+    ? 'off'
+    : prefs.tabClickSoundStyle;
 }
 
 function playSoftClick(ctx: AudioContext, now: number, peakGain: number): void {
@@ -182,12 +203,8 @@ function playPopClick(ctx: AudioContext, now: number, peakGain: number): void {
  * Deve ser chamado apenas a partir de interação do usuário (clique ou teclado).
  */
 export function playTabClickSound(options?: PlayTabClickOptions): boolean {
-  const prefs = loadAppearancePreferences();
   const chosenStyle: AppearanceClickSoundStyle =
-    options?.style ??
-    (!prefs.tabClickSoundEnabled || prefs.tabClickSoundStyle === 'off'
-      ? 'off'
-      : prefs.tabClickSoundStyle);
+    options?.style ?? resolveSavedClickSoundStyle(options?.scope);
 
   if (chosenStyle === 'off') {
     if (!options?.force) return false;

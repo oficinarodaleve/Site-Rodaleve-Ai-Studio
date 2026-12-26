@@ -111,6 +111,7 @@ export interface MotoModel {
   labor_price?: number | null;
   oil_liters?: number | null;
   oil_sale_mode?: OilSaleMode;
+  free_first_two_labor?: boolean;
 }
 
 export interface FaqItem {

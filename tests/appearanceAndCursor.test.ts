@@ -321,7 +321,7 @@ test('Opções de cursor do mouse (Pigmeu, Anel glass, Ponto vermelho, Seta clá
   assert.match(appearanceSrc, /Seta clássica Rodaleve/);
 
   const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
-  assert.match(appSrc, /cursorStyle=\{appearancePrefs\.cursorStyle\}/);
+  assert.match(appSrc, /cursorStyle=\{isGestor \? appearancePrefs\.cursorStyle : visitorPrefs\.cursorStyle\}/);
 });
 
 test('Página de login usa visual dark glass Rodaleve, foco visível, reduced-motion e preserva auth/SEO noindex', () => {

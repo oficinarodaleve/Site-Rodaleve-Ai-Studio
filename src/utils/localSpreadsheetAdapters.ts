@@ -244,21 +244,25 @@ export function adaptImportedRowsToBoxOrders(
   return rows.map((row) => {
     const c = row.cells;
     const emissaoRaw = cleanText(c.emissao);
-    const dataEntregaRaw = cleanText(c.dataEntrega);
-    const situacaoRaw = cleanText(c.situacaoApontamento);
-    const numeroOs = cleanText(c.numeroOs);
-    const tipoOs = cleanText(c.tipoOs);
-    const pessoa = cleanText(c.pessoa);
-    const modelo = cleanText(c.modelo);
-    const placa = cleanText(c.placa).toUpperCase();
+    const dataEntregaRaw = cleanText(c.dataEntrega || c.entrega || c.previsaoEntrega);
+    const situacaoRaw = cleanText(c.situacaoApontamento || c.situacao || c.statusBox);
+    const numeroOs = cleanText(c.numeroOs || c.numeroOS || c.os);
+    const tipoOs = cleanText(c.tipoOs || c.tipoOS || c.tipo);
+    const pessoa = cleanText(c.pessoa || c.cliente);
+    const modelo = cleanText(c.modelo || c.veiculo);
+    const rawPlaca = cleanText(c.placa).toUpperCase();
+    const rawChassi = cleanText(c.chassi || c.chassis || c.vin).toUpperCase();
+    const sanitizedVehicle = sanitizePlateAndChassi(rawPlaca, rawChassi);
+    const placa = sanitizedVehicle.plate || '';
+    const chassi = sanitizedVehicle.chassi || '';
     const consultor = cleanText(c.consultor);
-    const solicitacao = cleanText(c.solicitacaoCliente);
+    const solicitacao = cleanText(c.solicitacaoCliente || c.solicitacao);
     const tecnico = cleanText(c.tecnico);
-    const tmo = cleanText(c.tmoServico);
+    const tmo = cleanText(c.tmoServico || c.tmo);
 
-    const totalServico = parseBrazilianNumber(c.valorServico);
-    const totalMercadoria = parseBrazilianNumber(c.valorMercadoria);
-    const valorTotal = parseBrazilianNumber(c.valorTotal);
+    const totalServico = parseBrazilianNumber(c.valorServico ?? c.totalServico);
+    const totalMercadoria = parseBrazilianNumber(c.valorMercadoria ?? c.totalMercadoria);
+    const valorTotal = parseBrazilianNumber(c.valorTotal ?? c.valor);
 
     const deliveryDateIso = extractIsoDatePart(dataEntregaRaw);
     const deliveryTime = extractTimeHHMMPart(dataEntregaRaw);
@@ -292,11 +296,13 @@ export function adaptImportedRowsToBoxOrders(
       ...(previsaoEntrega ? { previsaoEntrega } : {}),
       ...(dataReferencia ? { dataReferencia } : {}),
       ...(emissaoRaw ? { emissao: formatSpreadsheetDateBR(emissaoRaw) } : {}),
+      ...(dataEntregaRaw ? { dataEntrega: formatSpreadsheetDateBR(dataEntregaRaw) } : {}),
       os: numeroOs || '—',
       tipo: tipoOs || '—',
       cliente: pessoa || '—',
       veiculo: modelo || '—',
       placa: placa || '—',
+      ...(chassi ? { chassi } : {}),
       consultor: consultor || '—',
       solicitacao: solicitacao || '—',
       tmo: tmo || '—',

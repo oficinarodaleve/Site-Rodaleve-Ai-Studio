@@ -23,6 +23,7 @@ import { sortModelsByDisplacement } from '../../utils/modelOrder';
 import {
   FREE_LABOR_MAX_REVISION,
   calculateOilItemLine,
+  defaultFreeFirstTwoLaborForModel,
   formatBRL,
   formatLitersPT,
   formatPartCodeDisplay,
@@ -191,6 +192,7 @@ export function TabLabor({
 
   // Drafts for selected model
   const [laborDraft, setLaborDraft] = useState('');
+  const [freeFirstTwoDraft, setFreeFirstTwoDraft] = useState(true);
   const [oilLitersDraft, setOilLitersDraft] = useState('');
   const [oilSaleModeDraft, setOilSaleModeDraft] = useState<OilSaleMode>('exact');
   const [primaryOilCodeDraft, setPrimaryOilCodeDraft] = useState('');
@@ -274,6 +276,11 @@ export function TabLabor({
   useEffect(() => {
     if (!selectedModel) return;
     setLaborDraft(formatMoneyInput(normalizeLaborPrice(selectedModel.labor_price)));
+    setFreeFirstTwoDraft(
+      selectedModel.free_first_two_labor !== undefined
+        ? Boolean(selectedModel.free_first_two_labor)
+        : defaultFreeFirstTwoLaborForModel(selectedModel.name)
+    );
     setOilLitersDraft(formatLitersInput(selectedModel.oil_liters));
     setOilSaleModeDraft(normalizeOilSaleMode(selectedModel.oil_sale_mode));
     setPrimaryOilCodeDraft(savedPrimaryOilCode);
@@ -326,6 +333,18 @@ export function TabLabor({
     const savedLabor = normalizeLaborPrice(selectedModel.labor_price);
     return !parsedLabor.valid || parsedLabor.value !== savedLabor;
   }, [selectedModel, parsedLabor]);
+
+  const savedFreeFirstTwo = useMemo(() => {
+    if (!selectedModel) return true;
+    return selectedModel.free_first_two_labor !== undefined
+      ? Boolean(selectedModel.free_first_two_labor)
+      : defaultFreeFirstTwoLaborForModel(selectedModel.name);
+  }, [selectedModel]);
+
+  const freeFirstTwoDirty = useMemo(() => {
+    if (!selectedModel) return false;
+    return freeFirstTwoDraft !== savedFreeFirstTwo;
+  }, [selectedModel, freeFirstTwoDraft, savedFreeFirstTwo]);
 
   const oilPriceDirty = useMemo(() => {
     if (!selectedOilPart) return false;
@@ -388,6 +407,7 @@ export function TabLabor({
   const hasUnsavedChanges =
     modelOilDirty ||
     laborDirty ||
+    freeFirstTwoDirty ||
     oilPriceDirty ||
     dirtyOilRevNumbers.length > 0 ||
     dirtyTmoRevNumbers.length > 0;
@@ -478,17 +498,20 @@ export function TabLabor({
         if (!res.ok) throw new Error(json.error || 'Erro ao salvar óleo do modelo.');
       }
 
-      // 2) Update labor_price on model
-      if (laborDirty) {
+      // 2) Update labor_price and free_first_two_labor on model
+      if (laborDirty || freeFirstTwoDirty) {
         const res =
-          parsedLabor.value === null
+          parsedLabor.value === null && !freeFirstTwoDirty
             ? await adminFetch(`/api/admin/models/${selectedModel.id}/labor`, {
                 method: 'DELETE',
               })
             : await adminFetch(`/api/admin/models/${selectedModel.id}/labor`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ labor_price: parsedLabor.value }),
+                body: JSON.stringify({
+                  ...(laborDirty ? { labor_price: parsedLabor.value } : {}),
+                  free_first_two_labor: freeFirstTwoDraft,
+                }),
               });
         const json = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(json.error || 'Erro ao salvar mão de obra.');
@@ -899,7 +922,9 @@ export function TabLabor({
 
                 <label className="mt-3 block">
                   <span className="block text-[11px] font-semibold text-ink-muted">
-                    Valor cobrado a partir da 3ª revisão (R$)
+                    {freeFirstTwoDraft
+                      ? 'Valor cobrado a partir da 3ª revisão (R$)'
+                      : 'Valor cobrado desde a 1ª revisão (R$)'}
                   </span>
                   <div className="mt-1 flex items-center gap-2">
                     <span className="text-xs font-bold text-ink-muted">R$</span>
@@ -918,11 +943,43 @@ export function TabLabor({
                     />
                   </div>
                 </label>
+
+                <label className="mt-3 flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2 text-xs">
+                  <div className="min-w-0">
+                    <span className="block font-bold text-ink">1ª/2ª gratuita</span>
+                    <span className="block text-[10px] text-ink-muted">
+                      {freeFirstTwoDraft
+                        ? 'Ativada: mão de obra cobrada a partir da 3ª revisão'
+                        : 'Desativada: cobra mão de obra desde a 1ª revisão'}
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    aria-label="1ª/2ª gratuita"
+                    checked={freeFirstTwoDraft}
+                    onChange={(e) => setFreeFirstTwoDraft(e.target.checked)}
+                    className="h-4 w-4 shrink-0 cursor-pointer accent-[#C8102E]"
+                  />
+                </label>
               </div>
 
               <div className="mt-3 rounded-lg border border-border bg-card px-3 py-2 text-[11px] leading-snug text-ink-muted">
-                <strong className="text-ink">1ª e 2ª revisão: gratuita (desabilitada / R$ 0,00).</strong>{' '}
-                O valor acima é somado automaticamente <strong className="text-brand-text">somente da 3ª revisão em diante</strong>.
+                {freeFirstTwoDraft ? (
+                  <>
+                    <strong className="text-ink">
+                      1ª e 2ª revisão: gratuita (desabilitada / R$ 0,00).
+                    </strong>{' '}
+                    O valor acima é somado automaticamente{' '}
+                    <strong className="text-brand-text">somente da 3ª revisão em diante</strong>.
+                  </>
+                ) : (
+                  <>
+                    <strong className="text-brand-text">
+                      1ª/2ª gratuita desativada para este modelo:
+                    </strong>{' '}
+                    o valor acima é cobrado desde a <strong className="text-ink">1ª revisão</strong>.
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -958,7 +1015,11 @@ export function TabLabor({
                 </thead>
                 <tbody className="divide-y divide-border/70">
                   {orderedRevisionNumbers.map((revNum) => {
-                    const isFree = isFreeLaborRevision(revNum);
+                    const isFree = isFreeLaborRevision(
+                      revNum,
+                      selectedModel.name,
+                      freeFirstTwoDraft
+                    );
                     const tmoVal = tmoDrafts[revNum] ?? '';
                     const parsedTmo = parseTmoInput(tmoVal);
                     const revOilCode = revOilCodeDrafts[revNum] || '';
@@ -1000,7 +1061,7 @@ export function TabLabor({
                           ) : (
                             <span className="inline-flex w-36 items-center rounded-lg border border-brand/25 bg-brand-soft/60 px-2.5 py-1 text-[11px] font-bold text-brand-text tabular-nums">
                               {activeLaborNumber !== null
-                                ? `${formatBRL(activeLaborNumber)} (3ª+)`
+                                ? `${formatBRL(activeLaborNumber)} (${freeFirstTwoDraft ? '3ª+' : '1ª+'})`
                                 : 'Não definido'}
                             </span>
                           )}
@@ -1062,7 +1123,9 @@ export function TabLabor({
               </table>
             </div>
             <div className="border-t border-border/70 bg-surface/40 px-3.5 py-2 text-[10px] text-ink-muted">
-              Atenção: a 1ª e a 2ª revisão mantêm mão de obra gratuita (desabilitada) conforme regra de {FREE_LABOR_MAX_REVISION} revisões gratuitas do manual Honda.
+              {freeFirstTwoDraft
+                ? `Atenção: a 1ª e a 2ª revisão mantêm mão de obra gratuita (desabilitada) conforme regra de ${FREE_LABOR_MAX_REVISION} revisões gratuitas do manual Honda.`
+                : 'Atenção: 1ª/2ª gratuita desativada para este modelo — mão de obra cobrada desde a 1ª revisão.'}
             </div>
           </div>
         )}
@@ -1114,7 +1177,8 @@ export function TabLabor({
                     <th className="px-4 py-2">Modelo</th>
                     <th className="px-3 py-2 whitespace-nowrap">Óleo</th>
                     <th className="px-3 py-2 whitespace-nowrap">Modo</th>
-                    <th className="px-3 py-2 text-right whitespace-nowrap">M.O. (3ª+)</th>
+                    <th className="px-3 py-2 text-right whitespace-nowrap">M.O.</th>
+                    <th className="px-3 py-2 text-center whitespace-nowrap">1ª/2ª Grátis</th>
                     <th className="px-3 py-2 text-center whitespace-nowrap">TMOs</th>
                   </tr>
                 </thead>
@@ -1123,6 +1187,10 @@ export function TabLabor({
                     const labor = normalizeLaborPrice(m.labor_price);
                     const liters = normalizeOilLiters(m.oil_liters);
                     const mode = normalizeOilSaleMode(m.oil_sale_mode);
+                    const modelFreeFirstTwo =
+                      m.free_first_two_labor !== undefined
+                        ? Boolean(m.free_first_two_labor)
+                        : defaultFreeFirstTwoLaborForModel(m.name);
                     const tmoCount = orderedRevisionNumbers.filter(
                       (rev) => normalizeTmoHours(savedTmoMap[`${m.id}_${rev}`]) !== null
                     ).length;
@@ -1153,6 +1221,17 @@ export function TabLabor({
                         </td>
                         <td className="px-3 py-2 text-right font-semibold text-ink tabular-nums whitespace-nowrap">
                           {labor !== null ? formatBRL(labor) : '—'}
+                        </td>
+                        <td className="px-3 py-2 text-center whitespace-nowrap">
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                              modelFreeFirstTwo
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-brand-soft text-brand-text'
+                            }`}
+                          >
+                            {modelFreeFirstTwo ? 'Gratuita' : 'Desde 1ª'}
+                          </span>
                         </td>
                         <td className="px-3 py-2 text-center text-ink-muted tabular-nums whitespace-nowrap">
                           {tmoCount}/{orderedRevisionNumbers.length}

@@ -378,6 +378,28 @@ service cloud.firestore {
           && (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() <= 120))
           && (data.updatedAt is timestamp || data.updatedAt is string)
         ) || (
+          configId == 'comissoes_bonificacoes'
+          && data.keys().hasAll(['configId', 'updatedAt'])
+          && data.keys().hasOnly([
+            'configId', 'salarioAtual', 'salariosPorConsultor', 'metaPecas', 'metaMaoObra',
+            'percentuaisPecas', 'percentuaisMaoObra', 'dsrPercentual', 'bonificacoesProdutos',
+            'extraPneus', 'extraAcessorios', 'updatedByUid', 'updatedByName', 'updatedAt'
+          ])
+          && data.configId is string && data.configId == configId
+          && (!('salarioAtual' in data) || data.salarioAtual == null || (data.salarioAtual is number && data.salarioAtual >= 0 && data.salarioAtual <= 1000000))
+          && (!('salariosPorConsultor' in data) || (data.salariosPorConsultor is map && data.salariosPorConsultor.size() <= 100))
+          && (!('metaPecas' in data) || data.metaPecas == null || (data.metaPecas is number && data.metaPecas >= 0 && data.metaPecas <= 100000000))
+          && (!('metaMaoObra' in data) || data.metaMaoObra == null || (data.metaMaoObra is number && data.metaMaoObra >= 0 && data.metaMaoObra <= 100000000))
+          && (!('percentuaisPecas' in data) || data.percentuaisPecas is map)
+          && (!('percentuaisMaoObra' in data) || data.percentuaisMaoObra is map)
+          && (!('dsrPercentual' in data) || data.dsrPercentual == null || (data.dsrPercentual is number && data.dsrPercentual >= 0 && data.dsrPercentual <= 200))
+          && (!('bonificacoesProdutos' in data) || (data.bonificacoesProdutos is list && data.bonificacoesProdutos.size() <= 200))
+          && (!('extraPneus' in data) || data.extraPneus is map)
+          && (!('extraAcessorios' in data) || data.extraAcessorios is map)
+          && (!('updatedByUid' in data) || (data.updatedByUid is string && data.updatedByUid.size() <= 128))
+          && (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() <= 120))
+          && (data.updatedAt is timestamp || data.updatedAt is string)
+        ) || (
           data.keys().hasAll(['configId', 'box', 'relatorio', 'seguradoras', 'updatedAt'])
           && data.keys().hasOnly(['configId', 'box', 'relatorio', 'seguradoras', 'updatedByUid', 'updatedByName', 'updatedAt'])
           && data.configId is string && data.configId == configId && isValidId(data.configId)

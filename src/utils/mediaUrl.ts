@@ -15,14 +15,15 @@ export const DEFAULT_UNIT_HOURS_SCHEMA = 'Mo-Fr 07:36-18:24';
 export function getLocalWebpSiblingUrl(rawUrl?: string | null): string | undefined {
   const clean = String(rawUrl || '').trim();
   if (!clean) return undefined;
-  if (/^\/(uploads|images)\/[^/?#]+\.(png|jpe?g)$/i.test(clean)) {
-    return clean.replace(/\.(png|jpe?g)$/i, '.webp');
+  const noHashOrQuery = clean.split(/[?#]/)[0];
+  if (/^\/(uploads|images)\/.+\.(png|jpe?g)$/i.test(noHashOrQuery)) {
+    return noHashOrQuery.replace(/\.(png|jpe?g)$/i, '.webp');
   }
-  if (/^\/assets\/aistudio\/WhatsApp_Image_2026-12-03_at_11\.54\.27_df3bc791\.jpe?g$/i.test(clean)) {
-    return clean.replace(/\.jpe?g$/i, '.webp');
+  if (/^\/assets\/aistudio\/WhatsApp_Image_2026-12-03_at_11\.54\.27_df3bc791\.jpe?g$/i.test(noHashOrQuery)) {
+    return noHashOrQuery.replace(/\.jpe?g$/i, '.webp');
   }
-  if (/^\/src\/assets\/images\/moto_[^/?#]+\.jpe?g$/i.test(clean)) {
-    return clean.replace(/\.jpe?g$/i, '.webp');
+  if (/^\/src\/assets\/images\/moto_[^/?#]+\.jpe?g$/i.test(noHashOrQuery)) {
+    return noHashOrQuery.replace(/\.jpe?g$/i, '.webp');
   }
   return undefined;
 }
@@ -56,7 +57,7 @@ export function isOfficialOrDevOrigin(origin?: string): boolean {
 }
 
 /**
- * Converte caminhos relativos de mídia (`/uploads/...` ou `/assets/aistudio/...`)
+ * Converte caminhos relativos de mídia (`/uploads/...`, `/images/...` ou `/assets/aistudio/...`)
  * para a URL absoluta da origem oficial do AI Studio (`https://oficinarodaleve.ai.studio/...`).
  */
 const bundledMotoImages = typeof window !== 'undefined'
@@ -65,37 +66,44 @@ const bundledMotoImages = typeof window !== 'undefined'
 const bundledMotoByName = Object.fromEntries(Object.entries(bundledMotoImages).map(([path, url]) => [path.split('/').pop(), url]));
 export function toRemoteOfficialMediaUrl(rawUrl?: string | null): string {
   const trimmed = String(rawUrl || '').trim();
-  if (!trimmed) return ''; const motoFile = trimmed.split('/').pop()?.split('?')[0].replace(/\.jpe?g$/i, '.webp'); if (motoFile && bundledMotoByName[motoFile]) return bundledMotoByName[motoFile];
+  if (!trimmed) return '';
+  const motoFile = trimmed.split('/').pop()?.split('?')[0].replace(/\.jpe?g$/i, '.webp');
+  if (motoFile && bundledMotoByName[motoFile]) return bundledMotoByName[motoFile];
   if (/^https?:\/\//i.test(trimmed) || /^data:image\//i.test(trimmed)) {
     return trimmed;
   }
-  if (trimmed.startsWith('/uploads/') || trimmed.startsWith('/assets/aistudio/')) {
+  if (
+    trimmed.startsWith('/uploads/') ||
+    trimmed.startsWith('/images/') ||
+    trimmed.startsWith('/assets/aistudio/')
+  ) {
     return `${OFFICIAL_PUBLIC_ORIGIN}${trimmed}`;
   }
   return trimmed;
 }
 
 /**
- * Resolve caminhos `/uploads/...` para URL absoluta quando `forceRemote` é verdadeiro
- * (ex.: bootstrap remoto ou fallback de `onError`).
- * Quando os arquivos estão presentes em `public/uploads/` no build estático, mantém o caminho
- * relativo para carregamento instantâneo e zero dependência de rede externa.
+ * Resolve caminhos `/uploads/...`, `/images/...` e `/assets/aistudio/...` respeitando `BASE_URL`
+ * em builds estáticos (ex.: GitHub Pages) ou convertendo para `OFFICIAL_PUBLIC_ORIGIN` com `forceRemote`.
  */
 export function resolvePublicMediaUrl(
   rawUrl?: string | null,
   options?: { forceRemote?: boolean; fallbackOrigin?: string }
 ): string {
   const trimmed = String(rawUrl || '').trim();
-  if (!trimmed) return ''; const motoFile = trimmed.split('/').pop()?.split('?')[0].replace(/\.jpe?g$/i, '.webp'); if (motoFile && bundledMotoByName[motoFile]) return bundledMotoByName[motoFile];
+  if (!trimmed) return '';
+  const motoFile = trimmed.split('/').pop()?.split('?')[0].replace(/\.jpe?g$/i, '.webp');
+  if (motoFile && bundledMotoByName[motoFile]) return bundledMotoByName[motoFile];
   if (/^https?:\/\//i.test(trimmed) || /^data:image\//i.test(trimmed)) {
     return trimmed;
   }
   const baseOrigin = (options?.fallbackOrigin || OFFICIAL_PUBLIC_ORIGIN).replace(/\/+$/, '');
-  if (trimmed.startsWith('/uploads/')) {
-    return options?.forceRemote ? `${baseOrigin}${trimmed}` : trimmed;
-  }
-  if (trimmed.startsWith('/assets/aistudio/')) {
-    return options?.forceRemote ? `${baseOrigin}${trimmed}` : trimmed;
+  if (
+    trimmed.startsWith('/uploads/') ||
+    trimmed.startsWith('/images/') ||
+    trimmed.startsWith('/assets/aistudio/')
+  ) {
+    return options?.forceRemote ? `${baseOrigin}${trimmed}` : withBasePath(trimmed);
   }
   return trimmed;
 }

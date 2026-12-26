@@ -402,7 +402,7 @@
     },
     "InternalConfigDoc": {
       "title": "InternalConfigDoc",
-      "description": "Internal staff configuration document, including active data source modes per tab.",
+      "description": "Internal staff configuration document, including active data source modes per tab, history settings, and comissões/bonificações settings.",
       "type": "object",
       "properties": {
         "configId": {
@@ -425,6 +425,16 @@
           "type": "string",
           "maxLength": 30
         },
+        "salarioAtual": { "type": "number" },
+        "salariosPorConsultor": { "type": "object" },
+        "metaPecas": { "type": "number" },
+        "metaMaoObra": { "type": "number" },
+        "percentuaisPecas": { "type": "object" },
+        "percentuaisMaoObra": { "type": "object" },
+        "dsrPercentual": { "type": "number" },
+        "bonificacoesProdutos": { "type": "array" },
+        "extraPneus": { "type": "object" },
+        "extraAcessorios": { "type": "object" },
         "updatedByUid": {
           "type": "string",
           "maxLength": 128

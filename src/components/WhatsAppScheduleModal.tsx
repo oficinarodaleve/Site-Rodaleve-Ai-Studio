@@ -11,7 +11,9 @@ import {
   formatKitAlternativeText,
   formatLitersPT,
   formatTmoHours,
+  defaultFreeFirstTwoLaborForModel,
   getLaborBadgeText,
+  getLaborPolicyTexts,
   isFreeLaborRevision,
   isInspectionOnlyRevision,
   isPartPricePending,
@@ -138,9 +140,11 @@ export function WhatsAppScheduleModal({
     [summary, selectedOptionalCodes, isInspectionOnly]
   );
 
-  const isFreeLabor = isFreeLaborRevision(revisionNumber);
-  const laborTexts = LABOR_POLICY_TEXTS[language] || LABOR_POLICY_TEXTS.pt;
-  const laborBadgeText = getLaborBadgeText(revisionNumber, language);
+  const freeFirstTwo =
+    model.free_first_two_labor ?? defaultFreeFirstTwoLaborForModel(model.name);
+  const isFreeLabor = isFreeLaborRevision(revisionNumber, model.name, freeFirstTwo);
+  const laborTexts = getLaborPolicyTexts(language, freeFirstTwo);
+  const laborBadgeText = getLaborBadgeText(revisionNumber, language, model.name, freeFirstTwo);
 
   const handleConfirmSend = async () => {
     if (sending) return;

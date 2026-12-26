@@ -14,8 +14,14 @@ import { PanelSeoHeadSync, SeoHeadSync } from './components/SeoHeadSync';
 import {
   APPEARANCE_CHANGE_EVENT,
   type AppearancePreferences,
+  DEFAULT_APPEARANCE_PREFERENCES,
+  VISITOR_APPEARANCE_CHANGE_EVENT,
+  type VisitorAppearancePreferences,
   applyAppearancePreferences,
   loadAppearancePreferences,
+  loadVisitorAppearancePreferences,
+  resolveVisitorIsDark,
+  saveVisitorAppearancePreferences,
 } from './utils/appearancePreferences';
 import { fetchWithRetry, normalizePublicBootstrapData } from './utils/bootstrapNormalize';
 import {
@@ -177,13 +183,12 @@ export default function App() {
   const [publicData, setPublicData] = useState<PublicBootstrapData | null>(initialBootstrap.data);
   const [loading, setLoading] = useState<boolean>(() => !initialBootstrap.data);
   const [error, setError] = useState<string | null>(null);
-  const [darkMode, setDarkMode] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    try {
-      return window.localStorage?.getItem('rodaleve_theme') === 'dark';
-    } catch {
-      return false;
-    }
+  const [visitorPrefs, setVisitorPrefs] = useState<VisitorAppearancePreferences>(() =>
+    loadVisitorAppearancePreferences()
+  );
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return window.matchMedia('(prefers-color-scheme: dark)').matches;
   });
   const [appearancePrefs, setAppearancePrefs] = useState<AppearancePreferences>(() =>
     loadAppearancePreferences()
@@ -607,14 +612,30 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const syncAppearance = () => setAppearancePrefs(loadAppearancePreferences());
+    const syncAppearance = () => {
+      setAppearancePrefs(loadAppearancePreferences());
+      setVisitorPrefs(loadVisitorAppearancePreferences());
+    };
     window.addEventListener(APPEARANCE_CHANGE_EVENT, syncAppearance);
+    window.addEventListener(VISITOR_APPEARANCE_CHANGE_EVENT, syncAppearance);
     window.addEventListener('storage', syncAppearance);
     return () => {
       window.removeEventListener(APPEARANCE_CHANGE_EVENT, syncAppearance);
+      window.removeEventListener(VISITOR_APPEARANCE_CHANGE_EVENT, syncAppearance);
       window.removeEventListener('storage', syncAppearance);
     };
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+    setSystemPrefersDark(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  const visitorIsDark = resolveVisitorIsDark(visitorPrefs.theme, systemPrefersDark);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -628,37 +649,33 @@ export default function App() {
       ? false
       : isGestorRoute
         ? appearancePrefs.gestorTheme === 'dark'
-        : darkMode;
+        : visitorIsDark;
     if (isDarkActive) {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
     }
-    applyAppearancePreferences(appearancePrefs, { isDarkActive });
-    try {
-      window.localStorage?.setItem('rodaleve_theme', darkMode ? 'dark' : 'light');
-    } catch {
-      // Ignora bloqueio de storage em iframe/sandbox
-    }
-  }, [darkMode, route, appearancePrefs]);
-
-  useEffect(() => {
-    const normalizedPath = route.replace(/\/+$/, '');
-    const isGestorRoute = route.startsWith('/gestor');
-    const isStandaloneLightRoute =
-      normalizedPath === '/box' ||
-      normalizedPath === '/relatorio' ||
-      normalizedPath === '/seguradoras';
-    const isDarkActive = isStandaloneLightRoute
-      ? false
-      : isGestorRoute
-        ? appearancePrefs.gestorTheme === 'dark'
-        : darkMode;
+    const surfacePrefs: AppearancePreferences = isGestorRoute
+      ? appearancePrefs
+      : {
+          ...DEFAULT_APPEARANCE_PREFERENCES,
+          cursorStyle: visitorPrefs.cursorStyle,
+          customCursorEnabled: visitorPrefs.cursorStyle !== 'off',
+          tabClickSoundStyle: visitorPrefs.tabClickSoundStyle,
+          tabClickSoundEnabled: visitorPrefs.tabClickSoundStyle !== 'off',
+        };
     if (!isDarkActive) {
       applyVisualAppearanceTokens(publicData?.visual_builder, publicData?.extra_config);
     }
-    applyAppearancePreferences(appearancePrefs, { isDarkActive });
-  }, [publicData?.visual_builder, publicData?.extra_config, appearancePrefs, route, darkMode]);
+    applyAppearancePreferences(surfacePrefs, { isDarkActive });
+  }, [
+    route,
+    appearancePrefs,
+    visitorPrefs,
+    visitorIsDark,
+    publicData?.visual_builder,
+    publicData?.extra_config,
+  ]);
 
   useEffect(() => {
     const isGestorRoute = route.startsWith('/gestor');
@@ -837,9 +854,13 @@ export default function App() {
   return (
     <>
       <PigmeuCursor
-        enabled={appearancePrefs.customCursorEnabled && appearancePrefs.cursorStyle !== 'off'}
-        cursorStyle={appearancePrefs.cursorStyle}
-        animationsEnabled={appearancePrefs.animationsEnabled}
+        enabled={
+          isGestor
+            ? appearancePrefs.customCursorEnabled && appearancePrefs.cursorStyle !== 'off'
+            : visitorPrefs.cursorStyle !== 'off'
+        }
+        cursorStyle={isGestor ? appearancePrefs.cursorStyle : visitorPrefs.cursorStyle}
+        animationsEnabled={isGestor ? appearancePrefs.animationsEnabled : true}
       />
       {!isBox && !isRelatorio && !isSeguradoras && !isGestor && !isLogin && (
         <SeoHeadSync
@@ -1102,8 +1123,12 @@ export default function App() {
             currentPath={route}
             language={language}
             onChangeLanguage={handleChangeLanguage}
-            darkMode={darkMode}
-            onToggleDarkMode={() => setDarkMode((prev) => !prev)}
+            darkMode={visitorIsDark}
+            onToggleDarkMode={() =>
+              saveVisitorAppearancePreferences({
+                theme: visitorIsDark ? 'light' : 'dark',
+              })
+            }
             onNavigate={navigate}
             authUser={authUser}
             isAdminLoggedIn={isAdminLoggedIn}

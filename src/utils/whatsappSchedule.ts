@@ -10,6 +10,8 @@ import {
   formatLitersPT,
   formatPartQuantity,
   formatTmoHours,
+  defaultFreeFirstTwoLaborForModel,
+  getLaborPolicyTexts,
   isFreeLaborRevision,
   isInspectionOnlyRevision,
   isPartPricePending,
@@ -90,7 +92,10 @@ export function buildWhatsAppScheduleMessage({
       : includeOptionals
         ? summary.totalWithOptionals
         : summary.totalWithoutOptionals;
-  const isFreeLabor = isFreeLaborRevision(revisionNumber);
+  const freeFirstTwo =
+    model.free_first_two_labor ?? defaultFreeFirstTwoLaborForModel(model.name);
+  const isFreeLabor = isFreeLaborRevision(revisionNumber, model.name, freeFirstTwo);
+  const laborTexts = getLaborPolicyTexts('pt', freeFirstTwo);
 
   const lines: string[] = [
     `Olá, Rodaleve! Gostaria de agendar a *${revDisplay}* da minha *${displayModelName.toUpperCase()}* na unidade de *${unitCity}*.`,
@@ -162,7 +167,7 @@ export function buildWhatsAppScheduleMessage({
   }
 
   if (!isFreeLabor && summary.laborCost > 0) {
-    lines.push(`• Mão de obra (a partir da 3.ª revisão): ${formatBRL(summary.laborCost)}`);
+    lines.push(`• ${laborTexts.laborItemLabel}: ${formatBRL(summary.laborCost)}`);
     lines.push('');
   }
 
@@ -189,8 +194,8 @@ export function buildWhatsAppScheduleMessage({
   }
   lines.push(
     isFreeLabor
-      ? '_Mão de obra gratuita: 1.ª e 2.ª revisão (conforme manual)._'
-      : '_Mão de obra cobrada conforme tabela / manual. Solicito confirmação de horário para agendamento prévio._'
+      ? `_${laborTexts.freeBadge}._`
+      : `_${laborTexts.paidBadge}. Solicito confirmação de horário para agendamento prévio._`
   );
 
   const cleanSiteUrl = (siteUrl || '').trim().replace(/\/+$/, '');

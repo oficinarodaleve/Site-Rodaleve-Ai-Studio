@@ -21,9 +21,19 @@ const DB_NAME = 'rodaleve_staff_photos_cache_v1';
 const DB_VERSION = 1;
 const STORE_PHOTOS = 'staff_photos';
 export const STAFF_PHOTOS_FALLBACK_STORAGE_KEY = 'rodaleve_staff_photos_fallback_v1';
+export const STAFF_PHOTO_CACHE_UPDATED_EVENT = 'rodaleve-staff-photo-cache-updated';
 export const MAX_CACHED_STAFF_PHOTO_BYTES = 350_000;
 
 const memoryPhotoStore = new Map<string, CachedStaffPhotoEntry>();
+
+export function notifyStaffPhotoCacheUpdated(): void {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+  try {
+    window.dispatchEvent(new Event(STAFF_PHOTO_CACHE_UPDATED_EVENT));
+  } catch {
+    // ignore event errors
+  }
+}
 
 function hasIndexedDb(): boolean {
   return typeof indexedDB !== 'undefined' && indexedDB !== null;
@@ -323,6 +333,7 @@ export function saveStaffPhotoToCacheSync(input: {
   current[merged.photoKey] = merged;
   writeFallbackStorageMap(current);
   void idbPutStaffPhotos([merged]);
+  notifyStaffPhotoCacheUpdated();
   return merged;
 }
 
@@ -367,6 +378,7 @@ export function deleteStaffPhotoFromCacheSync(ref: StaffPhotoLookupRef): void {
   if (keysToDelete.length > 0) {
     writeFallbackStorageMap(current);
     void idbDeleteStaffPhotos(keysToDelete);
+    notifyStaffPhotoCacheUpdated();
   }
 }
 
@@ -424,6 +436,7 @@ export function syncStaffTeamPhotosToCacheSync(
   if (changed) {
     writeFallbackStorageMap(current);
     void idbPutStaffPhotos(toPersistIdb);
+    notifyStaffPhotoCacheUpdated();
   }
 }
 
@@ -434,6 +447,7 @@ export function loadAllCachedStaffPhotosSync(): Record<string, CachedStaffPhotoE
 export async function loadAllCachedStaffPhotos(): Promise<Record<string, CachedStaffPhotoEntry>> {
   const merged = getAllEntriesSync();
   const idbList = await idbGetAllStaffPhotos();
+  let loadedFromIdb = false;
   if (idbList) {
     for (const entry of idbList) {
       if (entry && typeof entry.photoKey === 'string' && sanitizeStaffPhotoSourceUrl(entry.photoDataUrl)) {
@@ -443,9 +457,13 @@ export async function loadAllCachedStaffPhotos(): Promise<Record<string, CachedS
         } else {
           merged[entry.photoKey] = entry;
           memoryPhotoStore.set(entry.photoKey, entry);
+          loadedFromIdb = true;
         }
       }
     }
+  }
+  if (loadedFromIdb) {
+    notifyStaffPhotoCacheUpdated();
   }
   return merged;
 }
@@ -500,13 +518,22 @@ export function findCachedStaffPhoto(
     if (byExactName) return byExactName;
 
     if (nameNorm.length >= 4) {
+      const targetTokens = nameNorm.split(' ').filter((t) => t.length >= 3);
       const partialMatches = entries.filter((e) => {
         if (!sanitizeStaffPhotoSourceUrl(e.photoDataUrl)) return false;
-        const pName = normalizePersonKey(e.name);
-        if (!pName) return false;
-        if (pName.startsWith(nameNorm) || nameNorm.startsWith(pName)) return true;
-        const tokens = pName.split(' ').filter((t) => t.length >= 4);
-        return tokens.some((t) => t === nameNorm || t.startsWith(nameNorm));
+        const candidates = [e.name, ...(e.microworkAliases || [])]
+          .map((c) => normalizePersonKey(c))
+          .filter(Boolean);
+        return candidates.some((cand) => {
+          if (cand.startsWith(nameNorm) || nameNorm.startsWith(cand)) return true;
+          const candTokens = cand.split(' ').filter((t) => t.length >= 3);
+          if (candTokens.length >= 2 && targetTokens.length >= 2) {
+            const shorter = candTokens.length <= targetTokens.length ? candTokens : targetTokens;
+            const longer = candTokens.length <= targetTokens.length ? targetTokens : candTokens;
+            if (shorter.every((t) => longer.includes(t))) return true;
+          }
+          return candTokens.some((t) => t.length >= 4 && (t === nameNorm || t.startsWith(nameNorm)));
+        });
       });
       if (partialMatches.length === 1) return partialMatches[0];
     }

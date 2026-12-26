@@ -68,7 +68,9 @@ import {
 } from '../../utils/importCoverage';
 
 interface LocalExcelImportSectionProps {
-  children?: React.ReactNode;  tabKey: LocalImportTabKey;
+  children?: React.ReactNode;
+  tabKey: LocalImportTabKey;
+  titleSuffix?: string;
   variant?: 'slate' | 'glass';
   externalState?: TabImportState;
   externalHydrated?: boolean;
@@ -113,7 +115,9 @@ function formatLastImportDateTime(iso: string | null): string {
 
 export function LocalExcelImportSection({
   tabKey,
-  children, variant = 'slate',
+  titleSuffix,
+  children,
+  variant = 'slate',
   externalState,
   externalHydrated,
   defaultExpanded = false,
@@ -1034,7 +1038,7 @@ export function LocalExcelImportSection({
           <div className="flex flex-wrap items-center gap-2">
             <FileSpreadsheet className="h-4.5 w-4.5 shrink-0 text-[#C8102E]" />
             <h2 className={`text-sm font-bold tracking-tight sm:text-base ${valueTextClass}`}>
-              Importação Compartilhada MicroWork — {tabName}
+              Importação Compartilhada MicroWork — {tabName}{titleSuffix ? ` ${titleSuffix}` : ''}
             </h2>
             {renderCloudBadge()}
             {!panelExpanded && (

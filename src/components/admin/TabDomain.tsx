@@ -35,8 +35,8 @@ export function TabDomain({ seo, onSaved, onToast, onExportZip, exportingZip, on
   const saveDecision = async () => {
     setSaving(true);
     const domain_config = { ...config, custom_domain_url: OFFICIAL_URL, domain_type: 'subdomain' as const, dns_status: 'pending' as const, dns_status_label: 'Pendente: CNAME oficina no cPanel', dns_detail: 'Criar no cPanel: CNAME oficina -> ' + CNAME_TARGET + '. Não mexer no DNS principal, MX ou TXT.', updated_at: new Date().toISOString() };
-    const payload = applyOfficialDomainToSeo({ ...seo, domain_config });
-    saveGestorDraftCache({ seo: payload });
+    const payload = applyOfficialDomainToSeo(seo, domain_config);
+    saveGestorDraftCache('seo', payload);
     try {
       const res = await adminFetch('/api/admin/seo', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
       if (!isJsonResponse(res)) { markStaticHostMode(); onToast('success', 'Decisão salva neste navegador (host estático).'); return; }

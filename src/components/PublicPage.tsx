@@ -22,7 +22,9 @@ import {
   Lock,
   LogOut,
   MapPin,
+  Monitor,
   Moon,
+  MousePointer,
   Move,
   Paintbrush,
   RotateCcw,
@@ -30,6 +32,8 @@ import {
   ShieldCheck,
   Sun,
   UserCheck,
+  Volume2,
+  VolumeX,
   Wrench,
   X,
   ZoomIn,
@@ -63,7 +67,6 @@ import {
 } from '../utils/htmlTargets';
 import {
   ComputedRevisionSummary,
-  LABOR_POLICY_TEXTS,
   collectOptionalRecommendations,
   computeModelRevision,
   computeRevisionTotalWithSelectedOptionals,
@@ -74,6 +77,7 @@ import {
   formatPartQuantity,
   formatTmoHours,
   getLaborBadgeText,
+  getLaborPolicyTexts,
   isConsultationOnlyModel,
   isFreeLaborRevision,
   isInspectionOnlyRevision,
@@ -128,6 +132,7 @@ import {
   DEFAULT_OFFICIAL_LOGO_REMOTE_URL,
   getLocalWebpSiblingUrl, getResponsiveUploadImage, HERO_FACADE_SRC, HERO_FACADE_SRCSET, isHeroFacadeUrl,
   resolveOffRoadModelLocalImage,
+  resolvePublicMediaUrl,
   toRemoteOfficialMediaUrl,
 } from '../utils/mediaUrl';
 import { CookieConsentBanner, triggerOpenCookieBanner } from './CookieConsentBanner';
@@ -178,6 +183,18 @@ import {
 } from '../utils/i18n';
 import { CrfDisplacementButtons } from './CrfDisplacementButtons';
 import { collapseCrfModelsForSelector, crfSelectorValue } from '../utils/crfDisplacement';
+import { CursorPreviewGraphic } from './PigmeuCursor';
+import { playTabClickSound } from '../utils/tabClickSound';
+import {
+  type AppearanceClickSoundStyle,
+  type AppearanceCursorStyle,
+  VISITOR_APPEARANCE_CHANGE_EVENT,
+  type VisitorAppearancePreferences,
+  type VisitorThemeMode,
+  loadVisitorAppearancePreferences,
+  resetVisitorAppearancePreferences,
+  saveVisitorAppearancePreferences,
+} from '../utils/appearancePreferences';
 
 interface PublicPageProps {
   data: PublicBootstrapData;
@@ -317,14 +334,29 @@ function getOptimizedMotoImageSources(
     ? getFallbackMotoImage(forceFallbackSegment)
     : (rawUrl || '').trim();
   if (!clean) return { fallbackSrc: '' };
-  const responsive = getResponsiveUploadImage(clean); const webpSrc = responsive.srcSet ? responsive.src : getLocalWebpSiblingUrl(clean);
-  if (webpSrc) {
+  const responsive = getResponsiveUploadImage(clean);
+  const resolvedFallback = resolvePublicMediaUrl(clean);
+  if (responsive.srcSet) {
     return {
-      webpSrc,
-      fallbackSrc: clean,
+      webpSrc: responsive.src,
+      webpSrcSet: responsive.srcSet,
+      fallbackSrc: resolvedFallback,
     };
   }
-  return { fallbackSrc: clean };
+  if (/\.webp(?:[?#].*)?$/i.test(clean) || /\.webp(?:[?#].*)?$/i.test(resolvedFallback)) {
+    return {
+      webpSrc: resolvedFallback,
+      fallbackSrc: resolvedFallback,
+    };
+  }
+  const sibling = getLocalWebpSiblingUrl(clean);
+  if (sibling && !sibling.startsWith('/src/assets/images/')) {
+    return {
+      webpSrc: resolvePublicMediaUrl(sibling),
+      fallbackSrc: resolvedFallback,
+    };
+  }
+  return { fallbackSrc: resolvedFallback };
 }
 
 const DYNAMIC_OPTIONALS_FAQ_ID = -9001;
@@ -396,6 +428,18 @@ export function PublicPage({
   const modelPickerRef = useRef<HTMLDivElement | null>(null);
   const [expandedCardDetailsIds, setExpandedCardDetailsIds] = useState<Record<number, boolean>>({});
   const [selectedVariantByModelId, setSelectedVariantByModelId] = useState<Record<number, string>>({});
+  const [visitorPrefs, setVisitorPrefs] = useState<VisitorAppearancePreferences>(() =>
+    loadVisitorAppearancePreferences()
+  );
+  useEffect(() => {
+    const syncVisitorPrefs = () => setVisitorPrefs(loadVisitorAppearancePreferences());
+    window.addEventListener(VISITOR_APPEARANCE_CHANGE_EVENT, syncVisitorPrefs);
+    window.addEventListener('storage', syncVisitorPrefs);
+    return () => {
+      window.removeEventListener(VISITOR_APPEARANCE_CHANGE_EVENT, syncVisitorPrefs);
+      window.removeEventListener('storage', syncVisitorPrefs);
+    };
+  }, []);
   const toggleCardDetails = useCallback((modelId: number) => {
     setExpandedCardDetailsIds((prev) => ({ ...prev, [modelId]: !prev[modelId] }));
   }, []);
@@ -1403,9 +1447,12 @@ export function PublicPage({
 
   const effectiveLogoUrl = logoUseRemoteFallback
     ? toRemoteOfficialMediaUrl(rawEffectiveLogoUrl) || DEFAULT_OFFICIAL_LOGO_REMOTE_URL
-    : rawEffectiveLogoUrl || DEFAULT_OFFICIAL_LOGO_LOCAL_PATH;
-  const effectiveLogoWebpUrl = !logoUseRemoteFallback
-    ? getLocalWebpSiblingUrl(effectiveLogoUrl)
+    : resolvePublicMediaUrl(rawEffectiveLogoUrl || DEFAULT_OFFICIAL_LOGO_LOCAL_PATH);
+  const logoWebpSibling = !logoUseRemoteFallback
+    ? getLocalWebpSiblingUrl(rawEffectiveLogoUrl || DEFAULT_OFFICIAL_LOGO_LOCAL_PATH)
+    : undefined;
+  const effectiveLogoWebpUrl = logoWebpSibling
+    ? resolvePublicMediaUrl(logoWebpSibling)
     : undefined;
 
   const handleLogoImageError = useCallback(() => {
@@ -1530,6 +1577,8 @@ export function PublicPage({
           oilLiters: model.oil_liters,
           oilSaleMode: model.oil_sale_mode,
           tmoHours: tmoMatch?.tmo_hours ?? null,
+          modelName: model.name,
+          freeFirstTwoLabor: model.free_first_two_labor,
         }
       );
       return summary.totalWithOptionals || summary.totalWithoutOptionals;
@@ -1539,6 +1588,7 @@ export function PublicPage({
 
   const selectRevisionTab = useCallback(
     (tab: (typeof visibleRevisionTabs)[number]) => {
+      playTabClickSound({ scope: 'visitor' });
       setSelectedRevision(tab.revision_number);
       setIsRevisionDropdownOpen(false);
       if (isEditMode || activeHtmlEditMode || isAdminLoggedIn || isAdminTelemetryBlocked()) {
@@ -1677,6 +1727,8 @@ export function PublicPage({
                 oilLiters: model.oil_liters,
                 oilSaleMode: model.oil_sale_mode,
                 tmoHours: baseTmo,
+                modelName: model.name,
+                freeFirstTwoLabor: model.free_first_two_labor,
               }
             );
         return {
@@ -2653,9 +2705,6 @@ export function PublicPage({
         if (heroTab !== 'tabela' && !isEditMode) return null;
         const visibleModels = computedModels;
         const totalModels = visibleModels.length;
-        const isFreeLabor = isFreeLaborRevision(selectedRevision, visibleModels[safeCarouselIndex]?.name);
-        const laborBadgeText = getLaborBadgeText(selectedRevision, language, visibleModels[safeCarouselIndex]?.name);
-        const laborTexts = LABOR_POLICY_TEXTS[language] || LABOR_POLICY_TEXTS.pt;
         const activeModelEntry = visibleModels[safeCarouselIndex] ?? null;
 
         const filterAllContent = getLocalizedContent('filter_all_label');
@@ -3278,9 +3327,26 @@ export function PublicPage({
                         const model3dSource = !is3dFailed
                           ? classifyModel3dSource(rawModel3dUrl)
                           : null;
+                        const cardIsFreeLabor = isFreeLaborRevision(
+                          selectedRevision,
+                          model.name,
+                          model.free_first_two_labor
+                        );
+                        const cardLaborBadgeText = getLaborBadgeText(
+                          selectedRevision,
+                          language,
+                          model.name,
+                          model.free_first_two_labor
+                        );
+                        const cardLaborTexts = getLaborPolicyTexts(
+                          language,
+                          model.free_first_two_labor ?? undefined
+                        );
                         const isNearActiveSlide = Math.abs(slideIdx - safeCarouselIndex) <= 1;
                         const mount3dViewer = Boolean(model3dSource && isNearActiveSlide);
-                        const frames360 = parseModel360Images(model.imagens_360);
+                        const frames360 = parseModel360Images(model.imagens_360).map((f) =>
+                          resolvePublicMediaUrl(f)
+                        );
                         const viewer360Frames =
                           frames360.length > 0
                             ? frames360
@@ -3492,7 +3558,7 @@ export function PublicPage({
                                             : activeTotal > 0
                                               ? formatBRL(activeTotal)
                                               : isInspectionOnly
-                                                ? isFreeLabor
+                                                ? cardIsFreeLabor
                                                   ? 'Gratuita'
                                                   : 'Sob consulta'
                                                 : summary.hasPendingPrices
@@ -3570,18 +3636,18 @@ export function PublicPage({
                                     <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                                       <span
                                         className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] leading-tight ${
-                                          isFreeLabor
+                                          cardIsFreeLabor
                                             ? 'border-brand/30 bg-brand-soft font-bold text-brand-text'
                                             : 'border-border bg-surface-neutral font-semibold text-ink/85'
                                         }`}
                                       >
                                         <Wrench className="h-3 w-3 shrink-0 text-brand-text" />
-                                        <span>{laborBadgeText}</span>
+                                        <span>{cardLaborBadgeText}</span>
                                       </span>
 
                                       <span className="inline-flex items-center gap-1 rounded-md bg-surface-neutral px-2.5 py-1 text-[11px] font-semibold text-ink/80">
                                         <Clock className="h-3 w-3 shrink-0" />
-                                        {isFreeLabor ? dict.walkInBadge : dict.appointmentBadge}
+                                        {cardIsFreeLabor ? dict.walkInBadge : dict.appointmentBadge}
                                       </span>
 
                                       {summary.tmoHours !== null && summary.tmoHours > 0 && (
@@ -3670,16 +3736,16 @@ export function PublicPage({
                                         </p>
                                         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-300/60 pt-2 text-[11px] font-semibold text-ink/85 dark:border-amber-800/60">
                                           <span>
-                                            {isFreeLabor
+                                            {cardIsFreeLabor
                                               ? 'Mão de obra gratuita (1ª e 2ª revisão)'
                                               : summary.tmoHours !== null && summary.tmoHours > 0
                                                 ? `Mão de obra conforme TMO: ${formatTmoHours(summary.tmoHours)}`
                                                 : 'Mão de obra conforme tabela / manual'}
                                           </span>
                                           <span className="font-bold text-ink tabular-nums">
-                                            {!isFreeLabor && summary.laborCost > 0
+                                            {!cardIsFreeLabor && summary.laborCost > 0
                                               ? formatBRL(summary.laborCost)
-                                              : isFreeLabor
+                                              : cardIsFreeLabor
                                                 ? 'R$ 0,00'
                                                 : 'Consultar valor'}
                                           </span>
@@ -3689,7 +3755,7 @@ export function PublicPage({
                                       <>
                                         {optionalItems.length > 0 &&
                                           (mandatoryItems.length > 0 ||
-                                            (!isFreeLabor && summary.laborCost > 0)) && (
+                                            (!cardIsFreeLabor && summary.laborCost > 0)) && (
                                             <div className="pt-2.5 pb-1">
                                               <span className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
                                                 {dict.mandatoryItemsHeading}
@@ -3751,10 +3817,10 @@ export function PublicPage({
                                             }
                                           )}
 
-                                          {!isFreeLabor && summary.laborCost > 0 && (
+                                          {!cardIsFreeLabor && summary.laborCost > 0 && (
                                             <div className="flex items-center justify-between gap-3 py-2">
                                               <p className="text-xs font-semibold leading-snug text-ink sm:text-[13px]">
-                                                {laborTexts.laborShortLabel}
+                                                {cardLaborTexts.laborShortLabel}
                                               </p>
                                               <span className="shrink-0 text-xs font-bold text-ink tabular-nums sm:text-[13px]">
                                                 {formatBRL(summary.laborCost)}
@@ -3899,9 +3965,9 @@ export function PublicPage({
                                           {isConsultationOnly
                                             ? 'Consulte preço e prazo com nossa equipe'
                                             : isInspectionOnly
-                                              ? !isFreeLabor && summary.tmoHours !== null && summary.tmoHours > 0
+                                              ? !cardIsFreeLabor && summary.tmoHours !== null && summary.tmoHours > 0
                                                 ? `Somente mão de obra (TMO: ${formatTmoHours(summary.tmoHours)})`
-                                                : isFreeLabor
+                                                : cardIsFreeLabor
                                                   ? 'Apenas verificações · mão de obra gratuita'
                                                   : 'Somente mão de obra (complementos à parte)'
                                               : `${dict.withoutOptionals}: ${formatBRL(summary.totalWithoutOptionals)}${
@@ -3917,7 +3983,7 @@ export function PublicPage({
                                           : activeTotal > 0
                                             ? formatBRL(activeTotal)
                                             : isInspectionOnly
-                                              ? isFreeLabor
+                                              ? cardIsFreeLabor
                                                 ? 'Gratuita'
                                                 : 'Sob consulta'
                                               : summary.hasPendingPrices
@@ -4873,23 +4939,6 @@ export function PublicPage({
                       </svg>
                     </a>
                   </div>
-                  <button
-                    type="button"
-                    onClick={onToggleDarkMode}
-                    className="mt-4 inline-flex items-center gap-2 text-xs font-semibold text-ink-muted underline-offset-4 hover:text-ink hover:underline"
-                  >
-                    {darkMode ? (
-                      <>
-                        <Sun className="h-3.5 w-3.5" />
-                        {dict.lightTheme}
-                      </>
-                    ) : (
-                      <>
-                        <Moon className="h-3.5 w-3.5" />
-                        {dict.darkTheme}
-                      </>
-                    )}
-                  </button>
                 </div>
 
                 {/* Coluna 2: Horários de Funcionamento */}
@@ -5047,8 +5096,186 @@ export function PublicPage({
                 </div>
               </div>
 
+              {/* Aparência do visitante — exclusivamente no rodapé final */}
+              <section
+                aria-label="Aparência do visitante"
+                className="mt-8 rounded-2xl border border-border/80 bg-surface/75 p-4 shadow-sm backdrop-blur-md sm:p-5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3">
+                  <div>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-ink">
+                      Aparência do visitante
+                    </h3>
+                    <p className="text-[11px] text-ink-muted">
+                      Personalize tema, cursor e sons de clique somente neste navegador.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const reset = resetVisitorAppearancePreferences();
+                      setVisitorPrefs(reset);
+                      playTabClickSound({ scope: 'visitor', style: reset.tabClickSoundStyle, force: true });
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-card px-2.5 py-1.5 text-[11px] font-semibold text-ink-muted transition-colors hover:border-brand/50 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Restaurar padrão
+                  </button>
+                </div>
+
+                <div className="mt-3.5 grid grid-cols-1 gap-4 lg:grid-cols-3">
+                  {/* Tema claro / escuro / sistema */}
+                  <div>
+                    <span className="mb-1.5 block text-[11px] font-semibold text-ink-muted">
+                      Tema
+                    </span>
+                    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Tema do site">
+                      {(
+                        [
+                          { id: 'light' as VisitorThemeMode, label: 'Claro', Icon: Sun },
+                          { id: 'dark' as VisitorThemeMode, label: 'Escuro', Icon: Moon },
+                          { id: 'system' as VisitorThemeMode, label: 'Sistema', Icon: Monitor },
+                        ] as const
+                      ).map(({ id, label, Icon }) => {
+                        const active = visitorPrefs.theme === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => {
+                              playTabClickSound({ scope: 'visitor' });
+                              setVisitorPrefs(saveVisitorAppearancePreferences({ theme: id }));
+                            }}
+                            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 ${
+                              active
+                                ? 'border-brand bg-brand-soft text-brand-text shadow-xs'
+                                : 'border-border bg-card text-ink-muted hover:border-brand/40 hover:text-ink'
+                            }`}
+                          >
+                            <Icon className="h-3.5 w-3.5 shrink-0" />
+                            <span>{label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Cursor */}
+                  <div>
+                    <span className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-ink-muted">
+                      <MousePointer className="h-3 w-3 text-brand-text" />
+                      Cursor do mouse
+                    </span>
+                    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Cursor do visitante">
+                      {(
+                        [
+                          { id: 'pigmeu' as AppearanceCursorStyle, label: 'Pigmeu' },
+                          { id: 'glass-ring' as AppearanceCursorStyle, label: 'Anel glass' },
+                          { id: 'red-dot' as AppearanceCursorStyle, label: 'Ponto vermelho' },
+                          { id: 'classic-rodaleve' as AppearanceCursorStyle, label: 'Seta Rodaleve' },
+                          { id: 'off' as AppearanceCursorStyle, label: 'Desativado' },
+                        ] as const
+                      ).map(({ id, label }) => {
+                        const active = visitorPrefs.cursorStyle === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => {
+                              playTabClickSound({ scope: 'visitor' });
+                              setVisitorPrefs(
+                                saveVisitorAppearancePreferences({ cursorStyle: id })
+                              );
+                            }}
+                            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 ${
+                              active
+                                ? 'border-brand bg-brand-soft text-brand-text shadow-xs'
+                                : 'border-border bg-card text-ink-muted hover:border-brand/40 hover:text-ink'
+                            }`}
+                          >
+                            <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center overflow-hidden">
+                              <span className="scale-[0.42] origin-center">
+                                <CursorPreviewGraphic style={id} />
+                              </span>
+                            </span>
+                            <span>{label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Som de clique */}
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink-muted">
+                        {visitorPrefs.tabClickSoundStyle === 'off' ? (
+                          <VolumeX className="h-3 w-3 text-ink-muted" />
+                        ) : (
+                          <Volume2 className="h-3 w-3 text-brand-text" />
+                        )}
+                        Sons de clique
+                      </span>
+                      <button
+                        type="button"
+                        disabled={visitorPrefs.tabClickSoundStyle === 'off'}
+                        onClick={() =>
+                          playTabClickSound({
+                            scope: 'visitor',
+                            style: visitorPrefs.tabClickSoundStyle,
+                            force: true,
+                          })
+                        }
+                        className="cursor-pointer text-[11px] font-semibold text-brand-text underline-offset-2 hover:underline disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        Testar som
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Som de clique">
+                      {(
+                        [
+                          { id: 'soft' as AppearanceClickSoundStyle, label: 'Suave' },
+                          { id: 'glass' as AppearanceClickSoundStyle, label: 'Glass' },
+                          { id: 'mechanical' as AppearanceClickSoundStyle, label: 'Mecânico' },
+                          { id: 'pop' as AppearanceClickSoundStyle, label: 'Pop' },
+                          { id: 'off' as AppearanceClickSoundStyle, label: 'Desativado' },
+                        ] as const
+                      ).map(({ id, label }) => {
+                        const active = visitorPrefs.tabClickSoundStyle === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => {
+                              const updated = saveVisitorAppearancePreferences({
+                                tabClickSoundStyle: id,
+                              });
+                              setVisitorPrefs(updated);
+                              if (id !== 'off') {
+                                playTabClickSound({ scope: 'visitor', style: id, force: true });
+                              }
+                            }}
+                            className={`inline-flex cursor-pointer items-center rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 ${
+                              active
+                                ? 'border-brand bg-brand-soft text-brand-text shadow-xs'
+                                : 'border-border bg-card text-ink-muted hover:border-brand/40 hover:text-ink'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </section>
+
               {/* Faixa inferior */}
-              <div className="mt-10 grid grid-cols-1 items-center gap-3 border-t border-border pt-6 text-center text-xs text-ink-muted sm:grid-cols-3">
+              <div className="mt-8 grid grid-cols-1 items-center gap-3 border-t border-border pt-6 text-center text-xs text-ink-muted sm:grid-cols-3">
                 <div className="sm:text-left">
                   <EditableText
                     as="p"

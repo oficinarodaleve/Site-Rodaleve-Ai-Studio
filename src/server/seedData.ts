@@ -12,12 +12,12 @@ export const SEED_IMAGES = {
   trail: '/src/assets/images/moto_trail_adventure_1795147025806.jpg',
   touring: '/src/assets/images/moto_touring_africa_1795147026835.jpg',
   offroad: '/src/assets/images/moto_offroad_crf_1795147026744.jpg',
-  forza350: '/images/motos/forza-350.png',
-  cbr650r: '/images/motos/cbr-650r.png',
-  xadv: '/images/motos/x-adv.png',
-  cb1000r: '/images/motos/cb-1000r-black-edition.png',
-  cbr1000rrr: '/images/motos/cbr-1000-rr-r-fireblade-sp.png',
-  goldwing1800: '/images/motos/gl-1800-gold-wing.png',
+  forza350: '/images/motos/forza-350.webp',
+  cbr650r: '/images/motos/cbr-650r.webp',
+  xadv: '/images/motos/x-adv.webp',
+  cb1000r: '/images/motos/cb-1000r-black-edition.webp',
+  cbr1000rrr: '/images/motos/cbr-1000-rr-r-fireblade-sp.webp',
+  goldwing1800: '/images/motos/gl-1800-gold-wing.webp',
   ogBanner: '/assets/aistudio/open-graph_0af5280d.webp',
 };
 

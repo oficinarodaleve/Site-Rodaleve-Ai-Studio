@@ -2694,7 +2694,9 @@ export function computeSummaryForModelVariant(
     return computeModelRevision(model.id, revisionNumber, allRevisionParts, partsMap, model.labor_price, {
       oilLiters: model.oil_liters,
       oilSaleMode: model.oil_sale_mode,
-      tmoHours: variantTmo,      modelName: model.name, oilTypeProfile: model.oil_type_profile,
+      tmoHours: variantTmo,
+      modelName: model.name,
+      freeFirstTwoLabor: model.free_first_two_labor,
     });
   }
 
@@ -2751,7 +2753,9 @@ export function computeSummaryForModelVariant(
     {
       oilLiters: model.oil_liters,
       oilSaleMode: model.oil_sale_mode,
-      tmoHours: variantTmo,      modelName: model.name, oilTypeProfile: model.oil_type_profile,
+      tmoHours: variantTmo,
+      modelName: model.name,
+      freeFirstTwoLabor: model.free_first_two_labor,
     }
   );
 }

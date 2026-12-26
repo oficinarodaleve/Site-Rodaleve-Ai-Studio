@@ -34,29 +34,60 @@ import {
   setStaticSessionUser,
 } from '../../utils/staticFallback';
 
+import { withBasePath } from '../../utils/mediaUrl';
+
 interface AdminLoginProps {
   logoUrl?: string;
   onSuccess: (user: AdminUser) => void | Promise<void>;
   onBackToSite: () => void;
 }
 
-const DEFAULT_RODALEVE_LOGO_SRC = '/image-76606ec4.png'; const DARK_RODALEVE_LOGO_SRC = '/image-650653bc.png'; function isDarkTheme(){try{return document.documentElement.classList.contains('dark')||document.documentElement.dataset.theme==='dark'||localStorage.getItem('rodaleve-theme')==='dark'||window.matchMedia('(prefers-color-scheme: dark)').matches;}catch{return false;}}
+const DEFAULT_RODALEVE_LOGO_SRC = '/image-76606ec4.png';
+const DARK_RODALEVE_LOGO_SRC = '/image-650653bc.png';
+const GOOGLE_G_ICON_SRC = '/image-93c0c412.png';
 
-function resolveSafeLogoSrc(rawUrl?: string): string {
+function detectIsDarkTheme(): boolean {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return false;
+  try {
+    return (
+      document.documentElement.classList.contains('dark') ||
+      document.documentElement.dataset.theme === 'dark' ||
+      window.localStorage?.getItem('rodaleve_theme') === 'dark' ||
+      window.localStorage?.getItem('rodaleve-theme') === 'dark' ||
+      window.matchMedia?.('(prefers-color-scheme: dark)').matches
+    );
+  } catch {
+    return false;
+  }
+}
+
+function resolveSafeLogoSrc(rawUrl?: string, darkTheme = false): { src: string; isDarkBrandLogo: boolean } {
+  const fallbackPath = withBasePath(darkTheme ? DARK_RODALEVE_LOGO_SRC : DEFAULT_RODALEVE_LOGO_SRC);
   const trimmed = (rawUrl || '').trim();
-  if (!trimmed) return isDarkTheme() ? DARK_RODALEVE_LOGO_SRC : DEFAULT_RODALEVE_LOGO_SRC;
-  if (trimmed.startsWith('/') || trimmed.startsWith('data:image/')) {
-    return trimmed;
+  if (!trimmed) {
+    return { src: fallbackPath, isDarkBrandLogo: darkTheme };
+  }
+  if (trimmed.startsWith('data:image/')) {
+    return { src: trimmed, isDarkBrandLogo: false };
+  }
+  if (trimmed.startsWith('/')) {
+    if (trimmed === DARK_RODALEVE_LOGO_SRC) {
+      return { src: withBasePath(DARK_RODALEVE_LOGO_SRC), isDarkBrandLogo: true };
+    }
+    if (trimmed === DEFAULT_RODALEVE_LOGO_SRC) {
+      return { src: withBasePath(DEFAULT_RODALEVE_LOGO_SRC), isDarkBrandLogo: false };
+    }
+    return { src: withBasePath(trimmed), isDarkBrandLogo: false };
   }
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-      return parsed.toString();
+      return { src: parsed.toString(), isDarkBrandLogo: false };
     }
   } catch {
     // Fallback para logo padrão
   }
-  return isDarkTheme() ? DARK_RODALEVE_LOGO_SRC : DEFAULT_RODALEVE_LOGO_SRC;
+  return { src: fallbackPath, isDarkBrandLogo: darkTheme };
 }
 
 function readCachedBootstrapLogo(): string {
@@ -82,6 +113,7 @@ function readCachedBootstrapLogo(): string {
 export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps) {
   const [serverLogoUrl, setServerLogoUrl] = useState<string>(() => readCachedBootstrapLogo());
   const [logoImgFailed, setLogoImgFailed] = useState(false);
+  const [darkTheme, setDarkTheme] = useState<boolean>(() => detectIsDarkTheme());
 
   // Estado de login Firebase (Google + E-mail/Senha)
   const [loadingGoogle, setLoadingGoogle] = useState(false);
@@ -96,10 +128,28 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
   const [error, setError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
-  const resolvedLogoSrc = useMemo(
-    () => resolveSafeLogoSrc(logoUrl || serverLogoUrl),
-    [logoUrl, serverLogoUrl]
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+    const sync = () => setDarkTheme(detectIsDarkTheme());
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'data-theme'],
+    });
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
+    mq?.addEventListener?.('change', sync);
+    return () => {
+      observer.disconnect();
+      mq?.removeEventListener?.('change', sync);
+    };
+  }, []);
+
+  const logoInfo = useMemo(
+    () => resolveSafeLogoSrc(logoUrl || serverLogoUrl, darkTheme),
+    [logoUrl, serverLogoUrl, darkTheme]
   );
+  const resolvedLogoSrc = logoInfo.src;
 
   useEffect(() => {
     setLogoImgFailed(false);
@@ -320,7 +370,13 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
       <main className="login-glass-card relative z-10 w-full max-w-[440px] rounded-[28px] p-6 sm:p-9">
         <div className="flex flex-col items-center text-center">
           {resolvedLogoSrc && !logoImgFailed ? (
-            <div className="inline-flex items-center justify-center rounded-2xl bg-white/95 px-5 py-2.5 shadow-[0_10px_28px_-10px_rgba(0,0,0,0.65)] ring-1 ring-white/50">
+            <div
+              className={`inline-flex items-center justify-center rounded-2xl px-5 py-2.5 shadow-[0_10px_28px_-10px_rgba(0,0,0,0.65)] ${
+                logoInfo.isDarkBrandLogo
+                  ? 'border border-white/15 bg-black/35'
+                  : 'bg-white/95 ring-1 ring-white/50'
+              }`}
+            >
               <img
                 src={resolvedLogoSrc}
                 alt="Rodaleve Honda"
@@ -391,12 +447,14 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
               disabled={busy}
               className="login-glass-primary-btn login-glass-focus flex w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl px-4 py-2.5 text-sm font-bold disabled:opacity-60"
             >
-              <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="currentColor"
-                  d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27c3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10c5.35 0 9.25-3.67 9.25-9.09c0-1.15-.15-1.81-.15-1.81Z"
+              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white p-0.5 shadow-xs">
+                <img
+                  src={withBasePath(GOOGLE_G_ICON_SRC)}
+                  alt=""
+                  aria-hidden="true"
+                  className="h-full w-full object-contain"
                 />
-              </svg>
+              </span>
               {loadingGoogle ? 'Autenticando...' : 'Entrar com Google'}
             </button>
 
@@ -461,7 +519,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
 
             <form onSubmit={(e) => void handleFirebaseEmailSubmit(e)} className="space-y-3">
               <div className="relative">
-                <Mail className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="email"
                   value={fbEmail}
@@ -470,7 +528,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
                   required
                   disabled={busy}
                   placeholder="seu.email@empresa.com.br"
-                  className="login-glass-input w-full rounded-xl py-2.5 pl-12 pr-3 text-xs disabled:opacity-60"
+                  className="login-glass-input w-full rounded-xl py-2.5 pl-11 pr-3.5 text-xs disabled:opacity-60"
                 />
               </div>
 
@@ -487,7 +545,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
 
               {emailAuthMode !== 'reset' && (
                 <div className="relative">
-                  <Lock className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                   <input
                     type={showFbPassword ? 'text' : 'password'}
                     value={fbPassword}
@@ -500,13 +558,13 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
                         ? 'Crie sua senha (mín. 6 caracteres)'
                         : 'Digite sua senha'
                     }
-                    className="login-glass-input w-full rounded-xl py-2.5 pl-12 pr-10 text-xs disabled:opacity-60"
+                    className="login-glass-input w-full rounded-xl py-2.5 pl-11 pr-11 text-xs disabled:opacity-60"
                   />
                   <button
                     type="button"
                     onClick={() => setShowFbPassword((v) => !v)}
                     aria-label="Mostrar ou ocultar senha"
-                    className="login-glass-focus absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer rounded-md p-1 text-slate-400 transition-colors hover:text-white"
+                    className="login-glass-focus absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer rounded-md p-1.5 text-slate-400 transition-colors hover:text-white"
                   >
                     {showFbPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>

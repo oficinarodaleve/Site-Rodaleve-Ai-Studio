@@ -107,9 +107,25 @@ export const DEFAULT_APPEARANCE_PREFERENCES: AppearancePreferences = {
   tabClickSoundEnabled: true,
 };
 
+export type VisitorThemeMode = 'light' | 'dark' | 'system';
+
+export interface VisitorAppearancePreferences {
+  theme: VisitorThemeMode;
+  cursorStyle: AppearanceCursorStyle;
+  tabClickSoundStyle: AppearanceClickSoundStyle;
+}
+
+export const DEFAULT_VISITOR_APPEARANCE_PREFERENCES: VisitorAppearancePreferences = {
+  theme: 'light',
+  cursorStyle: 'pigmeu',
+  tabClickSoundStyle: 'soft',
+};
+
 export const APPEARANCE_STORAGE_KEY = 'rodaleve_appearance_prefs_v1';
 export const APPEARANCE_ACTIVE_USER_KEY = 'rodaleve_appearance_active_user_v1';
 export const APPEARANCE_CHANGE_EVENT = 'rodaleve-appearance-change';
+export const VISITOR_APPEARANCE_STORAGE_KEY = 'rodaleve_visitor_appearance_v1';
+export const VISITOR_APPEARANCE_CHANGE_EVENT = 'rodaleve-visitor-appearance-change';
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
@@ -128,6 +144,8 @@ const VALID_SOUND_STYLES = new Set<AppearanceClickSoundStyle>([
   'pop',
   'off',
 ]);
+
+const VALID_VISITOR_THEMES = new Set<VisitorThemeMode>(['light', 'dark', 'system']);
 
 let inMemoryActiveUserKey = '';
 
@@ -167,6 +185,104 @@ function emitAppearanceChange(detail: AppearancePreferences): void {
   } catch {
     // Ignore event errors in non-DOM tests
   }
+}
+
+function emitVisitorAppearanceChange(detail: VisitorAppearancePreferences): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(new CustomEvent(VISITOR_APPEARANCE_CHANGE_EVENT, { detail }));
+  } catch {
+    // Ignore event errors in non-DOM tests
+  }
+}
+
+export function normalizeVisitorAppearancePreferences(
+  raw: Partial<VisitorAppearancePreferences> | null | undefined
+): VisitorAppearancePreferences {
+  const theme: VisitorThemeMode =
+    typeof raw?.theme === 'string' && VALID_VISITOR_THEMES.has(raw.theme as VisitorThemeMode)
+      ? (raw.theme as VisitorThemeMode)
+      : DEFAULT_VISITOR_APPEARANCE_PREFERENCES.theme;
+
+  const cursorStyle: AppearanceCursorStyle =
+    typeof raw?.cursorStyle === 'string' &&
+    VALID_CURSOR_STYLES.has(raw.cursorStyle as AppearanceCursorStyle)
+      ? (raw.cursorStyle as AppearanceCursorStyle)
+      : DEFAULT_VISITOR_APPEARANCE_PREFERENCES.cursorStyle;
+
+  const tabClickSoundStyle: AppearanceClickSoundStyle =
+    typeof raw?.tabClickSoundStyle === 'string' &&
+    VALID_SOUND_STYLES.has(raw.tabClickSoundStyle as AppearanceClickSoundStyle)
+      ? (raw.tabClickSoundStyle as AppearanceClickSoundStyle)
+      : DEFAULT_VISITOR_APPEARANCE_PREFERENCES.tabClickSoundStyle;
+
+  return { theme, cursorStyle, tabClickSoundStyle };
+}
+
+export function resolveVisitorIsDark(
+  theme: VisitorThemeMode,
+  systemPrefersDark: boolean
+): boolean {
+  if (theme === 'dark') return true;
+  if (theme === 'light') return false;
+  return systemPrefersDark;
+}
+
+export function loadVisitorAppearancePreferences(): VisitorAppearancePreferences {
+  if (typeof window === 'undefined') return DEFAULT_VISITOR_APPEARANCE_PREFERENCES;
+  try {
+    const raw = window.localStorage?.getItem(VISITOR_APPEARANCE_STORAGE_KEY);
+    if (raw) {
+      return normalizeVisitorAppearancePreferences(
+        JSON.parse(raw) as Partial<VisitorAppearancePreferences>
+      );
+    }
+    const legacyTheme = window.localStorage?.getItem('rodaleve_theme');
+    if (legacyTheme === 'dark') {
+      return { ...DEFAULT_VISITOR_APPEARANCE_PREFERENCES, theme: 'dark' };
+    }
+    return DEFAULT_VISITOR_APPEARANCE_PREFERENCES;
+  } catch {
+    return DEFAULT_VISITOR_APPEARANCE_PREFERENCES;
+  }
+}
+
+export function saveVisitorAppearancePreferences(
+  patch: Partial<VisitorAppearancePreferences>
+): VisitorAppearancePreferences {
+  const current = loadVisitorAppearancePreferences();
+  const merged = normalizeVisitorAppearancePreferences({
+    ...current,
+    ...patch,
+  });
+
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage?.setItem(VISITOR_APPEARANCE_STORAGE_KEY, JSON.stringify(merged));
+      if (merged.theme === 'dark' || merged.theme === 'light') {
+        window.localStorage?.setItem('rodaleve_theme', merged.theme);
+      } else {
+        window.localStorage?.removeItem('rodaleve_theme');
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+    emitVisitorAppearanceChange(merged);
+  }
+  return merged;
+}
+
+export function resetVisitorAppearancePreferences(): VisitorAppearancePreferences {
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage?.removeItem(VISITOR_APPEARANCE_STORAGE_KEY);
+      window.localStorage?.removeItem('rodaleve_theme');
+    } catch {
+      // Ignore
+    }
+    emitVisitorAppearanceChange(DEFAULT_VISITOR_APPEARANCE_PREFERENCES);
+  }
+  return DEFAULT_VISITOR_APPEARANCE_PREFERENCES;
 }
 
 export function setActiveAppearanceUser(userKey?: string | null): AppearancePreferences {

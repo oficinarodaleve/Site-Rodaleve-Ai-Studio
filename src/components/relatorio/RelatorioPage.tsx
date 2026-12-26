@@ -28,6 +28,14 @@ import ComissoesBonificacoesSection from "./ComissoesBonificacoesSection";
 import OsEmAbertoSection from "./OsEmAbertoSection";
 import { StaffAvatar } from "../internal/StaffAvatar";
 import {
+  buildConsultorAndTecnicoRankings,
+  type RankingSortMetric,
+} from "../../utils/relatorioRankings";
+import {
+  loadAllCachedStaffPhotos,
+  syncStaffTeamPhotosToCacheSync,
+} from "../../lib/staffPhotoCache";
+import {
   buildConsolidatedMixMercadorias,
   buildConsolidatedTopProdutos,
   buildProductCategoryDetailItems,
@@ -350,6 +358,8 @@ export function RelatorioPage({
     message: string;
   } | null>(null);
   const [activeRelatorioTab, setActiveRelatorioTab] = useState<'relatorios' | 'comissoes' | 'os-aberto'>('relatorios');
+  const [consultorRankSort, setConsultorRankSort] = useState<RankingSortMetric>('passagens');
+  const [tecnicoRankSort, setTecnicoRankSort] = useState<RankingSortMetric>('passagens');
   const [logoImgFailed, setLogoImgFailed] = useState(false);
 
   const mountedRef = useRef(true);
@@ -560,10 +570,13 @@ export function RelatorioPage({
     return () => unsubAuth();
   }, []);
 
-  // Mantém aliases do Microwork sincronizados ao vivo para consultores
+  // Hidrata cache local de fotos e mantém aliases/fotos reais da Equipe/Microwork (somente leitura por nome)
   useEffect(() => {
-    if (!firebaseSignedIn || !effectiveAuthUser) return;
+    void loadAllCachedStaffPhotos().catch(() => undefined);
+    if (!firebaseSignedIn) return;
     return subscribeStaffProfiles((profiles) => {
+      syncStaffTeamPhotosToCacheSync(profiles);
+      if (!effectiveAuthUser) return;
       const myMatch = findMatchingStaffProfile(profiles, {
         uid: auth.currentUser?.uid || undefined,
         email: auth.currentUser?.email || effectiveAuthUser.email,
@@ -1099,32 +1112,80 @@ export function RelatorioPage({
   const hasHistoricProfitGap =
     rentabilidadePecas.faturamentoPecas > 0 && Math.abs(historicProfitGap) >= 0.01;
 
+  const { consultores: consultorRankings, tecnicos: tecnicoRankings } = useMemo(
+    () =>
+      buildConsultorAndTecnicoRankings({
+        performanceConsultor,
+        performanceTecnico,
+        productRecords: filteredProductRecords,
+        osRows: importState.rows,
+        sortConsultorBy: consultorRankSort,
+        sortTecnicoBy: tecnicoRankSort,
+        includeConsultorFromProducts: !consultantScope.isRestricted,
+      }),
+    [
+      consultantScope.isRestricted,
+      consultorRankSort,
+      filteredProductRecords,
+      importState.rows,
+      performanceConsultor,
+      performanceTecnico,
+      tecnicoRankSort,
+    ]
+  );
+
   const consultorTableTotals = useMemo(
     () =>
-      performanceConsultor.reduce(
+      consultorRankings.reduce(
         (acc, row) => ({
           passagens: acc.passagens + row.passagens,
           vendas: acc.vendas + row.vendas,
           maoDeObra: acc.maoDeObra + row.maoDeObra,
           mercadorias: acc.mercadorias + row.mercadorias,
+          staff: acc.staff + row.staff,
+          pneus: acc.pneus + row.pneus,
+          acessorios: acc.acessorios + row.acessorios,
+          proHonda: acc.proHonda + row.proHonda,
         }),
-        { passagens: 0, vendas: 0, maoDeObra: 0, mercadorias: 0 }
+        {
+          passagens: 0,
+          vendas: 0,
+          maoDeObra: 0,
+          mercadorias: 0,
+          staff: 0,
+          pneus: 0,
+          acessorios: 0,
+          proHonda: 0,
+        }
       ),
-    [performanceConsultor]
+    [consultorRankings]
   );
 
   const tecnicoTableTotals = useMemo(
     () =>
-      performanceTecnico.reduce(
+      tecnicoRankings.reduce(
         (acc, row) => ({
           passagens: acc.passagens + row.passagens,
           vendas: acc.vendas + row.vendas,
           maoDeObra: acc.maoDeObra + row.maoDeObra,
           mercadorias: acc.mercadorias + row.mercadorias,
+          staff: acc.staff + row.staff,
+          pneus: acc.pneus + row.pneus,
+          acessorios: acc.acessorios + row.acessorios,
+          proHonda: acc.proHonda + row.proHonda,
         }),
-        { passagens: 0, vendas: 0, maoDeObra: 0, mercadorias: 0 }
+        {
+          passagens: 0,
+          vendas: 0,
+          maoDeObra: 0,
+          mercadorias: 0,
+          staff: 0,
+          pneus: 0,
+          acessorios: 0,
+          proHonda: 0,
+        }
       ),
-    [performanceTecnico]
+    [tecnicoRankings]
   );
 
   return (
@@ -2005,84 +2066,145 @@ export function RelatorioPage({
           />
         </section>
 
-        {/* Tabelas de Performance (Consultor exclusivo Gestor/Admin; Técnico visível para todos) */}
-        <section
-          className={`grid grid-cols-1 gap-5 ${
-            consultantScope.isRestricted ? "" : "xl:grid-cols-2"
-          }`}
-        >
-          {/* Performance por Consultor — exclusivo Gestor e Administrador */}
+        {/* Rankings de Consultor e Técnico (antes de Top Produtos) */}
+        <section className="space-y-5">
+          {/* Ranking por Consultor — exclusivo Gestor e Administrador */}
           {!consultantScope.isRestricted && (
             <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
-                <h2 className="text-sm font-bold text-slate-900">Performance por Consultor</h2>
-                <span className="text-xs text-slate-400 tabular-nums">
-                  {performanceConsultor.length} registro(s)
-                </span>
+              <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">Ranking de Consultores</h2>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Mais passagens O.S., mão de obra, mercadoria, Staff, Pneus, Acessórios e Pro Honda · fotos da Equipe/Microwork
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-medium text-slate-400 mr-1">Ordenar por:</span>
+                  {(
+                    [
+                      ['passagens', 'Passagens O.S.'],
+                      ['maoDeObra', 'Mão de Obra'],
+                      ['mercadorias', 'Mercadoria'],
+                      ['staff', 'Staff'],
+                      ['pneus', 'Pneus'],
+                      ['acessorios', 'Acessórios'],
+                      ['proHonda', 'Pro Honda'],
+                    ] as const
+                  ).map(([metric, label]) => (
+                    <button
+                      key={metric}
+                      type="button"
+                      onClick={() => setConsultorRankSort(metric)}
+                      className={`rounded-md px-2 py-1 text-[11px] font-semibold cursor-pointer transition-colors ${
+                        consultorRankSort === metric
+                          ? 'bg-[#C8102E] text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                  <span className="ml-1 text-xs text-slate-400 tabular-nums">
+                    {consultorRankings.length} registro(s)
+                  </span>
+                </div>
               </div>
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
+                <table className="w-full min-w-[960px] text-left border-collapse">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-semibold text-slate-500">
-                      <th className="py-2.5 px-4">Consultor</th>
-                      <th className="py-2.5 px-3 text-right">Passagens</th>
-                      <th className="py-2.5 px-3 text-right">Vendas</th>
+                      <th className="py-2.5 px-3 w-12 text-center">#</th>
+                      <th className="py-2.5 px-3">Consultor</th>
+                      <th className="py-2.5 px-3 text-right">Passagens O.S.</th>
                       <th className="py-2.5 px-3 text-right">Mão de Obra</th>
-                      <th className="py-2.5 px-4 text-right">Mercadorias</th>
+                      <th className="py-2.5 px-3 text-right">Mercadoria</th>
+                      <th className="py-2.5 px-3 text-right">Staff</th>
+                      <th className="py-2.5 px-3 text-right">Pneus</th>
+                      <th className="py-2.5 px-3 text-right">Acessórios</th>
+                      <th className="py-2.5 px-3 text-right">Pro Honda</th>
+                      <th className="py-2.5 px-4 text-right">Vendas O.S.</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
-                    {performanceConsultor.map((row) => (
+                    {consultorRankings.map((row, idx) => (
                       <tr key={row.nome} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-2.5 px-4 font-medium text-slate-800">
+                        <td className="py-2.5 px-3 text-center tabular-nums font-bold text-slate-500">
+                          {idx + 1}º
+                        </td>
+                        <td className="py-2.5 px-3 font-medium text-slate-800">
                           <div className="flex min-w-0 items-center gap-2">
                             <StaffAvatar name={row.nome} roleLabel="Consultor" size="xs" />
                             <span className="min-w-0 truncate">{row.nome}</span>
                           </div>
                         </td>
-                        <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
-                          {row.passagens.toLocaleString("pt-BR")}
-                        </td>
                         <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-slate-900">
-                          {formatCurrencyBRL(row.vendas)}
+                          {row.passagens.toLocaleString("pt-BR")}
                         </td>
                         <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
                           {formatCurrencyBRL(row.maoDeObra)}
                         </td>
-                        <td className="py-2.5 px-4 text-right tabular-nums text-slate-700">
+                        <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
                           {formatCurrencyBRL(row.mercadorias)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                          {formatCurrencyBRL(row.staff)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                          {formatCurrencyBRL(row.pneus)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                          {formatCurrencyBRL(row.acessorios)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                          {formatCurrencyBRL(row.proHonda)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-slate-900">
+                          {formatCurrencyBRL(row.vendas)}
                         </td>
                       </tr>
                     ))}
-                    {performanceConsultor.length === 0 && (
+                    {consultorRankings.length === 0 && (
                       <tr>
-                        <td colSpan={5} className="py-8 text-center text-slate-400 text-xs">
+                        <td colSpan={10} className="py-8 text-center text-slate-400 text-xs">
                           {!importHydrated && dataSource === "import"
                             ? "Carregando dados importados localmente..."
                             : dataSource === "import" && importState.rows.length === 0
                               ? 'Nenhuma planilha importada ainda. Clique em "Importar Excel/CSV" acima para alimentar todos os indicadores.'
                               : isSyncing
-                                ? "Carregando performance por consultor..."
+                                ? "Carregando ranking por consultor..."
                                 : "Nenhum registro por consultor encontrado no período."}
                         </td>
                       </tr>
                     )}
                   </tbody>
-                  {performanceConsultor.length > 0 && (
+                  {consultorRankings.length > 0 && (
                     <tfoot>
                       <tr className="border-t-2 border-slate-200 bg-slate-50 text-xs font-bold text-slate-900">
-                        <td className="py-2.5 px-4">Total</td>
+                        <td className="py-2.5 px-3" />
+                        <td className="py-2.5 px-3">Total</td>
                         <td className="py-2.5 px-3 text-right tabular-nums">
                           {consultorTableTotals.passagens.toLocaleString("pt-BR")}
                         </td>
                         <td className="py-2.5 px-3 text-right tabular-nums">
-                          {formatCurrencyBRL(consultorTableTotals.vendas)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">
                           {formatCurrencyBRL(consultorTableTotals.maoDeObra)}
                         </td>
-                        <td className="py-2.5 px-4 text-right tabular-nums">
+                        <td className="py-2.5 px-3 text-right tabular-nums">
                           {formatCurrencyBRL(consultorTableTotals.mercadorias)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">
+                          {formatCurrencyBRL(consultorTableTotals.staff)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">
+                          {formatCurrencyBRL(consultorTableTotals.pneus)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">
+                          {formatCurrencyBRL(consultorTableTotals.acessorios)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">
+                          {formatCurrencyBRL(consultorTableTotals.proHonda)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right tabular-nums">
+                          {formatCurrencyBRL(consultorTableTotals.vendas)}
                         </td>
                       </tr>
                     </tfoot>
@@ -2092,77 +2214,142 @@ export function RelatorioPage({
             </div>
           )}
 
-          {/* Performance por Técnico */}
+          {/* Ranking por Técnico */}
           <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
-              <h2 className="text-sm font-bold text-slate-900">Performance por Técnico</h2>
-              <span className="text-xs text-slate-400 tabular-nums">
-                {performanceTecnico.length} registro(s)
-              </span>
+            <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">Ranking de Técnicos</h2>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Mais passagens O.S., mão de obra, mercadoria, Staff, Pneus, Acessórios e Pro Honda · fotos da Equipe/Microwork
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-medium text-slate-400 mr-1">Ordenar por:</span>
+                {(
+                  [
+                    ['passagens', 'Passagens O.S.'],
+                    ['maoDeObra', 'Mão de Obra'],
+                    ['mercadorias', 'Mercadoria'],
+                    ['staff', 'Staff'],
+                    ['pneus', 'Pneus'],
+                    ['acessorios', 'Acessórios'],
+                    ['proHonda', 'Pro Honda'],
+                  ] as const
+                ).map(([metric, label]) => (
+                  <button
+                    key={metric}
+                    type="button"
+                    onClick={() => setTecnicoRankSort(metric)}
+                    className={`rounded-md px-2 py-1 text-[11px] font-semibold cursor-pointer transition-colors ${
+                      tecnicoRankSort === metric
+                        ? 'bg-[#C8102E] text-white'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+                <span className="ml-1 text-xs text-slate-400 tabular-nums">
+                  {tecnicoRankings.length} registro(s)
+                </span>
+              </div>
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+              <table className="w-full min-w-[960px] text-left border-collapse">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-semibold text-slate-500">
-                    <th className="py-2.5 px-4">Técnico</th>
-                    <th className="py-2.5 px-3 text-right">Passagens</th>
-                    <th className="py-2.5 px-3 text-right">Vendas</th>
+                    <th className="py-2.5 px-3 w-12 text-center">#</th>
+                    <th className="py-2.5 px-3">Técnico</th>
+                    <th className="py-2.5 px-3 text-right">Passagens O.S.</th>
                     <th className="py-2.5 px-3 text-right">Mão de Obra</th>
-                    <th className="py-2.5 px-4 text-right">Mercadorias</th>
+                    <th className="py-2.5 px-3 text-right">Mercadoria</th>
+                    <th className="py-2.5 px-3 text-right">Staff</th>
+                    <th className="py-2.5 px-3 text-right">Pneus</th>
+                    <th className="py-2.5 px-3 text-right">Acessórios</th>
+                    <th className="py-2.5 px-3 text-right">Pro Honda</th>
+                    <th className="py-2.5 px-4 text-right">Vendas O.S.</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs">
-                  {performanceTecnico.map((row) => (
+                  {tecnicoRankings.map((row, idx) => (
                     <tr key={row.nome} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-2.5 px-4 font-medium text-slate-800">
+                      <td className="py-2.5 px-3 text-center tabular-nums font-bold text-slate-500">
+                        {idx + 1}º
+                      </td>
+                      <td className="py-2.5 px-3 font-medium text-slate-800">
                         <div className="flex min-w-0 items-center gap-2">
                           <StaffAvatar name={row.nome} roleLabel="Técnico" size="xs" />
                           <span className="min-w-0 truncate">{row.nome}</span>
                         </div>
                       </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
-                        {row.passagens.toLocaleString("pt-BR")}
-                      </td>
                       <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-slate-900">
-                        {formatCurrencyBRL(row.vendas)}
+                        {row.passagens.toLocaleString("pt-BR")}
                       </td>
                       <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
                         {formatCurrencyBRL(row.maoDeObra)}
                       </td>
-                      <td className="py-2.5 px-4 text-right tabular-nums text-slate-700">
+                      <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
                         {formatCurrencyBRL(row.mercadorias)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                        {formatCurrencyBRL(row.staff)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                        {formatCurrencyBRL(row.pneus)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                        {formatCurrencyBRL(row.acessorios)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                        {formatCurrencyBRL(row.proHonda)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-slate-900">
+                        {formatCurrencyBRL(row.vendas)}
                       </td>
                     </tr>
                   ))}
-                  {performanceTecnico.length === 0 && (
+                  {tecnicoRankings.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="py-8 text-center text-slate-400 text-xs">
+                      <td colSpan={10} className="py-8 text-center text-slate-400 text-xs">
                         {!importHydrated && dataSource === "import"
                           ? "Carregando dados importados localmente..."
                           : dataSource === "import" && importState.rows.length === 0
                             ? 'Nenhuma planilha importada ainda. Clique em "Importar Excel/CSV" acima para alimentar todos os indicadores.'
                             : isSyncing
-                              ? "Carregando performance por técnico..."
+                              ? "Carregando ranking por técnico..."
                               : "Nenhum registro por técnico encontrado no período."}
                       </td>
                     </tr>
                   )}
                 </tbody>
-                {performanceTecnico.length > 0 && (
+                {tecnicoRankings.length > 0 && (
                   <tfoot>
                     <tr className="border-t-2 border-slate-200 bg-slate-50 text-xs font-bold text-slate-900">
-                      <td className="py-2.5 px-4">Total</td>
+                      <td className="py-2.5 px-3" />
+                      <td className="py-2.5 px-3">Total</td>
                       <td className="py-2.5 px-3 text-right tabular-nums">
                         {tecnicoTableTotals.passagens.toLocaleString("pt-BR")}
                       </td>
                       <td className="py-2.5 px-3 text-right tabular-nums">
-                        {formatCurrencyBRL(tecnicoTableTotals.vendas)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums">
                         {formatCurrencyBRL(tecnicoTableTotals.maoDeObra)}
                       </td>
-                      <td className="py-2.5 px-4 text-right tabular-nums">
+                      <td className="py-2.5 px-3 text-right tabular-nums">
                         {formatCurrencyBRL(tecnicoTableTotals.mercadorias)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">
+                        {formatCurrencyBRL(tecnicoTableTotals.staff)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">
+                        {formatCurrencyBRL(tecnicoTableTotals.pneus)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">
+                        {formatCurrencyBRL(tecnicoTableTotals.acessorios)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">
+                        {formatCurrencyBRL(tecnicoTableTotals.proHonda)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right tabular-nums">
+                        {formatCurrencyBRL(tecnicoTableTotals.vendas)}
                       </td>
                     </tr>
                   </tfoot>

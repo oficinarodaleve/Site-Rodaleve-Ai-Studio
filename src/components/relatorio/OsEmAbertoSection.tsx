@@ -2,25 +2,348 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { LocalExcelImportSection } from '../internal/LocalExcelImportSection';
 import { loadSharedTabImportState, subscribeSharedTabImport } from '../../utils/sharedSpreadsheetStore';
 import { adaptImportedRowsToBoxOrders } from '../../utils/localSpreadsheetAdapters';
+import { formatSpreadsheetDateBR } from '../../utils/localSpreadsheetImport';
 import { doesValueMatchConsultantAliases } from '../../utils/consultantScope';
 import { comissaoDaFaixa, normalizeKey, type ComissoesConfig } from '../../utils/comissoesBonificacoes';
 import { fmtBRL, loadComissoesConfig, sameConsultor } from './ComissoesBonificacoesSection';
+import { StaffAvatar } from '../internal/StaffAvatar';
 
-export default function OsEmAbertoSection({ rows, consultantScope, canManage, currentUser, firebaseAuthenticated }: { rows: any[]; consultantScope: any; canManage: boolean; currentUser: any; firebaseAuthenticated: boolean }) {
+function formatDateOnlyBR(raw: unknown): string {
+  const txt = String(raw || '').trim();
+  if (!txt || txt === '—') return '—';
+  const isoOnly = /^(\d{4})-(\d{2})-(\d{2})(?:[T\s].*)?$/.exec(txt);
+  if (isoOnly) {
+    return `${isoOnly[3]}/${isoOnly[2]}/${isoOnly[1]}`;
+  }
+  const formatted = formatSpreadsheetDateBR(txt);
+  if (!formatted || formatted === '—') return '—';
+  return formatted.split(' ')[0] || '—';
+}
+
+export default function OsEmAbertoSection({
+  rows,
+  consultantScope,
+  canManage,
+  currentUser,
+  firebaseAuthenticated,
+}: {
+  rows: any[];
+  consultantScope: any;
+  canManage: boolean;
+  currentUser: any;
+  firebaseAuthenticated: boolean;
+}) {
   const [orders, setOrders] = useState<any[]>([]);
   const [cfg, setCfg] = useState<ComissoesConfig | null>(null);
   const [info, setInfo] = useState('');
-  const reload = async () => { try { const st: any = await loadSharedTabImportState('osAberto'); const all = adaptImportedRowsToBoxOrders(st?.rows || []); setOrders(all); setInfo(st?.fileName ? `Relatório Box/O.S.: ${st.fileName}` : 'Nenhum relatório de O.S./Box importado ainda.'); } catch { setInfo('Não foi possível carregar o relatório Box/O.S.'); } };
-  useEffect(() => { reload(); loadComissoesConfig().then(setCfg).catch(() => setCfg(null)); const unsub = subscribeSharedTabImport('osAberto', () => reload()); return () => { try { (unsub as any)?.(); } catch {} }; }, []);
+
+  const reload = async () => {
+    try {
+      const st: any = await loadSharedTabImportState('osAberto');
+      const all = adaptImportedRowsToBoxOrders(st?.rows || []);
+      setOrders(all);
+      setInfo(
+        st?.fileName
+          ? `Relatório O.S. em Aberto: ${st.fileName}`
+          : 'Nenhum relatório de O.S. em Aberto importado ainda.'
+      );
+    } catch {
+      setInfo('Não foi possível carregar o relatório de O.S. em Aberto.');
+    }
+  };
+
+  useEffect(() => {
+    reload();
+    loadComissoesConfig().then(setCfg).catch(() => setCfg(null));
+    const unsub = subscribeSharedTabImport('osAberto', () => reload());
+    return () => {
+      try {
+        (unsub as any)?.();
+      } catch {
+        // noop
+      }
+    };
+  }, []);
+
   const restricted = !!consultantScope?.isRestricted;
-  const abertas = useMemo(() => orders.filter(o => !o.isFinalizada && (!restricted || doesValueMatchConsultantAliases(o.consultor, consultantScope))).sort((a, b) => Number(b.valorTotal || 0) - Number(a.valorTotal || 0)), [orders, restricted, consultantScope]);
-  const porConsultor = useMemo(() => { const map = new Map<string, any>(); for (const o of abertas) { const nome = String(o.consultor || 'Sem consultor'); const k = normalizeKey(nome); const cur = map.get(k) || { consultor: nome, qtd: 0, pecas: 0, maoObra: 0, falta: 0 }; cur.qtd++; cur.pecas += Number(o.totalMercadoria || 0); cur.maoObra += Number(o.totalServico || 0); cur.falta += Number(o.valorTotal ?? (Number(o.totalMercadoria || 0) + Number(o.totalServico || 0))); map.set(k, cur); } return [...map.values()].sort((a, b) => b.falta - a.falta); }, [abertas]);
-  const potencial = (c: any) => { if (!cfg) return null; const atualPecas = (rows || []).filter(r => sameConsultor(String(r.nome || r.consultor || ''), c.consultor)).reduce((s, r) => s + Number(r.mercadorias || 0), 0); const atualMao = (rows || []).filter(r => sameConsultor(String(r.nome || r.consultor || ''), c.consultor)).reduce((s, r) => s + Number(r.maoDeObra || 0), 0); const antes = [comissaoDaFaixa(atualPecas, cfg.metaPecas, cfg.percentuaisPecas).valorComissao, comissaoDaFaixa(atualMao, cfg.metaMaoObra, cfg.percentuaisMaoObra).valorComissao]; const depois = [comissaoDaFaixa(atualPecas + c.pecas, cfg.metaPecas, cfg.percentuaisPecas).valorComissao, comissaoDaFaixa(atualMao + c.maoObra, cfg.metaMaoObra, cfg.percentuaisMaoObra).valorComissao]; if ([...antes, ...depois].some(v => v == null)) return null; const diff = (depois[0]! + depois[1]!) - (antes[0]! + antes[1]!); return cfg.dsrPercentual == null ? diff : diff * (1 + cfg.dsrPercentual / 100); };
-  const totalFalta = abertas.reduce((s, o) => s + Number(o.valorTotal ?? (Number(o.totalMercadoria || 0) + Number(o.totalServico || 0))), 0);
-  return <section className="space-y-6">
-    <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5"><h2 className="text-xl font-black text-slate-900">O.S. em Aberto</h2><p className="text-sm text-slate-700 mt-1">⚠️ <b>Atenção: faturar quanto antes.</b> O.S. em aberto ainda não entrou no faturamento do período; ao faturar, ela aumenta a venda atual e pode aumentar a comissão atual (inclusive mudando a faixa da meta).</p><p className="text-sm mt-2">{info}</p><p className="mt-3 text-lg">Falta faturar: <b>{fmtBRL(totalFalta)}</b> em <b>{abertas.length}</b> O.S. em aberto{restricted ? ' (somente as suas)' : ''}.</p></div>
-    <LocalExcelImportSection tabKey="osAberto" canImport={canManage} canManageImport={canManage} firebaseAuthenticated={firebaseAuthenticated} currentUser={currentUser} onStateChange={() => reload()}><div className="mb-3"><h3 className="font-bold">Importar relatório de O.S. em Aberto / Box</h3><p className="text-sm text-slate-500">Mesmo relatório da aba Box; O.S. não finalizadas aparecem abaixo.</p></div></LocalExcelImportSection>
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 overflow-x-auto"><h3 className="font-bold mb-3">Falta faturar por consultor</h3><table className="w-full text-sm min-w-[760px]"><thead><tr className="text-left text-slate-500"><th>Consultor</th><th>O.S.</th><th>Peças</th><th>Mão de obra</th><th>Falta faturar</th><th>Aumento potencial de comissão + DSR</th></tr></thead><tbody>{porConsultor.map(c => <tr key={c.consultor} className="border-t"><td className="py-2 font-bold">{c.consultor}</td><td>{c.qtd}</td><td>{fmtBRL(c.pecas)}</td><td>{fmtBRL(c.maoObra)}</td><td className="font-black text-amber-700">{fmtBRL(c.falta)}</td><td>{fmtBRL(potencial(c))}{potencial(c) == null && <span className="text-xs text-slate-500"> (configurar metas/percentuais em Comissões)</span>}</td></tr>)}</tbody></table>{!porConsultor.length && <p className="text-sm text-slate-500">Nenhuma O.S. em aberto no relatório importado.</p>}</div>
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 overflow-x-auto"><h3 className="font-bold mb-3">O.S. em aberto ({abertas.length}) — agrupado por Consultor</h3><table className="min-w-full text-sm"><thead><tr>{['Situação','Emissão','Entrega','NºOS','Tipo','Pessoa','Modelo','Placa','Chassi','Solicitação','Técnico','TMO','Total Serviço','Mercadoria','Valor'].map(h=><th key={h} className="px-3 py-2 text-left whitespace-nowrap">{h}</th>)}</tr></thead><tbody>{Array.from(abertas.reduce((m:any,o:any)=>{const n=String(o.consultor||'Sem consultor');if(!m.has(n))m.set(n,[]);m.get(n).push(o);return m;},new Map()).entries()).sort((a:any,b:any)=>String(a[0]).localeCompare(String(b[0]))).flatMap(([nome,items]:any)=>[<tr key={'g-'+nome} className="bg-slate-100 font-black"><td colSpan={15} className="px-3 py-2">Consultor: {nome} — {items.length} O.S. — Serviço {fmtBRL(items.reduce((s:number,o:any)=>s+Number(o.totalServico||0),0))} · Mercadoria {fmtBRL(items.reduce((s:number,o:any)=>s+Number(o.totalMercadoria||0),0))} · Valor {fmtBRL(items.reduce((s:number,o:any)=>s+Number(o.valorTotal??(Number(o.totalServico||0)+Number(o.totalMercadoria||0))),0))}</td></tr>,...items.map((o:any)=><tr key={String(o.id||o.numeroOS)} className="border-t">{[o.situacaoApontamento||o.statusBox||'',o.emissao||'',o.previsaoEntrega||'',o.numeroOS||'',o.tipoOS||'',o.pessoa||'',o.modelo||'',o.placa||'',o.chassi||'',o.solicitacao||'',o.tecnico||'',o.tmo??''].map((v:any,i:number)=><td key={i} className="px-3 py-2 whitespace-nowrap">{String(v)}</td>)}<td className="px-3 py-2 text-right whitespace-nowrap">{fmtBRL(Number(o.totalServico||0))}</td><td className="px-3 py-2 text-right whitespace-nowrap">{fmtBRL(Number(o.totalMercadoria||0))}</td><td className="px-3 py-2 text-right font-bold whitespace-nowrap">{fmtBRL(Number(o.valorTotal??(Number(o.totalServico||0)+Number(o.totalMercadoria||0))))}</td></tr>)])}</tbody></table></div>
-  </section>;
+  const abertas = useMemo(
+    () =>
+      orders
+        .filter(
+          (o) =>
+            !o.isFinalizada &&
+            (!restricted || doesValueMatchConsultantAliases(o.consultor, consultantScope))
+        )
+        .sort((a, b) => Number(b.valorTotal || 0) - Number(a.valorTotal || 0)),
+    [orders, restricted, consultantScope]
+  );
+
+  const porConsultor = useMemo(() => {
+    const map = new Map<string, any>();
+    for (const o of abertas) {
+      const nome = String(o.consultor || 'Sem consultor');
+      const k = normalizeKey(nome);
+      const cur = map.get(k) || { consultor: nome, qtd: 0, pecas: 0, maoObra: 0, falta: 0 };
+      cur.qtd++;
+      cur.pecas += Number(o.totalMercadoria || 0);
+      cur.maoObra += Number(o.totalServico || 0);
+      cur.falta += Number(
+        o.valorTotal ?? Number(o.totalMercadoria || 0) + Number(o.totalServico || 0)
+      );
+      map.set(k, cur);
+    }
+    return [...map.values()].sort((a, b) => b.falta - a.falta);
+  }, [abertas]);
+
+  const potencial = (c: any) => {
+    if (!cfg) return null;
+    const atualPecas = (rows || [])
+      .filter((r) => sameConsultor(String(r.nome || r.consultor || ''), c.consultor))
+      .reduce((s, r) => s + Number(r.mercadorias || 0), 0);
+    const atualMao = (rows || [])
+      .filter((r) => sameConsultor(String(r.nome || r.consultor || ''), c.consultor))
+      .reduce((s, r) => s + Number(r.maoDeObra || 0), 0);
+    const antes = [
+      comissaoDaFaixa(atualPecas, cfg.metaPecas, cfg.percentuaisPecas).valorComissao,
+      comissaoDaFaixa(atualMao, cfg.metaMaoObra, cfg.percentuaisMaoObra).valorComissao,
+    ];
+    const depois = [
+      comissaoDaFaixa(atualPecas + c.pecas, cfg.metaPecas, cfg.percentuaisPecas).valorComissao,
+      comissaoDaFaixa(atualMao + c.maoObra, cfg.metaMaoObra, cfg.percentuaisMaoObra).valorComissao,
+    ];
+    if ([...antes, ...depois].some((v) => v == null)) return null;
+    const diff = depois[0]! + depois[1]! - (antes[0]! + antes[1]!);
+    return cfg.dsrPercentual == null ? diff : diff * (1 + cfg.dsrPercentual / 100);
+  };
+
+  const totalFalta = abertas.reduce(
+    (s, o) => s + Number(o.valorTotal ?? Number(o.totalServico || 0) + Number(o.totalMercadoria || 0)),
+    0
+  );
+
+  const groupedByConsultor = useMemo(() => {
+    const m = new Map<string, any[]>();
+    for (const o of abertas) {
+      const n = String(o.consultor || 'Sem consultor');
+      if (!m.has(n)) m.set(n, []);
+      m.get(n)!.push(o);
+    }
+    return Array.from(m.entries()).sort((a, b) => String(a[0]).localeCompare(String(b[0]), 'pt-BR'));
+  }, [abertas]);
+
+  return (
+    <section className="space-y-6">
+      <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5">
+        <h2 className="text-xl font-black text-slate-900">O.S. em Aberto</h2>
+        <p className="mt-1 text-sm text-slate-700">
+          ⚠️ <b>Atenção: faturar quanto antes.</b> O.S. em aberto ainda não entrou no faturamento do
+          período; ao faturar, ela aumenta a venda atual e pode aumentar a comissão atual (inclusive
+          mudando a faixa da meta).
+        </p>
+        <p className="mt-2 text-sm text-slate-700">{info}</p>
+        <p className="mt-3 text-lg text-slate-900">
+          Falta faturar: <b>{fmtBRL(totalFalta)}</b> em <b>{abertas.length}</b> O.S. em aberto
+          {restricted ? ' (somente as suas)' : ''}.
+        </p>
+      </div>
+
+      <LocalExcelImportSection
+        tabKey="osAberto"
+        canImport={canManage}
+        canManageImport={canManage}
+        firebaseAuthenticated={firebaseAuthenticated}
+        currentUser={currentUser}
+        onStateChange={() => reload()}
+      >
+        <div className="mb-3">
+          <h3 className="font-bold">Importar relatório de O.S. em Aberto</h3>
+          <p className="text-sm text-slate-500">
+            Importe a planilha de O.S. em Aberto para acompanhamento das ordens pendentes e potencial de comissão.
+          </p>
+        </div>
+      </LocalExcelImportSection>
+
+      <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-5">
+        <h3 className="mb-3 font-bold text-slate-900">Falta faturar por consultor</h3>
+        <table className="w-full min-w-[760px] text-sm">
+          <thead>
+            <tr className="text-left text-slate-500">
+              <th className="py-2 pr-3">Consultor</th>
+              <th className="py-2 pr-3">O.S.</th>
+              <th className="py-2 pr-3">Peças</th>
+              <th className="py-2 pr-3">Mão de obra</th>
+              <th className="py-2 pr-3">Falta faturar</th>
+              <th className="py-2">Aumento potencial de comissão + DSR</th>
+            </tr>
+          </thead>
+          <tbody>
+            {porConsultor.map((c) => {
+              const pot = potencial(c);
+              return (
+                <tr key={c.consultor} className="border-t border-slate-100">
+                  <td className="py-2 pr-3 font-bold text-slate-900">
+                    <span className="inline-flex items-center gap-2">
+                      <StaffAvatar name={c.consultor} size="sm" />
+                      <span>{c.consultor}</span>
+                    </span>
+                  </td>
+                  <td className="py-2 pr-3 tabular-nums">{c.qtd}</td>
+                  <td className="py-2 pr-3 tabular-nums">{fmtBRL(c.pecas)}</td>
+                  <td className="py-2 pr-3 tabular-nums">{fmtBRL(c.maoObra)}</td>
+                  <td className="py-2 pr-3 font-black tabular-nums text-amber-700">
+                    {fmtBRL(c.falta)}
+                  </td>
+                  <td className="py-2 tabular-nums">
+                    {fmtBRL(pot)}
+                    {pot == null && (
+                      <span className="text-xs text-slate-500">
+                        {' '}
+                        (configurar metas/percentuais em Comissões no Gestor)
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {!porConsultor.length && (
+          <p className="text-sm text-slate-500">Nenhuma O.S. em aberto no relatório importado.</p>
+        )}
+      </div>
+
+      <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-5">
+        <h3 className="mb-3 font-bold text-slate-900">
+          O.S. em aberto ({abertas.length}) — agrupado por Consultor
+        </h3>
+        <table className="min-w-full text-sm">
+          <thead>
+            <tr className="border-b border-slate-200 text-left text-xs uppercase tracking-wider text-slate-500">
+              {[
+                'Situação',
+                'Emissão',
+                'Entrega',
+                'NºOS',
+                'Tipo',
+                'Pessoa',
+                'Modelo',
+                'Placa',
+                'Chassi',
+                'Solicitação',
+                'Técnico',
+                'TMO',
+                'Total Serviço',
+                'Mercadoria',
+                'Valor',
+              ].map((h) => (
+                <th key={h} className="whitespace-nowrap px-3 py-2 text-left">
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {groupedByConsultor.flatMap(([nome, items]) => {
+              const sumServico = items.reduce((s, o) => s + Number(o.totalServico || 0), 0);
+              const sumMercadoria = items.reduce((s, o) => s + Number(o.totalMercadoria || 0), 0);
+              const sumValor = items.reduce(
+                (s, o) =>
+                  s + Number(o.valorTotal ?? Number(o.totalServico || 0) + Number(o.totalMercadoria || 0)),
+                0
+              );
+
+              return [
+                <tr key={`g-${nome}`} className="bg-slate-100 font-black text-slate-900">
+                  <td colSpan={15} className="px-3 py-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-2">
+                        <StaffAvatar name={nome} size="xs" />
+                        <span>
+                          Consultor: {nome} — {items.length} O.S.
+                        </span>
+                      </span>
+                      <span className="text-xs font-bold tabular-nums text-slate-700">
+                        Serviço {fmtBRL(sumServico)} · Mercadoria {fmtBRL(sumMercadoria)} · Valor{' '}
+                        {fmtBRL(sumValor)}
+                      </span>
+                    </div>
+                  </td>
+                </tr>,
+                ...items.map((o, idx) => {
+                  const numeroOs = o.os || o.numeroOS || o.numeroOs || '—';
+                  const tipoOs = o.tipo || o.tipoOS || o.tipoOs || '—';
+                  const pessoa = o.cliente || o.pessoa || '—';
+                  const modelo = o.veiculo || o.modelo || '—';
+                  const placa = o.placa || '—';
+                  const chassi = o.chassi || '—';
+                  const solicitacao = o.solicitacao || o.solicitacaoCliente || '—';
+                  const tecnico = o.tecnico || '—';
+                  const tmo = o.tmo || o.tmoServico || '—';
+                  const emissao = formatDateOnlyBR(o.emissao);
+                  const entrega = formatDateOnlyBR(o.dataEntrega || o.previsaoEntrega);
+                  const totalServico = Number(o.totalServico || 0);
+                  const totalMercadoria = Number(o.totalMercadoria || 0);
+                  const valor = Number(o.valorTotal ?? totalServico + totalMercadoria);
+
+                  return (
+                    <tr key={`${String(o.id || numeroOs)}-${idx}`} className="border-t border-slate-100">
+                      <td className="whitespace-nowrap px-3 py-2">{o.situacaoApontamento || o.statusBox || '—'}</td>
+                      <td className="whitespace-nowrap px-3 py-2 tabular-nums">{emissao}</td>
+                      <td className="whitespace-nowrap px-3 py-2 tabular-nums">{entrega}</td>
+                      <td className="whitespace-nowrap px-3 py-2 font-semibold tabular-nums">{numeroOs}</td>
+                      <td className="whitespace-nowrap px-3 py-2">{tipoOs}</td>
+                      <td className="whitespace-nowrap px-3 py-2">{pessoa}</td>
+                      <td className="whitespace-nowrap px-3 py-2">{modelo}</td>
+                      <td className="whitespace-nowrap px-3 py-2 font-mono">{placa}</td>
+                      <td className="whitespace-nowrap px-3 py-2 font-mono">{chassi}</td>
+                      <td className="max-w-[280px] truncate px-3 py-2" title={solicitacao}>
+                        {solicitacao}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2">
+                        {tecnico !== '—' ? (
+                          <span className="inline-flex items-center gap-1.5">
+                            <StaffAvatar name={tecnico} size="xs" />
+                            <span>{tecnico}</span>
+                          </span>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{tmo}</td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                        {fmtBRL(totalServico)}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                        {fmtBRL(totalMercadoria)}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right font-bold tabular-nums">
+                        {fmtBRL(valor)}
+                      </td>
+                    </tr>
+                  );
+                }),
+                <tr key={`sub-${nome}`} className="border-t border-slate-200 bg-slate-50/80 text-xs font-bold text-slate-700">
+                  <td colSpan={12} className="px-3 py-2 text-right">
+                    Subtotal ({nome} · {items.length} O.S.):
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                    {fmtBRL(sumServico)}
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                    {fmtBRL(sumMercadoria)}
+                  </td>
+                  <td className="whitespace-nowrap px-3 py-2 text-right font-black tabular-nums text-slate-900">
+                    {fmtBRL(sumValor)}
+                  </td>
+                </tr>,
+              ];
+            })}
+          </tbody>
+        </table>
+        {!groupedByConsultor.length && (
+          <p className="py-4 text-sm text-slate-500">Nenhuma O.S. em aberto encontrada.</p>
+        )}
+      </div>
+    </section>
+  );
 }

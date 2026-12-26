@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BadgeDollarSign,
   BarChart3,
   Bike,
   Calculator,
@@ -117,6 +118,7 @@ import { TabLabor } from './TabLabor';
 import { TabModelsPhotos } from './TabModelsPhotos';
 import { TabPricesParts } from './TabPricesParts';
 import { TabAppearance } from './TabAppearance';
+import { TabComissoes } from './TabComissoes';
 import { TabRevisions } from './TabRevisions';
 import { TabSeoIdentity } from './TabSeoIdentity';
 
@@ -132,6 +134,7 @@ type GestorTab =
   | 'dominio'
   | 'integracoes'
   | 'box_relatorio'
+  | 'comissoes'
   | 'editor_html'
   | 'cliques_origem'
   | 'aparencia';
@@ -207,6 +210,7 @@ const TABS: Array<{ id: GestorTab; label: string; icon: React.ComponentType<{ cl
   { id: 'dominio', label: 'Domínio', icon: Link2 },
   { id: 'integracoes', label: 'Integrações & API', icon: Plug },
   { id: 'box_relatorio', label: 'BOX, Relatório & Seguradoras', icon: Monitor },
+  { id: 'comissoes', label: 'Comissões e Bonificações', icon: BadgeDollarSign },
   { id: 'editor_html', label: 'Editor HTML', icon: Code2 },
   { id: 'cliques_origem', label: 'Cliques & Origem', icon: BarChart3 },
   { id: 'aparencia', label: 'Aparência', icon: Paintbrush },
@@ -324,6 +328,7 @@ export function AdminPanel({
       const tabParam = new URLSearchParams(window.location.search).get('tab');
       if (tabParam === 'dominio') return 'dominio';
       if (tabParam === 'box_relatorio') return 'box_relatorio';
+      if (tabParam === 'comissoes') return 'comissoes';
       if (tabParam === 'editor_html') return 'editor_html';
       if (tabParam === 'cliques_origem') return 'cliques_origem';
       if (tabParam === 'aparencia') return 'aparencia';
@@ -1739,6 +1744,18 @@ export function AdminPanel({
                   currentUser={user ? { uid: String(user.id), name: user.name, email: user.email } : undefined}
                   onSaved={handleSavedAndRefresh}
                   onNavigate={onNavigate}
+                  onToast={showToast}
+                  autoSaveEnabled={autoSaveEnabled}
+                  onDirtyChange={setTabDirty}
+                  onAutoSaveStart={handleAutoSaveStart}
+                  onAutoSaveComplete={handleAutoSaveComplete}
+                  onAutoSaveError={handleAutoSaveError}
+                />
+              )}
+              {!isConsultant && effectiveTab === 'comissoes' && (
+                <TabComissoes
+                  currentUser={user ? { uid: String(user.id), name: user.name, email: user.email } : undefined}
+                  onSaved={handleSavedAndRefresh}
                   onToast={showToast}
                   autoSaveEnabled={autoSaveEnabled}
                   onDirtyChange={setTabDirty}

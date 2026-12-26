@@ -54,6 +54,7 @@ export interface OrdemServico {
   totalMercadoria?: number;
   valorTotal?: number;
   emissao?: string;
+  dataEntrega?: string;
   dataSource?: 'import' | 'api';
   apontamentosDetalhes?: BoxApontamentoItem[];
 }

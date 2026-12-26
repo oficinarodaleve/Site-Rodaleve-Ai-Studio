@@ -289,7 +289,181 @@ export const BOX_RELATORIO_COLUMNS: SpreadsheetColumnDef[] = [
   },
 ];
 
-export const OS_ABERTO_COLUMNS: SpreadsheetColumnDef[] = [{key:'situacaoApontamento',label:'Situação',type:'text',minWidthClass:'min-w-[140px]',aliases:['situacao','status','situacao apontamento']},{key:'emissao',label:'Emissão',type:'date',minWidthClass:'min-w-[112px]',aliases:['emissao','data emissao']},{key:'dataEntrega',label:'Entrega',type:'date',optional:true,minWidthClass:'min-w-[112px]',aliases:['data entrega','entrega','previsao entrega']},{key:'numeroOs',label:'NºOS',type:'text',minWidthClass:'min-w-[96px]',aliases:['n os','no os','nro os','numero os','os']},{key:'tipoOs',label:'Tipo',type:'text',optional:true,minWidthClass:'min-w-[120px]',aliases:['tipo os','tipo o s','tipo']},{key:'pessoa',label:'Pessoa',type:'text',optional:true,minWidthClass:'min-w-[220px]',aliases:['pessoa','cliente','nome cliente']},{key:'modelo',label:'Modelo',type:'text',optional:true,minWidthClass:'min-w-[160px]',aliases:['modelo','veiculo','modelo veiculo']},{key:'placa',label:'Placa',type:'text',optional:true,minWidthClass:'min-w-[110px]',aliases:['placa']},{key:'chassi',label:'Chassi',type:'text',optional:true,minWidthClass:'min-w-[170px]',aliases:['chassi','chassis','vin']},{key:'solicitacaoCliente',label:'Solicitação',type:'text',optional:true,minWidthClass:'min-w-[260px]',aliases:['solicitacao cliente','solicitacao']},{key:'tecnico',label:'Técnico',type:'text',optional:true,minWidthClass:'min-w-[170px]',aliases:['tecnico','mecanico']},{key:'tmoServico',label:'TMO',type:'text',optional:true,alignRight:true,minWidthClass:'min-w-[108px]',aliases:['tmo servico','tmo']},{key:'valorServico',label:'Total Serviço',type:'currency',optional:true,alignRight:true,minWidthClass:'min-w-[126px]',aliases:['total servico','valor servico']},{key:'valorMercadoria',label:'Mercadoria',type:'currency',optional:true,alignRight:true,minWidthClass:'min-w-[136px]',aliases:['total mercadoria','valor mercadoria','mercadoria']},{key:'valorTotal',label:'Valor',type:'currency',optional:true,alignRight:true,minWidthClass:'min-w-[126px]',aliases:['valor total','valor','total']},{key:'consultor',label:'Consultor',optional:true,type:'text',minWidthClass:'min-w-[170px]',aliases:['consultor','consultora','vendedor']}]; export const SEGURADORAS_COLUMNS: SpreadsheetColumnDef[] = [
+export const OS_ABERTO_COLUMNS: SpreadsheetColumnDef[] = [
+  {
+    key: 'situacaoApontamento',
+    label: 'Situação',
+    type: 'text',
+    minWidthClass: 'min-w-[140px]',
+    aliases: [
+      'situacao',
+      'status',
+      'situacao apontamento',
+      'situacao do apontamento',
+      'sit apontamento',
+      'status apontamento',
+      'situacao os',
+      'status os',
+    ],
+  },
+  {
+    key: 'emissao',
+    label: 'Emissão',
+    type: 'date',
+    minWidthClass: 'min-w-[112px]',
+    aliases: ['emissao', 'data emissao', 'data de emissao', 'dt emissao'],
+  },
+  {
+    key: 'dataEntrega',
+    label: 'Entrega',
+    type: 'date',
+    optional: true,
+    minWidthClass: 'min-w-[112px]',
+    aliases: [
+      'data entrega',
+      'data de entrega',
+      'dt entrega',
+      'entrega',
+      'previsao entrega',
+      'data previsao entrega',
+    ],
+  },
+  {
+    key: 'numeroOs',
+    label: 'NºOS',
+    type: 'text',
+    minWidthClass: 'min-w-[96px]',
+    aliases: [
+      'n os',
+      'no os',
+      'nro os',
+      'num os',
+      'numero os',
+      'numero da os',
+      'os',
+      'ordem servico',
+      'ordem de servico',
+    ],
+  },
+  {
+    key: 'tipoOs',
+    label: 'Tipo',
+    type: 'text',
+    optional: true,
+    minWidthClass: 'min-w-[120px]',
+    aliases: ['tipo os', 'tipo o s', 'tipo da os', 'tipo ordem servico', 'tipo'],
+  },
+  {
+    key: 'pessoa',
+    label: 'Pessoa',
+    type: 'text',
+    optional: true,
+    minWidthClass: 'min-w-[220px]',
+    aliases: ['pessoa', 'cliente', 'nome cliente', 'nome pessoa', 'proprietario', 'razao social'],
+  },
+  {
+    key: 'modelo',
+    label: 'Modelo',
+    type: 'text',
+    optional: true,
+    minWidthClass: 'min-w-[160px]',
+    aliases: ['modelo', 'veiculo', 'modelo veiculo', 'moto'],
+  },
+  {
+    key: 'placa',
+    label: 'Placa',
+    type: 'text',
+    optional: true,
+    minWidthClass: 'min-w-[110px]',
+    aliases: [
+      'placa',
+      'placa veiculo',
+      'placaveiculo',
+      'placa do veiculo',
+      'placas',
+      'placa moto',
+      'placa da moto',
+    ],
+  },
+  {
+    key: 'chassi',
+    label: 'Chassi',
+    type: 'text',
+    optional: true,
+    minWidthClass: 'min-w-[170px]',
+    aliases: ['chassi', 'chassis', 'vin', 'chassi veiculo', 'nr chassi', 'numero chassi'],
+  },
+  {
+    key: 'solicitacaoCliente',
+    label: 'Solicitação',
+    type: 'text',
+    optional: true,
+    minWidthClass: 'min-w-[260px]',
+    aliases: ['solicitacao cliente', 'solicitacao do cliente', 'solicitacao', 'reclamacao cliente'],
+  },
+  {
+    key: 'tecnico',
+    label: 'Técnico',
+    type: 'text',
+    optional: true,
+    minWidthClass: 'min-w-[170px]',
+    aliases: ['tecnico', 'mecanico', 'produtivo', 'executante'],
+  },
+  {
+    key: 'tmoServico',
+    label: 'TMO',
+    type: 'text',
+    optional: true,
+    alignRight: true,
+    minWidthClass: 'min-w-[108px]',
+    aliases: ['tmo servico', 'tmo do servico', 'tmo', 'tempo servico', 'horas tmo'],
+  },
+  {
+    key: 'valorServico',
+    label: 'Total Serviço',
+    type: 'currency',
+    optional: true,
+    alignRight: true,
+    minWidthClass: 'min-w-[126px]',
+    aliases: ['total servico', 'valor servico', 'valor do servico', 'vlr servico', 'vl servico'],
+  },
+  {
+    key: 'valorMercadoria',
+    label: 'Mercadoria',
+    type: 'currency',
+    optional: true,
+    alignRight: true,
+    minWidthClass: 'min-w-[136px]',
+    aliases: [
+      'total mercadoria',
+      'valor mercadoria',
+      'valor da mercadoria',
+      'vlr mercadoria',
+      'vl mercadoria',
+      'mercadoria',
+      'valor pecas',
+    ],
+  },
+  {
+    key: 'valorTotal',
+    label: 'Valor',
+    type: 'currency',
+    optional: true,
+    alignRight: true,
+    minWidthClass: 'min-w-[126px]',
+    aliases: ['valor total', 'vlr total', 'vl total', 'total geral', 'total os', 'valor', 'total'],
+  },
+  {
+    key: 'consultor',
+    label: 'Consultor',
+    optional: true,
+    type: 'text',
+    minWidthClass: 'min-w-[170px]',
+    aliases: ['consultor', 'consultora', 'consultor tecnico', 'consultor servico', 'vendedor'],
+  },
+];
+
+export const SEGURADORAS_COLUMNS: SpreadsheetColumnDef[] = [
   {
     key: 'emissao',
     label: 'Emissão',
@@ -461,7 +635,7 @@ export const OS_ABERTO_COLUMNS: SpreadsheetColumnDef[] = [{key:'situacaoApontame
   },
   {
     key: 'consultor',
-    label: 'Consultor', optional: true,
+    label: 'Consultor',
     type: 'text',
     minWidthClass: 'min-w-[155px]',
     optional: true,
@@ -470,12 +644,15 @@ export const OS_ABERTO_COLUMNS: SpreadsheetColumnDef[] = [{key:'situacaoApontame
 ];
 
 export function getColumnsForTab(tabKey: LocalImportTabKey): SpreadsheetColumnDef[] {
-  return tabKey === 'seguradoras' ? SEGURADORAS_COLUMNS : BOX_RELATORIO_COLUMNS;
+  if (tabKey === 'seguradoras') return SEGURADORAS_COLUMNS;
+  if (tabKey === 'osAberto') return OS_ABERTO_COLUMNS;
+  return BOX_RELATORIO_COLUMNS;
 }
 
 export function getTabDisplayName(tabKey: LocalImportTabKey): string {
   if (tabKey === 'box') return 'Box';
   if (tabKey === 'relatorio') return 'Relatórios';
+  if (tabKey === 'osAberto') return 'O.S. em Aberto';
   return 'Seguradoras';
 }
 
@@ -1349,7 +1526,7 @@ function mapSingleMatrixRow(
   if ('placa' in cells || sanitizedVehicle.plate) {
     cells.placa = sanitizedVehicle.plate;
   }
-  if (tabKey === 'seguradoras' || 'chassi' in cells) {
+  if (tabKey === 'seguradoras' || tabKey === 'osAberto' || 'chassi' in cells) {
     cells.chassi = sanitizedVehicle.chassi;
   }
 

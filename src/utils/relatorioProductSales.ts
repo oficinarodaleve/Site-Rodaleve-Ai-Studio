@@ -1679,7 +1679,6 @@ export function filterProductSaleRecords(
       }
     }
 
-    if (rec.category === "pneus" && true == false) return false;
     return true;
   });
 }

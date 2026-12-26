@@ -58,14 +58,14 @@ test('Todas as 27 motos do CSV resolvem sem duplicação e preservam equivalênc
   assert.equal(seenKeys.size, 27, 'Todos os 27 modelos do CSV devem estar exatamente uma vez em INITIAL_MODELS');
 });
 
-test('Modelos faltantes + FORZA 350 possuem segmento válido, foto PNG real em public/images/motos e óleo apenas em [1,3,5,7]', () => {
-  const expectedNewOrCompleted: Array<{ name: string; segment: string; png: string }> = [
-    { name: 'FORZA 350', segment: 'cub_scooter', png: '/images/motos/forza-350.png' },
-    { name: 'CBR 650R', segment: 'cub_scooter', png: '/images/motos/cbr-650r.png' },
-    { name: 'CB 1000R/Black Edition', segment: 'cub_scooter', png: '/images/motos/cb-1000r-black-edition.png' },
-    { name: 'CBR 1000 RR-R Fireblade SP', segment: 'cub_scooter', png: '/images/motos/cbr-1000-rr-r-fireblade-sp.png' },
-    { name: 'X-ADV 750', segment: 'street_trail', png: '/images/motos/x-adv.png' },
-    { name: 'GL 1800 Gold Wing', segment: 'street_trail', png: '/images/motos/gl-1800-gold-wing.png' },
+test('Modelos faltantes + FORZA 350 possuem segmento válido, foto WebP real em public/images/motos e óleo apenas em [1,3,5,7]', () => {
+  const expectedNewOrCompleted: Array<{ name: string; segment: string; webp: string }> = [
+    { name: 'FORZA 350', segment: 'cub_scooter', webp: '/images/motos/forza-350.webp' },
+    { name: 'CBR 650R', segment: 'cub_scooter', webp: '/images/motos/cbr-650r.webp' },
+    { name: 'CB 1000R/Black Edition', segment: 'cub_scooter', webp: '/images/motos/cb-1000r-black-edition.webp' },
+    { name: 'CBR 1000 RR-R Fireblade SP', segment: 'cub_scooter', webp: '/images/motos/cbr-1000-rr-r-fireblade-sp.webp' },
+    { name: 'X-ADV 750', segment: 'street_trail', webp: '/images/motos/x-adv.webp' },
+    { name: 'GL 1800 Gold Wing', segment: 'street_trail', webp: '/images/motos/gl-1800-gold-wing.webp' },
   ];
 
   const adm = buildEmbeddedAdminBootstrapData();
@@ -75,16 +75,13 @@ test('Modelos faltantes + FORZA 350 possuem segmento válido, foto PNG real em p
     const seedModel = INITIAL_MODELS.find((m) => m.name === spec.name);
     assert.ok(seedModel, `Modelo ausente em INITIAL_MODELS: ${spec.name}`);
     assert.equal(seedModel.segment_slug, spec.segment);
-    assert.equal(seedModel.image_url, spec.png);
+    assert.equal(seedModel.image_url, spec.webp);
 
-    const diskPath = path.join(process.cwd(), 'public', spec.png);
-    assert.equal(fs.existsSync(diskPath), true, `Arquivo PNG ausente no disco: ${diskPath}`);
-    const header = fs.readFileSync(diskPath).subarray(0, 8);
-    assert.deepEqual(
-      Array.from(header),
-      [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
-      `Arquivo não é PNG válido: ${diskPath}`
-    );
+    const diskPath = path.join(process.cwd(), 'public', spec.webp);
+    assert.equal(fs.existsSync(diskPath), true, `Arquivo WebP ausente no disco: ${diskPath}`);
+    const header = fs.readFileSync(diskPath).subarray(0, 12);
+    assert.equal(header.subarray(0, 4).toString('ascii'), 'RIFF', `Arquivo não é WebP RIFF: ${diskPath}`);
+    assert.equal(header.subarray(8, 12).toString('ascii'), 'WEBP', `Arquivo não é WebP válido: ${diskPath}`);
 
     const modelRow = adm.models.find((m) => m.name === spec.name);
     assert.ok(modelRow, `Modelo ausente no bootstrap admin: ${spec.name}`);

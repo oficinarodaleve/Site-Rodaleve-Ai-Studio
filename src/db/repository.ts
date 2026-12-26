@@ -23,6 +23,7 @@ import {
   normalizeCloudSyncConfig,
 } from '../utils/bootstrapNormalize.ts';
 import { normalizeUnitHoursValue } from '../utils/mediaUrl.ts';
+import { defaultFreeFirstTwoLaborForModel } from '../utils/pricing.ts';
 import type { CloudSyncConfig } from '../types.ts';
 import { db } from './index.ts';
 import {
@@ -210,6 +211,7 @@ async function runCatalogAndTmoBackfillIfNeeded(): Promise<void> {
           sortOrder: seedModel.sort_order,
           oilLiters: seedModel.oil_liters ?? null,
           oilSaleMode: seedModel.oil_sale_mode ?? 'exact',
+          freeFirstTwoLabor: defaultFreeFirstTwoLaborForModel(seedModel.name) ? 1 : 0,
         })
         .returning();
       if (inserted) {
@@ -671,13 +673,68 @@ async function backfillPartsContingencyFallbackIfNeeded(): Promise<void> {
     });
 }
 
+async function applyFreeFirstTwoLaborBackfillIfNeeded(): Promise<void> {
+  const flag = await db
+    .select()
+    .from(siteSettings)
+    .where(eq(siteSettings.key, 'free_first_two_labor_backfilled_v1'));
+  if (flag[0]?.value === '1') return;
+
+  await db.execute(
+    sql`UPDATE models SET free_first_two_labor = 0 WHERE upper(name) ~ '(CRF\\s*(250|300|450)|TRX\\s*420)'`
+  );
+  await db
+    .insert(siteSettings)
+    .values({ key: 'free_first_two_labor_backfilled_v1', value: '1' })
+    .onConflictDoUpdate({
+      target: siteSettings.key,
+      set: { value: '1' },
+    });
+}
+
+async function applyMotoWebpImagesBackfillIfNeeded(): Promise<void> {
+  const flag = await db
+    .select()
+    .from(siteSettings)
+    .where(eq(siteSettings.key, 'moto_webp_images_v1'));
+  if (flag[0]?.value === '1') return;
+
+  const legacyToWebp: Array<[string, string]> = [
+    ['/images/motos/forza-350.png', SEED_IMAGES.forza350],
+    ['/images/motos/cbr-650r.png', SEED_IMAGES.cbr650r],
+    ['/images/motos/x-adv.png', SEED_IMAGES.xadv],
+    ['/images/motos/cb-1000r-black-edition.png', SEED_IMAGES.cb1000r],
+    ['/images/motos/cbr-1000-rr-r-fireblade-sp.png', SEED_IMAGES.cbr1000rrr],
+    ['/images/motos/gl-1800-gold-wing.png', SEED_IMAGES.goldwing1800],
+  ];
+  for (const [legacyUrl, webpUrl] of legacyToWebp) {
+    await db
+      .update(models)
+      .set({ imageUrl: webpUrl })
+      .where(eq(models.imageUrl, legacyUrl));
+  }
+  await db
+    .insert(siteSettings)
+    .values({ key: 'moto_webp_images_v1', value: '1' })
+    .onConflictDoUpdate({
+      target: siteSettings.key,
+      set: { value: '1' },
+    });
+}
+
 async function runInitialSeedIfEmpty(): Promise<void> {
+  await db.execute(
+    sql`ALTER TABLE models ADD COLUMN IF NOT EXISTS free_first_two_labor integer NOT NULL DEFAULT 1`
+  );
   const [{ total: segTotal }] = await db.select({ total: count() }).from(segments);
   const [{ total: adminTotal }] = await db.select({ total: count() }).from(admins);
   if (Number(segTotal) > 0 && Number(adminTotal) > 0) {
     await runCatalogAndTmoBackfillIfNeeded();
     await runCatalogV2CleanupIfNeeded();
-    await backfillPartsContingencyFallbackIfNeeded();    await applyOilLaborUpdates20261226IfNeeded();
+    await backfillPartsContingencyFallbackIfNeeded();
+    await applyOilLaborUpdates20261226IfNeeded();
+    await applyFreeFirstTwoLaborBackfillIfNeeded();
+    await applyMotoWebpImagesBackfillIfNeeded();
     seededDone = true;
     return;
   }
@@ -927,6 +984,7 @@ async function runInitialSeedIfEmpty(): Promise<void> {
             sortOrder: m.sort_order,
             oilLiters: m.oil_liters ?? null,
             oilSaleMode: m.oil_sale_mode ?? 'exact',
+            freeFirstTwoLabor: defaultFreeFirstTwoLaborForModel(m.name) ? 1 : 0,
           }))
         )
         .returning({ id: models.id });
@@ -1099,7 +1157,9 @@ async function runInitialSeedIfEmpty(): Promise<void> {
 
   await runCatalogAndTmoBackfillIfNeeded();
   await runCatalogV2CleanupIfNeeded();
-  await backfillPartsContingencyFallbackIfNeeded();    await applyOilLaborUpdates20261226IfNeeded();
+  await backfillPartsContingencyFallbackIfNeeded();
+  await applyOilLaborUpdates20261226IfNeeded();
+  await applyFreeFirstTwoLaborBackfillIfNeeded();
   seededDone = true;
 }
 

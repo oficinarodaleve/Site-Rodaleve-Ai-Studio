@@ -41,6 +41,7 @@ import {
 } from './src/utils/model360.ts';
 import {
   deduplicateRevisionItems,
+  defaultFreeFirstTwoLaborForModel,
 } from './src/utils/pricing.ts';
 import { createModelImageHandler } from './src/server/modelImageAllowlist.ts';
 import { resolveOffRoadModelLocalImage } from './src/utils/mediaUrl.ts';
@@ -486,6 +487,10 @@ function formatModelRow(row: typeof models.$inferSelect) {
         ? Number(row.oilLiters)
         : null,
     oil_sale_mode: parseOilSaleMode(row.oilSaleMode),
+    free_first_two_labor:
+      row.freeFirstTwoLabor !== undefined && row.freeFirstTwoLabor !== null
+        ? Boolean(row.freeFirstTwoLabor)
+        : defaultFreeFirstTwoLaborForModel(row.name),
   };
 }
 
@@ -3270,6 +3275,7 @@ app.post('/api/admin/models', requireAuth, requireAdminOnly, async (req: AuthReq
     labor_price,
     oil_liters,
     oil_sale_mode,
+    free_first_two_labor,
     template_key,
     tmo_by_revision,
   } = req.body as {
@@ -3282,6 +3288,7 @@ app.post('/api/admin/models', requireAuth, requireAdminOnly, async (req: AuthReq
     labor_price?: number | null;
     oil_liters?: number | string | null;
     oil_sale_mode?: string;
+    free_first_two_labor?: boolean;
     template_key?: string;
     tmo_by_revision?: number[];
   };
@@ -3340,6 +3347,14 @@ app.post('/api/admin/models', requireAuth, requireAdminOnly, async (req: AuthReq
             oil_liters !== undefined ? oil_liters : matchedTemplate?.oil_liters
           ),
           oilSaleMode: parseOilSaleMode(oil_sale_mode || matchedTemplate?.oil_sale_mode),
+          freeFirstTwoLabor:
+            typeof free_first_two_labor === 'boolean'
+              ? free_first_two_labor
+                ? 1
+                : 0
+              : defaultFreeFirstTwoLaborForModel(cleanName)
+                ? 1
+                : 0,
         })
         .returning();
 
@@ -3388,6 +3403,7 @@ app.put('/api/admin/models/:id', requireAuth, requireAdminOnly, async (req: Auth
     labor_price,
     oil_liters,
     oil_sale_mode,
+    free_first_two_labor,
   } = req.body as {
     name: string;
     segment_slug: string;
@@ -3398,6 +3414,7 @@ app.put('/api/admin/models/:id', requireAuth, requireAdminOnly, async (req: Auth
     labor_price?: number | null;
     oil_liters?: number | string | null;
     oil_sale_mode?: string;
+    free_first_two_labor?: boolean;
   };
   if (!name?.trim()) {
     res.status(400).json({ error: 'Nome do modelo é obrigatório.' });
@@ -3439,6 +3456,9 @@ app.put('/api/admin/models/:id', requireAuth, requireAdminOnly, async (req: Auth
     if (oil_sale_mode !== undefined) {
       updatePayload.oilSaleMode = parseOilSaleMode(oil_sale_mode);
     }
+    if (typeof free_first_two_labor === 'boolean') {
+      updatePayload.freeFirstTwoLabor = free_first_two_labor ? 1 : 0;
+    }
 
     const [updated] = await db
       .update(models)
@@ -3464,13 +3484,30 @@ app.put('/api/admin/models/:id/labor', requireAuth, requireAdminOnly, async (req
     res.status(400).json({ error: 'ID de modelo inválido.' });
     return;
   }
-  const { labor_price } = req.body as { labor_price?: number | string | null };
+  const { labor_price, free_first_two_labor } = req.body as {
+    labor_price?: number | string | null;
+    free_first_two_labor?: boolean;
+  };
+  const hasLaborPriceField = labor_price !== undefined;
   const parsedLabor =
     labor_price === null || labor_price === undefined || labor_price === ''
       ? null
       : Number(labor_price);
-  if (parsedLabor !== null && (!Number.isFinite(parsedLabor) || parsedLabor < 0)) {
+  if (hasLaborPriceField && parsedLabor !== null && (!Number.isFinite(parsedLabor) || parsedLabor < 0)) {
     res.status(400).json({ error: 'Informe um valor válido de mão de obra (>= 0).' });
+    return;
+  }
+
+  const updateFields: Partial<typeof models.$inferInsert> = {};
+  if (hasLaborPriceField) {
+    updateFields.laborPrice = parsedLabor !== null ? Number(parsedLabor.toFixed(2)) : null;
+  }
+  if (typeof free_first_two_labor === 'boolean') {
+    updateFields.freeFirstTwoLabor = free_first_two_labor ? 1 : 0;
+  }
+
+  if (Object.keys(updateFields).length === 0) {
+    res.status(400).json({ error: 'Nenhuma alteração informada para mão de obra.' });
     return;
   }
 
@@ -3478,9 +3515,7 @@ app.put('/api/admin/models/:id/labor', requireAuth, requireAdminOnly, async (req
     await ensureDatabaseSeeded();
     const [updated] = await db
       .update(models)
-      .set({
-        laborPrice: parsedLabor !== null ? Number(parsedLabor.toFixed(2)) : null,
-      })
+      .set(updateFields)
       .where(eq(models.id, id))
       .returning();
 
@@ -3938,6 +3973,14 @@ app.post('/api/admin/backup/restore', requireAuth, requireAdminOnly, async (req:
             laborPrice: parseOptionalLaborPrice(m.labor_price),
             oilLiters: parseOptionalOilLiters(m.oil_liters),
             oilSaleMode: parseOilSaleMode(m.oil_sale_mode),
+            freeFirstTwoLabor:
+              typeof m.free_first_two_labor === 'boolean'
+                ? m.free_first_two_labor
+                  ? 1
+                  : 0
+                : defaultFreeFirstTwoLaborForModel(String(m.name))
+                  ? 1
+                  : 0,
           }));
         if (modelRows.length > 0) {
           await tx.insert(models).values(modelRows);

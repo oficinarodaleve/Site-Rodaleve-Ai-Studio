@@ -538,7 +538,7 @@ html[data-animations='off'] .gestor-tab-dot {
   z-index: 1;
 }
 
-.login-glass-input { padding-left: 3rem !important; padding-right: 3rem !important;
+.login-glass-input {
   background-color: rgba(5, 7, 11, 0.52);
   border: 1px solid rgba(255, 255, 255, 0.14);
   color: #f8fafc;

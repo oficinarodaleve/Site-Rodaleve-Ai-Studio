@@ -218,8 +218,54 @@ export const LABOR_POLICY_TEXTS = {
   },
 } as const;
 
-export function isFreeLaborRevision(revisionNumber: number, modelName?: string | null): boolean {
-  if (modelName && /\b(CRF|TRX)\b/i.test(modelName)) return false;
+export function defaultFreeFirstTwoLaborForModel(modelName?: string | null): boolean {
+  if (!modelName) return true;
+  return !/\b(?:CRF\s*(?:250|300|450)\w*|TRX\s*420\w*)\b/i.test(modelName);
+}
+
+export function getLaborPolicyTexts(
+  lang: 'pt' | 'en' | 'es' = 'pt',
+  freeFirstTwoLabor = true
+) {
+  if (!freeFirstTwoLabor) {
+    if (lang === 'en') {
+      return {
+        freeBadge: 'Labor charged from 1st service (per price table / manual)',
+        paidBadge: 'Labor charged from 1st service (per price table / manual)',
+        laborItemLabel: 'Labor (from 1st service)',
+        laborShortLabel: 'Labor',
+      } as const;
+    }
+    if (lang === 'es') {
+      return {
+        freeBadge: 'Mano de obra cobrada desde la 1.ª revisión (según tabla)',
+        paidBadge: 'Mano de obra cobrada desde la 1.ª revisión (según tabla)',
+        laborItemLabel: 'Mano de obra (desde la 1.ª revisión)',
+        laborShortLabel: 'Mano de obra',
+      } as const;
+    }
+    return {
+      freeBadge: 'Mão de obra cobrada desde a 1.ª revisão (conforme tabela / manual)',
+      paidBadge: 'Mão de obra cobrada desde a 1.ª revisão (conforme tabela / manual)',
+      laborItemLabel: 'Mão de obra (desde a 1.ª revisão)',
+      laborShortLabel: 'Mão de obra',
+    } as const;
+  }
+  return LABOR_POLICY_TEXTS[lang] || LABOR_POLICY_TEXTS.pt;
+}
+
+export function isFreeLaborRevision(
+  revisionNumber: number,
+  modelName?: string | null,
+  freeFirstTwoLabor?: boolean | null
+): boolean {
+  const hasFreeFirstTwo =
+    freeFirstTwoLabor === false
+      ? false
+      : freeFirstTwoLabor === true
+        ? true
+        : defaultFreeFirstTwoLaborForModel(modelName);
+  if (!hasFreeFirstTwo) return false;
   return !Number.isFinite(revisionNumber) || revisionNumber <= FREE_LABOR_MAX_REVISION;
 }
 
@@ -247,10 +293,20 @@ export function formatTmoHours(hours: number): string {
 
 export function getLaborBadgeText(
   revisionNumber: number,
-  lang: 'pt' | 'en' | 'es' = 'pt', modelName?: string | null
+  lang: 'pt' | 'en' | 'es' = 'pt',
+  modelName?: string | null,
+  freeFirstTwoLabor?: boolean | null
 ): string {
-  const texts = LABOR_POLICY_TEXTS[lang] || LABOR_POLICY_TEXTS.pt;
-  return isFreeLaborRevision(revisionNumber, modelName) ? texts.freeBadge : texts.paidBadge;
+  const hasFreeFirstTwo =
+    freeFirstTwoLabor === false
+      ? false
+      : freeFirstTwoLabor === true
+        ? true
+        : defaultFreeFirstTwoLaborForModel(modelName);
+  const texts = getLaborPolicyTexts(lang, hasFreeFirstTwo);
+  return isFreeLaborRevision(revisionNumber, modelName, hasFreeFirstTwo)
+    ? texts.freeBadge
+    : texts.paidBadge;
 }
 
 export function comparePartNamesPT(a: string, b: string): number {
@@ -518,6 +574,7 @@ export function computeModelRevision(
     oilSaleMode?: OilSaleMode | null;
     tmoHours?: number | null;
     modelName?: string | null;
+    freeFirstTwoLabor?: boolean | null;
   },
   tmoHoursArg?: number | null
 ): ComputedRevisionSummary {
@@ -592,7 +649,11 @@ export function computeModelRevision(
   });
 
   const normalizedLabor = normalizeLaborPrice(laborPrice);
-  const freeLabor = isFreeLaborRevision(revisionNumber, oilConfig?.modelName);
+  const freeLabor = isFreeLaborRevision(
+    revisionNumber,
+    oilConfig?.modelName,
+    oilConfig?.freeFirstTwoLabor
+  );
   const laborCost = !freeLabor && normalizedLabor !== null ? normalizedLabor : 0;
   const tmoHours = normalizeTmoHours(
     tmoHoursArg !== undefined ? tmoHoursArg : oilConfig?.tmoHours
