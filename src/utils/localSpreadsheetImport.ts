@@ -223,7 +223,7 @@ export const BOX_RELATORIO_COLUMNS: SpreadsheetColumnDef[] = [
   },
   {
     key: 'consultor',
-    label: 'Consultor',
+    label: 'Consultor', optional: true,
     type: 'text',
     minWidthClass: 'min-w-[155px]',
     aliases: ['consultor', 'consultor tecnico', 'consultor servico', 'recepcionista', 'atendente'],
@@ -258,7 +258,7 @@ export const BOX_RELATORIO_COLUMNS: SpreadsheetColumnDef[] = [
   },
   {
     key: 'valorServico',
-    label: 'Valor Serviço',
+    label: 'Total Serviço',
     type: 'currency',
     minWidthClass: 'min-w-[126px]',
     alignRight: true,
@@ -266,7 +266,7 @@ export const BOX_RELATORIO_COLUMNS: SpreadsheetColumnDef[] = [
   },
   {
     key: 'valorMercadoria',
-    label: 'Valor Mercadoria',
+    label: 'Total Mercadoria',
     type: 'currency',
     minWidthClass: 'min-w-[136px]',
     alignRight: true,
@@ -461,7 +461,7 @@ export const SEGURADORAS_COLUMNS: SpreadsheetColumnDef[] = [
   },
   {
     key: 'consultor',
-    label: 'Consultor',
+    label: 'Consultor', optional: true,
     type: 'text',
     minWidthClass: 'min-w-[155px]',
     optional: true,
