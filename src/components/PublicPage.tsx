@@ -4900,7 +4900,7 @@ export function PublicPage({
                     onCommit={handleCommitText}
                     className="text-sm font-bold text-ink"
                   />
-                  <ul className="mt-3 space-y-1.5 text-sm text-ink-muted">
+                  <ul className="mt-3 space-y-1.5 text-sm text-ink-muted"><li className="font-semibold text-ink" aria-live="polite">{(() => { const p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Bahia', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date()); const g = (t: string) => p.find((x) => x.type === t)?.value || ''; const mins = Number(g('hour')) * 60 + Number(g('minute')); const open = ['Mon','Tue','Wed','Thu','Fri'].includes(g('weekday')) && mins >= 456 && mins < 1104; return open ? '🟢 Aberto agora · fecha às 18h24' : '🔴 Fechado agora · segunda a sexta, 07h36 às 18h24'; })()}</li>
                     <li>
                       <EditableText
                         textKey="footer_hours_weekdays"

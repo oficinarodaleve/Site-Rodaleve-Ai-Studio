@@ -640,14 +640,14 @@ async function runCatalogV2CleanupIfNeeded(): Promise<void> {
 }
 
 async function applyOilLaborUpdates20261226IfNeeded(): Promise<void> {
-  const flag = await db.select().from(siteSettings).where(eq(siteSettings.key, 'oil_labor_20261226_v1'));
+  const flag = await db.select().from(siteSettings).where(eq(siteSettings.key, 'oil_labor_20261226_v2'));
   if (flag[0]?.value === '1') return;
   await db.execute(sql`UPDATE models SET oil_sale_mode = 'closed_bottle_1l' WHERE upper(name) LIKE '%X-ADV%'`);
   await db.execute(sql`UPDATE models SET oil_sale_mode = 'closed_bottle_1l' WHERE upper(name) LIKE '%CB 1000R%BLACK%' OR upper(name) LIKE '%CBR 650R%'`);
   await db.execute(sql`UPDATE models SET labor_price = 550 WHERE upper(name) LIKE '%CB 1000R%BLACK%' OR upper(name) LIKE '%CBR 1000%RR%'`);
   await db.execute(sql`UPDATE models SET labor_price = 440 WHERE upper(name) LIKE '%CBR 650R%' OR upper(name) LIKE '%CRF 450%'`);
   await db.execute(sql`UPDATE models SET labor_price = 280 WHERE upper(name) LIKE '%CRF 300F%' OR upper(name) LIKE '%CRF 250F%'`);
-  await db.insert(siteSettings).values({ key: 'oil_labor_20261226_v1', value: '1' }).onConflictDoUpdate({ target: siteSettings.key, set: { value: '1' } });
+  await db.execute(sql`UPDATE revision_parts SET part_code = '082332MB024', quantity = 1 WHERE part_code = '08233M99200' AND model_id IN (SELECT id FROM models WHERE upper(name) LIKE '%X-ADV%')`); await db.execute(sql`UPDATE revision_parts SET part_code = '082342MAK1LD1', quantity = 1 WHERE part_code = '08233M99200' AND model_id IN (SELECT id FROM models WHERE upper(name) LIKE '%CB 1000R%BLACK%' OR upper(name) LIKE '%CBR 650R%')`); await db.execute(sql`UPDATE faqs SET answer = answer || ' Exceção: modelos CRF e TRX têm mão de obra cobrada normalmente desde a 1ª revisão.' WHERE question LIKE '%gratuita%' AND answer NOT LIKE '%CRF%'`); await db.insert(siteSettings).values({ key: 'oil_labor_20261226_v2', value: '1' }).onConflictDoUpdate({ target: siteSettings.key, set: { value: '1' } });
 }
 
 async function backfillPartsContingencyFallbackIfNeeded(): Promise<void> {
