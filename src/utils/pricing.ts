@@ -218,7 +218,8 @@ export const LABOR_POLICY_TEXTS = {
   },
 } as const;
 
-export function isFreeLaborRevision(revisionNumber: number): boolean {
+export function isFreeLaborRevision(revisionNumber: number, modelName?: string | null): boolean {
+  if (modelName && /\b(CRF|TRX)\b/i.test(modelName)) return false;
   return !Number.isFinite(revisionNumber) || revisionNumber <= FREE_LABOR_MAX_REVISION;
 }
 
@@ -246,10 +247,10 @@ export function formatTmoHours(hours: number): string {
 
 export function getLaborBadgeText(
   revisionNumber: number,
-  lang: 'pt' | 'en' | 'es' = 'pt'
+  lang: 'pt' | 'en' | 'es' = 'pt', modelName?: string | null
 ): string {
   const texts = LABOR_POLICY_TEXTS[lang] || LABOR_POLICY_TEXTS.pt;
-  return isFreeLaborRevision(revisionNumber) ? texts.freeBadge : texts.paidBadge;
+  return isFreeLaborRevision(revisionNumber, modelName) ? texts.freeBadge : texts.paidBadge;
 }
 
 export function comparePartNamesPT(a: string, b: string): number {
@@ -516,6 +517,7 @@ export function computeModelRevision(
     oilLiters?: number | null;
     oilSaleMode?: OilSaleMode | null;
     tmoHours?: number | null;
+    modelName?: string | null;
   },
   tmoHoursArg?: number | null
 ): ComputedRevisionSummary {
@@ -590,7 +592,7 @@ export function computeModelRevision(
   });
 
   const normalizedLabor = normalizeLaborPrice(laborPrice);
-  const freeLabor = isFreeLaborRevision(revisionNumber);
+  const freeLabor = isFreeLaborRevision(revisionNumber, oilConfig?.modelName);
   const laborCost = !freeLabor && normalizedLabor !== null ? normalizedLabor : 0;
   const tmoHours = normalizeTmoHours(
     tmoHoursArg !== undefined ? tmoHoursArg : oilConfig?.tmoHours

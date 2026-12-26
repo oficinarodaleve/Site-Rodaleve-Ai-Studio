@@ -2651,8 +2651,8 @@ export function PublicPage({
         if (heroTab !== 'tabela' && !isEditMode) return null;
         const visibleModels = computedModels;
         const totalModels = visibleModels.length;
-        const isFreeLabor = isFreeLaborRevision(selectedRevision);
-        const laborBadgeText = getLaborBadgeText(selectedRevision, language);
+        const isFreeLabor = isFreeLaborRevision(selectedRevision, visibleModels[safeCarouselIndex]?.name);
+        const laborBadgeText = getLaborBadgeText(selectedRevision, language, visibleModels[safeCarouselIndex]?.name);
         const laborTexts = LABOR_POLICY_TEXTS[language] || LABOR_POLICY_TEXTS.pt;
         const activeModelEntry = visibleModels[safeCarouselIndex] ?? null;
 
