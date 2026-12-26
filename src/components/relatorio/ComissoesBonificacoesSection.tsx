@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { db } from '../../lib/firebase';
+import { firestore as db } from '../../lib/firebase';
 import { calcularLinha, defaultComissoesConfig, normalizeCode, normalizeKey, rankingExtra, seedBonificacoes, type ComissoesConfig } from '../../utils/comissoesBonificacoes';
 
 export const fmtBRL = (v: number | null | undefined) => v == null || !Number.isFinite(v) ? '—' : v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -21,15 +21,15 @@ const faixaLabel: Record<string, string> = { semBater: 'sem bater a meta', baten
 export default function ComissoesBonificacoesSection({ rows, productRecords, filters, consultantScope, canManage }: { rows: any[]; productRecords: any[]; filters: any; consultantScope: any; canManage: boolean }) {
   const [cfg, setCfg] = useState<ComissoesConfig>(defaultComissoesConfig);
   const [status, setStatus] = useState('Carregando configurações salvas…');
-  const restricted = !!consultantScope?.restricted;
-  const aliases: string[] = consultantScope?.aliases || [];
+  const restricted = !!consultantScope?.isRestricted;
+  const aliases: string[] = consultantScope?.normalizedAliases || [];
   const inScope = (name: string) => !restricted || aliases.some(a => sameConsultor(name, a)) || sameConsultor(name, consultantScope?.consultantName || '');
   useEffect(() => { loadComissoesConfig().then(c => { setCfg(c); setStatus(''); }).catch(() => setStatus('Não foi possível carregar as configurações salvas. Confira o login do Gestor/Firebase.')); }, []);
-  const produtosPeriodo = useMemo(() => (productRecords || []).filter(p => { const d = String(p.dateIso || '').slice(0, 10); if (filters?.dateStart && d && d < filters.dateStart) return false; if (filters?.dateEnd && d && d > filters.dateEnd) return false; return true; }), [productRecords, filters]);
+  const produtosPeriodo = useMemo(() => (productRecords || []).filter(p => { const d = String(p.dateIso || '').slice(0, 10); if ((filters?.dataInicial || filters?.dateStart) && d && d < filters.dateStart) return false; if ((filters?.dataFinal || filters?.dateEnd) && d && d > filters.dateEnd) return false; return true; }), [productRecords, filters]);
   useEffect(() => { setCfg(prev => { const seeded = seedBonificacoes(prev.bonificacoesProdutos, produtosPeriodo); return seeded.length === prev.bonificacoesProdutos.length && seeded.every((b, i) => b.codigo === prev.bonificacoesProdutos[i]?.codigo && b.descricao === prev.bonificacoesProdutos[i]?.descricao) ? prev : { ...prev, bonificacoesProdutos: seeded }; }); }, [produtosPeriodo]);
   const consultores = useMemo(() => {
     const map = new Map<string, { consultor: string; pecas: number; maoObra: number }>();
-    for (const r of rows || []) { const nome = String(r.consultor || '').trim(); if (!nome || !inScope(nome)) continue; const k = normalizeKey(nome); const cur = map.get(k) || { consultor: nome, pecas: 0, maoObra: 0 }; cur.pecas += Number(r.mercadorias || 0); cur.maoObra += Number(r.maoDeObra || 0); map.set(k, cur); }
+    for (const r of rows || []) { const nome = String(r.nome || r.consultor || '').trim(); if (!nome || !inScope(nome)) continue; const k = normalizeKey(nome); const cur = map.get(k) || { consultor: nome, pecas: 0, maoObra: 0 }; cur.pecas += Number(r.mercadorias || 0); cur.maoObra += Number(r.maoDeObra || 0); map.set(k, cur); }
     for (const p of produtosPeriodo) { const nome = String(p.consultant || '').trim(); if (!nome || !inScope(nome)) continue; if (![...map.values()].some(c => sameConsultor(c.consultor, nome))) map.set(normalizeKey(nome), { consultor: nome, pecas: 0, maoObra: 0 }); }
     return [...map.values()].sort((a, b) => a.consultor.localeCompare(b.consultor));
   }, [rows, produtosPeriodo, restricted, aliases.join('|')]);

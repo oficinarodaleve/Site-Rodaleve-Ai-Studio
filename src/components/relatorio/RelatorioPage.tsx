@@ -24,6 +24,8 @@ import type { AdminUser, PanelPageSeoConfig } from "../../types";
 import { LocalExcelImportSection } from "../internal/LocalExcelImportSection";
 import { ProductSalesSection } from "./ProductSalesSection";
 import { StaffFirebaseAuthCard } from "../internal/StaffFirebaseAuthCard";
+import ComissoesBonificacoesSection from "./ComissoesBonificacoesSection";
+import OsEmAbertoSection from "./OsEmAbertoSection";
 import { StaffAvatar } from "../internal/StaffAvatar";
 import {
   buildConsolidatedMixMercadorias,
@@ -347,6 +349,7 @@ export function RelatorioPage({
     title: string;
     message: string;
   } | null>(null);
+  const [activeRelatorioTab, setActiveRelatorioTab] = useState<'relatorios' | 'comissoes' | 'os-aberto'>('relatorios');
   const [logoImgFailed, setLogoImgFailed] = useState(false);
 
   const mountedRef = useRef(true);
@@ -1310,6 +1313,11 @@ export function RelatorioPage({
 
       {/* Conteúdo Principal */}
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-6 py-6 space-y-6">
+        <nav aria-label="Relatórios" className="flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white p-2">
+          {([['relatorios', 'Relatórios'], ['comissoes', 'Comissões e Bonificações'], ['os-aberto', 'O.S. em Aberto']] as const).map(([key, label]) => (
+            <button key={key} type="button" onClick={() => setActiveRelatorioTab(key)} aria-pressed={activeRelatorioTab === key} className={activeRelatorioTab === key ? 'rounded-xl bg-slate-900 px-4 py-2.5 font-bold text-white' : 'rounded-xl px-4 py-2.5 font-bold text-slate-700 hover:bg-slate-100'}>{label}</button>
+          ))}
+        </nav>
         <StaffFirebaseAuthCard
           variant="slate"
           currentUser={effectiveAuthUser}
@@ -1333,7 +1341,7 @@ export function RelatorioPage({
           </div>
         )}
 
-        <LocalExcelImportSection
+        {activeRelatorioTab === 'relatorios' && (<>        <LocalExcelImportSection
           tabKey="relatorio"
           variant="slate"
           externalState={importState}
@@ -2225,6 +2233,9 @@ export function RelatorioPage({
           </div>
         </section>
 
+      </>)}
+        {activeRelatorioTab === 'comissoes' && <ComissoesBonificacoesSection rows={payloadBase.performanceConsultor} productRecords={allProductRecords} filters={filters} consultantScope={consultantScope} canManage={canManageImport} />}
+        {activeRelatorioTab === 'os-aberto' && <OsEmAbertoSection rows={payloadBase.performanceConsultor} consultantScope={consultantScope} canManage={canManageImport} currentUser={effectiveAuthUser} firebaseAuthenticated={firebaseSignedIn} />}
       </main>
 
       {/* Rodapé discreto */}
