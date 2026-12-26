@@ -1769,6 +1769,26 @@ export function RelatorioPage({
             </div>
           </div>
 
+          <div aria-label="Top 3 por categoria" className="rounded-lg border border-slate-200 bg-slate-50/70 p-4">
+            <h3 className="text-sm font-bold text-slate-900">Top 3 por categoria</h3>
+            <p className="text-[11px] text-slate-500 mt-0.5">Os 3 produtos mais vendidos de cada categoria no período e consultor selecionados.</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-3">
+              {PRODUCT_SALE_CATEGORY_KEYS.filter((key) => productCategoryFilter === "TODAS" || key === productCategoryFilter).map((key) => { const detail = buildProductCategoryDetailItems(allProductRecords, { category: key, dataInicial: filters.dataInicial, dataFinal: filters.dataFinal, consultor: effectiveProductConsultorFilter, consultantScope }); return (
+                <div key={key} className="rounded-lg border border-slate-200 bg-white p-3">
+                  <div className="text-[11px] font-bold tracking-wide text-slate-600 uppercase">{detail.label}</div>
+                  <ol className="mt-2 space-y-2">
+                    {detail.items.slice(0, 3).map((item, idx) => (
+                      <li key={item.key} className="text-xs">
+                        <span className="font-black text-[#C8102E]">{idx + 1}º</span> <span className="font-medium text-slate-800">{item.description}</span>
+                        <div className="text-[11px] text-slate-500 tabular-nums">{item.quantity.toLocaleString("pt-BR")} un. · {formatCurrencyBRL(item.totalValue)}</div>
+                      </li>
+                    ))}
+                    {detail.items.length === 0 && <li className="text-xs text-slate-400">Sem vendas no período.</li>}
+                  </ol>
+                </div>
+              ); })}
+            </div>
+          </div>
           {activeCategoryDetail && (
             <div
               id="vendas-produtos-detalhe"
