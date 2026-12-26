@@ -176,6 +176,8 @@ import {
   translateRevisionLabel,
   translateRevisionSubtitle,
 } from '../utils/i18n';
+import { CrfDisplacementButtons } from './CrfDisplacementButtons';
+import { collapseCrfModelsForSelector, crfSelectorValue } from '../utils/crfDisplacement';
 
 interface PublicPageProps {
   data: PublicBootstrapData;
@@ -3517,9 +3519,9 @@ export function PublicPage({
                                     <div className={`grid grid-cols-1 ${isConsultationOnly ? '' : 'sm:grid-cols-2'} gap-3 mb-4`}>
                                       <label className="block text-left">
                                         <span className="block text-[11px] font-black uppercase tracking-widest text-red-700 mb-1.5">1 · Escolha a moto</span>
-                                        <select aria-label="1 - Escolha a moto" value={quickJumpModels.some((m: any) => m.id === model.id) ? model.id : ''} onChange={(e) => handleQuickSelectModel(e.target.value)} className="w-full rounded-xl border-2 border-red-600 bg-white px-3 py-3 text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-red-200">
+                                        <select aria-label="1 - Escolha a moto" value={crfSelectorValue(quickJumpModels, model) ?? ''} onChange={(e) => handleQuickSelectModel(e.target.value)} className="w-full rounded-xl border-2 border-red-600 bg-white px-3 py-3 text-sm font-bold text-slate-900 outline-none focus:ring-2 focus:ring-red-200">
                                           <option value="" disabled>Escolha a moto</option>
-                                          {quickJumpModels.map((m: any) => (<option key={m.id} value={m.id}>{m.name}</option>))}
+                                          {collapseCrfModelsForSelector(quickJumpModels).map((m: any) => (<option key={m.id} value={m.id}>{m.name}</option>))}
                                         </select>
                                       </label>
                                       {!isConsultationOnly && (
@@ -3531,7 +3533,8 @@ export function PublicPage({
                                         </label>
                                       )}
                                     </div>
-                                    {variantsGroup && variantsGroup.variants.length > 1 && (
+                                    <CrfDisplacementButtons models={quickJumpModels} activeModel={model} onSelectModel={(id) => handleQuickSelectModel(String(id))} />
+          {variantsGroup && variantsGroup.variants.length > 1 && (
                                       <div
                                         data-html2canvas-ignore="true"
                                         className="mt-2 flex flex-wrap items-center gap-1.5"

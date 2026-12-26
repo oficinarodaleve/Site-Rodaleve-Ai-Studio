@@ -28,6 +28,8 @@ import {
   WarrantyStatusState,
 } from '../types';
 import { SiteLanguage, translatePartDescription, translateRevisionLabel } from '../utils/i18n';
+import { CrfDisplacementButtons } from './CrfDisplacementButtons';
+import { collapseCrfModelsForSelector, crfSelectorValue } from '../utils/crfDisplacement';
 import {
   ComputedRevisionSummary,
   LABOR_POLICY_TEXTS,
@@ -897,7 +899,7 @@ export function RevisionCalculatorSection({
               </label>
               <select
                 id="calc-model-select"
-                value={selectedModelValue}
+                value={String(crfSelectorValue(models, selectedModel) ?? selectedModelValue)}
                 onChange={(e) => {
                   const nextVal = e.target.value;
                   setSelectedModelValue(nextVal);
@@ -912,7 +914,7 @@ export function RevisionCalculatorSection({
                 <option value="generic">{t.genericOption}</option>
                 {groupedModels.map((group) => (
                   <optgroup key={group.label} label={group.label}>
-                    {group.items.map((m) => (
+                    {collapseCrfModelsForSelector(group.items).map((m) => (
                       <option key={m.id} value={String(m.id)}>
                         Honda {m.name}
                       </option>
@@ -920,6 +922,7 @@ export function RevisionCalculatorSection({
                   </optgroup>
                 ))}
               </select>
+          <CrfDisplacementButtons models={models} activeModel={selectedModel} onSelectModel={(id) => { setSelectedModelValue(String(id)); setModelImgFailed(''); const matched = models.find((m) => m.id === id); if (matched) onSelectModel?.(matched.id, 'Honda ' + matched.name); }} />
 
               {selectedModel && (
                 <div className="glass-soft mt-2.5 flex items-center gap-3 rounded-xl border p-2.5">
