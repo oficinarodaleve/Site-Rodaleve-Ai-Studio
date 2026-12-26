@@ -15,7 +15,7 @@ export const DEFAULT_UNIT_HOURS_SCHEMA = 'Mo-Fr 07:36-18:24';
 export function getLocalWebpSiblingUrl(rawUrl?: string | null): string | undefined {
   const clean = String(rawUrl || '').trim();
   if (!clean) return undefined;
-  if (/^\/uploads\/[^/?#]+\.(png|jpe?g)$/i.test(clean)) {
+  if (/^\/(uploads|images)\/[^/?#]+\.(png|jpe?g)$/i.test(clean)) {
     return clean.replace(/\.(png|jpe?g)$/i, '.webp');
   }
   if (/^\/assets\/aistudio\/WhatsApp_Image_2026-12-03_at_11\.54\.27_df3bc791\.jpe?g$/i.test(clean)) {
