@@ -1,0 +1,28 @@
+name: Converter imagens para WebP
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'public/images/**'
+permissions:
+  contents: write
+jobs:
+  converter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar cwebp
+        run: sudo apt-get update && sudo apt-get install -y webp
+      - name: Converter PNG e JPG sem WebP correspondente
+        run: |
+          find public/images -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \) | while read -r f; do
+            out="${f%.*}.webp"
+            if [ ! -f "$out" ]; then cwebp -quiet -q 82 "$f" -o "$out" || true; fi
+          done
+      - name: Commit das imagens WebP
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add public/images
+          git diff --cached --quiet || git commit -m 'Converter imagens para WebP'
+          git push
