@@ -642,7 +642,7 @@ async function runCatalogV2CleanupIfNeeded(): Promise<void> {
 async function applyOilLaborUpdates20261226IfNeeded(): Promise<void> {
   const flag = await db.select().from(siteSettings).where(eq(siteSettings.key, 'oil_labor_20261226_v1'));
   if (flag[0]?.value === '1') return;
-  await db.execute(sql`UPDATE models SET oil_sale_mode = 'closed_bottle_1l', oil_type_profile = 'scooter' WHERE upper(name) LIKE '%X-ADV%'`);
+  await db.execute(sql`UPDATE models SET oil_sale_mode = 'closed_bottle_1l' WHERE upper(name) LIKE '%X-ADV%'`);
   await db.execute(sql`UPDATE models SET oil_sale_mode = 'closed_bottle_1l' WHERE upper(name) LIKE '%CB 1000R%BLACK%' OR upper(name) LIKE '%CBR 650R%'`);
   await db.execute(sql`UPDATE models SET labor_price = 550 WHERE upper(name) LIKE '%CB 1000R%BLACK%' OR upper(name) LIKE '%CBR 1000%RR%'`);
   await db.execute(sql`UPDATE models SET labor_price = 440 WHERE upper(name) LIKE '%CBR 650R%' OR upper(name) LIKE '%CRF 450%'`);
