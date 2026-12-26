@@ -655,7 +655,8 @@ export const INITIAL_FAQS = [
   },
   {
     question: 'A revisão é gratuita?',
-    answer: 'Na 1ª e na 2ª revisão, a mão de obra é gratuita (custeada pela Honda), sendo cobrado do cliente apenas o valor das peças e insumos substituídos. A partir da 3ª revisão, aplicam-se os valores de peças e mão de obra.',
+    answer:
+      'Na 1ª e na 2ª revisão, a mão de obra é gratuita (custeada pela Honda) para a maioria dos modelos, sendo cobrado do cliente apenas o valor das peças e insumos substituídos. Exceção: nos modelos CRF 250F, CRF 300F, CRF 450 e TRX 420, a mão de obra é cobrada desde a 1ª revisão. A partir da 3ª revisão, aplicam-se peças e mão de obra.',
   },
   {
     question: 'Quanto custa a revisão da minha moto?',

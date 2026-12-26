@@ -120,7 +120,7 @@ export const SITE_CONTENT_TRANSLATIONS: Record<Exclude<SiteLanguage, 'pt'>, Reco
     revisions_prompt_above: 'Choose the desired service',
     revisions_prompt_below: 'Choose your Honda motorcycle model',
     notice_line_1:
-      '1st and 2nd service: free labor. You only pay for the parts used.',
+      '1st and 2nd service: free labor (except CRF 250F, CRF 300F, CRF 450 and TRX 420 — charged from 1st). You only pay for the parts used.',
     notice_line_2:
       '3rd to 7th service: parts and labor according to the current price table.',
     notice_oil_condition:
@@ -159,7 +159,7 @@ export const SITE_CONTENT_TRANSLATIONS: Record<Exclude<SiteLanguage, 'pt'>, Reco
     revisions_prompt_above: 'Elige la revisión deseada',
     revisions_prompt_below: 'Elige el modelo de tu motocicleta Honda',
     notice_line_1:
-      '1ª y 2ª revisión: mano de obra gratuita. Solo cobramos las piezas utilizadas.',
+      '1ª y 2ª revisión: mano de obra gratuita (excepto CRF 250F, CRF 300F, CRF 450 y TRX 420 — cobrada desde la 1ª). Solo cobramos las piezas utilizadas.',
     notice_line_2:
       '3ª a 7ª revisión: piezas y mano de obra según la tabla vigente.',
     notice_oil_condition:
@@ -847,12 +847,12 @@ const FAQ_TRANSLATION_MAP: Record<
     en: {
       question: 'Is the service free?',
       answer:
-        'For the 1st and 2nd services, labor is free (covered by Honda), and only the replaced parts and supplies are charged. From the 3rd service onward, both parts and labor fees apply.',
+        'For the 1st and 2nd services, labor is free (covered by Honda) for most models, and only the replaced parts and supplies are charged. Exception: for CRF 250F, CRF 300F, CRF 450, and TRX 420, labor is charged from the 1st service. From the 3rd service onward, both parts and labor fees apply.',
     },
     es: {
       question: '¿La revisión es gratuita?',
       answer:
-        'En la 1ª y 2ª revisión, la mano de obra es gratuita (cubierta por Honda) y solo se cobra al cliente el valor de las piezas e insumos sustituidos. A partir de la 3ª revisión, se aplican los valores de piezas y mano de obra.',
+        'En la 1ª y 2ª revisión, la mano de obra es gratuita (cubierta por Honda) para la mayoría de los modelos y solo se cobra el valor de las piezas e insumos sustituidos. Excepción: en los modelos CRF 250F, CRF 300F, CRF 450 y TRX 420, la mano de obra se cobra desde la 1ª revisión. A partir de la 3ª revisión, se aplican piezas y mano de obra.',
     },
   },
   'quanto custa a revisão da minha moto?': {

@@ -101,7 +101,7 @@ test('Item 2: Login preserva layout sem espremer placeholder, logos claro/escuro
   assert.match(loginSrc, /image-93c0c412\.png/);
   assert.match(loginSrc, /image-76606ec4\.png/);
   assert.match(loginSrc, /image-650653bc\.png/);
-  assert.match(loginSrc, /pl-11/);
+  assert.match(loginSrc, /login-glass-input--with-icon/);
 });
 
 test('Item 3: Mão de obra 1ª/2ª gratuita desativada por padrão apenas para CRF 250F/300F/450 e TRX 420', () => {
@@ -264,3 +264,47 @@ test('Item 7: Fotos WebP de motos resolvem corretamente em subdiretórios /image
     assert.match(SEED_IMAGES[key], /\.webp$/);
   }
 });
+
+test('Ajuste final 1: O.S. em Aberto nunca exibe mensagem de relatório vazio quando houver O.S. carregadas', () => {
+  const osSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/relatorio/OsEmAbertoSection.tsx'),
+    'utf8'
+  );
+  assert.match(osSrc, /st\?\.lastFileName\s*\|\|\s*st\?\.fileName/);
+  assert.match(osSrc, /all\.length\s*>\s*0/);
+  assert.match(
+    osSrc,
+    /orders\.length\s*>\s*0\s*&&\s*info\s*===\s*'Nenhum relatório de O\.S\. em Aberto importado ainda\.'/
+  );
+});
+
+test('Ajuste final 2: Login garante padding >= 3.5rem com !important, isola premium.css e alterna logos /image-650653bc.png e /image-76606ec4.png', () => {
+  const premiumSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/premium.css'), 'utf8');
+  const indexSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/index.css'), 'utf8');
+  const loginSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/admin/AdminLogin.tsx'),
+    'utf8'
+  );
+
+  assert.match(premiumSrc, /:not\(\.login-glass-form\)/);
+  assert.match(premiumSrc, /\.login-glass-card input\.login-glass-input--with-icon\{[^}]*padding-left:3\.625rem!important;padding-right:3\.625rem!important/);
+  assert.match(indexSrc, /\.login-glass-card input\.login-glass-input--with-icon\s*\{[\s\S]*padding-left:\s*3\.625rem\s*!important;[\s\S]*padding-right:\s*3\.625rem\s*!important;/);
+  assert.match(loginSrc, /login-glass-form/);
+  assert.match(loginSrc, /login-glass-input--with-icon/);
+  assert.match(loginSrc, /placeholder="E-mail de acesso"/);
+  assert.match(loginSrc, /'Senha de acesso'/);
+  assert.match(loginSrc, /darkTheme\s*\?\s*\{\s*src:\s*withBasePath\(DARK_RODALEVE_LOGO_SRC\),\s*isDarkBrandLogo:\s*true\s*\}/);
+});
+
+test('Ajuste final 3: Banner público e FAQ indicam exceção CRF 250F/300F/450 e TRX 420 cobrada desde a 1ª revisão', () => {
+  const pubSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/PublicPage.tsx'), 'utf8');
+  const vbSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/visualBuilder.ts'), 'utf8');
+  const seedSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/server/seedData.ts'), 'utf8');
+
+  assert.match(vbSrc, /exceto CRF 250F, CRF 300F, CRF 450 e TRX 420 — cobrada desde a 1ª/);
+  assert.match(seedSrc, /CRF 250F, CRF 300F, CRF 450 e TRX 420, a mão de obra é cobrada desde a 1ª revisão/);
+  assert.match(pubSrc, /activeModelHasPaidLaborFromFirst/);
+  assert.match(pubSrc, /mão de obra cobrada desde a 1ª revisão \(exceção para CRF 250F, CRF 300F, CRF 450 e TRX 420\)/);
+  assert.match(pubSrc, /shouldBypassStaleFreeFaq/);
+});
+

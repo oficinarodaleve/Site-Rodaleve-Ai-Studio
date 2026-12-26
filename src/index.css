@@ -548,6 +548,11 @@ html[data-animations='off'] .gestor-tab-dot {
     background-color 160ms ease;
 }
 
+.login-glass-card input.login-glass-input--with-icon {
+  padding-left: 3.625rem !important;
+  padding-right: 3.625rem !important;
+}
+
 .login-glass-input::placeholder {
   color: rgba(203, 213, 225, 0.55);
 }

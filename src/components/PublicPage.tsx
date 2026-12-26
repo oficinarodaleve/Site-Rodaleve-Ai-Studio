@@ -305,7 +305,7 @@ const FALLBACK_EDITORIAL_FAQS = [
     sort_order: 6,
     question: 'A revisão é gratuita?',
     answer:
-      'Na 1ª e na 2ª revisão programada, a mão de obra é gratuita (custeada pela Honda), havendo cobrança apenas das peças, lubrificantes e itens de desgaste natural substituídos. A partir da 3ª revisão aplicam-se peças e mão de obra conforme tabela vigente.',
+      'Na 1ª e na 2ª revisão programada, a mão de obra é gratuita (custeada pela Honda) para a maioria dos modelos, havendo cobrança apenas das peças, lubrificantes e itens de desgaste natural substituídos. Exceção: nos modelos CRF 250F, CRF 300F, CRF 450 e TRX 420, a mão de obra é cobrada desde a 1ª revisão. A partir da 3ª revisão aplicam-se peças e mão de obra conforme tabela vigente.',
   },
 ];
 
@@ -1830,6 +1830,14 @@ export function PublicPage({
       ? Math.max(0, Math.min(activeCarouselIndex, computedModels.length - 1))
       : 0;
   const activeCarouselModelId = computedModels[safeCarouselIndex]?.model.id ?? null;
+  const activeCatalogModel = computedModels[safeCarouselIndex]?.model ?? null;
+  const activeModelHasPaidLaborFromFirst = activeCatalogModel
+    ? !isFreeLaborRevision(
+        1,
+        activeCatalogModel.name,
+        activeCatalogModel.free_first_two_labor
+      )
+    : false;
 
   useEffect(() => {
     if (activeCarouselModelId !== null) {
@@ -2622,8 +2630,34 @@ export function PublicPage({
       case 'notice_box': {
         if (heroTab !== 'tabela' && !isEditMode) return null;
         const noticeSectionHtml = undefined;
-        const noticeLine1 = getLocalizedContent('notice_line_1');
-        const noticeLine2 = { defaultText: '3ª revisão em diante: mão de obra e peças cobradas conforme tabela vigente. Óleo e filtro cobrados conforme tabela.', entry: undefined };
+        const noticeLine1 =
+          activeModelHasPaidLaborFromFirst && !isEditMode && activeCatalogModel
+            ? {
+                defaultText:
+                  language === 'en'
+                    ? `${activeCatalogModel.name}: labor charged from the 1st service (exception for CRF 250F, CRF 300F, CRF 450 and TRX 420).`
+                    : language === 'es'
+                      ? `${activeCatalogModel.name}: mano de obra cobrada desde la 1ª revisión (excepción para CRF 250F, CRF 300F, CRF 450 y TRX 420).`
+                      : `${activeCatalogModel.name}: mão de obra cobrada desde a 1ª revisão (exceção para CRF 250F, CRF 300F, CRF 450 e TRX 420).`,
+                entry: undefined,
+              }
+            : getLocalizedContent('notice_line_1');
+        const noticeLine2 =
+          activeModelHasPaidLaborFromFirst && !isEditMode
+            ? {
+                defaultText:
+                  language === 'en'
+                    ? 'Parts, supplies, oil and filter charged according to the current price table or quote.'
+                    : language === 'es'
+                      ? 'Piezas, insumos, aceite y filtro cobrados según la tabla vigente o consulta.'
+                      : 'Peças, insumos, óleo e filtro cobrados conforme tabela vigente ou consulta.',
+                entry: undefined,
+              }
+            : {
+                defaultText:
+                  '3ª revisão em diante: mão de obra e peças cobradas conforme tabela vigente. Óleo e filtro cobrados conforme tabela.',
+                entry: undefined,
+              };
         return (
           <section className="w-full bg-transparent">
             <div className="mx-auto w-full max-w-7xl px-4 pt-3 pb-1 sm:px-6 lg:px-8">
@@ -4336,7 +4370,37 @@ export function PublicPage({
       case 'faq_section': {
         const faqTitleContent = getLocalizedContent('faq_title');
         const faqSubtitleContent = getLocalizedContent('faq_subtitle');
-        const faqItems = orderedDisplayFaqs.map((faq: any) => /toler/i.test(faq.question || '') ? { ...faq, question: 'Qual é o prazo das revisões para manter a garantia?', answer: 'A 1ª revisão deve ser feita com 1.000 km ou 6 meses, o que ocorrer primeiro; atrasar pode colocar a garantia em risco. As demais revisões são a cada 6.000 km ou 6 meses, o que ocorrer primeiro.' } : faq);
+        const faqItems = orderedDisplayFaqs.map((faq: any) => {
+          if (/toler/i.test(faq.question || '')) {
+            return {
+              ...faq,
+              question: 'Qual é o prazo das revisões para manter a garantia?',
+              answer:
+                'A 1ª revisão deve ser feita com 1.000 km ou 6 meses, o que ocorrer primeiro; atrasar pode colocar a garantia em risco. As demais revisões são a cada 6.000 km ou 6 meses, o que ocorrer primeiro.',
+            };
+          }
+          if (/revis[aã]o\s+[eé]\s+gratuita/i.test(faq.question || '')) {
+            if (activeModelHasPaidLaborFromFirst && !isEditMode && activeCatalogModel) {
+              return {
+                ...faq,
+                answer:
+                  language === 'en'
+                    ? `For the selected model (${activeCatalogModel.name}), labor is charged from the 1st service (exception for CRF 250F, CRF 300F, CRF 450, and TRX 420, which do not include free 1st/2nd labor). For other Honda street models, 1st and 2nd services include free labor.`
+                    : language === 'es'
+                      ? `Para el modelo seleccionado (${activeCatalogModel.name}), la mano de obra se cobra desde la 1ª revisión (excepción para CRF 250F, CRF 300F, CRF 450 y TRX 420, que no tienen 1ª y 2ª revisión gratuita). En los demás modelos Honda, la 1ª y 2ª tienen mano de obra gratuita.`
+                      : `Para o modelo selecionado (${activeCatalogModel.name}), a mão de obra é cobrada desde a 1ª revisão (exceção para CRF 250F, CRF 300F, CRF 450 e TRX 420, que não possuem 1ª/2ª revisão gratuita). Nos demais modelos Honda de rua, a 1ª e a 2ª revisão têm mão de obra gratuita (cobrando apenas peças e insumos) e a partir da 3ª revisão aplicam-se peças e mão de obra.`,
+              };
+            }
+            if (!isEditMode && !/TRX\s*420|CRF\s*250/i.test(faq.answer || '')) {
+              return {
+                ...faq,
+                answer:
+                  'Na 1ª e na 2ª revisão programada, a mão de obra é gratuita (custeada pela Honda) para a maioria dos modelos, sendo cobrado apenas o valor das peças e insumos substituídos. Exceção: nos modelos CRF 250F, CRF 300F, CRF 450 e TRX 420, a mão de obra é cobrada desde a 1ª revisão. A partir da 3ª revisão aplicam-se peças e mão de obra conforme tabela vigente.',
+              };
+            }
+          }
+          return faq;
+        });
         const normalizeFaqText = (value: string) =>
           (value || '')
             .toLowerCase()
@@ -4348,15 +4412,29 @@ export function PublicPage({
           .filter(Boolean);
         const indexedFaqs = faqItems.map((faq, idx) => {
           const isDynamicOptionalsFaq = faq.id === DYNAMIC_OPTIONALS_FAQ_ID;
-          const translatedFaq = isDynamicOptionalsFaq
-            ? { question: faq.question, answer: faq.answer }
-            : translateFaqItem(faq.question, faq.answer, language);
-          const savedFaqQ = isDynamicOptionalsFaq
-            ? undefined
-            : vbConfig.siteContent[`faq_q_${faq.id}`];
-          const savedFaqA = isDynamicOptionalsFaq
-            ? undefined
-            : vbConfig.siteContent[`faq_a_${faq.id}`];
+          const isPaidLaborOverrideFaq =
+            activeModelHasPaidLaborFromFirst &&
+            !isEditMode &&
+            /revis[aã]o\s+[eé]\s+gratuita/i.test(faq.question || '');
+          const translatedFaq =
+            isDynamicOptionalsFaq || isPaidLaborOverrideFaq
+              ? {
+                  question:
+                    isPaidLaborOverrideFaq && language !== 'pt'
+                      ? translateFaqItem(faq.question, faq.answer, language).question
+                      : faq.question,
+                  answer: faq.answer,
+                }
+              : translateFaqItem(faq.question, faq.answer, language);
+          const rawSavedFaqQ = vbConfig.siteContent[`faq_q_${faq.id}`];
+          const rawSavedFaqA = vbConfig.siteContent[`faq_a_${faq.id}`];
+          const shouldBypassStaleFreeFaq =
+            !isEditMode &&
+            /revis[aã]o\s+[eé]\s+gratuita/i.test(faq.question || '') &&
+            (isPaidLaborOverrideFaq || !/TRX\s*420|CRF\s*250/i.test(rawSavedFaqA?.text || ''));
+          const savedFaqQ = isDynamicOptionalsFaq ? undefined : rawSavedFaqQ;
+          const savedFaqA =
+            isDynamicOptionalsFaq || shouldBypassStaleFreeFaq ? undefined : rawSavedFaqA;
           const qEntry =
             language === 'pt'
               ? savedFaqQ

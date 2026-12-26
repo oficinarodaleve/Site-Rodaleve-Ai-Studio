@@ -49,45 +49,45 @@ const GOOGLE_G_ICON_SRC = '/image-93c0c412.png';
 function detectIsDarkTheme(): boolean {
   if (typeof document === 'undefined' || typeof window === 'undefined') return false;
   try {
-    return (
+    if (
       document.documentElement.classList.contains('dark') ||
-      document.documentElement.dataset.theme === 'dark' ||
+      document.documentElement.dataset.theme === 'dark'
+    ) {
+      return true;
+    }
+    const visitorRaw = window.localStorage?.getItem('rodaleve_visitor_appearance_v1');
+    if (visitorRaw) {
+      try {
+        const parsed = JSON.parse(visitorRaw) as { theme?: string } | null;
+        if (parsed?.theme === 'dark') return true;
+        if (parsed?.theme === 'light') return false;
+      } catch {
+        // Ignora JSON inválido
+      }
+    }
+    const gestorRaw = window.localStorage?.getItem('rodaleve_appearance_v1');
+    if (gestorRaw) {
+      try {
+        const parsed = JSON.parse(gestorRaw) as { gestorTheme?: string } | null;
+        if (parsed?.gestorTheme === 'dark') return true;
+      } catch {
+        // Ignora JSON inválido
+      }
+    }
+    return (
       window.localStorage?.getItem('rodaleve_theme') === 'dark' ||
       window.localStorage?.getItem('rodaleve-theme') === 'dark' ||
-      window.matchMedia?.('(prefers-color-scheme: dark)').matches
+      Boolean(window.matchMedia?.('(prefers-color-scheme: dark)')?.matches)
     );
   } catch {
     return false;
   }
 }
 
-function resolveSafeLogoSrc(rawUrl?: string, darkTheme = false): { src: string; isDarkBrandLogo: boolean } {
-  const fallbackPath = withBasePath(darkTheme ? DARK_RODALEVE_LOGO_SRC : DEFAULT_RODALEVE_LOGO_SRC);
-  const trimmed = (rawUrl || '').trim();
-  if (!trimmed) {
-    return { src: fallbackPath, isDarkBrandLogo: darkTheme };
-  }
-  if (trimmed.startsWith('data:image/')) {
-    return { src: trimmed, isDarkBrandLogo: false };
-  }
-  if (trimmed.startsWith('/')) {
-    if (trimmed === DARK_RODALEVE_LOGO_SRC) {
-      return { src: withBasePath(DARK_RODALEVE_LOGO_SRC), isDarkBrandLogo: true };
-    }
-    if (trimmed === DEFAULT_RODALEVE_LOGO_SRC) {
-      return { src: withBasePath(DEFAULT_RODALEVE_LOGO_SRC), isDarkBrandLogo: false };
-    }
-    return { src: withBasePath(trimmed), isDarkBrandLogo: false };
-  }
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-      return { src: parsed.toString(), isDarkBrandLogo: false };
-    }
-  } catch {
-    // Fallback para logo padrão
-  }
-  return { src: fallbackPath, isDarkBrandLogo: darkTheme };
+function resolveSafeLogoSrc(_rawUrl?: string, darkTheme = false): { src: string; isDarkBrandLogo: boolean } {
+  return darkTheme
+    ? { src: withBasePath(DARK_RODALEVE_LOGO_SRC), isDarkBrandLogo: true }
+    : { src: withBasePath(DEFAULT_RODALEVE_LOGO_SRC), isDarkBrandLogo: false };
 }
 
 function readCachedBootstrapLogo(): string {
@@ -139,9 +139,15 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
     });
     const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
     mq?.addEventListener?.('change', sync);
+    window.addEventListener('storage', sync);
+    window.addEventListener('rodaleve:appearance-changed', sync);
+    window.addEventListener('rodaleve:visitor-appearance-changed', sync);
     return () => {
       observer.disconnect();
       mq?.removeEventListener?.('change', sync);
+      window.removeEventListener('storage', sync);
+      window.removeEventListener('rodaleve:appearance-changed', sync);
+      window.removeEventListener('rodaleve:visitor-appearance-changed', sync);
     };
   }, []);
 
@@ -517,9 +523,9 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
               </button>
             </div>
 
-            <form onSubmit={(e) => void handleFirebaseEmailSubmit(e)} className="space-y-3">
+            <form onSubmit={(e) => void handleFirebaseEmailSubmit(e)} className="login-glass-form space-y-3">
               <div className="relative">
-                <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <Mail className="pointer-events-none absolute left-4 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="email"
                   value={fbEmail}
@@ -527,8 +533,8 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
                   autoComplete="email"
                   required
                   disabled={busy}
-                  placeholder="seu.email@empresa.com.br"
-                  className="login-glass-input w-full rounded-xl py-2.5 pl-11 pr-3.5 text-xs disabled:opacity-60"
+                  placeholder="E-mail de acesso"
+                  className="login-glass-input login-glass-input--with-icon w-full rounded-xl py-2.5 text-xs disabled:opacity-60"
                 />
               </div>
 
@@ -539,13 +545,13 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
                   onChange={(e) => setFbDisplayName(e.target.value)}
                   disabled={busy}
                   placeholder="Seu nome completo (opcional)"
-                  className="login-glass-input w-full rounded-xl px-3.5 py-2.5 text-xs disabled:opacity-60"
+                  className="login-glass-input w-full rounded-xl px-4 py-2.5 text-xs disabled:opacity-60"
                 />
               )}
 
               {emailAuthMode !== 'reset' && (
                 <div className="relative">
-                  <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <Lock className="pointer-events-none absolute left-4 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-400" />
                   <input
                     type={showFbPassword ? 'text' : 'password'}
                     value={fbPassword}
@@ -556,15 +562,15 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
                     placeholder={
                       emailAuthMode === 'first_access'
                         ? 'Crie sua senha (mín. 6 caracteres)'
-                        : 'Digite sua senha'
+                        : 'Senha de acesso'
                     }
-                    className="login-glass-input w-full rounded-xl py-2.5 pl-11 pr-11 text-xs disabled:opacity-60"
+                    className="login-glass-input login-glass-input--with-icon w-full rounded-xl py-2.5 text-xs disabled:opacity-60"
                   />
                   <button
                     type="button"
                     onClick={() => setShowFbPassword((v) => !v)}
                     aria-label="Mostrar ou ocultar senha"
-                    className="login-glass-focus absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer rounded-md p-1.5 text-slate-400 transition-colors hover:text-white"
+                    className="login-glass-focus absolute right-3 top-1/2 z-10 -translate-y-1/2 cursor-pointer rounded-md p-1.5 text-slate-400 transition-colors hover:text-white"
                   >
                     {showFbPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>

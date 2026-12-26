@@ -42,10 +42,13 @@ export default function OsEmAbertoSection({
       const st: any = await loadSharedTabImportState('osAberto');
       const all = adaptImportedRowsToBoxOrders(st?.rows || []);
       setOrders(all);
+      const fileLabel = String(st?.lastFileName || st?.fileName || '').trim();
       setInfo(
-        st?.fileName
-          ? `Relatório O.S. em Aberto: ${st.fileName}`
-          : 'Nenhum relatório de O.S. em Aberto importado ainda.'
+        fileLabel
+          ? `Relatório O.S. em Aberto: ${fileLabel}`
+          : all.length > 0
+            ? `Relatório O.S. em Aberto carregado (${all.length} registro(s)).`
+            : 'Nenhum relatório de O.S. em Aberto importado ainda.'
       );
     } catch {
       setInfo('Não foi possível carregar o relatório de O.S. em Aberto.');
@@ -140,7 +143,11 @@ export default function OsEmAbertoSection({
           período; ao faturar, ela aumenta a venda atual e pode aumentar a comissão atual (inclusive
           mudando a faixa da meta).
         </p>
-        <p className="mt-2 text-sm text-slate-700">{info}</p>
+        <p className="mt-2 text-sm text-slate-700">
+          {orders.length > 0 && info === 'Nenhum relatório de O.S. em Aberto importado ainda.'
+            ? `Relatório O.S. em Aberto carregado (${orders.length} registro(s)).`
+            : info}
+        </p>
         <p className="mt-3 text-lg text-slate-900">
           Falta faturar: <b>{fmtBRL(totalFalta)}</b> em <b>{abertas.length}</b> O.S. em aberto
           {restricted ? ' (somente as suas)' : ''}.

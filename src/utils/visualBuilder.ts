@@ -76,7 +76,7 @@ export const DEFAULT_SITE_CONTENT: Record<string, string> = {
   revisions_prompt_above: 'Escolha a revisão desejada',
   revisions_prompt_below: 'Escolha o modelo da sua motocicleta Honda',
   notice_line_1:
-    '1ª e 2ª revisão: mão de obra gratuita. Cobramos só as peças utilizadas.',
+    '1ª e 2ª revisão: mão de obra gratuita (exceto CRF 250F, CRF 300F, CRF 450 e TRX 420 — cobrada desde a 1ª). Cobramos só as peças utilizadas.',
   notice_line_2:
     '3ª a 7ª revisão: peças e mão de obra conforme tabela vigente.',
   notice_oil_condition:

@@ -15,12 +15,12 @@ input:focus,select:focus,textarea:focus{border-color:var(--rl-red)!important;box
 @keyframes rl-shine{from{transform:translateX(-130%) skewX(-18deg)}to{transform:translateX(240%) skewX(-18deg)}}
 @keyframes rl-spin{to{transform:rotate(360deg)}}
 main>*,section{animation:rl-rise .55s var(--rl-ease) both}
-form:has(input[type="password"]){position:relative;overflow:hidden;background:linear-gradient(160deg,rgba(255,255,255,.94),rgba(255,255,255,.7))!important;backdrop-filter:blur(22px) saturate(1.6);-webkit-backdrop-filter:blur(22px) saturate(1.6);border:1px solid rgba(255,255,255,.75)!important;border-radius:28px!important;box-shadow:0 30px 70px -25px rgba(0,0,0,.55),inset 0 1px 0 #fff!important;padding:clamp(1.25rem,5vw,2.25rem)!important;animation:rl-rise .7s var(--rl-ease) both}
-form:has(input[type="password"])::before{content:"";position:absolute;inset:0 auto 0 0;width:45%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);animation:rl-shine 2.8s var(--rl-ease) .4s 1 both;pointer-events:none}
-form:has(input[type="password"])::after{content:"";position:absolute;top:0;left:8%;right:8%;height:4px;border-radius:99px;background:linear-gradient(90deg,transparent,var(--rl-red),var(--rl-red2),transparent)}
-form:has(input[type="password"]) label{font-weight:700;color:var(--rl-ink)}
-form:has(input[type="password"]) input{background:rgba(255,255,255,.9)!important;border-radius:16px!important;padding:.9rem 1rem!important}
-form:has(input[type="password"]) button[type="submit"],.rl-login-btn{position:relative;overflow:hidden;background:linear-gradient(135deg,var(--rl-red2),var(--rl-red) 55%,#a80018)!important;color:#fff!important;font-weight:800!important;font-size:1.05rem!important;border-radius:16px!important;min-height:3.25rem;box-shadow:0 16px 32px -12px rgba(228,5,33,.65)!important}
+form:has(input[type="password"]):not(.login-glass-form){position:relative;overflow:hidden;background:linear-gradient(160deg,rgba(255,255,255,.94),rgba(255,255,255,.7))!important;backdrop-filter:blur(22px) saturate(1.6);-webkit-backdrop-filter:blur(22px) saturate(1.6);border:1px solid rgba(255,255,255,.75)!important;border-radius:28px!important;box-shadow:0 30px 70px -25px rgba(0,0,0,.55),inset 0 1px 0 #fff!important;padding:clamp(1.25rem,5vw,2.25rem)!important;animation:rl-rise .7s var(--rl-ease) both}
+form:has(input[type="password"]):not(.login-glass-form)::before{content:"";position:absolute;inset:0 auto 0 0;width:45%;background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);animation:rl-shine 2.8s var(--rl-ease) .4s 1 both;pointer-events:none}
+form:has(input[type="password"]):not(.login-glass-form)::after{content:"";position:absolute;top:0;left:8%;right:8%;height:4px;border-radius:99px;background:linear-gradient(90deg,transparent,var(--rl-red),var(--rl-red2),transparent)}
+form:has(input[type="password"]):not(.login-glass-form) label{font-weight:700;color:var(--rl-ink)}
+form:has(input[type="password"]):not(.login-glass-form) input{background:rgba(255,255,255,.9)!important;border-radius:16px!important;padding:.9rem 1rem!important}
+form:has(input[type="password"]):not(.login-glass-form) button[type="submit"],.rl-login-btn{position:relative;overflow:hidden;background:linear-gradient(135deg,var(--rl-red2),var(--rl-red) 55%,#a80018)!important;color:#fff!important;font-weight:800!important;font-size:1.05rem!important;border-radius:16px!important;min-height:3.25rem;box-shadow:0 16px 32px -12px rgba(228,5,33,.65)!important}
 .rl-login-btn[data-state="loading"]{opacity:.88;pointer-events:none}
 .rl-login-btn[data-state="success"]{background:linear-gradient(135deg,#16a34a,#15803d)!important}
 .rl-spinner{display:inline-block;width:1.05em;height:1.05em;border-radius:50%;border:3px solid rgba(255,255,255,.35);border-top-color:#fff;vertical-align:-.2em;margin-right:.5em;animation:rl-spin .7s linear infinite}
@@ -59,3 +59,4 @@ td{font-size:.98rem;padding-top:.8rem!important;padding-bottom:.8rem!important}
 .dark aside.glass-sidebar a:hover svg,.dark aside.glass-sidebar button:hover svg{color:#fff!important}
 .dark aside.glass-sidebar [aria-current="page"]{background:linear-gradient(135deg,rgba(200,16,46,.92),rgba(165,9,37,.88))!important;color:#fff!important;box-shadow:0 10px 24px -10px rgba(200,16,46,.65)!important}
 .dark aside.glass-sidebar [aria-current="page"] :where(p,span,div),.dark aside.glass-sidebar [aria-current="page"] svg{color:#fff!important}
+.login-glass-card input.login-glass-input--with-icon{padding-left:3.625rem!important;padding-right:3.625rem!important}
