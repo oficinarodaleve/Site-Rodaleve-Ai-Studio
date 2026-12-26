@@ -135,6 +135,7 @@ import {
   resolvePublicMediaUrl,
   toRemoteOfficialMediaUrl,
 } from '../utils/mediaUrl';
+import { useBrandLogo } from '../utils/brandLogo';
 import { CookieConsentBanner, triggerOpenCookieBanner } from './CookieConsentBanner';
 import { ErrorBoundary } from './ErrorBoundary';
 import { FloatingWhatsApp } from './FloatingWhatsApp';
@@ -1438,6 +1439,7 @@ export function PublicPage({
     });
   };
 
+  const { src: brandLogoSrc, isDark: isDarkBrandTheme } = useBrandLogo();
   const rawEffectiveLogoUrl =
     pendingLogoUrl !== undefined
       ? pendingLogoUrl
@@ -1445,17 +1447,35 @@ export function PublicPage({
         ? vbConfig.imageOverrides['site_logo']
         : data.seo?.logo_url || DEFAULT_OFFICIAL_LOGO_LOCAL_PATH;
 
-  const effectiveLogoUrl = logoUseRemoteFallback
-    ? toRemoteOfficialMediaUrl(rawEffectiveLogoUrl) || DEFAULT_OFFICIAL_LOGO_REMOTE_URL
-    : resolvePublicMediaUrl(rawEffectiveLogoUrl || DEFAULT_OFFICIAL_LOGO_LOCAL_PATH);
-  const logoWebpSibling = !logoUseRemoteFallback
-    ? getLocalWebpSiblingUrl(rawEffectiveLogoUrl || DEFAULT_OFFICIAL_LOGO_LOCAL_PATH)
-    : undefined;
+  const isDefaultOrLegacyPublicLogo =
+    !rawEffectiveLogoUrl ||
+    rawEffectiveLogoUrl === DEFAULT_OFFICIAL_LOGO_LOCAL_PATH ||
+    rawEffectiveLogoUrl.includes('rodaleve-gestor-logo.svg') ||
+    rawEffectiveLogoUrl.includes('image-76606ec4.png') ||
+    rawEffectiveLogoUrl.includes('image-650653bc.png') ||
+    rawEffectiveLogoUrl.includes('1001238866_1_xwkq.png') ||
+    rawEffectiveLogoUrl.includes('1796435002485-4842f2d31830');
+
+  const usesCentralBrandLogo = pendingLogoUrl === undefined && (isDarkBrandTheme || isDefaultOrLegacyPublicLogo);
+
+  const effectiveLogoUrl = usesCentralBrandLogo
+    ? brandLogoSrc
+    : logoUseRemoteFallback
+      ? toRemoteOfficialMediaUrl(rawEffectiveLogoUrl) || DEFAULT_OFFICIAL_LOGO_REMOTE_URL
+      : resolvePublicMediaUrl(rawEffectiveLogoUrl || DEFAULT_OFFICIAL_LOGO_LOCAL_PATH);
+  const logoWebpSibling =
+    !usesCentralBrandLogo && !logoUseRemoteFallback
+      ? getLocalWebpSiblingUrl(rawEffectiveLogoUrl || DEFAULT_OFFICIAL_LOGO_LOCAL_PATH)
+      : undefined;
   const effectiveLogoWebpUrl = logoWebpSibling
     ? resolvePublicMediaUrl(logoWebpSibling)
     : undefined;
 
   const handleLogoImageError = useCallback(() => {
+    if (usesCentralBrandLogo) {
+      setLogoLoadFailed(true);
+      return;
+    }
     const remoteCandidate =
       toRemoteOfficialMediaUrl(rawEffectiveLogoUrl) || DEFAULT_OFFICIAL_LOGO_REMOTE_URL;
     if (!logoUseRemoteFallback && remoteCandidate && remoteCandidate !== effectiveLogoUrl) {
@@ -1467,12 +1487,12 @@ export function PublicPage({
       return;
     }
     setLogoLoadFailed(true);
-  }, [effectiveLogoUrl, logoUseRemoteFallback, rawEffectiveLogoUrl]);
+  }, [effectiveLogoUrl, logoUseRemoteFallback, rawEffectiveLogoUrl, usesCentralBrandLogo]);
 
   useEffect(() => {
     setLogoLoadFailed(false);
     setLogoUseRemoteFallback(false);
-  }, [rawEffectiveLogoUrl]);
+  }, [rawEffectiveLogoUrl, brandLogoSrc]);
 
   const effectiveFaviconUrl =
     pendingFaviconUrl !== undefined

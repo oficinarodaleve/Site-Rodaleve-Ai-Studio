@@ -2,9 +2,12 @@ import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import {
   type Auth,
   GoogleAuthProvider,
+  browserLocalPersistence,
+  browserSessionPersistence,
   getAuth,
   inMemoryPersistence,
   initializeAuth,
+  setPersistence,
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -13,15 +16,49 @@ const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
 function createSafeAuth(): Auth {
   try {
-    return getAuth(app);
+    return initializeAuth(app, {
+      persistence: [
+        browserLocalPersistence,
+        browserSessionPersistence,
+        inMemoryPersistence,
+      ],
+    });
   } catch {
-    return initializeAuth(app, { persistence: inMemoryPersistence });
+    try {
+      return getAuth(app);
+    } catch {
+      return initializeAuth(app, { persistence: inMemoryPersistence });
+    }
   }
 }
 
 export const auth = createSafeAuth();
 export const googleAuthProvider = new GoogleAuthProvider();
 googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
+
+let persistenceSetupPromise: Promise<void> | null = null;
+
+/**
+ * Garante explicitamente que a sessão do Firebase Auth seja persistida no navegador
+ * (localStorage/IndexedDB -> sessionStorage -> memória) antes de qualquer login.
+ */
+export async function ensureAuthLocalPersistence(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (!persistenceSetupPromise) {
+    persistenceSetupPromise = (async () => {
+      try {
+        await setPersistence(auth, browserLocalPersistence);
+      } catch {
+        try {
+          await setPersistence(auth, browserSessionPersistence);
+        } catch {
+          // Mantém persistência já configurada pelo initializeAuth
+        }
+      }
+    })();
+  }
+  await persistenceSetupPromise;
+}
 
 export const firestore = firebaseConfig.firestoreDatabaseId
   ? getFirestore(app, firebaseConfig.firestoreDatabaseId)

@@ -105,7 +105,7 @@ export async function fetchPanelStatus(): Promise<PanelStatusResponse> {
         setPanelToken(data.token);
       }
       setPanelUnlockedHint(true);
-    } else {
+    } else if (!getStaticSessionUser()) {
       clearPanelToken();
     }
     return data;

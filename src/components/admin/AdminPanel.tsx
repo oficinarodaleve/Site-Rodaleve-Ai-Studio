@@ -66,6 +66,7 @@ import {
 import { clearPanelToken } from '../../utils/panelAuth';
 import { playTabClickSound } from '../../utils/tabClickSound';
 import { setActiveAppearanceUser } from '../../utils/appearancePreferences';
+import { useBrandLogo } from '../../utils/brandLogo';
 import boxSyncConfig from '../../../box-sync-config.json';
 import {
   ParsedBackupResult,
@@ -165,7 +166,7 @@ interface AdminPanelProps {
   onAuthChange?: (loggedIn: boolean, user?: AdminUser) => void;
 }
 
-const DEFAULT_GESTOR_LOGO = '/rodaleve-gestor-logo.svg';
+const DEFAULT_GESTOR_LOGO = '/1001238866_1_xwkq.png';
 const DEFAULT_GESTOR_TITLE = 'Gestor Rodaleve';
 const DEFAULT_GESTOR_SUBTITLE = 'Tabela de manutenção e revisões';
 const ADMIN_BOOTSTRAP_CACHE_KEY = 'rodaleve_gestor_admin_cache_v1';
@@ -380,6 +381,7 @@ export function AdminPanel({
   const [uploadingBrandingLogo, setUploadingBrandingLogo] = useState(false);
   const [savingBranding, setSavingBranding] = useState(false);
   const [logoImgFailed, setLogoImgFailed] = useState(false);
+  const { src: brandLogoSrc, isDark: isDarkBrandTheme } = useBrandLogo();
   const brandingFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const onAuthChangeRef = useRef(onAuthChange);
@@ -407,15 +409,23 @@ export function AdminPanel({
         return;
       }
       if (res.status === 401 || res.status === 403) {
-        clearAdminToken();
-        clearStaticSession();
-        try {
-          window.localStorage?.removeItem('rodaleve_admin_hint');
-        } catch {
-          // Ignore storage errors
+        const hasValidFirebaseUser = Boolean(auth.currentUser);
+        const hasValidStaticSession = Boolean(getStaticSessionUser());
+        if (!hasValidFirebaseUser && !hasValidStaticSession) {
+          clearAdminToken();
+          clearStaticSession();
+          try {
+            window.localStorage?.removeItem('rodaleve_admin_hint');
+          } catch {
+            // Ignore storage errors
+          }
+          setUser(null);
+          onAuthChangeRef.current?.(false);
+          return;
         }
-        setUser(null);
-        onAuthChangeRef.current?.(false);
+        const fallback = loadAdminBootstrapCache() || buildEmbeddedAdminBootstrapData();
+        setAdminData((prev) => prev || fallback);
+        setBootstrapError(null);
         return;
       }
       if (!res.ok) {
@@ -537,8 +547,16 @@ export function AdminPanel({
       try {
         const { onIdTokenChanged } = await import('firebase/auth');
         const { setAdminToken } = await import('../../utils/adminAuth');
-        await waitForAuthReadySafe(1500);
+        await waitForAuthReadySafe(2500);
         if (!active) return;
+
+        // Restaura imediatamente sessão local válida antes de validar /api/auth/me
+        const preStaticUser = getStaticSessionUser();
+        if (preStaticUser && active) {
+          setUser((prev) => prev || preStaticUser);
+          setCheckingAuth(false);
+          onAuthChangeRef.current?.(true, preStaticUser);
+        }
 
         let hadFirebaseUser = Boolean(auth.currentUser);
         unsubscribeIdToken = onIdTokenChanged(auth, async (fbUser) => {
@@ -546,14 +564,17 @@ export function AdminPanel({
           if (!fbUser) {
             if (hadFirebaseUser) {
               hadFirebaseUser = false;
-              clearAdminToken();
-              try {
-                window.localStorage?.removeItem('rodaleve_admin_hint');
-              } catch {
-                // Ignore storage errors
+              const staticStillValid = getStaticSessionUser();
+              if (!staticStillValid) {
+                clearAdminToken();
+                try {
+                  window.localStorage?.removeItem('rodaleve_admin_hint');
+                } catch {
+                  // Ignore storage errors
+                }
+                setUser(null);
+                onAuthChangeRef.current?.(false);
               }
-              setUser(null);
-              onAuthChangeRef.current?.(false);
             }
             return;
           }
@@ -626,6 +647,26 @@ export function AdminPanel({
           }
           void loadBootstrapForUser(json.user);
         } else if (res.status === 401 || res.status === 403) {
+          const staticFallback = getStaticSessionUser();
+          if (staticFallback || auth.currentUser) {
+            const restored: AdminUser =
+              staticFallback || {
+                id: 0,
+                email: auth.currentUser?.email || '',
+                name: auth.currentUser?.displayName || auth.currentUser?.email || 'Equipe Rodaleve',
+                role: readStaffRoleHint() || 'admin',
+                avatar_url: auth.currentUser?.photoURL || '',
+              };
+            setUser(restored);
+            setCheckingAuth(false);
+            onAuthChangeRef.current?.(true, restored);
+            if (restored.role === 'consultant' || restored.role === 'gestor') {
+              onNavigateRef.current('/seguradoras');
+              return;
+            }
+            void loadBootstrapForUser(restored);
+            return;
+          }
           clearAdminToken();
           clearAdminBootstrapCache();
           writeStaffRoleHint(null);
@@ -669,8 +710,16 @@ export function AdminPanel({
     };
   }, [loadBootstrapForUser]);
 
-  // Sync branding logo error reset whenever logo URL changes
-  const activeGestorLogo = adminData?.seo?.gestor_logo_url ?? DEFAULT_GESTOR_LOGO;
+  // Sync branding logo error reset whenever logo URL changes (centralized light/dark brand logo)
+  const customGestorLogo = (adminData?.seo?.gestor_logo_url || '').trim();
+  const isDefaultOrLegacyLogo =
+    !customGestorLogo ||
+    customGestorLogo.includes('rodaleve-gestor-logo.svg') ||
+    customGestorLogo.includes('image-76606ec4.png') ||
+    customGestorLogo.includes('image-650653bc.png') ||
+    customGestorLogo.includes('1001238866_1_xwkq.png');
+  const activeGestorLogo =
+    isDarkBrandTheme || isDefaultOrLegacyLogo ? brandLogoSrc : customGestorLogo;
   const activeGestorTitle = adminData?.seo?.gestor_title || DEFAULT_GESTOR_TITLE;
   const activeGestorSubtitle = adminData?.seo?.gestor_subtitle || DEFAULT_GESTOR_SUBTITLE;
 
@@ -1158,8 +1207,8 @@ export function AdminPanel({
       </div>
 
       {/* Cabeçalho Glass Board superior fixo (preservando todos os botões originais) */}
-      <header className="glass-header sticky top-0 z-40 border-b">
-        <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+      <header className="glass-header sticky top-0 z-40 w-full border-b">
+        <div className="mx-auto flex w-full max-w-none flex-wrap items-center justify-between gap-2.5 px-2.5 py-2.5 sm:px-6 sm:py-3 lg:max-w-[1680px]">
           {/* Bloco esquerdo: Menu Mobile + Logo + Título + Subtítulo + Status Auto-save */}
           <div className="flex flex-wrap items-center gap-3">
             <button
@@ -1373,7 +1422,7 @@ export function AdminPanel({
         <div className="gestor-header-subnav border-t border-border/60 bg-white/35 backdrop-blur-xs dark:border-white/10 dark:bg-black/30">
           <nav
             aria-label="Navegação interna"
-            className="mx-auto flex max-w-[1680px] items-center gap-5 overflow-x-auto no-scrollbar px-4 py-1.5 text-xs font-medium text-ink-muted sm:px-6 sm:text-sm"
+            className="mx-auto flex w-full max-w-none items-center gap-4 overflow-x-auto no-scrollbar px-2.5 py-1.5 text-xs font-medium text-ink-muted sm:gap-5 sm:px-6 sm:text-sm lg:max-w-[1680px]"
           >
             <a
               href="/"
@@ -1485,8 +1534,8 @@ export function AdminPanel({
 
       {/* Workspace com Sidebar Glass Board Fixa/Retrátil à Esquerda + Conteúdo Principal */}
       <div
-        className={`relative z-10 mx-auto flex w-full items-start gap-5 px-4 py-6 sm:px-6 ${
-          isWideTab ? 'max-w-[1680px]' : 'max-w-[1520px]'
+        className={`relative z-10 mx-auto flex w-full max-w-none items-start gap-3 px-2 py-3 sm:gap-5 sm:px-6 sm:py-6 ${
+          isWideTab ? 'lg:max-w-[1680px]' : 'lg:max-w-[1520px]'
         }`}
       >
         {/* Barra Lateral Esquerda Desktop (Fixa / Retrátil) */}

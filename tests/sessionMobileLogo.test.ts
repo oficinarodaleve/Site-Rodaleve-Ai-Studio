@@ -1,0 +1,205 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import {
+  clearStaticSession,
+  getStaticSessionUser,
+  isStaticPanelUnlocked,
+  setStaticPanelUnlocked,
+  setStaticSessionUser,
+} from '../src/utils/staticFallback.ts';
+import {
+  DARK_BRAND_LOGO_PATH,
+  LIGHT_BRAND_LOGO_PATH,
+  resolveBrandLogoSrc,
+} from '../src/utils/brandLogo.ts';
+
+class MemoryStorage implements Storage {
+  private map = new Map<string, string>();
+  get length(): number {
+    return this.map.size;
+  }
+  clear(): void {
+    this.map.clear();
+  }
+  getItem(key: string): string | null {
+    return this.map.has(key) ? this.map.get(key)! : null;
+  }
+  key(index: number): string | null {
+    return Array.from(this.map.keys())[index] ?? null;
+  }
+  removeItem(key: string): void {
+    this.map.delete(key);
+  }
+  setItem(key: string, value: string): void {
+    this.map.set(key, String(value));
+  }
+}
+
+function installMockWindow() {
+  const localStorage = new MemoryStorage();
+  const sessionStorage = new MemoryStorage();
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = {
+    localStorage,
+    sessionStorage,
+  };
+  return {
+    localStorage,
+    sessionStorage,
+    restore() {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+    },
+  };
+}
+
+test('Sessão: Firebase Auth configura persistência local explícita e chama antes do login', () => {
+  const firebaseSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/lib/firebase.ts'), 'utf8');
+  const staffSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/lib/staffProfiles.ts'), 'utf8');
+  const loginSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/admin/AdminLogin.tsx'), 'utf8');
+
+  assert.match(firebaseSrc, /initializeAuth\(app,\s*\{[\s\S]*browserLocalPersistence[\s\S]*browserSessionPersistence[\s\S]*inMemoryPersistence/);
+  assert.match(firebaseSrc, /export async function ensureAuthLocalPersistence/);
+  assert.match(firebaseSrc, /setPersistence\(auth,\s*browserLocalPersistence\)/);
+  assert.match(staffSrc, /await ensureAuthLocalPersistence\(\);\s*await signInWithEmailAndPassword/);
+  assert.match(staffSrc, /await ensureAuthLocalPersistence\(\);\s*const cred = await createUserWithEmailAndPassword/);
+  assert.match(loginSrc, /await ensureAuthLocalPersistence\(\);\s*await signInWithPopup/);
+});
+
+test('Sessão: staticFallback persiste em localStorage com expiração, migra sessionStorage antigo e limpa tudo no Sair', () => {
+  const env = installMockWindow();
+  try {
+    clearStaticSession();
+
+    const sampleUser = {
+      id: 99,
+      email: 'equipe@exemplo.local',
+      name: 'Equipe Teste',
+      role: 'admin' as const,
+    };
+
+    // 1. Grava em localStorage e sessionStorage com expiração
+    setStaticSessionUser(sampleUser, 60_000);
+    setStaticPanelUnlocked(true, 60_000);
+    const localRaw = env.localStorage.getItem('rodaleve_static_session_v1');
+    assert.ok(localRaw, 'Sessão deve existir em localStorage');
+    const parsed = JSON.parse(localRaw) as { user: typeof sampleUser; expiresAt: number };
+    assert.equal(parsed.user.email, sampleUser.email);
+    assert.ok(parsed.expiresAt > Date.now());
+
+    // 2. Restaura após simular reload / perda de sessionStorage
+    env.sessionStorage.clear();
+    const restored = getStaticSessionUser();
+    assert.equal(restored?.email, sampleUser.email);
+    assert.equal(isStaticPanelUnlocked(), true);
+
+    // 3. Migra formato legado gravado apenas em sessionStorage
+    clearStaticSession();
+    env.sessionStorage.setItem('rodaleve_static_session_v1', JSON.stringify(sampleUser));
+    env.sessionStorage.setItem('rodaleve_static_panel_unlocked_v1', '1');
+    const migrated = getStaticSessionUser();
+    assert.equal(migrated?.email, sampleUser.email);
+    assert.ok(env.localStorage.getItem('rodaleve_static_session_v1'), 'Deve migrar sessão para localStorage');
+    assert.equal(isStaticPanelUnlocked(), true);
+
+    // 4. Sessão expirada é descartada automaticamente
+    clearStaticSession();
+    env.localStorage.setItem(
+      'rodaleve_static_session_v1',
+      JSON.stringify({ user: sampleUser, expiresAt: Date.now() - 1000 })
+    );
+    assert.equal(getStaticSessionUser(), null);
+    assert.equal(env.localStorage.getItem('rodaleve_static_session_v1'), null);
+
+    // 5. Sair explícito limpa memória, localStorage e sessionStorage
+    setStaticSessionUser(sampleUser, 60_000);
+    setStaticPanelUnlocked(true, 60_000);
+    clearStaticSession();
+    assert.equal(getStaticSessionUser(), null);
+    assert.equal(isStaticPanelUnlocked(), false);
+    assert.equal(env.localStorage.getItem('rodaleve_static_session_v1'), null);
+    assert.equal(env.sessionStorage.getItem('rodaleve_static_session_v1'), null);
+    assert.equal(env.localStorage.getItem('rodaleve_static_panel_unlocked_v1'), null);
+    assert.equal(env.sessionStorage.getItem('rodaleve_static_panel_unlocked_v1'), null);
+  } finally {
+    env.restore();
+  }
+});
+
+test('Sessão: 401/403 de /api/auth/me ou /api/admin/bootstrap não desloga usuário Firebase nem sessão local válida', () => {
+  const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  const adminSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/admin/AdminPanel.tsx'), 'utf8');
+  const panelAuthSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/panelAuth.ts'), 'utf8');
+
+  assert.match(appSrc, /if \(!hasValidFirebaseUser && !hasValidStaticSession\)/);
+  assert.match(appSrc, /normalizedRoute === '\/relatorio' \|\| normalizedRoute === '\/relatorios'/);
+  assert.match(appSrc, /await waitForAuthReadySafe\(2500\)/);
+  assert.match(adminSrc, /if \(!hasValidFirebaseUser && !hasValidStaticSession\)/);
+  assert.match(adminSrc, /if \(staticFallback \|\| auth\.currentUser\)/);
+  assert.match(adminSrc, /await waitForAuthReadySafe\(2500\)/);
+  assert.match(panelAuthSrc, /else if \(!getStaticSessionUser\(\)\)\s*\{\s*clearPanelToken\(\);/);
+  // Logout explícito continua limpando tudo
+  assert.match(appSrc, /signOut\(auth\)/);
+  assert.match(appSrc, /clearStaticSession\(\)/);
+  assert.match(adminSrc, /clearStaticSession\(\)/);
+});
+
+test('Mobile 360-430px: CSS e shells BOX/Relatórios/Seguradoras/Gestor garantem largura total sem faixa lateral vazia', () => {
+  const cssSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/index.css'), 'utf8');
+  assert.match(cssSrc, /box-sizing:\s*border-box/);
+  assert.match(cssSrc, /overflow-x:\s*clip/);
+  assert.match(cssSrc, /@media \(max-width:\s*640px\)/);
+
+  for (const [file, shellClass] of [
+    ['src/components/box/BoxPage.tsx', 'box-shell'],
+    ['src/components/relatorio/RelatorioPage.tsx', 'relatorio-shell'],
+    ['src/components/seguradoras/SeguradorasPage.tsx', 'seguradoras-shell'],
+    ['src/components/admin/AdminPanel.tsx', 'gestor-shell'],
+  ] as const) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), file), 'utf8');
+    assert.ok(src.includes(shellClass), `${file} deve conter ${shellClass}`);
+    assert.match(src, /max-w-none/, `${file} deve usar max-w-none no mobile`);
+    assert.match(cssSrc, new RegExp(`\\.${shellClass}`), `index.css deve estilizar .${shellClass}`);
+  }
+
+  for (const tableFile of [
+    'src/components/relatorio/OsEmAbertoSection.tsx',
+    'src/components/relatorio/ComissoesBonificacoesSection.tsx',
+    'src/components/box/BoxPage.tsx',
+    'src/components/relatorio/RelatorioPage.tsx',
+  ]) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), tableFile), 'utf8');
+    assert.match(src, /overflow-x-auto/, `${tableFile} deve conter overflow-x-auto para tabelas`);
+  }
+});
+
+test('Logo modo claro/escuro centralizada usa public/1001238866_1_xwkq.png no claro e /image-650653bc.png no escuro', () => {
+  assert.equal(LIGHT_BRAND_LOGO_PATH, '/1001238866_1_xwkq.png');
+  assert.equal(DARK_BRAND_LOGO_PATH, '/image-650653bc.png');
+  assert.ok(resolveBrandLogoSrc(false).endsWith('/1001238866_1_xwkq.png'));
+  assert.ok(resolveBrandLogoSrc(true).endsWith('/image-650653bc.png'));
+
+  const lightLogoDisk = path.resolve(process.cwd(), 'public/1001238866_1_xwkq.png');
+  const darkLogoDisk = path.resolve(process.cwd(), 'public/image-650653bc.png');
+  assert.ok(fs.existsSync(lightLogoDisk) && fs.statSync(lightLogoDisk).size > 0);
+  assert.ok(fs.existsSync(darkLogoDisk) && fs.statSync(darkLogoDisk).size > 0);
+
+  for (const file of [
+    'src/components/PublicPage.tsx',
+    'src/components/admin/AdminLogin.tsx',
+    'src/components/admin/AdminPanel.tsx',
+    'src/components/box/BoxPage.tsx',
+    'src/components/relatorio/RelatorioPage.tsx',
+    'src/components/seguradoras/SeguradorasPage.tsx',
+    'src/components/PanelLockScreen.tsx',
+  ]) {
+    const src = fs.readFileSync(path.resolve(process.cwd(), file), 'utf8');
+    assert.match(src, /brandLogo/, `${file} deve usar o helper centralizado brandLogo`);
+    assert.match(src, /object-contain/, `${file} deve preservar object-contain sem distorcer logo`);
+  }
+});

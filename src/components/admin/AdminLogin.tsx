@@ -8,7 +8,7 @@ import {
   Mail,
   ShieldCheck,
 } from 'lucide-react';
-import { auth, googleAuthProvider } from '../../lib/firebase';
+import { auth, ensureAuthLocalPersistence, googleAuthProvider } from '../../lib/firebase';
 import { ensureFirestoreAdminDoc } from '../../lib/firestoreSync';
 import {
   activateStaffInviteWithPassword,
@@ -35,6 +35,10 @@ import {
 } from '../../utils/staticFallback';
 
 import { withBasePath } from '../../utils/mediaUrl';
+import {
+  resolveBrandLogoSrc,
+  useIsDarkTheme,
+} from '../../utils/brandLogo';
 
 interface AdminLoginProps {
   logoUrl?: string;
@@ -42,52 +46,13 @@ interface AdminLoginProps {
   onBackToSite: () => void;
 }
 
-const DEFAULT_RODALEVE_LOGO_SRC = '/image-76606ec4.png';
-const DARK_RODALEVE_LOGO_SRC = '/image-650653bc.png';
 const GOOGLE_G_ICON_SRC = '/image-93c0c412.png';
 
-function detectIsDarkTheme(): boolean {
-  if (typeof document === 'undefined' || typeof window === 'undefined') return false;
-  try {
-    if (
-      document.documentElement.classList.contains('dark') ||
-      document.documentElement.dataset.theme === 'dark'
-    ) {
-      return true;
-    }
-    const visitorRaw = window.localStorage?.getItem('rodaleve_visitor_appearance_v1');
-    if (visitorRaw) {
-      try {
-        const parsed = JSON.parse(visitorRaw) as { theme?: string } | null;
-        if (parsed?.theme === 'dark') return true;
-        if (parsed?.theme === 'light') return false;
-      } catch {
-        // Ignora JSON inválido
-      }
-    }
-    const gestorRaw = window.localStorage?.getItem('rodaleve_appearance_v1');
-    if (gestorRaw) {
-      try {
-        const parsed = JSON.parse(gestorRaw) as { gestorTheme?: string } | null;
-        if (parsed?.gestorTheme === 'dark') return true;
-      } catch {
-        // Ignora JSON inválido
-      }
-    }
-    return (
-      window.localStorage?.getItem('rodaleve_theme') === 'dark' ||
-      window.localStorage?.getItem('rodaleve-theme') === 'dark' ||
-      Boolean(window.matchMedia?.('(prefers-color-scheme: dark)')?.matches)
-    );
-  } catch {
-    return false;
-  }
-}
-
 function resolveSafeLogoSrc(_rawUrl?: string, darkTheme = false): { src: string; isDarkBrandLogo: boolean } {
-  return darkTheme
-    ? { src: withBasePath(DARK_RODALEVE_LOGO_SRC), isDarkBrandLogo: true }
-    : { src: withBasePath(DEFAULT_RODALEVE_LOGO_SRC), isDarkBrandLogo: false };
+  return {
+    src: resolveBrandLogoSrc(darkTheme),
+    isDarkBrandLogo: darkTheme,
+  };
 }
 
 function readCachedBootstrapLogo(): string {
@@ -113,7 +78,7 @@ function readCachedBootstrapLogo(): string {
 export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps) {
   const [serverLogoUrl, setServerLogoUrl] = useState<string>(() => readCachedBootstrapLogo());
   const [logoImgFailed, setLogoImgFailed] = useState(false);
-  const [darkTheme, setDarkTheme] = useState<boolean>(() => detectIsDarkTheme());
+  const darkTheme = useIsDarkTheme();
 
   // Estado de login Firebase (Google + E-mail/Senha)
   const [loadingGoogle, setLoadingGoogle] = useState(false);
@@ -127,29 +92,6 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
 
   const [error, setError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (typeof document === 'undefined' || typeof window === 'undefined') return;
-    const sync = () => setDarkTheme(detectIsDarkTheme());
-    sync();
-    const observer = new MutationObserver(sync);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ['class', 'data-theme'],
-    });
-    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
-    mq?.addEventListener?.('change', sync);
-    window.addEventListener('storage', sync);
-    window.addEventListener('rodaleve:appearance-changed', sync);
-    window.addEventListener('rodaleve:visitor-appearance-changed', sync);
-    return () => {
-      observer.disconnect();
-      mq?.removeEventListener?.('change', sync);
-      window.removeEventListener('storage', sync);
-      window.removeEventListener('rodaleve:appearance-changed', sync);
-      window.removeEventListener('rodaleve:visitor-appearance-changed', sync);
-    };
-  }, []);
 
   const logoInfo = useMemo(
     () => resolveSafeLogoSrc(logoUrl || serverLogoUrl, darkTheme),
@@ -230,6 +172,8 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
       };
 
       if (!res.ok || !data.user) {
+        setStaticSessionUser(fallbackFbUser);
+        setStaticPanelUnlocked(true);
         setPanelUnlockedHint(true);
         writeStaffRoleHint(
           isAdminRole(staffProfile.role)
@@ -250,6 +194,9 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
         ...data.user,
         role: resolvedRole,
       };
+      setStaticSessionUser(mergedUser);
+      setStaticPanelUnlocked(true);
+      setPanelUnlockedHint(true);
       writeStaffRoleHint(
         isAdminRole(resolvedRole)
           ? 'admin'
@@ -284,6 +231,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
     setError(null);
     setInfoMessage(null);
     try {
+      await ensureAuthLocalPersistence();
       await signInWithPopup(auth, googleAuthProvider);
       const staffProfile = await resolveCurrentFirebaseStaffProfile();
       if (!staffProfile) {

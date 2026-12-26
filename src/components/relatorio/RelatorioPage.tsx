@@ -27,6 +27,7 @@ import { StaffFirebaseAuthCard } from "../internal/StaffFirebaseAuthCard";
 import ComissoesBonificacoesSection from "./ComissoesBonificacoesSection";
 import OsEmAbertoSection from "./OsEmAbertoSection";
 import { StaffAvatar } from "../internal/StaffAvatar";
+import { useBrandLogo } from "../../utils/brandLogo";
 import {
   buildConsultorAndTecnicoRankings,
   type RankingSortMetric,
@@ -375,7 +376,11 @@ export function RelatorioPage({
   draftFiltersRef.current = draftFilters;
 
   const monthOptions = useMemo(() => buildMonthOptions(), []);
-  const resolvedLogoSrc = useMemo(() => resolveSafeLogoSrc(logoUrl), [logoUrl]);
+  const { src: brandLogoSrc } = useBrandLogo();
+  const resolvedLogoSrc = useMemo(() => {
+    void logoUrl;
+    return brandLogoSrc;
+  }, [brandLogoSrc, logoUrl]);
 
   useEffect(() => {
     setLogoImgFailed(false);
@@ -1189,10 +1194,10 @@ export function RelatorioPage({
   );
 
   return (
-    <div className="min-h-screen bg-[#f8f9fa] text-slate-800 flex flex-col font-sans antialiased">
+    <div className="relatorio-shell min-h-screen w-full max-w-full overflow-x-clip bg-[#f8f9fa] text-slate-800 flex flex-col font-sans antialiased">
       {/* Cabeçalho Top Bar */}
-      <header className="bg-white border-b border-slate-200 px-6 py-3.5">
-        <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-6">
+      <header className="bg-white border-b border-slate-200 w-full px-2.5 sm:px-6 py-3">
+        <div className="w-full max-w-none lg:max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-3 sm:gap-6">
           {/* Zona 1: Marca Rodaleve + Título Oficina */}
           <div className="flex items-center gap-4 min-w-0">
             <a
@@ -1227,7 +1232,7 @@ export function RelatorioPage({
           </div>
 
           {/* Zona 2: Navegação limpa */}
-          <nav className="flex items-center gap-5 text-sm font-medium text-slate-600 overflow-x-auto no-scrollbar">
+          <nav className="flex w-full sm:w-auto items-center gap-4 sm:gap-5 text-sm font-medium text-slate-600 overflow-x-auto no-scrollbar">
             <a
               href="/"
               onClick={(e) => {
@@ -1283,7 +1288,7 @@ export function RelatorioPage({
           </nav>
 
           {/* Zona 3: Última atualização + Botão Atualizar Dados */}
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full sm:w-auto justify-start sm:justify-end min-w-0">
             <div className="text-right leading-tight">
               <div className="text-[11px] text-slate-400">
                 {dataSource === "import" ? "Última atualização na nuvem" : "Última atualização"}
@@ -1373,7 +1378,7 @@ export function RelatorioPage({
       </header>
 
       {/* Conteúdo Principal */}
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-6 py-6 space-y-6">
+      <main className="flex-1 w-full max-w-none lg:max-w-[1440px] mx-auto px-2 sm:px-6 py-3 sm:py-6 space-y-4 sm:space-y-6 min-w-0">
         <nav aria-label="Relatórios" className="flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white p-2">
           {([['relatorios', 'Relatórios'], ['comissoes', 'Comissões e Bonificações'], ['os-aberto', 'O.S. em Aberto']] as const).map(([key, label]) => (
             <button key={key} type="button" onClick={() => setActiveRelatorioTab(key)} aria-pressed={activeRelatorioTab === key} className={activeRelatorioTab === key ? 'rounded-xl bg-slate-900 px-4 py-2.5 font-bold text-white' : 'rounded-xl px-4 py-2.5 font-bold text-slate-700 hover:bg-slate-100'}>{label}</button>
@@ -2426,8 +2431,8 @@ export function RelatorioPage({
       </main>
 
       {/* Rodapé discreto */}
-      <footer className="border-t border-slate-200 bg-white px-6 py-3 text-[11px] text-slate-400">
-        <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
+      <footer className="border-t border-slate-200 bg-white w-full px-2.5 sm:px-6 py-3 text-[11px] text-slate-400">
+        <div className="w-full max-w-none lg:max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
           <span>
             {dataSource === "import"
               ? `Rodaleve Honda · Fonte: Importação local Excel/CSV${

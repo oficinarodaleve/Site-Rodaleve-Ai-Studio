@@ -81,7 +81,7 @@ function raceWithTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T |
   });
 }
 
-export async function waitForAuthReadySafe(timeoutMs = 1500): Promise<void> {
+export async function waitForAuthReadySafe(timeoutMs = 2500): Promise<void> {
   try {
     const { auth } = await import('../lib/firebase');
     await raceWithTimeout(auth.authStateReady(), timeoutMs);

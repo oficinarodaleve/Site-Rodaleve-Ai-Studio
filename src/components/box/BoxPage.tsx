@@ -42,6 +42,7 @@ import { resolveOffRoadModelLocalImage } from "../../utils/mediaUrl";
 import { LocalExcelImportSection } from "../internal/LocalExcelImportSection";
 import { StaffFirebaseAuthCard } from "../internal/StaffFirebaseAuthCard";
 import { StaffAvatar } from "../internal/StaffAvatar";
+import { useBrandLogo } from "../../utils/brandLogo";
 import {
   adaptImportedRowsToBoxOrders,
   sumFinancialTotals,
@@ -577,7 +578,11 @@ export function BoxPage({
 
   selectedDateRef.current = selectedDate;
 
-  const resolvedLogoSrc = useMemo(() => resolveSafeLogoSrc(logoUrl), [logoUrl]);
+  const { src: brandLogoSrc } = useBrandLogo();
+  const resolvedLogoSrc = useMemo(() => {
+    void logoUrl;
+    return brandLogoSrc;
+  }, [brandLogoSrc, logoUrl]);
   const extraPeopleMap = useMemo(
     () => buildConsultorPeopleMap(consultoresCatalog),
     [consultoresCatalog]
@@ -1797,9 +1802,9 @@ export function BoxPage({
       : [];
 
   return (
-    <div className="min-h-screen bg-[#f8f9fa] text-slate-800 flex flex-col font-sans antialiased">
+    <div className="box-shell min-h-screen w-full max-w-full overflow-x-clip bg-[#f8f9fa] text-slate-800 flex flex-col font-sans antialiased">
       {/* Cabeçalho Superior */}
-      <header className="bg-white border-b border-slate-200 w-full px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
+      <header className="bg-white border-b border-slate-200 w-full px-2.5 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-4 min-w-0">
           <a
             href="/"
@@ -1828,7 +1833,7 @@ export function BoxPage({
           </div>
         </div>
 
-        <nav className="flex items-center gap-5 text-sm font-medium text-slate-600 overflow-x-auto no-scrollbar">
+        <nav className="flex w-full sm:w-auto items-center gap-4 sm:gap-5 text-sm font-medium text-slate-600 overflow-x-auto no-scrollbar">
           <a
             href="/"
             onClick={(e) => {
@@ -1888,7 +1893,7 @@ export function BoxPage({
           )}
         </nav>
 
-        <div className="flex items-center gap-4 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-4 w-full sm:w-auto justify-between sm:justify-end min-w-0">
           <div className="text-right leading-tight">
             <div className="text-[11px] text-slate-400">
               {dataSource === "import" ? "Última atualização na nuvem" : "Última atualização"}
@@ -1940,7 +1945,7 @@ export function BoxPage({
       </header>
 
       {/* Conteúdo Principal */}
-      <main className="flex-1 w-full px-4 sm:px-6 py-5 space-y-5">
+      <main className="flex-1 w-full max-w-none px-2 sm:px-6 py-3 sm:py-5 space-y-4 sm:space-y-5 min-w-0">
         <StaffFirebaseAuthCard
           variant="slate"
           currentUser={effectiveAuthUser}

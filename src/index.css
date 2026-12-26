@@ -874,4 +874,81 @@ html[data-table-density='compact'] .gestor-shell table td {
   line-height: 1.25rem;
 }
 
+/* =====================================================================
+ * Mobile full-width (360–430px): largura total sem faixa lateral vazia
+ * ===================================================================== */
+*, *::before, *::after {
+  box-sizing: border-box;
+}
 
+html,
+body,
+#root {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+.box-shell,
+.relatorio-shell,
+.seguradoras-shell,
+.gestor-shell {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+.box-shell img,
+.box-shell video,
+.box-shell svg,
+.relatorio-shell img,
+.relatorio-shell video,
+.seguradoras-shell img,
+.seguradoras-shell video,
+.gestor-shell img,
+.gestor-shell video {
+  max-width: 100%;
+}
+
+.box-shell input:not([type='checkbox']):not([type='radio']),
+.box-shell select,
+.box-shell textarea,
+.relatorio-shell input:not([type='checkbox']):not([type='radio']),
+.relatorio-shell select,
+.relatorio-shell textarea,
+.seguradoras-shell input:not([type='checkbox']):not([type='radio']),
+.seguradoras-shell select,
+.seguradoras-shell textarea,
+.gestor-shell input:not([type='checkbox']):not([type='radio']),
+.gestor-shell select,
+.gestor-shell textarea {
+  max-width: 100%;
+}
+
+@media (max-width: 640px) {
+  .box-shell > main,
+  .relatorio-shell > main,
+  .seguradoras-shell > main,
+  .gestor-shell > div,
+  .gestor-shell > header > div,
+  .box-shell > header,
+  .relatorio-shell > header,
+  .relatorio-shell > header > div,
+  .relatorio-shell > footer,
+  .relatorio-shell > footer > div,
+  .seguradoras-shell > header > div {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+  }
+
+  .box-shell .overflow-x-auto,
+  .relatorio-shell .overflow-x-auto,
+  .seguradoras-shell .overflow-x-auto,
+  .gestor-shell .overflow-x-auto {
+    width: 100%;
+    max-width: 100%;
+    -webkit-overflow-scrolling: touch;
+  }
+}

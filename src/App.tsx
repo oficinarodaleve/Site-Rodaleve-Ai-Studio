@@ -407,7 +407,8 @@ export default function App() {
     const isProtectedInternalPanel =
       normalizedPath === '/seguradoras' ||
       normalizedPath === '/box' ||
-      normalizedPath === '/relatorio';
+      normalizedPath === '/relatorio' ||
+      normalizedPath === '/relatorios';
 
     const verifyAdminSession = async () => {
       const instantStaticUser = getStaticSessionUser();
@@ -434,7 +435,7 @@ export default function App() {
       const maxCheckTimer = isProtectedInternalPanel
         ? window.setTimeout(() => {
             if (active) setCheckingStaffAuth(false);
-          }, 3200)
+          }, 4200)
         : null;
       try {
         const [{ adminFetch, setAdminToken, waitForAuthReadySafe }, { auth }, { onIdTokenChanged }] =
@@ -443,8 +444,33 @@ export default function App() {
             import('./lib/firebase'),
             import('firebase/auth'),
           ]);
-        await waitForAuthReadySafe(800);
+        await waitForAuthReadySafe(2500);
         if (!active) return;
+
+        // Restaura usuário a partir do Firebase Auth persistido localmente caso a sessão estática não exista
+        if (auth.currentUser) {
+          try {
+            const freshToken = await auth.currentUser.getIdToken();
+            if (active && freshToken) setAdminToken(freshToken);
+          } catch {
+            // Ignora falha transitória de renovação
+          }
+          if (!instantStaticUser && active) {
+            const hintRole = readStaffRoleHint();
+            const restoredRole = hintRole || 'consultant';
+            const restoredUser: AdminUser = {
+              id: 0,
+              email: auth.currentUser.email || '',
+              name: auth.currentUser.displayName || auth.currentUser.email || 'Equipe Rodaleve',
+              role: restoredRole,
+              avatar_url: auth.currentUser.photoURL || '',
+            };
+            if (restoredUser.email) {
+              setAuthUser((prev) => prev || restoredUser);
+              setIsAdminLoggedIn(restoredRole === 'admin');
+            }
+          }
+        }
 
         let hadFirebaseUser = Boolean(auth.currentUser);
         unsubscribeIdToken = onIdTokenChanged(auth, async (fbUser) => {
@@ -452,12 +478,15 @@ export default function App() {
           if (!fbUser) {
             if (hadFirebaseUser) {
               hadFirebaseUser = false;
-              clearAdminToken();
-              writeAdminHint(false);
-              setAuthUser(null);
-              setIsAdminLoggedIn(false);
-              setIsEditMode(false);
-              setIsHtmlEditMode(false);
+              const staticStillValid = getStaticSessionUser();
+              if (!staticStillValid) {
+                clearAdminToken();
+                writeAdminHint(false);
+                setAuthUser(null);
+                setIsAdminLoggedIn(false);
+                setIsEditMode(false);
+                setIsHtmlEditMode(false);
+              }
             }
             return;
           }
@@ -522,12 +551,17 @@ export default function App() {
             }
           }
         } else if (res.status === 401 || res.status === 403) {
-          clearAdminToken();
-          writeStaffRoleHint(null);
-          setAuthUser(null);
-          setIsAdminLoggedIn(false);
-          setIsEditMode(false);
-          setIsHtmlEditMode(false);
+          // Só encerra a sessão se NÃO houver usuário Firebase válido nem sessão local válida
+          const hasValidFirebaseUser = Boolean(auth.currentUser);
+          const hasValidStaticSession = Boolean(getStaticSessionUser());
+          if (!hasValidFirebaseUser && !hasValidStaticSession) {
+            clearAdminToken();
+            writeStaffRoleHint(null);
+            setAuthUser(null);
+            setIsAdminLoggedIn(false);
+            setIsEditMode(false);
+            setIsHtmlEditMode(false);
+          }
         }
       } catch {
         const staticUser = getStaticSessionUser();
@@ -551,6 +585,7 @@ export default function App() {
         normalizedPath === '/seguradoras' ||
         normalizedPath === '/box' ||
         normalizedPath === '/relatorio' ||
+        normalizedPath === '/relatorios' ||
         Boolean(getAdminToken()) ||
         readAnyStaffHint() ||
         (typeof window !== 'undefined' &&
@@ -567,11 +602,12 @@ export default function App() {
     };
   }, [route]);
 
-  // Verifica sessão do painel (/box e /relatorio) via cookie HttpOnly ou login de consultor/admin
+  // Verifica sessão do painel (/box e /relatorio(s)) via cookie HttpOnly ou login de consultor/admin
   useEffect(() => {
     if (shouldRedirectPublicHostRoute(route)) return;
     const normalized = route.replace(/\/+$/, '');
-    const isPanelRoute = normalized === '/box' || normalized === '/relatorio';
+    const isPanelRoute =
+      normalized === '/box' || normalized === '/relatorio' || normalized === '/relatorios';
     if (!isPanelRoute && !readAnyStaffHint()) return;
 
     let active = true;
@@ -767,7 +803,9 @@ export default function App() {
   const isGestor = !blockedInternalOnPublicHost && route.startsWith('/gestor');
   const normalizedRoute = route.replace(/\/+$/, '');
   const isBox = !blockedInternalOnPublicHost && normalizedRoute === '/box';
-  const isRelatorio = !blockedInternalOnPublicHost && normalizedRoute === '/relatorio';
+  const isRelatorio =
+    !blockedInternalOnPublicHost &&
+    (normalizedRoute === '/relatorio' || normalizedRoute === '/relatorios');
   const isSeguradoras = !blockedInternalOnPublicHost && normalizedRoute === '/seguradoras';
   const isLogin = !blockedInternalOnPublicHost && normalizedRoute === '/login';
 
@@ -780,7 +818,7 @@ export default function App() {
     publicData?.visual_builder?.imageOverrides?.['site_logo'] ||
     publicData?.seo?.logo_url ||
     publicData?.seo?.gestor_logo_url ||
-    '/rodaleve-gestor-logo.svg';
+    '/1001238866_1_xwkq.png';
 
   const handlePanelAuthExpired = useCallback(() => {
     void fetchPanelStatus()

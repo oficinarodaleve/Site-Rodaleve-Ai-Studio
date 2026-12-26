@@ -816,46 +816,179 @@ export async function verifyStaticAdminPassword(
   return { ok: true, user };
 }
 
-export function setStaticSessionUser(user: AdminUser | null): void {
+const STATIC_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+interface StoredStaticSessionEnvelope {
+  user: AdminUser;
+  expiresAt: number;
+}
+
+interface StoredStaticPanelUnlockEnvelope {
+  unlocked: true;
+  expiresAt: number;
+}
+
+function isValidAdminUserObject(candidate: unknown): candidate is AdminUser {
+  if (!candidate || typeof candidate !== 'object') return false;
+  const parsed = candidate as Partial<AdminUser>;
+  return typeof parsed.name === 'string' && typeof parsed.email === 'string';
+}
+
+function readStoredSessionFromStorage(
+  storage: Storage | undefined,
+  nowMs: number
+): { user: AdminUser; expiresAt: number; legacy: boolean } | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(STATIC_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return null;
+
+    const asEnvelope = parsed as Partial<StoredStaticSessionEnvelope>;
+    if (asEnvelope.user !== undefined && typeof asEnvelope.expiresAt === 'number') {
+      if (asEnvelope.expiresAt <= nowMs) {
+        storage.removeItem(STATIC_SESSION_STORAGE_KEY);
+        return null;
+      }
+      if (isValidAdminUserObject(asEnvelope.user)) {
+        return { user: asEnvelope.user, expiresAt: asEnvelope.expiresAt, legacy: false };
+      }
+      return null;
+    }
+
+    if (isValidAdminUserObject(parsed)) {
+      return { user: parsed, expiresAt: nowMs + STATIC_SESSION_TTL_MS, legacy: true };
+    }
+  } catch {
+    // Ignora storage corrompido
+  }
+  return null;
+}
+
+function writeSessionEnvelope(user: AdminUser, expiresAt: number): void {
+  if (typeof window === 'undefined') return;
+  const serialized = JSON.stringify({ user, expiresAt } satisfies StoredStaticSessionEnvelope);
+  try {
+    window.localStorage?.setItem(STATIC_SESSION_STORAGE_KEY, serialized);
+  } catch {
+    // Ignora bloqueio de localStorage
+  }
+  try {
+    window.sessionStorage?.setItem(STATIC_SESSION_STORAGE_KEY, serialized);
+  } catch {
+    // Ignora bloqueio de sessionStorage
+  }
+}
+
+export function setStaticSessionUser(user: AdminUser | null, ttlMs = STATIC_SESSION_TTL_MS): void {
   inMemoryStaticSessionUser = user;
   if (typeof window === 'undefined') return;
+  if (user) {
+    const safeTtl = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : STATIC_SESSION_TTL_MS;
+    writeSessionEnvelope(user, Date.now() + safeTtl);
+    return;
+  }
   try {
-    if (user) {
-      window.sessionStorage?.setItem(STATIC_SESSION_STORAGE_KEY, JSON.stringify(user));
-    } else {
-      window.sessionStorage?.removeItem(STATIC_SESSION_STORAGE_KEY);
-    }
+    window.localStorage?.removeItem(STATIC_SESSION_STORAGE_KEY);
+  } catch {
+    // Ignora bloqueio de localStorage
+  }
+  try {
+    window.sessionStorage?.removeItem(STATIC_SESSION_STORAGE_KEY);
   } catch {
     // Ignora bloqueio de sessionStorage
   }
 }
 
 export function getStaticSessionUser(): AdminUser | null {
-  if (inMemoryStaticSessionUser) return inMemoryStaticSessionUser;
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.sessionStorage?.getItem(STATIC_SESSION_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<AdminUser> | null;
-    if (parsed && typeof parsed.name === 'string' && typeof parsed.email === 'string') {
-      inMemoryStaticSessionUser = parsed as AdminUser;
-      return inMemoryStaticSessionUser;
+  const nowMs = Date.now();
+  if (typeof window === 'undefined') {
+    return inMemoryStaticSessionUser;
+  }
+  const fromLocal = readStoredSessionFromStorage(window.localStorage, nowMs);
+  if (fromLocal) {
+    inMemoryStaticSessionUser = fromLocal.user;
+    if (fromLocal.legacy) {
+      writeSessionEnvelope(fromLocal.user, fromLocal.expiresAt);
     }
-  } catch {
-    // Ignora sessionStorage corrompido
+    return fromLocal.user;
+  }
+
+  const fromSession = readStoredSessionFromStorage(window.sessionStorage, nowMs);
+  if (fromSession) {
+    inMemoryStaticSessionUser = fromSession.user;
+    writeSessionEnvelope(fromSession.user, fromSession.expiresAt);
+    return fromSession.user;
+  }
+
+  if (inMemoryStaticSessionUser) {
+    return inMemoryStaticSessionUser;
   }
   return null;
 }
 
-export function setStaticPanelUnlocked(unlocked: boolean): void {
+function readStoredPanelUnlockedFromStorage(
+  storage: Storage | undefined,
+  nowMs: number
+): { unlocked: true; expiresAt: number; legacy: boolean } | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(STATIC_PANEL_UNLOCKED_KEY);
+    if (!raw) return null;
+    if (raw === '1') {
+      return { unlocked: true, expiresAt: nowMs + STATIC_SESSION_TTL_MS, legacy: true };
+    }
+    const parsed = JSON.parse(raw) as Partial<StoredStaticPanelUnlockEnvelope> | null;
+    if (parsed && parsed.unlocked === true && typeof parsed.expiresAt === 'number') {
+      if (parsed.expiresAt <= nowMs) {
+        storage.removeItem(STATIC_PANEL_UNLOCKED_KEY);
+        return null;
+      }
+      return { unlocked: true, expiresAt: parsed.expiresAt, legacy: false };
+    }
+  } catch {
+    // Ignora storage corrompido
+  }
+  return null;
+}
+
+function writePanelUnlockedEnvelope(expiresAt: number): void {
+  if (typeof window === 'undefined') return;
+  const serialized = JSON.stringify({
+    unlocked: true,
+    expiresAt,
+  } satisfies StoredStaticPanelUnlockEnvelope);
+  try {
+    window.localStorage?.setItem(STATIC_PANEL_UNLOCKED_KEY, serialized);
+  } catch {
+    // Ignora erro de localStorage
+  }
+  try {
+    window.sessionStorage?.setItem(STATIC_PANEL_UNLOCKED_KEY, serialized);
+  } catch {
+    // Ignora erro de sessionStorage
+  }
+}
+
+export function setStaticPanelUnlocked(
+  unlocked: boolean,
+  ttlMs = STATIC_SESSION_TTL_MS
+): void {
   inMemoryStaticPanelUnlocked = unlocked;
   if (typeof window === 'undefined') return;
+  if (unlocked) {
+    const safeTtl = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : STATIC_SESSION_TTL_MS;
+    writePanelUnlockedEnvelope(Date.now() + safeTtl);
+    return;
+  }
   try {
-    if (unlocked) {
-      window.sessionStorage?.setItem(STATIC_PANEL_UNLOCKED_KEY, '1');
-    } else {
-      window.sessionStorage?.removeItem(STATIC_PANEL_UNLOCKED_KEY);
-    }
+    window.localStorage?.removeItem(STATIC_PANEL_UNLOCKED_KEY);
+  } catch {
+    // Ignora erro de localStorage
+  }
+  try {
+    window.sessionStorage?.removeItem(STATIC_PANEL_UNLOCKED_KEY);
   } catch {
     // Ignora erro de sessionStorage
   }
@@ -864,11 +997,22 @@ export function setStaticPanelUnlocked(unlocked: boolean): void {
 export function isStaticPanelUnlocked(): boolean {
   if (inMemoryStaticPanelUnlocked || getStaticSessionUser() !== null) return true;
   if (typeof window === 'undefined') return false;
-  try {
-    return window.sessionStorage?.getItem(STATIC_PANEL_UNLOCKED_KEY) === '1';
-  } catch {
-    return false;
+  const nowMs = Date.now();
+  const fromLocal = readStoredPanelUnlockedFromStorage(window.localStorage, nowMs);
+  if (fromLocal) {
+    inMemoryStaticPanelUnlocked = true;
+    if (fromLocal.legacy) {
+      writePanelUnlockedEnvelope(fromLocal.expiresAt);
+    }
+    return true;
   }
+  const fromSession = readStoredPanelUnlockedFromStorage(window.sessionStorage, nowMs);
+  if (fromSession) {
+    inMemoryStaticPanelUnlocked = true;
+    writePanelUnlockedEnvelope(fromSession.expiresAt);
+    return true;
+  }
+  return false;
 }
 
 export function clearStaticSession(): void {

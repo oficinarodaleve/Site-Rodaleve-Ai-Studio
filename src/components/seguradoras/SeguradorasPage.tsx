@@ -22,6 +22,7 @@ import {
 } from '../../utils/staticFallback';
 import { TabSeguradoras } from '../admin/TabSeguradoras';
 import { StaffProfileModal } from './StaffProfileModal';
+import { useBrandLogo } from '../../utils/brandLogo';
 
 export interface SeguradorasPageProps {
   user: AdminUser;
@@ -70,7 +71,11 @@ export function SeguradorasPage({
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
-  const resolvedLogoSrc = useMemo(() => resolveSafeLogoSrc(logoUrl), [logoUrl]);
+  const { src: brandLogoSrc } = useBrandLogo();
+  const resolvedLogoSrc = useMemo(() => {
+    void logoUrl;
+    return brandLogoSrc;
+  }, [brandLogoSrc, logoUrl]);
 
   useEffect(() => {
     setLogoImgFailed(false);
@@ -153,7 +158,7 @@ export function SeguradorasPage({
   }, []);
 
   return (
-    <div className="relative min-h-screen overflow-x-clip bg-surface text-ink">
+    <div className="seguradoras-shell relative min-h-screen w-full max-w-full overflow-x-clip bg-surface text-ink">
       {/* Halos atmosféricos Glass Board */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden">
         <div
@@ -173,8 +178,8 @@ export function SeguradorasPage({
       </div>
 
       {/* Cabeçalho Glass Board */}
-      <header className="glass-header sticky top-0 z-40 border-b">
-        <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6">
+      <header className="glass-header sticky top-0 z-40 w-full border-b">
+        <div className="mx-auto flex w-full max-w-none lg:max-w-[1680px] flex-wrap items-center justify-between gap-2.5 sm:gap-4 px-2.5 py-2.5 sm:px-6 sm:py-3">
           {/* Esquerda: Marca + Título */}
           <div className="flex items-center gap-3.5 min-w-0">
             <a
@@ -202,7 +207,7 @@ export function SeguradorasPage({
               )}
             </a>
             <div className="border-l border-border/80 pl-3.5 min-w-0">
-              <h1 className="font-display text-base font-bold leading-tight tracking-tight text-ink sm:text-lg whitespace-nowrap">
+              <h1 className="font-display text-base font-bold leading-tight tracking-tight text-ink sm:text-lg truncate sm:whitespace-nowrap">
                 Seguradoras &amp; Associações
               </h1>
               <p className="text-xs text-ink-muted truncate">
@@ -214,7 +219,7 @@ export function SeguradorasPage({
           {/* Centro: Navegação interna padrão */}
           <nav
             aria-label="Navegação interna"
-            className="flex items-center gap-5 overflow-x-auto no-scrollbar text-sm font-medium text-ink-muted"
+            className="flex w-full sm:w-auto items-center gap-4 sm:gap-5 overflow-x-auto no-scrollbar text-sm font-medium text-ink-muted"
           >
             <a
               href="/"
@@ -271,7 +276,7 @@ export function SeguradorasPage({
           </nav>
 
           {/* Direita: Usuário logado (clicável para Meu Perfil) + Sair */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full sm:w-auto justify-between sm:justify-end min-w-0">
             {canEditOwnProfile ? (
               <button
                 type="button"
@@ -317,7 +322,7 @@ export function SeguradorasPage({
         </div>
       </header>
 
-      <main className="relative z-10 mx-auto w-full max-w-[1680px] px-4 py-6 sm:px-6">
+      <main className="relative z-10 mx-auto w-full max-w-none lg:max-w-[1680px] px-2 py-3 sm:px-6 sm:py-6 min-w-0">
         <TabSeguradoras
           user={user}
           logoUrl={logoUrl}

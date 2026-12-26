@@ -6,6 +6,7 @@ import {
   unlockPanelWithPassword,
 } from "../utils/panelAuth";
 import type { PanelPageSeoConfig } from "../types";
+import { useBrandLogo } from "../utils/brandLogo";
 
 export interface PanelLockScreenProps {
   title: string;
@@ -61,7 +62,11 @@ export function PanelLockScreen({ title, logoUrl, seoConfig, onUnlocked }: Panel
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [logoFailed, setLogoFailed] = useState(false);
 
-  const resolvedLogoSrc = useMemo(() => resolveSafeLogoSrc(logoUrl), [logoUrl]);
+  const { src: brandLogoSrc } = useBrandLogo();
+  const resolvedLogoSrc = useMemo(() => {
+    void logoUrl;
+    return brandLogoSrc;
+  }, [brandLogoSrc, logoUrl]);
 
   useEffect(() => {
     setLogoFailed(false);

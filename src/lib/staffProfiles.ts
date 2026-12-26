@@ -21,7 +21,7 @@ import {
   where,
 } from 'firebase/firestore';
 import type { ConsultantProfile, UserRole } from '../types.ts';
-import { auth, firestore } from './firebase.ts';
+import { auth, ensureAuthLocalPersistence, firestore } from './firebase.ts';
 import { parseMicroworkAliasesInput } from '../utils/consultantScope.ts';
 import {
   enqueueOfflineMutation,
@@ -1600,6 +1600,7 @@ export async function signInWithStaffEmailPassword(
   }
 
   try {
+    await ensureAuthLocalPersistence();
     await signInWithEmailAndPassword(auth, email, password);
   } catch (err) {
     throw new Error(formatFirebaseAuthErrorPtBr(err, 'Erro ao entrar com E-mail e Senha.'));
@@ -1636,6 +1637,7 @@ export async function activateStaffInviteWithPassword(
 
   let createdUser: FirebaseUser;
   try {
+    await ensureAuthLocalPersistence();
     const cred = await createUserWithEmailAndPassword(auth, email, password);
     createdUser = cred.user;
   } catch (err) {

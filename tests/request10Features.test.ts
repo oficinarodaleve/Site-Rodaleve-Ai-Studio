@@ -93,14 +93,19 @@ test('Item 1: O.S. em Aberto separada do Box, formatação dd/mm/aaaa e chassi p
   assert.match(osSectionSrc, /formatDateOnlyBR/);
 });
 
-test('Item 2: Login preserva layout sem espremer placeholder, logos claro/escuro e G Google oficial', () => {
+test('Item 2: Login preserva layout sem espremer placeholder, logos claro/escuro centralizadas e G Google oficial', () => {
   const loginSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/components/admin/AdminLogin.tsx'),
     'utf8'
   );
+  const logoSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/utils/brandLogo.ts'),
+    'utf8'
+  );
   assert.match(loginSrc, /image-93c0c412\.png/);
-  assert.match(loginSrc, /image-76606ec4\.png/);
-  assert.match(loginSrc, /image-650653bc\.png/);
+  assert.match(loginSrc, /resolveBrandLogoSrc/);
+  assert.match(logoSrc, /1001238866_1_xwkq\.png/);
+  assert.match(logoSrc, /image-650653bc\.png/);
   assert.match(loginSrc, /login-glass-input--with-icon/);
 });
 
@@ -278,11 +283,15 @@ test('Ajuste final 1: O.S. em Aberto nunca exibe mensagem de relatório vazio qu
   );
 });
 
-test('Ajuste final 2: Login garante padding >= 3.5rem com !important, isola premium.css e alterna logos /image-650653bc.png e /image-76606ec4.png', () => {
+test('Ajuste final 2: Login garante padding >= 3.5rem com !important, isola premium.css e alterna logos /image-650653bc.png e /1001238866_1_xwkq.png via helper único', () => {
   const premiumSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/premium.css'), 'utf8');
   const indexSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/index.css'), 'utf8');
   const loginSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/components/admin/AdminLogin.tsx'),
+    'utf8'
+  );
+  const logoSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/utils/brandLogo.ts'),
     'utf8'
   );
 
@@ -293,7 +302,8 @@ test('Ajuste final 2: Login garante padding >= 3.5rem com !important, isola prem
   assert.match(loginSrc, /login-glass-input--with-icon/);
   assert.match(loginSrc, /placeholder="E-mail de acesso"/);
   assert.match(loginSrc, /'Senha de acesso'/);
-  assert.match(loginSrc, /darkTheme\s*\?\s*\{\s*src:\s*withBasePath\(DARK_RODALEVE_LOGO_SRC\),\s*isDarkBrandLogo:\s*true\s*\}/);
+  assert.match(loginSrc, /src:\s*resolveBrandLogoSrc\(darkTheme\),\s*isDarkBrandLogo:\s*darkTheme/);
+  assert.match(logoSrc, /isDark\s*\?\s*DARK_BRAND_LOGO_PATH\s*:\s*LIGHT_BRAND_LOGO_PATH/);
 });
 
 test('Ajuste final 3: Banner público e FAQ indicam exceção CRF 250F/300F/450 e TRX 420 cobrada desde a 1ª revisão', () => {
