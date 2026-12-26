@@ -48,3 +48,12 @@ td{font-size:.98rem;padding-top:.8rem!important;padding-bottom:.8rem!important}
 #revisoes [role="tab"],#calculadora [role="tab"]{min-width:3.4rem;text-align:center}
 @media(max-width:640px){html{font-size:112.5%}button{min-height:2.75rem}td,th{white-space:nowrap}form:has(input[type="password"]){border-radius:24px!important}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+
+/* Gestor — menu lateral no tema escuro: glass escuro legível (vence o aside branco acima). */
+.dark aside.glass-sidebar,.dark .gestor-shell aside.glass-sidebar{background:linear-gradient(165deg,rgba(30,41,59,.88),rgba(2,6,23,.86))!important;color:#f1f5f9!important;border-color:rgba(148,163,184,.35)!important;box-shadow:18px 0 45px -18px rgba(0,0,0,.65),inset 0 1px 0 rgba(255,255,255,.08)!important;backdrop-filter:blur(20px) saturate(1.5);-webkit-backdrop-filter:blur(20px) saturate(1.5)}
+.dark aside.glass-sidebar :where(p,span,div,label),.dark aside.glass-sidebar a,.dark aside.glass-sidebar button{color:#e2e8f0!important}
+.dark aside.glass-sidebar button svg,.dark aside.glass-sidebar a svg{color:#cbd5e1!important;opacity:1!important}
+.dark aside.glass-sidebar a:hover,.dark aside.glass-sidebar button:hover{background:rgba(255,255,255,.10)!important;color:#fff!important}
+.dark aside.glass-sidebar a:hover svg,.dark aside.glass-sidebar button:hover svg{color:#fff!important}
+.dark aside.glass-sidebar [aria-current="page"]{background:linear-gradient(135deg,rgba(200,16,46,.92),rgba(165,9,37,.88))!important;color:#fff!important;box-shadow:0 10px 24px -10px rgba(200,16,46,.65)!important}
+.dark aside.glass-sidebar [aria-current="page"] :where(p,span,div),.dark aside.glass-sidebar [aria-current="page"] svg{color:#fff!important}
