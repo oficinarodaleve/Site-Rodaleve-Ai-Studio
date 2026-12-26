@@ -509,7 +509,7 @@ export function TabComissoes({
         )}
       </div>
 
-      {/* Bonificação extra Pneus & Acessórios */}
+      {/* Bonificação extra Pneus, Acessórios, Staff e Pro Honda */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="glass-card rounded-2xl border p-5">
           <h3 className="font-display text-sm font-bold text-ink">
@@ -562,6 +562,60 @@ export function TabComissoes({
             />
           </div>
         </div>
+        <div className="glass-card rounded-2xl border p-5">
+          <h3 className="font-display text-sm font-bold text-ink">
+            Bonificação extra — Staff
+          </h3>
+          <p className="mt-1 text-xs text-ink-muted">
+            Apto quem vender pelo menos a meta. Ganha somente o maior vendedor apto (empate não atribui). Bonificação não entra no cálculo de DSR.
+          </p>
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            <NumField
+              label="Meta de venda"
+              suffix="R$"
+              value={cfg.extraStaff.meta}
+              onChange={(v) =>
+                updateCfg((p) => ({ ...p, extraStaff: { ...p.extraStaff, meta: v } }))
+              }
+            />
+            <NumField
+              label="Valor do prêmio"
+              suffix="R$"
+              value={cfg.extraStaff.premio}
+              onChange={(v) =>
+                updateCfg((p) => ({ ...p, extraStaff: { ...p.extraStaff, premio: v } }))
+              }
+            />
+          </div>
+      </div>
+        <div className="glass-card rounded-2xl border p-5">
+          <h3 className="font-display text-sm font-bold text-ink">
+            Bonificação extra — Pro Honda
+          </h3>
+          <p className="mt-1 text-xs text-ink-muted">
+            Apto quem vender pelo menos a meta. Ganha somente o maior vendedor apto (empate não atribui). Bonificação não entra no cálculo de DSR.
+          </p>
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            <NumField
+              label="Meta de venda"
+              suffix="R$"
+              value={cfg.extraProHonda.meta}
+              onChange={(v) =>
+                updateCfg((p) => ({ ...p, extraProHonda: { ...p.extraProHonda, meta: v } }))
+              }
+            />
+            <NumField
+              label="Valor do prêmio"
+              suffix="R$"
+              value={cfg.extraProHonda.premio}
+              onChange={(v) =>
+                updateCfg((p) => ({ ...p, extraProHonda: { ...p.extraProHonda, premio: v } }))
+              }
+            />
+          </div>
+        </div>
+
+
       </div>
 
       {/* Bonificações por produto */}

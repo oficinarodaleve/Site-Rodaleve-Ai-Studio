@@ -395,7 +395,7 @@ service cloud.firestore {
           && (!('dsrPercentual' in data) || data.dsrPercentual == null || (data.dsrPercentual is number && data.dsrPercentual >= 0 && data.dsrPercentual <= 200))
           && (!('bonificacoesProdutos' in data) || (data.bonificacoesProdutos is list && data.bonificacoesProdutos.size() <= 200))
           && (!('extraPneus' in data) || data.extraPneus is map)
-          && (!('extraAcessorios' in data) || data.extraAcessorios is map)
+          && (!('extraAcessorios' in data) || data.extraAcessorios is map) && (!('extraStaff' in data) || data.extraStaff is map) && (!('extraProHonda' in data) || data.extraProHonda is map)
           && (!('updatedByUid' in data) || (data.updatedByUid is string && data.updatedByUid.size() <= 128))
           && (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() <= 120))
           && (data.updatedAt is timestamp || data.updatedAt is string)

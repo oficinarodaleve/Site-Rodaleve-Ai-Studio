@@ -435,6 +435,8 @@
         "bonificacoesProdutos": { "type": "array" },
         "extraPneus": { "type": "object" },
         "extraAcessorios": { "type": "object" },
+          "extraStaff": { "type": "object" },
+          "extraProHonda": { "type": "object" },
         "updatedByUid": {
           "type": "string",
           "maxLength": 128

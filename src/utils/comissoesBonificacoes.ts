@@ -12,6 +12,8 @@ export interface ComissoesConfig {
   bonificacoesProdutos: BonificacaoProduto[];
   extraPneus: ExtraCategoria;
   extraAcessorios: ExtraCategoria;
+  extraStaff: ExtraCategoria;
+  extraProHonda: ExtraCategoria;
 }
 export const CODIGOS_BONIFICACAO_PRE_CADASTRO = ['06155LUB015', '31500KRMB26'];
 export const COMISSOES_CONFIG_DOC_ID = 'comissoes_bonificacoes';
@@ -26,6 +28,8 @@ export const defaultComissoesConfig = (): ComissoesConfig => ({
   bonificacoesProdutos: [],
   extraPneus: { meta: 2500, premio: null },
   extraAcessorios: { meta: 2500, premio: null },
+  extraStaff: { meta: 2500, premio: null },
+  extraProHonda: { meta: 2500, premio: null },
 });
 
 export const mergeComissoesConfig = (raw: unknown): ComissoesConfig => {
@@ -43,6 +47,8 @@ export const mergeComissoesConfig = (raw: unknown): ComissoesConfig => {
     percentuaisMaoObra: { ...d.percentuaisMaoObra, ...(obj.percentuaisMaoObra || {}) },
     extraPneus: { ...d.extraPneus, ...(obj.extraPneus || {}) },
     extraAcessorios: { ...d.extraAcessorios, ...(obj.extraAcessorios || {}) },
+    extraStaff: { ...d.extraStaff, ...(obj.extraStaff || {}) },
+    extraProHonda: { ...d.extraProHonda, ...(obj.extraProHonda || {}) },
     bonificacoesProdutos: Array.isArray(obj.bonificacoesProdutos) ? obj.bonificacoesProdutos : [],
   };
 };

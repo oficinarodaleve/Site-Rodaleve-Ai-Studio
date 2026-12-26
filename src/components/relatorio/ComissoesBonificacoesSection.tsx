@@ -136,11 +136,11 @@ export default function ComissoesBonificacoesSection({
     return [...map.values()].sort((a, b) => a.consultor.localeCompare(b.consultor, 'pt-BR'));
   }, [rows, produtosPeriodo, restricted, aliases.join('|')]);
 
-  const vendasCategoria = (cat: 'pneus' | 'acessorios') => {
+  const vendasCategoria = (cat: 'pneus' | 'acessorios' | 'staff' | 'pro_honda') => {
     const map = new Map<string, { consultor: string; valor: number }>();
     for (const p of produtosPeriodo) {
       const c = String(p.category || '').toLowerCase();
-      const ok = cat === 'pneus' ? c === 'pneus' : c.includes('acessorio') || c === 'boutique';
+      const ok = cat === 'pneus' ? c === 'pneus' : cat === 'staff' ? c === 'staff' : cat === 'pro_honda' ? c === 'pro_honda' : c.includes('acessorio') || c === 'boutique';
       if (!ok) continue;
       const nome = String(p.consultant || '').trim();
       if (!nome) continue;
@@ -154,6 +154,8 @@ export default function ComissoesBonificacoesSection({
 
   const extraPneus = rankingExtra(vendasCategoria('pneus'), cfg.extraPneus);
   const extraAcess = rankingExtra(vendasCategoria('acessorios'), cfg.extraAcessorios);
+  const extraStaff = rankingExtra(vendasCategoria('staff'), cfg.extraStaff);
+  const extraProHonda = rankingExtra(vendasCategoria('pro_honda'), cfg.extraProHonda);
 
   const bonusProduto = (consultor: string) =>
     effectiveBonificacoes.map((b) => {
@@ -175,6 +177,12 @@ export default function ComissoesBonificacoesSection({
         : 0) +
       (extraAcess.vencedor && sameConsultor(extraAcess.vencedor, c.consultor)
         ? cfg.extraAcessorios.premio ?? 0
+          : 0) +
+        (extraStaff.vencedor && sameConsultor(extraStaff.vencedor, c.consultor)
+          ? cfg.extraStaff.premio ?? 0
+          : 0) +
+        (extraProHonda.vencedor && sameConsultor(extraProHonda.vencedor, c.consultor)
+          ? cfg.extraProHonda.premio ?? 0
         : 0);
     return {
       ...calcularLinha(
@@ -346,6 +354,8 @@ export default function ComissoesBonificacoesSection({
       <div className="grid gap-4 lg:grid-cols-2">
         <RankingCard titulo="Pneus" dados={extraPneus} extra={cfg.extraPneus} />
         <RankingCard titulo="Acessórios" dados={extraAcess} extra={cfg.extraAcessorios} />
+          <RankingCard titulo="Staff" dados={extraStaff} extra={cfg.extraStaff} />
+          <RankingCard titulo="Pro Honda" dados={extraProHonda} extra={cfg.extraProHonda} />
       </div>
 
       <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-5">
