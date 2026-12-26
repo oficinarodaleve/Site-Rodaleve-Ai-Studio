@@ -116,7 +116,7 @@ export interface VisitorAppearancePreferences {
 }
 
 export const DEFAULT_VISITOR_APPEARANCE_PREFERENCES: VisitorAppearancePreferences = {
-  theme: 'light',
+  theme: 'system',
   cursorStyle: 'pigmeu',
   tabClickSoundStyle: 'soft',
 };

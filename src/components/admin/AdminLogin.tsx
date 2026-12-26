@@ -94,7 +94,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
   const logoInfo = useMemo(
-    () => resolveSafeLogoSrc(logoUrl || serverLogoUrl, darkTheme),
+    () => resolveSafeLogoSrc(logoUrl || serverLogoUrl, true),
     [logoUrl, serverLogoUrl, darkTheme]
   );
   const resolvedLogoSrc = logoInfo.src;
@@ -325,11 +325,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
         <div className="flex flex-col items-center text-center">
           {resolvedLogoSrc && !logoImgFailed ? (
             <div
-              className={`inline-flex items-center justify-center rounded-2xl px-5 py-2.5 shadow-[0_10px_28px_-10px_rgba(0,0,0,0.65)] ${
-                logoInfo.isDarkBrandLogo
-                  ? 'border border-white/15 bg-black/35'
-                  : 'bg-white/95 ring-1 ring-white/50'
-              }`}
+              className="flex justify-center"
             >
               <img
                 src={resolvedLogoSrc}

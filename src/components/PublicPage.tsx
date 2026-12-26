@@ -4895,9 +4895,7 @@ export function PublicPage({
       case 'footer': {
         const footerSocial = getLocalizedContent('footer_social_label');
         const footerHoursTitle = getLocalizedContent('footer_hours_title');
-        const footerHoursWeekdays = getLocalizedContent('footer_hours_weekdays');
-        const footerHoursSaturday = getLocalizedContent('footer_hours_saturday');
-        const footerPoliciesTitle = getLocalizedContent('footer_policies_title');
+                        const footerPoliciesTitle = getLocalizedContent('footer_policies_title');
         const footerDisclaimer = getLocalizedContent('footer_disclaimer');
         const footerSlogan = getLocalizedContent('footer_slogan');
         const footerCredits = getLocalizedContent('footer_credits');
@@ -4906,7 +4904,7 @@ export function PublicPage({
           .map((u) => `${u.city || u.name}: CNPJ ${u.cnpj.trim()}`)
           .join(' · ');
         return (
-          <footer className="w-full border-t border-border/70 bg-card/55 backdrop-blur-md text-ink-muted">
+          <footer className="w-full border-t border-border/70 bg-white dark:bg-white/5 backdrop-blur-md text-slate-600 dark:text-slate-300">
             <div className="mx-auto w-full max-w-7xl px-4 pt-12 pb-24 sm:px-6 sm:pb-20 lg:px-8">
               <div className="grid grid-cols-1 gap-8 md:grid-cols-3">
                 {/* Coluna 1: Logo + Redes + Tema escuro */}
@@ -4963,7 +4961,7 @@ export function PublicPage({
                     entry={footerSocial.entry}
                     isEditMode={isEditMode}
                     onCommit={handleCommitText}
-                    className="mt-3 block text-sm text-ink-muted"
+                    className="mt-3 block text-sm text-slate-600 dark:text-slate-300"
                   />
                   <div className="mt-2.5 flex items-center gap-3">
                     <a
@@ -4971,7 +4969,7 @@ export function PublicPage({
                       target="_blank"
                       rel="noopener noreferrer"
                       aria-label="Instagram Rodaleve"
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-border bg-card transition-all hover:-translate-y-0.5 hover:border-[#E1306C]/50 hover:shadow-sm"
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-border bg-white dark:bg-white/5 transition-all hover:-translate-y-0.5 hover:border-[#E1306C]/50 hover:shadow-sm"
                     >
                       <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
                         <defs>
@@ -5009,7 +5007,7 @@ export function PublicPage({
                       target="_blank"
                       rel="noopener noreferrer"
                       aria-label="YouTube Rodaleve"
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-border bg-card transition-all hover:-translate-y-0.5 hover:border-[#FF0000]/50 hover:shadow-sm"
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-border bg-white dark:bg-white/5 transition-all hover:-translate-y-0.5 hover:border-[#FF0000]/50 hover:shadow-sm"
                     >
                       <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
                         <path
@@ -5027,7 +5025,7 @@ export function PublicPage({
                       target="_blank"
                       rel="noopener noreferrer"
                       aria-label="Facebook Rodaleve"
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-border bg-card transition-all hover:-translate-y-0.5 hover:border-[#1877F2]/50 hover:shadow-sm"
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-border bg-white dark:bg-white/5 transition-all hover:-translate-y-0.5 hover:border-[#1877F2]/50 hover:shadow-sm"
                     >
                       <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
                         <circle cx="12" cy="12" r="10" fill="#1877F2" />
@@ -5049,28 +5047,12 @@ export function PublicPage({
                     entry={footerHoursTitle.entry}
                     isEditMode={isEditMode}
                     onCommit={handleCommitText}
-                    className="text-sm font-bold text-ink"
+                    className="text-sm font-bold text-slate-900 dark:text-white"
                   />
-                  <ul className="mt-3 space-y-1.5 text-sm text-ink-muted"><li className="font-semibold text-ink" aria-live="polite">{(() => { const p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Bahia', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date()); const g = (t: string) => p.find((x) => x.type === t)?.value || ''; const mins = Number(g('hour')) * 60 + Number(g('minute')); const open = ['Mon','Tue','Wed','Thu','Fri'].includes(g('weekday')) && mins >= 456 && mins < 1104; return open ? '🟢 Aberto agora · fecha às 18h24' : '🔴 Fechado agora · segunda a sexta, 07h36 às 18h24'; })()}</li>
-                    <li>
-                      <EditableText
-                        textKey="footer_hours_weekdays"
-                        defaultText={footerHoursWeekdays.defaultText}
-                        entry={footerHoursWeekdays.entry}
-                        isEditMode={isEditMode}
-                        onCommit={handleCommitText}
-                      />
-                    </li>
-                    <li>
-                      <EditableText
-                        textKey="footer_hours_saturday"
-                        defaultText={footerHoursSaturday.defaultText}
-                        entry={footerHoursSaturday.entry}
-                        isEditMode={isEditMode}
-                        onCommit={handleCommitText}
-                      />
-                    </li>
-                    <li className="pt-1 font-semibold text-ink">
+                  <ul className="mt-3 space-y-1.5 text-sm text-slate-600 dark:text-slate-300"><li className="font-semibold text-slate-900 dark:text-white" aria-live="polite">{(() => { const p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Bahia', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date()); const g = (t: string) => p.find((x) => x.type === t)?.value || ''; const mins = Number(g('hour')) * 60 + Number(g('minute')); const open = ['Mon','Tue','Wed','Thu','Fri'].includes(g('weekday')) && mins >= 456 && mins < 1104; return open ? '🟢 Aberto agora · seg–sex até 18h24' : '🔴 Fechado agora · seg–sex 07h36–18h24'; })()}</li>
+                    
+                    
+                    <li className="pt-1 font-semibold text-slate-900 dark:text-white">
                       WhatsApp:{' '}
                       <a
                         href={buildWhatsAppUrl(primaryWhatsAppNumber)}
@@ -5134,7 +5116,7 @@ export function PublicPage({
                     entry={footerPoliciesTitle.entry}
                     isEditMode={isEditMode}
                     onCommit={handleCommitText}
-                    className="text-sm font-bold text-ink"
+                    className="text-sm font-bold text-slate-900 dark:text-white"
                   />
                   <div className="mt-3 flex flex-wrap gap-4 text-sm">
                     <a
@@ -5143,21 +5125,21 @@ export function PublicPage({
                         e.preventDefault();
                         openPrivacyPolicyModal();
                       }}
-                      className="text-ink-muted underline-offset-4 hover:text-brand-text hover:underline"
+                      className="text-slate-600 dark:text-slate-300 underline-offset-4 hover:text-brand-text hover:underline"
                     >
                       {dict.privacyPolicy}
                     </a>
                     <button
                       type="button"
                       onClick={() => setLegalModal('terms')}
-                      className="cursor-pointer text-ink-muted underline-offset-4 hover:text-brand-text hover:underline"
+                      className="cursor-pointer text-slate-600 dark:text-slate-300 underline-offset-4 hover:text-brand-text hover:underline"
                     >
                       {dict.termsOfUse}
                     </button>
                     <button
                       type="button"
                       onClick={triggerOpenCookieBanner}
-                      className="cursor-pointer text-ink-muted underline-offset-4 hover:text-brand-text hover:underline"
+                      className="cursor-pointer text-slate-600 dark:text-slate-300 underline-offset-4 hover:text-brand-text hover:underline"
                     >
                       {dict.manageCookies}
                     </button>
@@ -5171,7 +5153,7 @@ export function PublicPage({
                           onNavigate('/gestor');
                         }
                       }}
-                      className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted underline-offset-4 transition-colors hover:text-[#c8102e] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c8102e]/40 focus-visible:rounded-sm"
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 underline-offset-4 transition-colors hover:text-[#c8102e] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#c8102e]/40 focus-visible:rounded-sm"
                       aria-label={dict.restrictedAccess}
                     >
                       <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -5185,10 +5167,10 @@ export function PublicPage({
                     entry={footerDisclaimer.entry}
                     isEditMode={isEditMode}
                     onCommit={handleCommitText}
-                    className="mt-3 block text-xs leading-relaxed text-ink-muted"
+                    className="mt-3 block text-xs leading-relaxed text-slate-600 dark:text-slate-300"
                   />
                   {unitCnpjsText && (
-                    <p className="mt-2 font-mono text-[11px] leading-relaxed text-ink-muted/80">
+                    <p className="mt-2 font-mono text-[11px] leading-relaxed text-slate-600 dark:text-slate-300/80">
                       {unitCnpjsText}
                     </p>
                   )}
@@ -5196,16 +5178,18 @@ export function PublicPage({
               </div>
 
               {/* Aparência do visitante — exclusivamente no rodapé final */}
-              <section
+              <div className="mt-8 flex justify-center sm:justify-start"><button type="button" onClick={() => setAppearanceOpen((v) => !v)} aria-expanded={appearanceOpen} aria-controls="personalizar-aparencia" className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-800 shadow-sm transition hover:border-red-500 hover:text-red-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 dark:border-white/15 dark:bg-white/5 dark:text-white dark:hover:border-red-400 sm:w-auto">Personalizar aparência do site <span aria-hidden="true">{appearanceOpen ? '▲' : '▼'}</span></button></div>
+{appearanceOpen && (
+<section id="personalizar-aparencia"
                 aria-label="Aparência do visitante"
                 className="mt-8 rounded-2xl border border-border/80 bg-surface/75 p-4 shadow-sm backdrop-blur-md sm:p-5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-3">
                   <div>
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-ink">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 dark:text-white">
                       Aparência do visitante
                     </h3>
-                    <p className="text-[11px] text-ink-muted">
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300">
                       Personalize tema, cursor e sons de clique somente neste navegador.
                     </p>
                   </div>
@@ -5216,7 +5200,7 @@ export function PublicPage({
                       setVisitorPrefs(reset);
                       playTabClickSound({ scope: 'visitor', style: reset.tabClickSoundStyle, force: true });
                     }}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-card px-2.5 py-1.5 text-[11px] font-semibold text-ink-muted transition-colors hover:border-brand/50 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50"
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-white dark:bg-white/5 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 transition-colors hover:border-brand/50 hover:text-slate-900 dark:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50"
                   >
                     <RotateCcw className="h-3 w-3" />
                     Restaurar padrão
@@ -5226,7 +5210,7 @@ export function PublicPage({
                 <div className="mt-3.5 grid grid-cols-1 gap-4 lg:grid-cols-3">
                   {/* Tema claro / escuro / sistema */}
                   <div>
-                    <span className="mb-1.5 block text-[11px] font-semibold text-ink-muted">
+                    <span className="mb-1.5 block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                       Tema
                     </span>
                     <div className="flex flex-wrap gap-1.5" role="group" aria-label="Tema do site">
@@ -5250,7 +5234,7 @@ export function PublicPage({
                             className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 ${
                               active
                                 ? 'border-brand bg-brand-soft text-brand-text shadow-xs'
-                                : 'border-border bg-card text-ink-muted hover:border-brand/40 hover:text-ink'
+                                : 'border-border bg-white dark:bg-white/5 text-slate-600 dark:text-slate-300 hover:border-brand/40 hover:text-slate-900 dark:text-white'
                             }`}
                           >
                             <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -5263,7 +5247,7 @@ export function PublicPage({
 
                   {/* Cursor */}
                   <div>
-                    <span className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-ink-muted">
+                    <span className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                       <MousePointer className="h-3 w-3 text-brand-text" />
                       Cursor do mouse
                     </span>
@@ -5292,7 +5276,7 @@ export function PublicPage({
                             className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 ${
                               active
                                 ? 'border-brand bg-brand-soft text-brand-text shadow-xs'
-                                : 'border-border bg-card text-ink-muted hover:border-brand/40 hover:text-ink'
+                                : 'border-border bg-white dark:bg-white/5 text-slate-600 dark:text-slate-300 hover:border-brand/40 hover:text-slate-900 dark:text-white'
                             }`}
                           >
                             <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center overflow-hidden">
@@ -5310,9 +5294,9 @@ export function PublicPage({
                   {/* Som de clique */}
                   <div>
                     <div className="mb-1.5 flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-ink-muted">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                         {visitorPrefs.tabClickSoundStyle === 'off' ? (
-                          <VolumeX className="h-3 w-3 text-ink-muted" />
+                          <VolumeX className="h-3 w-3 text-slate-600 dark:text-slate-300" />
                         ) : (
                           <Volume2 className="h-3 w-3 text-brand-text" />
                         )}
@@ -5361,7 +5345,7 @@ export function PublicPage({
                             className={`inline-flex cursor-pointer items-center rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 ${
                               active
                                 ? 'border-brand bg-brand-soft text-brand-text shadow-xs'
-                                : 'border-border bg-card text-ink-muted hover:border-brand/40 hover:text-ink'
+                                : 'border-border bg-white dark:bg-white/5 text-slate-600 dark:text-slate-300 hover:border-brand/40 hover:text-slate-900 dark:text-white'
                             }`}
                           >
                             {label}
@@ -5372,9 +5356,10 @@ export function PublicPage({
                   </div>
                 </div>
               </section>
+)}
 
               {/* Faixa inferior */}
-              <div className="mt-8 grid grid-cols-1 items-center gap-3 border-t border-border pt-6 text-center text-xs text-ink-muted sm:grid-cols-3">
+              <div className="mt-8 grid grid-cols-1 items-center gap-3 border-t border-border pt-6 text-center text-xs text-slate-600 dark:text-slate-300 sm:grid-cols-3">
                 <div className="sm:text-left">
                   <EditableText
                     as="p"
@@ -5383,7 +5368,7 @@ export function PublicPage({
                     entry={footerSlogan.entry}
                     isEditMode={isEditMode}
                     onCommit={handleCommitText}
-                    className="font-bold tracking-wide text-ink"
+                    className="font-bold tracking-wide text-slate-900 dark:text-white"
                   />
                 </div>
                 <div className="flex justify-center">
@@ -5413,7 +5398,7 @@ export function PublicPage({
                     href="https://api.whatsapp.com/send?phone=5577981677591&text=Ola%20tudo%20bem%20Vi%20o%20site%20da%20Rodaleve%20e%20achei%20muito%20bem%20estruturado%20Tenho%20um%20negocio%20e%20gostaria%20de%20solicitar%20um%20orcamento%20para%20criar%20um%20site%20completo%20para%20a%20minha%20empresa%20Podemos%20conversar%20sobre%20possibilidades%20prazos%20e%20valores"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="font-semibold text-ink-muted underline-offset-4 transition-colors hover:text-brand-text hover:underline"
+                    className="font-semibold text-slate-600 dark:text-slate-300 underline-offset-4 transition-colors hover:text-brand-text hover:underline"
                   >
                     Zarvic Marketing
                   </a>
@@ -5428,7 +5413,7 @@ export function PublicPage({
                             onNavigate('/gestor');
                           }
                         }}
-                        className="font-semibold text-ink-muted underline-offset-4 hover:text-brand-text hover:underline"
+                        className="font-semibold text-slate-600 dark:text-slate-300 underline-offset-4 hover:text-brand-text hover:underline"
                       >
                         {dict.gestorLink}
                       </a>
