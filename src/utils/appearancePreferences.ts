@@ -570,12 +570,12 @@ function syncSharedAppearancePreferences() {
     const detail = (event as CustomEvent<AppearancePreferences>).detail;
     if (!detail) return;
     const visitor = loadVisitorAppearancePreferences();
-    if (visitor.cursorStyle === detail.cursorStyle && visitor.clickSoundStyle === detail.tabClickSoundStyle) return;
+    if (visitor.cursorStyle === detail.cursorStyle && visitor.tabClickSoundStyle === detail.tabClickSoundStyle) return;
     syncingSharedAppearance = true;
     try {
       saveVisitorAppearancePreferences({
         cursorStyle: detail.cursorStyle,
-        clickSoundStyle: detail.tabClickSoundStyle,
+        tabClickSoundStyle: detail.tabClickSoundStyle,
       });
     } finally {
       syncingSharedAppearance = false;
@@ -586,12 +586,12 @@ function syncSharedAppearancePreferences() {
     const detail = (event as CustomEvent<VisitorAppearancePreferences>).detail;
     if (!detail) return;
     const gestor = loadAppearancePreferences();
-    if (gestor.cursorStyle === detail.cursorStyle && gestor.tabClickSoundStyle === detail.clickSoundStyle) return;
+    if (gestor.cursorStyle === detail.cursorStyle && gestor.tabClickSoundStyle === detail.tabClickSoundStyle) return;
     syncingSharedAppearance = true;
     try {
       saveAppearancePreferences({
         cursorStyle: detail.cursorStyle,
-        tabClickSoundStyle: detail.clickSoundStyle,
+        tabClickSoundStyle: detail.tabClickSoundStyle,
       });
     } finally {
       syncingSharedAppearance = false;
@@ -601,12 +601,12 @@ function syncSharedAppearancePreferences() {
     if (window.localStorage.getItem(VISITOR_APPEARANCE_STORAGE_KEY)) {
       const visitor = loadVisitorAppearancePreferences();
       const gestor = loadAppearancePreferences();
-      if (gestor.cursorStyle !== visitor.cursorStyle || gestor.tabClickSoundStyle !== visitor.clickSoundStyle) {
+      if (gestor.cursorStyle !== visitor.cursorStyle || gestor.tabClickSoundStyle !== visitor.tabClickSoundStyle) {
         syncingSharedAppearance = true;
         try {
           saveAppearancePreferences({
             cursorStyle: visitor.cursorStyle,
-            tabClickSoundStyle: visitor.clickSoundStyle,
+            tabClickSoundStyle: visitor.tabClickSoundStyle,
           });
         } finally {
           syncingSharedAppearance = false;
