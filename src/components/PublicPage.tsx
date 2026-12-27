@@ -2322,7 +2322,7 @@ export function PublicPage({
                   : 'pointer-events-none'
               }`}
             >
-              <div className="rl-hero-wipe relative h-full w-full bg-[#e9e6df] dark:bg-[#171a21]">
+              <div className="relative h-full w-full bg-[#e9e6df] dark:bg-[#171a21]">
                 <img
                   src={heroFacadeSrc}
                   srcSet={heroFacadeSrc === HERO_FACADE_SRC ? HERO_FACADE_SRCSET : undefined}
@@ -2507,7 +2507,7 @@ export function PublicPage({
                   : ''
               }`}
             >
-              <div className="rl-hero-wipe relative h-full w-full bg-[#e9e6df] dark:bg-[#171a21]">
+              <div className="relative h-full w-full bg-[#e9e6df] dark:bg-[#171a21]">
                 <img
                   src={heroFacadeSrc}
                   srcSet={heroFacadeSrc === HERO_FACADE_SRC ? HERO_FACADE_SRCSET : undefined}
