@@ -43,7 +43,7 @@ import { withBasePath } from '../../utils/mediaUrl';
 import {
   resolveBrandLogoSrc,
   useIsDarkTheme,
-} from '../../utils/brandLogo';
+} from '../../utils/brandLogo'; import { loadVisitorAppearancePreferences, resolveVisitorTheme, saveVisitorAppearancePreferences, type VisitorThemeMode } from '../../utils/appearancePreferences';
 
 interface AdminLoginProps {
   logoUrl?: string;
@@ -83,7 +83,7 @@ function readCachedBootstrapLogo(): string {
 export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps) {
   const [serverLogoUrl, setServerLogoUrl] = useState<string>(() => readCachedBootstrapLogo());
   const [logoImgFailed, setLogoImgFailed] = useState(false);
-  const darkTheme = useIsDarkTheme();
+  const darkTheme = useIsDarkTheme(); const [visitorTheme, setVisitorTheme] = useState<VisitorThemeMode>(() => loadVisitorAppearancePreferences().theme); const applyLoginTheme = (theme: VisitorThemeMode) => { setVisitorTheme(theme); saveVisitorAppearancePreferences({ theme }); document.documentElement.classList.toggle('dark', resolveVisitorTheme(theme) === 'dark'); };
 
   // Estado de login Firebase (Google + E-mail/Senha)
   const [loadingGoogle, setLoadingGoogle] = useState(false);
@@ -99,7 +99,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
   const logoInfo = useMemo(
-    () => resolveSafeLogoSrc(logoUrl || serverLogoUrl, true),
+    () => resolveSafeLogoSrc(logoUrl || serverLogoUrl, darkTheme),
     [logoUrl, serverLogoUrl, darkTheme]
   );
   const resolvedLogoSrc = logoInfo.src;
@@ -554,7 +554,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
                       ? 'Enviar link para criar/redefinir senha'
                       : 'Entrar com E-mail e Senha'}
               </button>
-            </form>
+            <div className="mt-5 flex items-center justify-center gap-2" aria-label="Personalizar aparência"><span className="text-xs font-semibold">Tema:</span>{(['light', 'dark', 'system'] as VisitorThemeMode[]).map((theme) => (<button key={theme} type="button" aria-pressed={visitorTheme === theme} onClick={() => applyLoginTheme(theme)} className={`rounded-full border px-3 py-1.5 text-xs font-bold transition ${visitorTheme === theme ? 'border-red-600 bg-red-600 text-white' : 'border-slate-400/50 bg-transparent'}`}>{theme === 'light' ? 'Claro' : theme === 'dark' ? 'Escuro' : 'Sistema'}</button>))}</div></form>
           </div>
 
           <button
