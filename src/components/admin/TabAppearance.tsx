@@ -22,7 +22,7 @@ import {
   type AppearanceFontSize,
   type AppearancePreferences,
   type AppearanceTableDensity,
-  loadAppearancePreferences,
+  loadAppearancePreferences,   loadVisitorAppearancePreferences,   resolveVisitorTheme,   saveVisitorAppearancePreferences,   type VisitorThemeMode,
   resetAppearancePreferences,
   resolveAccentTokens,
   saveAppearancePreferences,
@@ -104,7 +104,7 @@ export function TabAppearance({ userKey, userLabel, onToast }: TabAppearanceProp
   const [prefs, setPrefs] = useState<AppearancePreferences>(() =>
     loadAppearancePreferences(userKey)
   );
-  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false); const [visitorTheme, setVisitorTheme] = useState<VisitorThemeMode>(() => loadVisitorAppearancePreferences().theme););
   const [hoveredCursor, setHoveredCursor] = useState<AppearanceCursorStyle | null>(null);
   const [pressedCursor, setPressedCursor] = useState<AppearanceCursorStyle | null>(null);
 
@@ -160,7 +160,7 @@ export function TabAppearance({ userKey, userLabel, onToast }: TabAppearanceProp
             </div>
             <div>
               <h2 className="font-display text-lg font-bold tracking-tight text-ink">
-                Aparência do Painel &amp; Site
+                Personalizar aparência
               </h2>
               <p className="mt-0.5 text-sm text-ink-muted">
                 Preferências salvas por usuário{userLabel ? ` (${userLabel})` : ''} neste navegador e aplicadas ao recarregar.
@@ -426,9 +426,9 @@ export function TabAppearance({ userKey, userLabel, onToast }: TabAppearanceProp
           <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
             <button
               type="button"
-              onClick={() => updatePref({ gestorTheme: 'light' }, 'Tema claro ativado no Gestor.')}
+              onClick={() => { setVisitorTheme('light'); updatePref({ gestorTheme: 'light' }, 'Tema claro ativado no Gestor e no site.'); }}
               className={`flex cursor-pointer items-center justify-between rounded-xl border p-4 text-left transition-colors ${
-                prefs.gestorTheme === 'light'
+                visitorTheme === 'light'
                   ? 'border-brand bg-brand-soft/60 text-ink ring-1 ring-brand/30'
                   : 'border-border bg-card text-ink hover:border-brand/50'
               }`}
@@ -440,16 +440,16 @@ export function TabAppearance({ userKey, userLabel, onToast }: TabAppearanceProp
                   <div className="text-xs text-ink-muted">Visual leve com alto contraste</div>
                 </div>
               </div>
-              {prefs.gestorTheme === 'light' && (
+              {visitorTheme === 'light' && (
                 <Check className="h-4 w-4 shrink-0 text-brand-text" />
               )}
             </button>
 
             <button
               type="button"
-              onClick={() => updatePref({ gestorTheme: 'dark' }, 'Tema escuro ativado no Gestor.')}
+              onClick={() => { setVisitorTheme('dark'); updatePref({ gestorTheme: 'dark' }, 'Tema escuro ativado no Gestor e no site.'); }}
               className={`flex cursor-pointer items-center justify-between rounded-xl border p-4 text-left transition-colors ${
-                prefs.gestorTheme === 'dark'
+                visitorTheme === 'dark'
                   ? 'border-brand bg-brand-soft/60 text-ink ring-1 ring-brand/30'
                   : 'border-border bg-card text-ink hover:border-brand/50'
               }`}
@@ -461,14 +461,14 @@ export function TabAppearance({ userKey, userLabel, onToast }: TabAppearanceProp
                   <div className="text-xs text-ink-muted">Confortável para ambientes com pouca luz</div>
                 </div>
               </div>
-              {prefs.gestorTheme === 'dark' && (
+              {visitorTheme === 'dark' && (
                 <Check className="h-4 w-4 shrink-0 text-brand-text" />
               )}
             </button>
           </div>
         </div>
 
-        {/* 3. Cor de destaque */}
+        <div className="mt-3"><button type="button" aria-pressed={visitorTheme === 'system'} onClick={() => { setVisitorTheme('system'); updatePref({ gestorTheme: resolveVisitorTheme('system') }, 'Tema do sistema ativado no Gestor e no site.'); saveVisitorAppearancePreferences({ theme: 'system' }); }} className={`flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border p-4 text-left transition ${visitorTheme === 'system' ? 'border-brand bg-brand-soft ring-2 ring-brand/30' : 'border-border bg-card hover:border-brand/40'}`}><span className="flex items-center gap-2.5"><Sparkles className="h-5 w-5 text-brand" /><span><span className="block text-sm font-bold text-ink">Sistema</span><span className="block text-xs text-ink-muted">Segue o tema do aparelho, igual ao site público</span></span></span>{visitorTheme === 'system' && <Check className="h-5 w-5 text-brand" />}</button></div>{/* 3. Cor de destaque */}
         <div className="mt-6 border-t border-border/80 pt-5">
           <h3 className="text-xs font-bold uppercase tracking-wider text-ink-muted">
             Cor de destaque
