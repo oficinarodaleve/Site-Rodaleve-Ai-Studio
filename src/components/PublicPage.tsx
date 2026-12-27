@@ -1931,7 +1931,7 @@ export function PublicPage({
   ]);
 
   const scrollCarouselToIndex = useCallback(
-    (idx: number, behavior: ScrollBehavior = 'smooth') => {
+    (idx: number, behavior: ScrollBehavior = 'auto') => {
       const maxIdx = Math.max(0, computedModels.length - 1);
       const clamped = Math.max(0, Math.min(idx, maxIdx));
       setActiveCarouselIndex(clamped);
@@ -1943,7 +1943,7 @@ export function PublicPage({
         index: clamped,
         until: Date.now() + (behavior === 'smooth' ? 550 : 80),
       };
-      el.scrollTo({ left: clamped * width, behavior });
+      el.scrollTo({ left: 0, behavior: 'auto' });
     },
     [computedModels.length]
   );
@@ -3356,7 +3356,7 @@ export function PublicPage({
 
                     {/* Trilho snap horizontal com 1 card amplo por slide */}
                     <div
-                      ref={railRef}
+                      ref={railRef} data-carousel-rail=""
                       onScroll={handleCarouselScroll}
                       tabIndex={0}
                       onKeyDown={(e) => {
@@ -3377,7 +3377,7 @@ export function PublicPage({
                           stepCarouselBy(1);
                         }
                       }}
-                      className="no-scrollbar flex flex-row items-stretch overflow-x-auto snap-x snap-mandatory scroll-smooth focus:outline-none"
+                      className="no-scrollbar flex flex-row items-stretch overflow-x-hidden focus:outline-none"
                     >
                       {visibleModels.slice(safeCarouselIndex, safeCarouselIndex + 1).map(
                         ({ model, summary, variantsGroup, activeVariantPdf, isVisuallyHidden }) => { const slideIdx = safeCarouselIndex;
