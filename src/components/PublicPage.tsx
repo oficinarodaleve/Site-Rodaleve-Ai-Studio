@@ -6250,10 +6250,10 @@ export function PublicPage({
         }}
       />
 
-      {/* Modal rápido de escolha de unidade para agendamento via WhatsApp */}
+      </>)}
       {scheduleTarget && (
         <Suspense fallback={null}>
-          </>)}<WhatsAppScheduleModal
+          <WhatsAppScheduleModal
             model={scheduleTarget.model}
             revisionNumber={scheduleTarget.revisionNumber ?? selectedRevision}
             revisionLabel={scheduleTarget.revisionLabel ?? revisionLabel}
