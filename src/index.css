@@ -952,3 +952,10 @@ body,
     -webkit-overflow-scrolling: touch;
   }
 }
+
+/* Troca de moto limpa: um modelo por vez, foto no mesmo palco, sem quadrado branco */
+[data-carousel-rail]{scroll-behavior:auto!important;overflow-x:hidden!important}
+[data-carousel-rail]>*{scroll-snap-align:none!important;animation:rl-moto-fade .16s ease-out}
+@keyframes rl-moto-fade{from{opacity:.55}to{opacity:1}}
+[data-carousel-rail] img{mix-blend-mode:multiply;background:transparent!important}
+.rl-moto-iris{animation:none!important;clip-path:none!important}
