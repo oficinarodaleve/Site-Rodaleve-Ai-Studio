@@ -275,7 +275,7 @@ export function Viewer360Moto({
               ? swapTick > 0
                 ? 'rl-moto-iris opacity-100'
                 : 'opacity-100'
-              : 'pointer-events-none opacity-0'
+              : 'pointer-events-none opacity-100'
           } transition-opacity duration-200`}
         >
           {useWebpSource ? (
