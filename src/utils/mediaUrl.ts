@@ -262,3 +262,9 @@ Object.assign(OFF_ROAD_LOCAL_MODEL_IMAGES, {
   crf1100africatwindct: '/api/model-image/africa-twin',
   gl1800goldwing: '/api/model-image/gold-wing',
 });
+
+// Cloudflare Pages/GitHub Pages nao tem /api: proxy de fotos sempre na origem ai.studio.
+for (const key of Object.keys(OFF_ROAD_LOCAL_MODEL_IMAGES)) {
+  const value = OFF_ROAD_LOCAL_MODEL_IMAGES[key];
+  if (value.startsWith('/api/')) OFF_ROAD_LOCAL_MODEL_IMAGES[key] = 'https://oficinarodaleve.ai.studio' + value;
+}
