@@ -977,3 +977,13 @@ html:not(.dark) .login-glass-card{background:rgba(255,255,255,.92)!important;bor
 html:not(.dark) .login-glass-card .text-white,html:not(.dark) .login-glass-card .text-slate-200,html:not(.dark) .login-glass-card .text-slate-300{color:#0f172a!important}
 html:not(.dark) .login-glass-input{background:#fff!important;border-color:rgba(15,23,42,.18)!important;color:#0f172a!important}
 html:not(.dark) .login-glass-secondary-btn{background:#fff!important;border-color:rgba(15,23,42,.18)!important;color:#0f172a!important}
+
+/* Login claro: cinzas bem mais escuros e legiveis no celular (pedido do Lazaro). So tema claro; escuro intacto. */
+html:not(.dark) .login-glass-bg .text-slate-200,html:not(.dark) .login-glass-bg .text-slate-300{color:#1e293b!important}
+html:not(.dark) .login-glass-bg .text-slate-300\/90,html:not(.dark) .login-glass-bg .text-slate-300\/80,html:not(.dark) .login-glass-bg .text-slate-400,html:not(.dark) .login-glass-bg .text-slate-400\/90,html:not(.dark) .login-glass-bg .text-slate-400\/80{color:#334155!important}
+html:not(.dark) .login-glass-bg .text-slate-500,html:not(.dark) .login-glass-bg .text-slate-500\/80,html:not(.dark) .login-glass-bg .text-slate-500\/70{color:#475569!important}
+html:not(.dark) .login-glass-input{color:#0f172a!important}
+html:not(.dark) .login-glass-input::placeholder{color:#475569!important;opacity:1!important}
+html:not(.dark) .login-glass-bg .hover\:text-white:hover,html:not(.dark) .login-glass-bg .hover\:text-slate-200:hover{color:#0f172a!important}
+html:not(.dark) .login-glass-bg .text-rose-200{color:#be123c!important}
+html:not(.dark) .login-glass-bg .text-emerald-200{color:#047857!important}
