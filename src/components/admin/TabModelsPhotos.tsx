@@ -23,6 +23,7 @@ import {
   sortFilesNaturallyByName,
 } from '../../utils/model360';
 import { resolveOffRoadModelLocalImage } from '../../utils/mediaUrl';
+import { resolveBundledMotoImageUrl } from '../../utils/bundledMotoAssets';
 
 interface TabModelsPhotosProps {
   models: MotoModel[];
@@ -443,7 +444,7 @@ export function TabModelsPhotos({
                   <div className="relative flex h-14 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-white p-1">
                     {(() => {
                       const previewImgUrl =
-                        resolveOffRoadModelLocalImage(draft.name, draft.image_url) ||
+                        resolveOffRoadModelLocalImage(draft.name, draft.image_url) || resolveBundledMotoImageUrl(draft.image_url) ||
                         draft.image_url;
                       return previewImgUrl ? (
                         <img

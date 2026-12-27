@@ -681,7 +681,7 @@ export default function App() {
       normalizedPath === '/box' ||
       normalizedPath === '/relatorio' ||
       normalizedPath === '/seguradoras';
-    const isDarkActive = isStandaloneLightRoute
+    const isDarkActive = visitorIsDark; const _legacyThemeRoutes = isStandaloneLightRoute
       ? false
       : isGestorRoute
         ? appearancePrefs.gestorTheme === 'dark'
@@ -1008,13 +1008,13 @@ export default function App() {
         >
           <Suspense
             fallback={
-              <div className="flex min-h-screen items-center justify-center bg-[#f3f4f6] text-sm font-medium text-[#64748b]">
+              <div className="flex min-h-screen items-center justify-center bg-surface text-sm font-medium text-[#64748b]">
                 Carregando Painel de Relatório...
               </div>
             }
           >
             {checkingStaffAuth && !authUser ? (
-              <div className="flex min-h-screen items-center justify-center bg-[#f3f4f6] text-sm text-[#64748b]">
+              <div className="flex min-h-screen items-center justify-center bg-surface text-sm text-[#64748b]">
                 Verificando acesso...
               </div>
             ) : !authUser ? (
@@ -1050,13 +1050,13 @@ export default function App() {
         >
           <Suspense
             fallback={
-              <div className="flex min-h-screen items-center justify-center bg-[#f3f4f6] text-sm font-medium text-[#64748b]">
+              <div className="flex min-h-screen items-center justify-center bg-surface text-sm font-medium text-[#64748b]">
                 Carregando Painel BOX...
               </div>
             }
           >
             {checkingStaffAuth && !authUser ? (
-              <div className="flex min-h-screen items-center justify-center bg-[#f3f4f6] text-sm text-[#64748b]">
+              <div className="flex min-h-screen items-center justify-center bg-surface text-sm text-[#64748b]">
                 Verificando acesso...
               </div>
             ) : !authUser ? (

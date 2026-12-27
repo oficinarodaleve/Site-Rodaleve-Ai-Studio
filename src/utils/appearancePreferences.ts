@@ -149,6 +149,12 @@ const VALID_VISITOR_THEMES = new Set<VisitorThemeMode>(['light', 'dark', 'system
 
 let inMemoryActiveUserKey = '';
 
+// Gestor/Box/Seguradoras/Relatórios/login seguem o mesmo tema do site público.
+export function sharedGestorTheme(): GestorThemeMode {
+  const systemDark = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+  return resolveVisitorIsDark(loadVisitorAppearancePreferences().theme, systemDark) ? 'dark' : 'light';
+}
+
 function sanitizeAccentColor(raw: unknown): string {
   const str = typeof raw === 'string' ? raw.trim().toUpperCase() : '';
   return HEX_COLOR_RE.test(str) ? str : DEFAULT_APPEARANCE_PREFERENCES.accentColor;
@@ -359,7 +365,7 @@ function resolveSoundSettings(
 export function normalizeAppearancePreferences(
   raw: Partial<AppearancePreferences> | null | undefined
 ): AppearancePreferences {
-  const gestorTheme: GestorThemeMode = raw?.gestorTheme === 'dark' ? 'dark' : 'light';
+  const gestorTheme: GestorThemeMode = sharedGestorTheme();
   const fontSize: AppearanceFontSize =
     raw?.fontSize === 'compact' || raw?.fontSize === 'large' ? raw.fontSize : 'normal';
   const tableDensity: AppearanceTableDensity =
@@ -388,7 +394,7 @@ export function normalizeAppearancePreferences(
 }
 
 export function loadAppearancePreferences(userKey?: string | null): AppearancePreferences {
-  if (typeof window === 'undefined') return DEFAULT_APPEARANCE_PREFERENCES;
+  if (typeof window === 'undefined') return normalizeAppearancePreferences(DEFAULT_APPEARANCE_PREFERENCES);
   const resolvedUserKey =
     userKey !== undefined ? normalizeAppearanceUserKey(userKey) : getEffectiveActiveUserKey();
 
@@ -399,14 +405,14 @@ export function loadAppearancePreferences(userKey?: string | null): AppearancePr
         return normalizeAppearancePreferences(JSON.parse(userRaw) as Partial<AppearancePreferences>);
       }
       // Usuário específico sem preferência salva ainda -> retorna padrão (não vaza config de outro usuário)
-      return DEFAULT_APPEARANCE_PREFERENCES;
+      return normalizeAppearancePreferences(DEFAULT_APPEARANCE_PREFERENCES);
     }
 
     const raw = window.localStorage?.getItem(APPEARANCE_STORAGE_KEY);
-    if (!raw) return DEFAULT_APPEARANCE_PREFERENCES;
+    if (!raw) return normalizeAppearancePreferences(DEFAULT_APPEARANCE_PREFERENCES);
     return normalizeAppearancePreferences(JSON.parse(raw) as Partial<AppearancePreferences>);
   } catch {
-    return DEFAULT_APPEARANCE_PREFERENCES;
+    return normalizeAppearancePreferences(DEFAULT_APPEARANCE_PREFERENCES);
   }
 }
 
@@ -445,6 +451,7 @@ export function saveAppearancePreferences(
       : 'off';
   }
 
+  if (patch.gestorTheme) saveVisitorAppearancePreferences({ theme: patch.gestorTheme });
   const merged = normalizeAppearancePreferences({
     ...current,
     ...patch,
@@ -474,7 +481,7 @@ export function resetAppearancePreferences(userKey?: string | null): AppearanceP
     }
     emitAppearanceChange(DEFAULT_APPEARANCE_PREFERENCES);
   }
-  return DEFAULT_APPEARANCE_PREFERENCES;
+  return normalizeAppearancePreferences(DEFAULT_APPEARANCE_PREFERENCES);
 }
 
 function darkenHex(hex: string, factor = 0.82): string {
