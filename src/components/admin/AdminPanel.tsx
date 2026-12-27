@@ -211,7 +211,7 @@ const TABS: Array<{ id: GestorTab; label: string; icon: React.ComponentType<{ cl
   { id: 'dominio', label: 'Domínio', icon: Link2 },
   { id: 'integracoes', label: 'Integrações & API', icon: Plug },
   { id: 'box_relatorio', label: 'BOX, Relatório & Seguradoras', icon: Monitor },
-  { id: 'comissoes', label: 'Comissões e Bonificações', icon: BadgeDollarSign },
+  { id: 'comissoes', label: 'Comissões, Bonificações e Metas', icon: BadgeDollarSign },
   { id: 'editor_html', label: 'Editor HTML', icon: Code2 },
   { id: 'cliques_origem', label: 'Cliques & Origem', icon: BarChart3 },
   { id: 'aparencia', label: 'Aparência', icon: Paintbrush },

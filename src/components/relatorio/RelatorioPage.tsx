@@ -1381,7 +1381,7 @@ export function RelatorioPage({
       {/* Conteúdo Principal */}
       <main className="flex-1 w-full max-w-none lg:max-w-[1440px] mx-auto px-2 sm:px-6 py-3 sm:py-6 space-y-4 sm:space-y-6 min-w-0">
         <nav aria-label="Relatórios" className="flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white p-2">
-          {([['relatorios', 'Relatórios'], ['comissoes', 'Comissões e Bonificações'], ['os-aberto', 'O.S. em Aberto']] as const).map(([key, label]) => (
+          {([['relatorios', 'Relatórios'], ['comissoes', 'Comissões, Bonificações e Metas'], ['os-aberto', 'O.S. em Aberto']] as const).map(([key, label]) => (
             <button key={key} type="button" onClick={() => setActiveRelatorioTab(key)} aria-pressed={activeRelatorioTab === key} className={activeRelatorioTab === key ? 'rounded-xl bg-slate-900 px-4 py-2.5 font-bold text-white' : 'rounded-xl px-4 py-2.5 font-bold text-slate-700 hover:bg-slate-100'}>{label}</button>
           ))}
         </nav>
@@ -2427,7 +2427,17 @@ export function RelatorioPage({
         </section>
 
       </>)}
-        {activeRelatorioTab === 'comissoes' && <ComissoesBonificacoesSection rows={reportData.performanceConsultor} productRecords={allProductRecords} filters={filters} consultantScope={consultantScope} canManage={canManageImport} />}
+        {activeRelatorioTab === 'comissoes' && (
+          <ComissoesBonificacoesSection
+            rows={reportData.performanceConsultor}
+            tecnicoRows={reportData.performanceTecnico}
+            osRows={importState.rows}
+            productRecords={allProductRecords}
+            filters={filters}
+            consultantScope={consultantScope}
+            canManage={canManageImport}
+          />
+        )}
         {activeRelatorioTab === 'os-aberto' && <OsEmAbertoSection rows={reportData.performanceConsultor} consultantScope={consultantScope} canManage={canManageImport} currentUser={effectiveAuthUser} firebaseAuthenticated={firebaseSignedIn} />}
       </main>
 

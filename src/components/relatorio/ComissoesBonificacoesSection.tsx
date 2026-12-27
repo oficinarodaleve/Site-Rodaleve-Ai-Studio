@@ -4,7 +4,9 @@ import { auth, firestore as db } from '../../lib/firebase';
 import { hasFirebaseStaffSession, subscribeStaffProfiles } from '../../lib/staffProfiles';
 import {
   buildCanonicalConsultants,
+  buildCanonicalTecnicos,
   calcularLinha,
+  calcularLinhaTecnico,
   COMISSOES_CONFIG_DOC_ID,
   defaultComissoesConfig,
   mergeComissoesConfig,
@@ -13,10 +15,12 @@ import {
   rankingExtra,
   sameConsultorName,
   seedBonificacoes,
+  seedBonificacoesTecnico,
   type CanonicalConsultant,
   type ComissoesConfig,
   type StaffAliasSource,
 } from '../../utils/comissoesBonificacoes';
+import { splitUniqueTecnicoNames } from '../../utils/boxNormalize';
 import { StaffAvatar } from '../internal/StaffAvatar';
 
 export const fmtBRL = (v: number | null | undefined) =>
@@ -40,14 +44,211 @@ const FAIXA_LABEL: Record<string, string> = {
   semMeta: 'sem meta / pendente',
 };
 
+type CalculatedRow = ReturnType<typeof calcularLinha> & {
+  bp: Array<{ codigo: string; descricao: string; valor: number | null; qtd: number; total: number }>;
+  isPrimary?: boolean;
+};
+
+function ResultadoTable({
+  rows,
+  roleLabel,
+  dsrPercentual,
+  showFooterTotals,
+}: {
+  rows: CalculatedRow[];
+  roleLabel: string;
+  dsrPercentual: number | null;
+  showFooterTotals: boolean;
+}) {
+  const totais = useMemo(
+    () =>
+      rows.reduce(
+        (acc, l) => ({
+          pecas: acc.pecas + l.pecas,
+          comissaoPecas: acc.comissaoPecas + (l.pecasCalc.valorComissao ?? 0),
+          maoObra: acc.maoObra + l.maoObra,
+          comissaoMaoObra: acc.comissaoMaoObra + (l.maoObraCalc.valorComissao ?? 0),
+          bonificacoes: acc.bonificacoes + l.bonificacoes,
+          salario: acc.salario + (l.salario ?? 0),
+          dsr: acc.dsr + (l.dsr ?? 0),
+          total: acc.total + l.total,
+        }),
+        {
+          pecas: 0,
+          comissaoPecas: 0,
+          maoObra: 0,
+          comissaoMaoObra: 0,
+          bonificacoes: 0,
+          salario: 0,
+          dsr: 0,
+          total: 0,
+        }
+      ),
+    [rows]
+  );
+
+  const fmtQtd = (q: number) =>
+    Number.isInteger(q) ? String(q) : q.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+
+  return (
+    <table className="w-full min-w-[1120px] text-left text-xs">
+      <thead>
+        <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
+          <th className="py-2.5 pr-4">{roleLabel}</th>
+          <th className="py-2.5 pr-3">Metas (peças / M.O. / total)</th>
+          <th className="py-2.5 pr-3">Peças / comissão</th>
+          <th className="py-2.5 pr-3">Mão de obra / comissão</th>
+          <th className="py-2.5 pr-3">Bonificação Staff / extra (fora DSR)</th>
+          <th className="py-2.5 pr-3 text-right">Salário</th>
+          <th className="py-2.5 pr-3 text-right">DSR</th>
+          <th className="py-2.5 text-right">Total</th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-slate-100">
+        {rows.map((l) => {
+          const pendingParts: string[] = [];
+          if (l.semMeta) pendingParts.push('meta');
+          if (l.semPercentual) pendingParts.push('percentual');
+          if (l.salario == null) pendingParts.push('salário');
+          if (l.dsr == null) pendingParts.push('DSR');
+          return (
+            <tr key={l.consultor} className="align-top hover:bg-slate-50/70">
+              <td className="py-3 pr-4">
+                <div className="flex items-center gap-2 font-bold text-slate-900">
+                  <StaffAvatar name={l.consultor} roleLabel={roleLabel} size="sm" />
+                  <span>{l.consultor}</span>
+                </div>
+                {l.incompleto && (
+                  <div className="mt-1 text-[11px] font-semibold text-amber-700">
+                    pendente: definir {pendingParts.join('/')} no Gestor
+                  </div>
+                )}
+              </td>
+              <td className="py-3 pr-3 tabular-nums text-[11px] leading-relaxed">
+                <div>
+                  <span className="text-slate-500">Peças: </span>
+                  {l.semMetaPecas ? (
+                    <span className="font-semibold text-amber-700">sem meta / pendente</span>
+                  ) : (
+                    <span className="font-semibold text-slate-800">{fmtBRL(l.metaPecas)}</span>
+                  )}
+                </div>
+                <div>
+                  <span className="text-slate-500">M.O.: </span>
+                  {l.semMetaMaoObra ? (
+                    <span className="font-semibold text-amber-700">sem meta / pendente</span>
+                  ) : (
+                    <span className="font-semibold text-slate-800">{fmtBRL(l.metaMaoObra)}</span>
+                  )}
+                </div>
+                <div className="font-bold text-slate-900">Total: {fmtBRL(l.metaTotal)}</div>
+              </td>
+              <td className="py-3 pr-3 tabular-nums">
+                <div>{fmtBRL(l.pecas)}</div>
+                <div
+                  className={`text-[11px] ${
+                    l.semMetaPecas || l.semPercentualPecas
+                      ? 'font-semibold text-amber-700'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  {l.semPercentualPecas
+                    ? `${FAIXA_LABEL[l.pecasCalc.faixa]} · % pendente`
+                    : `${FAIXA_LABEL[l.pecasCalc.faixa]} · ${l.pecasCalc.percentual ?? '—'}%`}
+                </div>
+                <b className="text-slate-900">{fmtBRL(l.pecasCalc.valorComissao)}</b>
+              </td>
+              <td className="py-3 pr-3 tabular-nums">
+                <div>{fmtBRL(l.maoObra)}</div>
+                <div
+                  className={`text-[11px] ${
+                    l.semMetaMaoObra || l.semPercentualMaoObra
+                      ? 'font-semibold text-amber-700'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  {l.semPercentualMaoObra
+                    ? `${FAIXA_LABEL[l.maoObraCalc.faixa]} · % pendente`
+                    : `${FAIXA_LABEL[l.maoObraCalc.faixa]} · ${l.maoObraCalc.percentual ?? '—'}%`}
+                </div>
+                <b className="text-slate-900">{fmtBRL(l.maoObraCalc.valorComissao)}</b>
+              </td>
+              <td className="py-3 pr-3 tabular-nums">
+                <div className="font-semibold text-slate-900">{fmtBRL(l.bonificacoes)}</div>
+                <div className="mt-0.5 text-[11px] text-slate-500">
+                  {l.bp
+                    .filter((x) => x.qtd > 0)
+                    .map(
+                      (x) =>
+                        `${x.codigo}: ${fmtQtd(x.qtd)} × ${
+                          x.valor == null ? 'em branco' : fmtBRL(x.valor)
+                        } = ${fmtBRL(x.total)}`
+                    )
+                    .join(' · ') || 'sem itens bonificados'}
+                  {l.bonificacaoExtra ? ` · extra ${fmtBRL(l.bonificacaoExtra)}` : ''}
+                </div>
+              </td>
+              <td className="py-3 pr-3 text-right tabular-nums">
+                <div className="font-medium text-slate-800">{fmtBRL(l.salario)}</div>
+                <div className="text-[10px] text-slate-500">
+                  {l.salarioIndividual != null ? 'individual' : 'padrão'}
+                </div>
+              </td>
+              <td className="py-3 pr-3 text-right tabular-nums">
+                <div className="font-semibold text-slate-900">{fmtBRL(l.dsr)}</div>
+                <div className="text-[11px] text-slate-500">
+                  {fmtBRL(l.comissoes)} × {dsrPercentual ?? '—'}%
+                </div>
+              </td>
+              <td className="py-3 text-right font-black text-slate-950 tabular-nums">
+                {fmtBRL(l.total)}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+      {showFooterTotals && rows.length > 0 && (
+        <tfoot>
+          <tr className="border-t-2 border-slate-200 bg-slate-50 text-xs font-bold text-slate-950 tabular-nums">
+            <td className="py-3 pr-4">Total Geral ({rows.length})</td>
+            <td className="py-3 pr-3 text-[11px] font-semibold text-slate-500">
+              Por {roleLabel.toLowerCase()}
+            </td>
+            <td className="py-3 pr-3">
+              <div>{fmtBRL(totais.pecas)}</div>
+              <div className="text-[11px] font-semibold text-slate-600">
+                Comissão: {fmtBRL(totais.comissaoPecas)}
+              </div>
+            </td>
+            <td className="py-3 pr-3">
+              <div>{fmtBRL(totais.maoObra)}</div>
+              <div className="text-[11px] font-semibold text-slate-600">
+                Comissão: {fmtBRL(totais.comissaoMaoObra)}
+              </div>
+            </td>
+            <td className="py-3 pr-3">{fmtBRL(totais.bonificacoes)}</td>
+            <td className="py-3 pr-3 text-right">{fmtBRL(totais.salario)}</td>
+            <td className="py-3 pr-3 text-right">{fmtBRL(totais.dsr)}</td>
+            <td className="py-3 text-right font-black">{fmtBRL(totais.total)}</td>
+          </tr>
+        </tfoot>
+      )}
+    </table>
+  );
+}
+
 export default function ComissoesBonificacoesSection({
   rows,
+  tecnicoRows = [],
+  osRows = [],
   productRecords,
   filters,
   consultantScope,
   canManage,
 }: {
   rows: any[];
+  tecnicoRows?: any[];
+  osRows?: any[];
   productRecords: any[];
   filters: any;
   consultantScope: any;
@@ -56,6 +257,7 @@ export default function ComissoesBonificacoesSection({
   const [cfg, setCfg] = useState<ComissoesConfig>(defaultComissoesConfig);
   const [staffProfiles, setStaffProfiles] = useState<StaffAliasSource[]>([]);
   const [status, setStatus] = useState('Carregando configurações salvas…');
+  const [showOtherConsultants, setShowOtherConsultants] = useState(false);
 
   const restricted = !!consultantScope?.isRestricted;
   const aliases: string[] = consultantScope?.normalizedAliases || [];
@@ -126,6 +328,16 @@ export default function ComissoesBonificacoesSection({
     [cfg.bonificacoesProdutos, produtosPeriodo]
   );
 
+  const effectiveBonificacoesTecnico = useMemo(
+    () =>
+      seedBonificacoesTecnico(
+        cfg.bonificacoesProdutosTecnico,
+        produtosPeriodo,
+        effectiveBonificacoes
+      ),
+    [cfg.bonificacoesProdutosTecnico, produtosPeriodo, effectiveBonificacoes]
+  );
+
   const canonicalMap = useMemo(() => {
     const rawNames: string[] = [];
     for (const r of rows || []) {
@@ -136,24 +348,52 @@ export default function ComissoesBonificacoesSection({
       const n = String(p.consultant || '').trim();
       if (n) rawNames.push(n);
     }
-    const groups = buildCanonicalConsultants(staffProfiles, rawNames);
+    for (const k of Object.keys(cfg.metasPorConsultor || {})) {
+      if (k) rawNames.push(k);
+    }
+    const groups = buildCanonicalConsultants(staffProfiles, rawNames, {
+      includePrimaryDefaults: true,
+    });
     const byAlias = new Map<string, CanonicalConsultant>();
     for (const g of groups) {
       byAlias.set(g.key, g);
-      for (const a of g.aliases) {
-        byAlias.set(a, g);
-      }
+      for (const a of g.aliases) byAlias.set(a, g);
     }
     return { groups, byAlias };
-  }, [rows, produtosPeriodo, staffProfiles]);
+  }, [rows, produtosPeriodo, staffProfiles, cfg.metasPorConsultor]);
 
-  const resolveCanonical = (rawName: string): CanonicalConsultant | null => {
+  const canonicalTecnicoMap = useMemo(() => {
+    const rawNames: string[] = [];
+    for (const r of tecnicoRows || []) {
+      const n = String(r.nome || r.tecnico || '').trim();
+      if (n) rawNames.push(n);
+    }
+    for (const r of osRows || []) {
+      const tecs = splitUniqueTecnicoNames(String(r.cells?.tecnico || ''));
+      for (const t of tecs) rawNames.push(t);
+    }
+    for (const k of Object.keys(cfg.metasPorTecnico || {})) {
+      if (k) rawNames.push(k);
+    }
+    const groups = buildCanonicalTecnicos(staffProfiles, rawNames);
+    const byAlias = new Map<string, CanonicalConsultant>();
+    for (const g of groups) {
+      byAlias.set(g.key, g);
+      for (const a of g.aliases) byAlias.set(a, g);
+    }
+    return { groups, byAlias };
+  }, [tecnicoRows, osRows, staffProfiles, cfg.metasPorTecnico]);
+
+  const resolveCanonicalFrom = (
+    mapInfo: { groups: CanonicalConsultant[]; byAlias: Map<string, CanonicalConsultant> },
+    rawName: string
+  ): CanonicalConsultant | null => {
     const trimmed = String(rawName || '').trim();
     const norm = normalizeKey(trimmed);
     if (!norm) return null;
-    const exact = canonicalMap.byAlias.get(norm);
+    const exact = mapInfo.byAlias.get(norm);
     if (exact) return exact;
-    const matches = canonicalMap.groups.filter((g) =>
+    const matches = mapInfo.groups.filter((g) =>
       g.aliases.some((alias) => sameConsultor(alias, norm))
     );
     return matches.length === 1 ? matches[0] : null;
@@ -162,23 +402,35 @@ export default function ComissoesBonificacoesSection({
   const consultores = useMemo(() => {
     const map = new Map<
       string,
-      { consultor: string; aliases: string[]; pecas: number; maoObra: number }
+      {
+        consultor: string;
+        key: string;
+        aliases: string[];
+        isPrimary: boolean;
+        pecas: number;
+        maoObra: number;
+      }
     >();
     const ensure = (rawName: string) => {
-      const canonical = resolveCanonical(rawName);
+      const canonical = resolveCanonicalFrom(canonicalMap, rawName);
       const label = canonical ? canonical.label : rawName;
       const key = canonical ? canonical.key : normalizeKey(rawName);
       const groupAliases = canonical ? canonical.aliases : [key];
+      const isPrimary = Boolean(canonical?.isPrimary);
       if (restricted && !groupAliases.some((a) => inScope(a)) && !inScope(label)) {
         return null;
       }
       let cur = map.get(key);
       if (!cur) {
-        cur = { consultor: label, aliases: groupAliases, pecas: 0, maoObra: 0 };
+        cur = { consultor: label, key, aliases: groupAliases, isPrimary, pecas: 0, maoObra: 0 };
         map.set(key, cur);
       }
       return cur;
     };
+
+    for (const g of canonicalMap.groups) {
+      if (g.isPrimary) ensure(g.label);
+    }
 
     for (const r of rows || []) {
       const nome = String(r.nome || r.consultor || '').trim();
@@ -193,8 +445,64 @@ export default function ComissoesBonificacoesSection({
       if (!nome) continue;
       ensure(nome);
     }
-    return [...map.values()].sort((a, b) => a.consultor.localeCompare(b.consultor, 'pt-BR'));
+    const order = new Map(canonicalMap.groups.map((g, i) => [g.key, i]));
+    return [...map.values()].sort((a, b) => {
+      if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+      const ai = order.get(a.key);
+      const bi = order.get(b.key);
+      if (ai !== undefined && bi !== undefined) return ai - bi;
+      return a.consultor.localeCompare(b.consultor, 'pt-BR');
+    });
   }, [rows, produtosPeriodo, canonicalMap, restricted, aliases.join('|')]);
+
+  const tecnicos = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        tecnico: string;
+        key: string;
+        aliases: string[];
+        pecas: number;
+        maoObra: number;
+      }
+    >();
+    const ensure = (rawName: string) => {
+      const canonical = resolveCanonicalFrom(canonicalTecnicoMap, rawName);
+      const label = canonical ? canonical.label : rawName;
+      const key = canonical ? canonical.key : normalizeKey(rawName);
+      const groupAliases = canonical ? canonical.aliases : [key];
+      let cur = map.get(key);
+      if (!cur) {
+        cur = { tecnico: label, key, aliases: groupAliases, pecas: 0, maoObra: 0 };
+        map.set(key, cur);
+      }
+      return cur;
+    };
+
+    for (const r of tecnicoRows || []) {
+      const nome = String(r.nome || r.tecnico || '').trim();
+      if (!nome) continue;
+      const cur = ensure(nome);
+      cur.pecas += Number(r.mercadorias || 0);
+      cur.maoObra += Number(r.maoDeObra || 0);
+    }
+    for (const g of canonicalTecnicoMap.groups) {
+      ensure(g.label);
+    }
+    return [...map.values()].sort((a, b) => a.tecnico.localeCompare(b.tecnico, 'pt-BR'));
+  }, [tecnicoRows, canonicalTecnicoMap]);
+
+  const osToTecnicos = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const row of osRows || []) {
+      const osKey = String(row.cells?.numeroOs || '').trim().toUpperCase();
+      const tecRaw = String(row.cells?.tecnico || '').trim();
+      if (!osKey || !tecRaw) continue;
+      const names = splitUniqueTecnicoNames(tecRaw);
+      if (names.length > 0) map.set(osKey, names);
+    }
+    return map;
+  }, [osRows]);
 
   const vendasCategoria = (cat: 'pneus' | 'acessorios') => {
     const map = new Map<string, { consultor: string; valor: number }>();
@@ -204,7 +512,7 @@ export default function ComissoesBonificacoesSection({
       if (!ok) continue;
       const nome = String(p.consultant || '').trim();
       if (!nome) continue;
-      const canonical = resolveCanonical(nome);
+      const canonical = resolveCanonicalFrom(canonicalMap, nome);
       const k = canonical ? canonical.key : normalizeKey(nome);
       const label = canonical ? canonical.label : nome;
       const cur = map.get(k) || { consultor: label, valor: 0 };
@@ -217,13 +525,13 @@ export default function ComissoesBonificacoesSection({
   const extraPneus = rankingExtra(vendasCategoria('pneus'), cfg.extraPneus);
   const extraAcess = rankingExtra(vendasCategoria('acessorios'), cfg.extraAcessorios);
 
-  const bonusProduto = (consultor: string, groupAliases: string[]) =>
+  const bonusProdutoConsultor = (consultor: string, groupAliases: string[]) =>
     effectiveBonificacoes.map((b) => {
       const qtd = produtosPeriodo
         .filter((p) => {
           if (normalizeCode(p.productCode) !== normalizeCode(b.codigo)) return false;
           const pName = String(p.consultant || '').trim();
-          const pCanonical = resolveCanonical(pName);
+          const pCanonical = resolveCanonicalFrom(canonicalMap, pName);
           if (pCanonical) {
             return (
               pCanonical.key === normalizeKey(consultor) ||
@@ -239,8 +547,47 @@ export default function ComissoesBonificacoesSection({
       return { ...b, qtd, total: b.valor == null ? 0 : qtd * b.valor };
     });
 
-  const linhas = consultores.map((c) => {
-    const bp = bonusProduto(c.consultor, c.aliases);
+  const bonusProdutoTecnico = (tecnicoKey: string, tecnicoLabel: string, groupAliases: string[]) =>
+    effectiveBonificacoesTecnico.map((b) => {
+      const targetCode = normalizeCode(b.codigo);
+      let qtd = 0;
+      for (const p of produtosPeriodo) {
+        if (normalizeCode(p.productCode) !== targetCode) continue;
+        const pQtd = Number(p.quantity || 0);
+        if (!Number.isFinite(pQtd) || pQtd <= 0) continue;
+
+        const docNum = String(p.documentNumber || '').trim().toUpperCase();
+        const matchedTecs = docNum ? osToTecnicos.get(docNum) : undefined;
+        if (matchedTecs && matchedTecs.length > 0) {
+          const share = matchedTecs.length;
+          const matchesThisTec = matchedTecs.some((tName) => {
+            const c = resolveCanonicalFrom(canonicalTecnicoMap, tName);
+            if (c) return c.key === tecnicoKey;
+            return (
+              sameConsultor(tName, tecnicoLabel) ||
+              groupAliases.some((a) => sameConsultor(tName, a))
+            );
+          });
+          if (matchesThisTec) qtd += pQtd / share;
+          continue;
+        }
+
+        // Fallback seguro quando não há vínculo de O.S.: só atribui se corresponder exclusivamente ao técnico.
+        const seller = String(p.consultant || '').trim();
+        if (!seller) continue;
+        const matchedCons = resolveCanonicalFrom(canonicalMap, seller);
+        if (matchedCons) continue;
+        const matchedTec = resolveCanonicalFrom(canonicalTecnicoMap, seller);
+        if (matchedTec && matchedTec.key === tecnicoKey) {
+          qtd += pQtd;
+        }
+      }
+      const roundedQtd = Math.round(qtd * 100) / 100;
+      return { ...b, qtd: roundedQtd, total: b.valor == null ? 0 : roundedQtd * b.valor };
+    });
+
+  const linhasConsultores: CalculatedRow[] = consultores.map((c) => {
+    const bp = bonusProdutoConsultor(c.consultor, c.aliases);
     const extra =
       (extraPneus.vencedor &&
       (sameConsultor(extraPneus.vencedor, c.consultor) ||
@@ -265,35 +612,34 @@ export default function ComissoesBonificacoesSection({
         c.aliases
       ),
       bp,
+      isPrimary: c.isPrimary,
     };
   });
 
-  const totais = useMemo(
-    () =>
-      linhas.reduce(
-        (acc, l) => ({
-          pecas: acc.pecas + l.pecas,
-          comissaoPecas: acc.comissaoPecas + (l.pecasCalc.valorComissao ?? 0),
-          maoObra: acc.maoObra + l.maoObra,
-          comissaoMaoObra: acc.comissaoMaoObra + (l.maoObraCalc.valorComissao ?? 0),
-          bonificacoes: acc.bonificacoes + l.bonificacoes,
-          salario: acc.salario + (l.salario ?? 0),
-          dsr: acc.dsr + (l.dsr ?? 0),
-          total: acc.total + l.total,
-        }),
+  const linhasTecnicos: CalculatedRow[] = tecnicos.map((t) => {
+    const bp = bonusProdutoTecnico(t.key, t.tecnico, t.aliases);
+    return {
+      ...calcularLinhaTecnico(
         {
-          pecas: 0,
-          comissaoPecas: 0,
-          maoObra: 0,
-          comissaoMaoObra: 0,
-          bonificacoes: 0,
-          salario: 0,
-          dsr: 0,
-          total: 0,
-        }
+          consultor: t.tecnico,
+          pecas: t.pecas,
+          maoObra: t.maoObra,
+          bonificacaoProdutos: bp.reduce((s, x) => s + x.total, 0),
+          bonificacaoExtra: 0,
+        },
+        cfg,
+        t.aliases
       ),
-    [linhas]
-  );
+      bp,
+      isPrimary: true,
+    };
+  });
+
+  const otherConsultantsCount = linhasConsultores.filter((l) => !l.isPrimary).length;
+  const consultoresVisiveis =
+    restricted || showOtherConsultants
+      ? linhasConsultores
+      : linhasConsultores.filter((l) => l.isPrimary);
 
   const RankingCard = ({
     titulo,
@@ -366,18 +712,18 @@ export default function ComissoesBonificacoesSection({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-lg font-black text-slate-900">
-              Comissões e Bonificações — Resultado
+              Comissões, Bonificações e Metas — Resultado
             </h2>
             <p className="mt-1 text-xs text-slate-600">
               Resultado calculado automaticamente a partir das vendas de O.S. e produtos importados no período selecionado.{' '}
               {canManage
-                ? 'Salário padrão, metas individuais por consultor, percentuais e bonificações (Pneus, Acessórios e produtos) são configurados no Gestor Rodaleve.'
+                ? 'Salários, metas individuais, percentuais e tabelas de bonificação Staff (Consultores e Técnicos) são configurados no Gestor Rodaleve.'
                 : 'Consultor visualiza apenas o próprio resultado.'}
             </p>
             <p className="mt-2 text-xs text-slate-700">
               <b>Fórmula:</b> DSR = (comissão peças + comissão mão de obra) &times; {cfg.dsrPercentual ?? 16}% &middot;{' '}
               <b>Bonificações fora do DSR</b> &middot;{' '}
-              <b>Total = salário padrão + comissões + bonificações + DSR</b>
+              <b>Total = salário + comissões + bonificações + DSR</b>
             </p>
           </div>
           {canManage && (
@@ -406,9 +752,9 @@ export default function ComissoesBonificacoesSection({
             </div>
           </div>
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2">
-            <div className="text-[11px] font-medium text-slate-500">Metas</div>
+            <div className="text-[11px] font-medium text-slate-500">Metas e percentuais</div>
             <div className="mt-0.5 font-bold text-slate-900">
-              Individuais por consultor
+              Separados por função (Consultores e Técnicos)
             </div>
           </div>
         </div>
@@ -419,154 +765,74 @@ export default function ComissoesBonificacoesSection({
         <RankingCard titulo="Acessórios" dados={extraAcess} extra={cfg.extraAcessorios} />
       </div>
 
+      {/* Consultores */}
       <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-bold text-slate-900">
-            {restricted
-              ? 'Seu resultado no período'
-              : 'Resultado consolidado por consultor no período'}
+            {restricted ? 'Seu resultado no período (Consultor)' : 'Consultores'}
           </h3>
-          <span className="text-xs text-slate-500 tabular-nums">
-            {linhas.length} consultor(es)
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {!restricted && otherConsultantsCount > 0 && (
+              <button
+                type="button"
+                aria-expanded={showOtherConsultants}
+                onClick={() => setShowOtherConsultants((prev) => !prev)}
+                className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900"
+              >
+                {showOtherConsultants
+                  ? 'Ocultar outros consultores'
+                  : 'Mostrar outros consultores'}
+              </button>
+            )}
+            <span className="text-xs text-slate-500 tabular-nums">
+              {consultoresVisiveis.length} consultor(es)
+            </span>
+          </div>
         </div>
 
-        {!linhas.length ? (
+        {!consultoresVisiveis.length ? (
           <p className="text-xs text-slate-500">
             Nenhum consultor encontrado no período importado/filtrado.
           </p>
         ) : (
-          <table className="w-full min-w-[1120px] text-left text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
-                <th className="py-2.5 pr-4">Consultor</th>
-                <th className="py-2.5 pr-3">Metas (peças / M.O. / total)</th>
-                <th className="py-2.5 pr-3">Peças / comissão</th>
-                <th className="py-2.5 pr-3">Mão de obra / comissão</th>
-                <th className="py-2.5 pr-3">Bonificações (fora DSR)</th>
-                <th className="py-2.5 pr-3 text-right">Salário</th>
-                <th className="py-2.5 pr-3 text-right">DSR</th>
-                <th className="py-2.5 text-right">Total</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {linhas.map((l) => (
-                <tr key={l.consultor} className="align-top hover:bg-slate-50/70">
-                  <td className="py-3 pr-4">
-                    <div className="flex items-center gap-2 font-bold text-slate-900">
-                      <StaffAvatar name={l.consultor} roleLabel="Consultor" size="sm" />
-                      <span>{l.consultor}</span>
-                    </div>
-                    {l.incompleto && (
-                      <div className="mt-1 text-[11px] font-semibold text-amber-700">
-                        {l.semMeta
-                          ? 'sem meta / pendente: definir meta individual no Gestor'
-                          : 'incompleto: configurar salário/percentuais/DSR no Gestor'}
-                      </div>
-                    )}
-                  </td>
-                  <td className="py-3 pr-3 tabular-nums text-[11px] leading-relaxed">
-                    <div>
-                      <span className="text-slate-500">Peças: </span>
-                      {l.semMetaPecas ? (
-                        <span className="font-semibold text-amber-700">sem meta / pendente</span>
-                      ) : (
-                        <span className="font-semibold text-slate-800">{fmtBRL(l.metaPecas)}</span>
-                      )}
-                    </div>
-                    <div>
-                      <span className="text-slate-500">M.O.: </span>
-                      {l.semMetaMaoObra ? (
-                        <span className="font-semibold text-amber-700">sem meta / pendente</span>
-                      ) : (
-                        <span className="font-semibold text-slate-800">{fmtBRL(l.metaMaoObra)}</span>
-                      )}
-                    </div>
-                    <div className="font-bold text-slate-900">
-                      Total: {fmtBRL(l.metaTotal)}
-                    </div>
-                  </td>
-                  <td className="py-3 pr-3 tabular-nums">
-                    <div>{fmtBRL(l.pecas)}</div>
-                    <div
-                      className={`text-[11px] ${
-                        l.semMetaPecas ? 'font-semibold text-amber-700' : 'text-slate-500'
-                      }`}
-                    >
-                      {FAIXA_LABEL[l.pecasCalc.faixa]} · {l.pecasCalc.percentual ?? '—'}%
-                    </div>
-                    <b className="text-slate-900">{fmtBRL(l.pecasCalc.valorComissao)}</b>
-                  </td>
-                  <td className="py-3 pr-3 tabular-nums">
-                    <div>{fmtBRL(l.maoObra)}</div>
-                    <div
-                      className={`text-[11px] ${
-                        l.semMetaMaoObra ? 'font-semibold text-amber-700' : 'text-slate-500'
-                      }`}
-                    >
-                      {FAIXA_LABEL[l.maoObraCalc.faixa]} · {l.maoObraCalc.percentual ?? '—'}%
-                    </div>
-                    <b className="text-slate-900">{fmtBRL(l.maoObraCalc.valorComissao)}</b>
-                  </td>
-                  <td className="py-3 pr-3 tabular-nums">
-                    <div className="font-semibold text-slate-900">{fmtBRL(l.bonificacoes)}</div>
-                    <div className="mt-0.5 text-[11px] text-slate-500">
-                      {l.bp
-                        .filter((x) => x.qtd > 0)
-                        .map(
-                          (x) =>
-                            `${x.codigo}: ${x.qtd} × ${
-                              x.valor == null ? 'em branco' : fmtBRL(x.valor)
-                            } = ${fmtBRL(x.total)}`
-                        )
-                        .join(' · ') || 'sem itens bonificados'}
-                      {l.bonificacaoExtra ? ` · extra ${fmtBRL(l.bonificacaoExtra)}` : ''}
-                    </div>
-                  </td>
-                  <td className="py-3 pr-3 text-right font-medium text-slate-800 tabular-nums">
-                    {fmtBRL(l.salario)}
-                  </td>
-                  <td className="py-3 pr-3 text-right tabular-nums">
-                    <div className="font-semibold text-slate-900">{fmtBRL(l.dsr)}</div>
-                    <div className="text-[11px] text-slate-500">
-                      {fmtBRL(l.comissoes)} × {cfg.dsrPercentual ?? '—'}%
-                    </div>
-                  </td>
-                  <td className="py-3 text-right font-black text-slate-950 tabular-nums">
-                    {fmtBRL(l.total)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-            {!restricted && linhas.length > 0 && (
-              <tfoot>
-                <tr className="border-t-2 border-slate-200 bg-slate-50 text-xs font-bold text-slate-950 tabular-nums">
-                  <td className="py-3 pr-4">Total Geral ({linhas.length})</td>
-                  <td className="py-3 pr-3 text-[11px] font-semibold text-slate-500">
-                    Por consultor
-                  </td>
-                  <td className="py-3 pr-3">
-                    <div>{fmtBRL(totais.pecas)}</div>
-                    <div className="text-[11px] font-semibold text-slate-600">
-                      Comissão: {fmtBRL(totais.comissaoPecas)}
-                    </div>
-                  </td>
-                  <td className="py-3 pr-3">
-                    <div>{fmtBRL(totais.maoObra)}</div>
-                    <div className="text-[11px] font-semibold text-slate-600">
-                      Comissão: {fmtBRL(totais.comissaoMaoObra)}
-                    </div>
-                  </td>
-                  <td className="py-3 pr-3">{fmtBRL(totais.bonificacoes)}</td>
-                  <td className="py-3 pr-3 text-right">{fmtBRL(totais.salario)}</td>
-                  <td className="py-3 pr-3 text-right">{fmtBRL(totais.dsr)}</td>
-                  <td className="py-3 text-right font-black">{fmtBRL(totais.total)}</td>
-                </tr>
-              </tfoot>
-            )}
-          </table>
+          <ResultadoTable
+            rows={consultoresVisiveis}
+            roleLabel="Consultor"
+            dsrPercentual={cfg.dsrPercentual}
+            showFooterTotals={!restricted}
+          />
         )}
       </div>
+
+      {/* Técnicos */}
+      {!restricted && (
+        <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-bold text-slate-900">Técnicos</h3>
+              <p className="text-[11px] text-slate-500">
+                Usa metas, salários, percentuais e tabela Staff próprios do técnico (sem assumir valores do consultor).
+              </p>
+            </div>
+            <span className="text-xs text-slate-500 tabular-nums">
+              {linhasTecnicos.length} técnico(s)
+            </span>
+          </div>
+
+          {!linhasTecnicos.length ? (
+            <p className="text-xs text-slate-500">
+              Nenhum técnico encontrado no período importado/filtrado.
+            </p>
+          ) : (
+            <ResultadoTable
+              rows={linhasTecnicos}
+              roleLabel="Técnico"
+              dsrPercentual={cfg.dsrPercentual}
+              showFooterTotals
+            />
+          )}
+        </div>
+      )}
     </section>
   );
 }

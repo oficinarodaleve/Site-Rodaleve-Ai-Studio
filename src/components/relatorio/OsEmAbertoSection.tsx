@@ -211,7 +211,7 @@ export default function OsEmAbertoSection({
                     {pot == null && (
                       <span className="text-xs text-slate-500">
                         {' '}
-                        (configurar metas/percentuais em Comissões no Gestor)
+                        (configurar metas/percentuais em Comissões, Bonificações e Metas no Gestor)
                       </span>
                     )}
                   </td>
