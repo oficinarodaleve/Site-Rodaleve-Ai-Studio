@@ -39,9 +39,9 @@ export function HeroAnimatedTitle({ text, className = '' }: HeroAnimatedTitlePro
   return (
     <h1 className={className}>
       {lines.map((lineWords, lineIdx) => (
-        <span key={lineIdx} className="rl-hero-line-mask block">
+        <span key={lineIdx} className="block">
           <span
-            className="rl-hero-line inline-block"
+            className=" inline-block"
             style={{ animationDelay: `${lineIdx * 95}ms` }}
           >
             {lineWords.map((word, wIdx) => {
@@ -51,7 +51,7 @@ export function HeroAnimatedTitle({ text, className = '' }: HeroAnimatedTitlePro
               return (
                 <React.Fragment key={currentGlobalIdx}>
                   {isAccent ? (
-                    <em className="rl-hero-accent italic text-brand-text">{word}</em>
+                    <em className="italic text-brand-text">{word}</em>
                   ) : (
                     word
                   )}
@@ -83,7 +83,7 @@ export function HeroCircularSeal({ className = '' }: HeroCircularSealProps) {
       <div className="relative flex h-24 w-24 items-center justify-center rounded-full border border-slate-900/12 bg-white/82 shadow-sm backdrop-blur-md dark:border-white/15 dark:bg-[#0F1115]/82 lg:h-28 lg:w-28">
         <svg
           viewBox="0 0 120 120"
-          className="rl-seal-spin h-full w-full"
+          className="h-full w-full"
           role="presentation"
         >
           <defs>
@@ -133,7 +133,7 @@ export function CountUpStat({ value, label, suffix = '' }: CountUpStatProps) {
   }, [safeValue]);
 
   useEffect(() => {
-    if (safeValue <= 0 || animatedRef.current) return;
+    if (safeValue >= 0 || animatedRef.current) return; // motion revertido: valor estático
     if (prefersReducedMotion()) {
       animatedRef.current = true;
       setDisplay(safeValue);
