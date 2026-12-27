@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BadgeDollarSign, Plus, RotateCcw, Save, Trash2 } from 'lucide-react';
+import { BadgeDollarSign, Camera, Plus, RotateCcw, Save, Trash2, UserPlus, X } from 'lucide-react';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { auth, firestore as db } from '../../lib/firebase';
 import {
@@ -9,22 +9,36 @@ import {
   defaultComissoesConfig,
   getMetasDoConsultor,
   getMetasDoTecnico,
+  isPersonExcluded,
   mergeComissoesConfig,
   metaTotalConsultor,
   normalizeKey,
   SALARIO_PADRAO_DEFAULT,
+  sanitizeExcludedKeyList,
   sanitizeMetasPorConsultor,
+  sanitizeNameList,
   seedBonificacoes,
   seedBonificacoesTecnico,
   type BonificacaoProduto,
   type CanonicalConsultant,
   type ComissoesConfig,
+  type ExtraCategoria,
   type MetaConsultor,
+  type PercentuaisFaixa,
   type ProdutoMinimo,
   type StaffAliasSource,
 } from '../../utils/comissoesBonificacoes';
-import { subscribeStaffProfiles } from '../../lib/staffProfiles';
+import { hasFirebaseStaffSession, subscribeStaffProfiles } from '../../lib/staffProfiles';
 import { syncStaffTeamPhotosToCacheSync } from '../../lib/staffPhotoCache';
+import {
+  compressTecnicoPhotoFile,
+  deleteTecnicoPhoto,
+  findTecnicoPhoto,
+  saveTecnicoPhoto,
+  subscribeTecnicoPhotos,
+  type TecnicoPhotoMimeType,
+  type TecnicoPhotoRecord,
+} from '../../lib/tecnicoPhotos';
 import {
   loadAllLocalProductStates,
   loadAllSharedProductStates,
@@ -62,6 +76,26 @@ const parseNullableNonNeg = (raw: string): number | null => {
   return Number.isFinite(num) && num >= 0 ? num : null;
 };
 
+const clampNullableNumber = (v: number | null | undefined, max: number): number | null => {
+  if (v == null || !Number.isFinite(v) || v < 0) return null;
+  return Math.min(v, max);
+};
+
+function cleanPercentuaisPayload(p: PercentuaisFaixa | null | undefined): PercentuaisFaixa {
+  return {
+    semBater: clampNullableNumber(p?.semBater, 100),
+    batendo: clampNullableNumber(p?.batendo, 100),
+    acima10: clampNullableNumber(p?.acima10, 100),
+  };
+}
+
+function cleanExtraPayload(e: ExtraCategoria | null | undefined): ExtraCategoria {
+  return {
+    meta: clampNullableNumber(e?.meta, 100_000_000),
+    premio: clampNullableNumber(e?.premio, 1_000_000),
+  };
+}
+
 function NumField({
   label,
   value,
@@ -95,14 +129,14 @@ function NumField({
 }
 
 function cleanBonificacoesPayload(list: BonificacaoProduto[]) {
-  return list
+  return (list || [])
     .map((b) => ({
       codigo: String(b.codigo || '').trim().slice(0, 60),
       descricao: String(b.descricao || '').trim().slice(0, 200),
-      valor: b.valor == null || !Number.isFinite(b.valor) ? null : b.valor,
+      valor: clampNullableNumber(b.valor, 1_000_000),
     }))
     .filter((b) => b.codigo || b.descricao || b.valor != null)
-    .slice(0, 500);
+    .slice(0, 1000);
 }
 
 function cleanMetasPayload(map: Record<string, MetaConsultor>) {
@@ -110,12 +144,14 @@ function cleanMetasPayload(map: Record<string, MetaConsultor>) {
   const out: Record<string, MetaConsultor> = {};
   let count = 0;
   for (const [k, v] of Object.entries(cleaned)) {
-    if (count >= 200) break;
+    if (count >= 500) break;
+    const safeKey = String(k || '').trim().slice(0, 120);
+    if (!safeKey) continue;
     if (v.salario != null || v.metaPecas != null || v.metaMaoObra != null) {
-      out[k] = {
-        salario: v.salario ?? null,
-        metaPecas: v.metaPecas ?? null,
-        metaMaoObra: v.metaMaoObra ?? null,
+      out[safeKey] = {
+        salario: clampNullableNumber(v.salario, 1_000_000),
+        metaPecas: clampNullableNumber(v.metaPecas, 100_000_000),
+        metaMaoObra: clampNullableNumber(v.metaMaoObra, 100_000_000),
       };
       count++;
     }
@@ -129,6 +165,12 @@ function MetaCardsGrid({
   defaultSalary,
   getMeta,
   onUpdateField,
+  isTecnico = false,
+  tecnicoPhotos = [],
+  uploadingPhotoKey = null,
+  onUploadPhoto,
+  onRemovePhoto,
+  onRequestRemovePerson,
 }: {
   items: CanonicalConsultant[];
   roleLabel: string;
@@ -140,7 +182,14 @@ function MetaCardsGrid({
     field: 'salario' | 'metaPecas' | 'metaMaoObra',
     raw: string
   ) => void;
+  isTecnico?: boolean;
+  tecnicoPhotos?: TecnicoPhotoRecord[];
+  uploadingPhotoKey?: string | null;
+  onUploadPhoto?: (c: CanonicalConsultant, file: File) => void;
+  onRemovePhoto?: (c: CanonicalConsultant) => void;
+  onRequestRemovePerson: (c: CanonicalConsultant) => void;
 }) {
+  const [confirmRemoveKey, setConfirmRemoveKey] = useState<string | null>(null);
   const salaryPlaceholder =
     defaultSalary != null ? `Padrão ${defaultSalary}` : `Padrão ${SALARIO_PADRAO_DEFAULT}`;
 
@@ -150,14 +199,24 @@ function MetaCardsGrid({
         const metas = getMeta(c);
         const total = metaTotalConsultor(metas);
         const extraAliases = c.rawNames.filter((name) => normalizeKey(name) !== c.key);
+        const photoRecord = isTecnico ? findTecnicoPhoto(tecnicoPhotos, c) : null;
+        const isUploading = uploadingPhotoKey === c.key;
+        const isConfirmingRemove = confirmRemoveKey === c.key;
+        const inputId = `tec-photo-${c.key.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+
         return (
           <div
             key={c.key}
             className="glass-soft rounded-xl border border-border/80 bg-surface p-3.5"
           >
-            <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-border/60">
+            <div className="flex items-start justify-between gap-2 border-b border-border/60 pb-2.5">
               <div className="flex min-w-0 items-center gap-2.5">
-                <StaffAvatar name={c.label} roleLabel={roleLabel} size="xs" />
+                <StaffAvatar
+                  name={c.label}
+                  roleLabel={roleLabel}
+                  size={isTecnico ? 'sm' : 'xs'}
+                  photoUrl={photoRecord?.dataUrl}
+                />
                 <div className="min-w-0">
                   <div className="truncate text-xs font-bold text-ink">{c.label}</div>
                   {extraAliases.length > 0 && (
@@ -165,13 +224,90 @@ function MetaCardsGrid({
                       Vínculos: {extraAliases.join(', ')}
                     </div>
                   )}
+                  {isTecnico && (
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                      <input
+                        id={inputId}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        className="sr-only"
+                        disabled={isUploading}
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (file && onUploadPhoto) onUploadPhoto(c, file);
+                        }}
+                      />
+                      <label
+                        htmlFor={inputId}
+                        className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border bg-card px-2 py-0.5 text-[10px] font-semibold text-ink transition-colors hover:border-brand hover:text-brand-text ${
+                          isUploading ? 'pointer-events-none opacity-60' : ''
+                        }`}
+                      >
+                        <Camera className="h-3 w-3 text-brand-text" />
+                        {isUploading
+                          ? 'Salvando foto...'
+                          : photoRecord
+                            ? 'Trocar foto'
+                            : 'Cadastrar foto'}
+                      </label>
+                      {photoRecord && onRemovePhoto && (
+                        <button
+                          type="button"
+                          disabled={isUploading}
+                          onClick={() => onRemovePhoto(c)}
+                          className="inline-flex cursor-pointer items-center gap-0.5 rounded-lg px-1.5 py-0.5 text-[10px] font-semibold text-ink-muted hover:bg-surface-neutral hover:text-brand-text disabled:opacity-60"
+                        >
+                          <X className="h-3 w-3" />
+                          Remover foto
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
-              <div className="shrink-0 text-right">
-                <div className="text-[10px] font-semibold uppercase tracking-wide text-ink-muted">
-                  Meta total (R$)
+
+              <div className="flex shrink-0 flex-col items-end gap-1">
+                <div className="text-right">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-ink-muted">
+                    Meta total (R$)
+                  </div>
+                  <div className="text-xs font-black text-ink tabular-nums">{fmtBRL(total)}</div>
                 </div>
-                <div className="text-xs font-black text-ink tabular-nums">{fmtBRL(total)}</div>
+
+                {!isConfirmingRemove ? (
+                  <button
+                    type="button"
+                    aria-label={`Excluir ${roleLabel.toLowerCase()} ${c.label}`}
+                    onClick={() => setConfirmRemoveKey(c.key)}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-1.5 py-0.5 text-[10px] font-semibold text-ink-muted transition-colors hover:bg-brand-soft hover:text-brand-text"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Excluir
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-1 rounded-lg border border-brand/40 bg-brand-soft/60 px-1.5 py-1">
+                    <span className="text-[10px] font-semibold text-ink">Remover?</span>
+                    <button
+                      type="button"
+                      aria-label={`Confirmar exclusão de ${c.label}`}
+                      onClick={() => {
+                        setConfirmRemoveKey(null);
+                        onRequestRemovePerson(c);
+                      }}
+                      className="cursor-pointer rounded bg-brand px-1.5 py-0.5 text-[10px] font-bold text-on-brand hover:bg-brand-hover"
+                    >
+                      Confirmar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRemoveKey(null)}
+                      className="cursor-pointer rounded bg-card px-1.5 py-0.5 text-[10px] font-semibold text-ink-muted hover:text-ink"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -317,8 +453,25 @@ export function TabComissoes({
   const [knownTecnicos, setKnownTecnicos] = useState<string[]>([]);
   const [staffProfiles, setStaffProfiles] = useState<StaffAliasSource[]>([]);
   const [seededProducts, setSeededProducts] = useState<ProdutoMinimo[]>([]);
+  const [newConsultorOpen, setNewConsultorOpen] = useState(false);
   const [newConsultorInput, setNewConsultorInput] = useState('');
+  const [newConsultorSalario, setNewConsultorSalario] = useState('');
+  const [newConsultorMetaPecas, setNewConsultorMetaPecas] = useState('');
+  const [newConsultorMetaMO, setNewConsultorMetaMO] = useState('');
+
+  const [newTecnicoOpen, setNewTecnicoOpen] = useState(false);
   const [newTecnicoInput, setNewTecnicoInput] = useState('');
+  const [newTecnicoSalario, setNewTecnicoSalario] = useState('');
+  const [newTecnicoMetaPecas, setNewTecnicoMetaPecas] = useState('');
+  const [newTecnicoMetaMO, setNewTecnicoMetaMO] = useState('');
+  const [newTecnicoPhoto, setNewTecnicoPhoto] = useState<{
+    mimeType: TecnicoPhotoMimeType;
+    dataUrl: string;
+  } | null>(null);
+  const [newTecnicoPhotoBusy, setNewTecnicoPhotoBusy] = useState(false);
+
+  const [tecnicoPhotos, setTecnicoPhotos] = useState<TecnicoPhotoRecord[]>([]);
+  const [uploadingPhotoKey, setUploadingPhotoKey] = useState<string | null>(null);
   const [showOtherConsultants, setShowOtherConsultants] = useState(false);
 
   const autoSaveTimerRef = useRef<number | null>(null);
@@ -335,6 +488,10 @@ export function TabComissoes({
       syncStaffTeamPhotosToCacheSync(profiles);
       if (cancelled) return;
       setStaffProfiles(profiles);
+    });
+    const unsubTecPhotos = subscribeTecnicoPhotos((photos) => {
+      if (cancelled) return;
+      setTecnicoPhotos(photos);
     });
 
     const loadAll = async () => {
@@ -407,9 +564,14 @@ export function TabComissoes({
           setDirty(false);
           setStatusMsg('');
         }
-      } catch {
+      } catch (err) {
         if (!cancelled) {
-          setStatusMsg('Não foi possível carregar as configurações do Firebase. Confira sua sessão.');
+          const code = (err as { code?: string })?.code;
+          setStatusMsg(
+            code === 'permission-denied'
+              ? 'Sem permissão para ler as configurações no Firebase. Confirme que você entrou com uma conta Gestor/Admin verificada.'
+              : 'Não foi possível carregar as configurações do Firebase. Confira sua sessão.'
+          );
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -420,15 +582,17 @@ export function TabComissoes({
     return () => {
       cancelled = true;
       unsubProfiles();
+      unsubTecPhotos();
       if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
     };
   }, []);
 
   const persistConfig = useCallback(
     async (targetCfg: ComissoesConfig, isAuto = false) => {
-      if (!auth.currentUser) {
+      const fbUser = auth.currentUser;
+      if (!hasFirebaseStaffSession(fbUser) || !fbUser) {
         const msg =
-          'Conecte o login Firebase (Gestor/Admin) para salvar comissões, bonificações e metas na nuvem.';
+          'Conecte o login Firebase (Gestor/Admin com e-mail verificado) para salvar comissões, bonificações e metas na nuvem.';
         setStatusMsg(msg);
         if (isAuto) onAutoSaveError?.(msg);
         else onToast('error', msg);
@@ -436,30 +600,36 @@ export function TabComissoes({
       }
       setSaving(true);
       if (isAuto) onAutoSaveStart?.();
-      try {
-        const payload = {
-          configId: COMISSOES_CONFIG_DOC_ID,
-          salarioAtual: targetCfg.salarioAtual,
-          metasPorConsultor: cleanMetasPayload(targetCfg.metasPorConsultor),
-          metasPorTecnico: cleanMetasPayload(targetCfg.metasPorTecnico),
-          percentuaisPecas: targetCfg.percentuaisPecas,
-          percentuaisMaoObra: targetCfg.percentuaisMaoObra,
-          percentuaisPecasTecnico: targetCfg.percentuaisPecasTecnico,
-          percentuaisMaoObraTecnico: targetCfg.percentuaisMaoObraTecnico,
-          dsrPercentual: targetCfg.dsrPercentual ?? 16,
-          bonificacoesProdutos: cleanBonificacoesPayload(targetCfg.bonificacoesProdutos),
-          bonificacoesProdutosTecnico: cleanBonificacoesPayload(
-            targetCfg.bonificacoesProdutosTecnico
-          ),
-          extraPneus: targetCfg.extraPneus,
-          extraAcessorios: targetCfg.extraAcessorios,
-          updatedByUid: auth.currentUser.uid,
-          updatedByName: String(
-            currentUser?.name || auth.currentUser.displayName || auth.currentUser.email || 'Gestor'
-          ).slice(0, 120),
-          updatedAt: new Date().toISOString(),
-        };
+      const payload = {
+        configId: COMISSOES_CONFIG_DOC_ID,
+        salarioAtual: clampNullableNumber(targetCfg.salarioAtual, 1_000_000),
+        metasPorConsultor: cleanMetasPayload(targetCfg.metasPorConsultor),
+        metasPorTecnico: cleanMetasPayload(targetCfg.metasPorTecnico),
+        consultoresAdicionados: sanitizeNameList(targetCfg.consultoresAdicionados, 200),
+        tecnicosAdicionados: sanitizeNameList(targetCfg.tecnicosAdicionados, 200),
+        consultoresExcluidos: sanitizeExcludedKeyList(targetCfg.consultoresExcluidos, 200),
+        tecnicosExcluidos: sanitizeExcludedKeyList(targetCfg.tecnicosExcluidos, 200),
+        percentuaisPecas: cleanPercentuaisPayload(targetCfg.percentuaisPecas),
+        percentuaisMaoObra: cleanPercentuaisPayload(targetCfg.percentuaisMaoObra),
+        percentuaisPecasTecnico: cleanPercentuaisPayload(targetCfg.percentuaisPecasTecnico),
+        percentuaisMaoObraTecnico: cleanPercentuaisPayload(targetCfg.percentuaisMaoObraTecnico),
+        dsrPercentual: clampNullableNumber(targetCfg.dsrPercentual ?? 16, 200),
+        bonificacoesProdutos: cleanBonificacoesPayload(targetCfg.bonificacoesProdutos),
+        bonificacoesProdutosTecnico: cleanBonificacoesPayload(
+          targetCfg.bonificacoesProdutosTecnico
+        ),
+        extraPneus: cleanExtraPayload(targetCfg.extraPneus),
+        extraAcessorios: cleanExtraPayload(targetCfg.extraAcessorios),
+        updatedByUid: String(fbUser.uid).slice(0, 128),
+        updatedByName: String(
+          currentUser?.name || fbUser.displayName || fbUser.email || 'Gestor'
+        )
+          .trim()
+          .slice(0, 120) || 'Gestor',
+        updatedAt: new Date().toISOString(),
+      };
 
+      try {
         await setDoc(doc(db, 'internal_config', COMISSOES_CONFIG_DOC_ID), payload);
         setDirty(false);
         setStatusMsg('Configurações de comissões, bonificações e metas salvas com sucesso.');
@@ -470,10 +640,36 @@ export function TabComissoes({
         }
         await onSaved?.();
       } catch (err) {
-        const msg =
-          err instanceof Error
-            ? `Erro ao salvar comissões, bonificações e metas: ${err.message}`
-            : 'Não foi possível salvar comissões, bonificações e metas no Firebase.';
+        const code = String((err as { code?: string })?.code || '');
+        const approxBytes = (() => {
+          try {
+            return new Blob([JSON.stringify(payload)]).size;
+          } catch {
+            return JSON.stringify(payload).length;
+          }
+        })();
+        console.error('[TabComissoes] Falha ao salvar internal_config/comissoes_bonificacoes', {
+          code,
+          approxBytes,
+          keys: Object.keys(payload),
+          metasConsultorCount: Object.keys(payload.metasPorConsultor).length,
+          metasTecnicoCount: Object.keys(payload.metasPorTecnico).length,
+          bonifCount: payload.bonificacoesProdutos.length,
+          bonifTecCount: payload.bonificacoesProdutosTecnico.length,
+          emailVerified: Boolean(fbUser.emailVerified),
+          hasEmail: Boolean(fbUser.email),
+        });
+
+        let msg: string;
+        if (code === 'permission-denied') {
+          msg = fbUser.emailVerified
+            ? `Permissão negada ao salvar comissões (${approxBytes} bytes). Confirme se sua conta está ativa como Gestor/Admin na Equipe Autorizada e se as regras foram publicadas.`
+            : 'Permissão negada ao salvar comissões: sua sessão Firebase não está com e-mail verificado. Saia e entre novamente pelo login Google autorizado (Gestor/Admin).';
+        } else if (err instanceof Error) {
+          msg = `Erro ao salvar comissões, bonificações e metas: ${err.message}`;
+        } else {
+          msg = 'Não foi possível salvar comissões, bonificações e metas no Firebase.';
+        }
         setStatusMsg(msg);
         if (isAuto) onAutoSaveError?.(msg);
         else onToast('error', msg);
@@ -501,14 +697,28 @@ export function TabComissoes({
     [autoSaveEnabled, persistConfig]
   );
 
-  const canonicalConsultants = useMemo(
+  const allCanonicalConsultants = useMemo(
     () =>
       buildCanonicalConsultants(
         staffProfiles,
-        [...knownConsultants, ...Object.keys(cfg.metasPorConsultor || {})],
+        [
+          ...knownConsultants,
+          ...(cfg.consultoresAdicionados || []),
+          ...Object.keys(cfg.metasPorConsultor || {}),
+        ],
         { includePrimaryDefaults: true }
       ),
-    [staffProfiles, knownConsultants, cfg.metasPorConsultor]
+    [staffProfiles, knownConsultants, cfg.consultoresAdicionados, cfg.metasPorConsultor]
+  );
+
+  const canonicalConsultants = useMemo(
+    () => allCanonicalConsultants.filter((c) => !isPersonExcluded(c, cfg.consultoresExcluidos)),
+    [allCanonicalConsultants, cfg.consultoresExcluidos]
+  );
+
+  const excludedConsultants = useMemo(
+    () => allCanonicalConsultants.filter((c) => isPersonExcluded(c, cfg.consultoresExcluidos)),
+    [allCanonicalConsultants, cfg.consultoresExcluidos]
   );
 
   const otherConsultants = useMemo(
@@ -524,34 +734,246 @@ export function TabComissoes({
     [canonicalConsultants, showOtherConsultants]
   );
 
-  const canonicalTecnicos = useMemo(
+  const allCanonicalTecnicos = useMemo(
     () =>
       buildCanonicalTecnicos(staffProfiles, [
         ...knownTecnicos,
+        ...(cfg.tecnicosAdicionados || []),
         ...Object.keys(cfg.metasPorTecnico || {}),
       ]),
-    [staffProfiles, knownTecnicos, cfg.metasPorTecnico]
+    [staffProfiles, knownTecnicos, cfg.tecnicosAdicionados, cfg.metasPorTecnico]
+  );
+
+  const canonicalTecnicos = useMemo(
+    () => allCanonicalTecnicos.filter((t) => !isPersonExcluded(t, cfg.tecnicosExcluidos)),
+    [allCanonicalTecnicos, cfg.tecnicosExcluidos]
+  );
+
+  const excludedTecnicos = useMemo(
+    () => allCanonicalTecnicos.filter((t) => isPersonExcluded(t, cfg.tecnicosExcluidos)),
+    [allCanonicalTecnicos, cfg.tecnicosExcluidos]
   );
 
   const handleAddConsultant = () => {
-    const clean = newConsultorInput.trim();
+    const clean = newConsultorInput.trim().slice(0, 120);
     const norm = normalizeKey(clean);
-    if (!norm) return;
+    if (!norm) {
+      onToast('error', 'Informe o nome do consultor.');
+      return;
+    }
+    const matched = allCanonicalConsultants.find(
+      (c) => c.key === norm || c.aliases.includes(norm)
+    );
+    const targetKey = matched ? matched.key : norm;
+    const targetAliases = new Set([norm, targetKey, ...(matched?.aliases || [])]);
+    const salario = parseNullableNonNeg(newConsultorSalario);
+    const metaPecas = parseNullableNonNeg(newConsultorMetaPecas);
+    const metaMaoObra = parseNullableNonNeg(newConsultorMetaMO);
+
     setKnownConsultants((prev) =>
       prev.some((p) => normalizeKey(p) === norm) ? prev : [...prev, clean]
     );
-    setShowOtherConsultants(true);
+    updateCfg((prev) => {
+      const nextAdded = sanitizeNameList([...(prev.consultoresAdicionados || []), clean]);
+      const nextExcluded = sanitizeExcludedKeyList(prev.consultoresExcluidos).filter(
+        (k) => !targetAliases.has(k)
+      );
+      const nextMetas = { ...(prev.metasPorConsultor || {}) };
+      if (salario != null || metaPecas != null || metaMaoObra != null) {
+        nextMetas[targetKey] = {
+          salario: salario ?? nextMetas[targetKey]?.salario ?? null,
+          metaPecas: metaPecas ?? nextMetas[targetKey]?.metaPecas ?? null,
+          metaMaoObra: metaMaoObra ?? nextMetas[targetKey]?.metaMaoObra ?? null,
+        };
+      }
+      return {
+        ...prev,
+        consultoresAdicionados: nextAdded,
+        consultoresExcluidos: nextExcluded,
+        metasPorConsultor: nextMetas,
+      };
+    });
+    if (!matched?.isPrimary) setShowOtherConsultants(true);
     setNewConsultorInput('');
+    setNewConsultorSalario('');
+    setNewConsultorMetaPecas('');
+    setNewConsultorMetaMO('');
+    setNewConsultorOpen(false);
+    onToast('success', `Consultor "${matched?.label || clean}" adicionado à lista ativa.`);
   };
 
-  const handleAddTecnico = () => {
-    const clean = newTecnicoInput.trim();
+  const handleRemoveConsultant = (c: CanonicalConsultant) => {
+    const aliasSet = new Set([c.key, ...c.aliases]);
+    updateCfg((prev) => ({
+      ...prev,
+      consultoresAdicionados: sanitizeNameList(prev.consultoresAdicionados).filter(
+        (n) => !aliasSet.has(normalizeKey(n))
+      ),
+      consultoresExcluidos: sanitizeExcludedKeyList([...(prev.consultoresExcluidos || []), c.key]),
+    }));
+    onToast(
+      'success',
+      `"${c.label}" saiu da lista ativa de comissões. Histórico e vendas importadas foram mantidos — clique em Adicionar consultor para readicionar.`
+    );
+  };
+
+  const handlePickNewTecnicoPhoto = async (file: File) => {
+    setNewTecnicoPhotoBusy(true);
+    try {
+      const res = await compressTecnicoPhotoFile(file);
+      if (!res.ok) {
+        onToast('error', res.error);
+        return;
+      }
+      setNewTecnicoPhoto({ mimeType: res.mimeType, dataUrl: res.dataUrl });
+    } finally {
+      setNewTecnicoPhotoBusy(false);
+    }
+  };
+
+  const handleAddTecnico = async () => {
+    const clean = newTecnicoInput.trim().slice(0, 120);
     const norm = normalizeKey(clean);
-    if (!norm) return;
+    if (!norm) {
+      onToast('error', 'Informe o nome do técnico.');
+      return;
+    }
+    const matched = allCanonicalTecnicos.find((t) => t.key === norm || t.aliases.includes(norm));
+    const targetKey = matched ? matched.key : norm;
+    const targetLabel = matched ? matched.label : clean;
+    const targetAliases = new Set([norm, targetKey, ...(matched?.aliases || [])]);
+    const salario = parseNullableNonNeg(newTecnicoSalario);
+    const metaPecas = parseNullableNonNeg(newTecnicoMetaPecas);
+    const metaMaoObra = parseNullableNonNeg(newTecnicoMetaMO);
+
     setKnownTecnicos((prev) =>
       prev.some((p) => normalizeKey(p) === norm) ? prev : [...prev, clean]
     );
+    updateCfg((prev) => {
+      const nextAdded = sanitizeNameList([...(prev.tecnicosAdicionados || []), clean]);
+      const nextExcluded = sanitizeExcludedKeyList(prev.tecnicosExcluidos).filter(
+        (k) => !targetAliases.has(k)
+      );
+      const nextMetas = { ...(prev.metasPorTecnico || {}) };
+      if (salario != null || metaPecas != null || metaMaoObra != null) {
+        nextMetas[targetKey] = {
+          salario: salario ?? nextMetas[targetKey]?.salario ?? null,
+          metaPecas: metaPecas ?? nextMetas[targetKey]?.metaPecas ?? null,
+          metaMaoObra: metaMaoObra ?? nextMetas[targetKey]?.metaMaoObra ?? null,
+        };
+      }
+      return {
+        ...prev,
+        tecnicosAdicionados: nextAdded,
+        tecnicosExcluidos: nextExcluded,
+        metasPorTecnico: nextMetas,
+      };
+    });
+
+    if (newTecnicoPhoto) {
+      try {
+        const saved = await saveTecnicoPhoto({
+          techKey: targetKey,
+          name: targetLabel,
+          mimeType: newTecnicoPhoto.mimeType,
+          dataUrl: newTecnicoPhoto.dataUrl,
+          currentUserName: currentUser?.name,
+        });
+        setTecnicoPhotos((prev) => [
+          ...prev.filter((p) => p.photoId !== saved.photoId),
+          saved,
+        ]);
+      } catch (err) {
+        onToast(
+          'error',
+          err instanceof Error
+            ? `Técnico adicionado, mas não foi possível salvar a foto: ${err.message}`
+            : 'Técnico adicionado, mas não foi possível salvar a foto.'
+        );
+      }
+    }
+
     setNewTecnicoInput('');
+    setNewTecnicoSalario('');
+    setNewTecnicoMetaPecas('');
+    setNewTecnicoMetaMO('');
+    setNewTecnicoPhoto(null);
+    setNewTecnicoOpen(false);
+    onToast('success', `Técnico "${targetLabel}" adicionado à lista ativa.`);
+  };
+
+  const handleRemoveTecnico = (t: CanonicalConsultant) => {
+    const aliasSet = new Set([t.key, ...t.aliases]);
+    updateCfg((prev) => ({
+      ...prev,
+      tecnicosAdicionados: sanitizeNameList(prev.tecnicosAdicionados).filter(
+        (n) => !aliasSet.has(normalizeKey(n))
+      ),
+      tecnicosExcluidos: sanitizeExcludedKeyList([...(prev.tecnicosExcluidos || []), t.key]),
+    }));
+    onToast(
+      'success',
+      `"${t.label}" saiu da lista ativa de comissões. Histórico e vendas importadas foram mantidos — clique em Adicionar técnico para readicionar.`
+    );
+  };
+
+  const handleUploadTecnicoPhoto = async (c: CanonicalConsultant, file: File) => {
+    if (!hasFirebaseStaffSession(auth.currentUser)) {
+      onToast(
+        'error',
+        'Conecte o login Firebase (Gestor/Admin) para salvar fotos de técnicos.'
+      );
+      return;
+    }
+    setUploadingPhotoKey(c.key);
+    try {
+      const compressed = await compressTecnicoPhotoFile(file);
+      if (!compressed.ok) {
+        onToast('error', compressed.error);
+        return;
+      }
+      const saved = await saveTecnicoPhoto({
+        techKey: c.key,
+        name: c.label,
+        mimeType: compressed.mimeType,
+        dataUrl: compressed.dataUrl,
+        currentUserName: currentUser?.name,
+      });
+      setTecnicoPhotos((prev) => [...prev.filter((p) => p.photoId !== saved.photoId), saved]);
+      onToast('success', `Foto interna de "${c.label}" atualizada.`);
+    } catch (err) {
+      const code = String((err as { code?: string })?.code || '');
+      onToast(
+        'error',
+        code === 'permission-denied'
+          ? 'Sem permissão para salvar foto do técnico. Confirme login Google (Gestor/Admin) e regras publicadas.'
+          : err instanceof Error
+            ? `Erro ao salvar foto de "${c.label}": ${err.message}`
+            : `Não foi possível salvar a foto de "${c.label}".`
+      );
+    } finally {
+      setUploadingPhotoKey(null);
+    }
+  };
+
+  const handleRemoveTecnicoPhoto = async (c: CanonicalConsultant) => {
+    setUploadingPhotoKey(c.key);
+    try {
+      await deleteTecnicoPhoto({ techKey: c.key, name: c.label, aliases: c.aliases });
+      setTecnicoPhotos((prev) =>
+        prev.filter((p) => normalizeKey(p.techKey) !== c.key && normalizeKey(p.name) !== c.key)
+      );
+      onToast('success', `Foto interna de "${c.label}" removida.`);
+    } catch (err) {
+      onToast(
+        'error',
+        err instanceof Error
+          ? `Erro ao remover foto: ${err.message}`
+          : 'Não foi possível remover a foto do técnico.'
+      );
+    } finally {
+      setUploadingPhotoKey(null);
+    }
   };
 
   const updatePersonMeta = (
@@ -736,7 +1158,7 @@ export function TabComissoes({
           <div>
             <h3 className="font-display text-sm font-bold text-ink">Metas por consultor</h3>
             <p className="text-xs text-ink-muted">
-              Salário (em branco usa o padrão {fmtBRL(cfg.salarioAtual ?? SALARIO_PADRAO_DEFAULT)}), meta de peças, meta de mão de obra e meta total no mesmo card.
+              Salário (em branco usa o padrão {fmtBRL(cfg.salarioAtual ?? SALARIO_PADRAO_DEFAULT)}), meta de peças, meta de mão de obra e meta total no mesmo card. Fotos vêm da Equipe Autorizada.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -752,33 +1174,101 @@ export function TabComissoes({
                   : 'Mostrar outros consultores'}
               </button>
             )}
-            <input
-              type="text"
-              value={newConsultorInput}
-              onChange={(e) => setNewConsultorInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  handleAddConsultant();
-                }
-              }}
-              placeholder="Adicionar consultor..."
-              className="w-44 rounded-xl border border-border bg-card px-3 py-1.5 text-xs text-ink focus:border-brand focus:outline-none"
-            />
             <button
               type="button"
-              onClick={handleAddConsultant}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-semibold text-ink hover:bg-surface-neutral"
+              onClick={() => setNewConsultorOpen((prev) => !prev)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-semibold text-ink transition-colors hover:border-brand hover:text-brand-text"
             >
-              <Plus className="h-3.5 w-3.5 text-brand-text" />
-              Incluir
+              <UserPlus className="h-3.5 w-3.5 text-brand-text" />
+              {newConsultorOpen ? 'Fechar' : 'Adicionar consultor'}
             </button>
           </div>
         </div>
 
+        {newConsultorOpen && (
+          <div className="mt-3 rounded-xl border border-brand/30 bg-surface p-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+              <label className="block text-[11px] font-semibold text-ink-muted sm:col-span-2">
+                <span>Nome do consultor *</span>
+                <input
+                  type="text"
+                  value={newConsultorInput}
+                  onChange={(e) => setNewConsultorInput(e.target.value)}
+                  placeholder="Ex.: Maria Souza"
+                  className="mt-1 w-full rounded-lg border border-border bg-card px-3 py-1.5 text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </label>
+              <label className="block text-[11px] font-semibold text-ink-muted">
+                <span>Salário (R$)</span>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={newConsultorSalario}
+                  onChange={(e) => setNewConsultorSalario(e.target.value)}
+                  placeholder={`Padrão ${cfg.salarioAtual ?? SALARIO_PADRAO_DEFAULT}`}
+                  className="mt-1 w-full rounded-lg border border-border bg-card px-3 py-1.5 text-xs text-ink tabular-nums focus:border-brand focus:outline-none"
+                />
+              </label>
+              <div className="hidden sm:block" />
+              <label className="block text-[11px] font-semibold text-ink-muted">
+                <span>Meta de peças (R$)</span>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={newConsultorMetaPecas}
+                  onChange={(e) => setNewConsultorMetaPecas(e.target.value)}
+                  placeholder="em branco"
+                  className="mt-1 w-full rounded-lg border border-border bg-card px-3 py-1.5 text-xs text-ink tabular-nums focus:border-brand focus:outline-none"
+                />
+              </label>
+              <label className="block text-[11px] font-semibold text-ink-muted">
+                <span>Meta de mão de obra (R$)</span>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={newConsultorMetaMO}
+                  onChange={(e) => setNewConsultorMetaMO(e.target.value)}
+                  placeholder="em branco"
+                  className="mt-1 w-full rounded-lg border border-border bg-card px-3 py-1.5 text-xs text-ink tabular-nums focus:border-brand focus:outline-none"
+                />
+              </label>
+              <div className="flex items-end gap-2 sm:col-span-2">
+                <button
+                  type="button"
+                  onClick={handleAddConsultant}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3.5 py-1.5 text-xs font-bold text-on-brand hover:bg-brand-hover"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Confirmar inclusão
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewConsultorOpen(false)}
+                  className="cursor-pointer rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold text-ink-muted hover:text-ink"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {excludedConsultants.length > 0 && (
+          <p className="mt-2.5 text-[11px] text-ink-muted">
+            Removido(s) da lista ativa (histórico preservado):{' '}
+            <strong className="text-ink">
+              {excludedConsultants.map((c) => c.label).join(', ')}
+            </strong>
+            . Use &ldquo;Adicionar consultor&rdquo; para readicionar.
+          </p>
+        )}
+
         {visibleConsultants.length === 0 ? (
           <p className="mt-3 text-xs text-ink-muted">
-            Nenhum consultor encontrado ainda nas importações ou Equipe. Adicione manualmente acima caso deseje.
+            Nenhum consultor ativo no momento. Clique em &ldquo;Adicionar consultor&rdquo; acima para incluir.
           </p>
         ) : (
           <MetaCardsGrid
@@ -789,6 +1279,7 @@ export function TabComissoes({
             onUpdateField={(key, aliases, field, raw) =>
               updatePersonMeta('metasPorConsultor', key, aliases, field, raw)
             }
+            onRequestRemovePerson={handleRemoveConsultant}
           />
         )}
       </div>
@@ -799,37 +1290,154 @@ export function TabComissoes({
           <div>
             <h3 className="font-display text-sm font-bold text-ink">Metas por técnico</h3>
             <p className="text-xs text-ink-muted">
-              Técnicos carregados dos relatórios e da Equipe. Salário (em branco usa o padrão {fmtBRL(cfg.salarioAtual ?? SALARIO_PADRAO_DEFAULT)}) e metas individuais começando em branco.
+              Técnicos carregados dos relatórios e da Equipe. Cadastre ou troque a foto interna direto no card (sem criar login) — ela aparece em Relatórios e telas internas. Salário em branco usa o padrão {fmtBRL(cfg.salarioAtual ?? SALARIO_PADRAO_DEFAULT)}.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="text"
-              value={newTecnicoInput}
-              onChange={(e) => setNewTecnicoInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  handleAddTecnico();
-                }
-              }}
-              placeholder="Adicionar técnico..."
-              className="w-44 rounded-xl border border-border bg-card px-3 py-1.5 text-xs text-ink focus:border-brand focus:outline-none"
-            />
             <button
               type="button"
-              onClick={handleAddTecnico}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-semibold text-ink hover:bg-surface-neutral"
+              onClick={() => setNewTecnicoOpen((prev) => !prev)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-semibold text-ink transition-colors hover:border-brand hover:text-brand-text"
             >
-              <Plus className="h-3.5 w-3.5 text-brand-text" />
-              Incluir
+              <UserPlus className="h-3.5 w-3.5 text-brand-text" />
+              {newTecnicoOpen ? 'Fechar' : 'Adicionar técnico'}
             </button>
           </div>
         </div>
 
+        {newTecnicoOpen && (
+          <div className="mt-3 rounded-xl border border-brand/30 bg-surface p-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+              <label className="block text-[11px] font-semibold text-ink-muted sm:col-span-2">
+                <span>Nome do técnico *</span>
+                <input
+                  type="text"
+                  value={newTecnicoInput}
+                  onChange={(e) => setNewTecnicoInput(e.target.value)}
+                  placeholder="Ex.: João da Oficina"
+                  className="mt-1 w-full rounded-lg border border-border bg-card px-3 py-1.5 text-xs text-ink focus:border-brand focus:outline-none"
+                />
+              </label>
+              <label className="block text-[11px] font-semibold text-ink-muted">
+                <span>Salário (R$)</span>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={newTecnicoSalario}
+                  onChange={(e) => setNewTecnicoSalario(e.target.value)}
+                  placeholder={`Padrão ${cfg.salarioAtual ?? SALARIO_PADRAO_DEFAULT}`}
+                  className="mt-1 w-full rounded-lg border border-border bg-card px-3 py-1.5 text-xs text-ink tabular-nums focus:border-brand focus:outline-none"
+                />
+              </label>
+              <div className="flex flex-col justify-end">
+                <span className="text-[11px] font-semibold text-ink-muted">Foto interna (opcional)</span>
+                <div className="mt-1 flex items-center gap-2">
+                  <input
+                    id="new-tecnico-photo-input"
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="sr-only"
+                    disabled={newTecnicoPhotoBusy}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (file) void handlePickNewTecnicoPhoto(file);
+                    }}
+                  />
+                  {newTecnicoPhoto && (
+                    <img
+                      src={newTecnicoPhoto.dataUrl}
+                      alt="Prévia da foto do técnico"
+                      className="h-8 w-8 rounded-full border border-border object-cover"
+                    />
+                  )}
+                  <label
+                    htmlFor="new-tecnico-photo-input"
+                    className={`inline-flex cursor-pointer items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1.5 text-[11px] font-semibold text-ink hover:border-brand hover:text-brand-text ${
+                      newTecnicoPhotoBusy ? 'pointer-events-none opacity-60' : ''
+                    }`}
+                  >
+                    <Camera className="h-3.5 w-3.5 text-brand-text" />
+                    {newTecnicoPhotoBusy
+                      ? 'Processando...'
+                      : newTecnicoPhoto
+                        ? 'Trocar'
+                        : 'Escolher foto'}
+                  </label>
+                  {newTecnicoPhoto && (
+                    <button
+                      type="button"
+                      onClick={() => setNewTecnicoPhoto(null)}
+                      className="cursor-pointer rounded-lg p-1 text-ink-muted hover:text-brand-text"
+                      aria-label="Limpar foto selecionada"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+              <label className="block text-[11px] font-semibold text-ink-muted">
+                <span>Meta de peças (R$)</span>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={newTecnicoMetaPecas}
+                  onChange={(e) => setNewTecnicoMetaPecas(e.target.value)}
+                  placeholder="em branco"
+                  className="mt-1 w-full rounded-lg border border-border bg-card px-3 py-1.5 text-xs text-ink tabular-nums focus:border-brand focus:outline-none"
+                />
+              </label>
+              <label className="block text-[11px] font-semibold text-ink-muted">
+                <span>Meta de mão de obra (R$)</span>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={newTecnicoMetaMO}
+                  onChange={(e) => setNewTecnicoMetaMO(e.target.value)}
+                  placeholder="em branco"
+                  className="mt-1 w-full rounded-lg border border-border bg-card px-3 py-1.5 text-xs text-ink tabular-nums focus:border-brand focus:outline-none"
+                />
+              </label>
+              <div className="flex items-end gap-2 sm:col-span-2">
+                <button
+                  type="button"
+                  onClick={() => void handleAddTecnico()}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-brand px-3.5 py-1.5 text-xs font-bold text-on-brand hover:bg-brand-hover"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Confirmar inclusão
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewTecnicoOpen(false);
+                    setNewTecnicoPhoto(null);
+                  }}
+                  className="cursor-pointer rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-semibold text-ink-muted hover:text-ink"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {excludedTecnicos.length > 0 && (
+          <p className="mt-2.5 text-[11px] text-ink-muted">
+            Removido(s) da lista ativa (histórico preservado):{' '}
+            <strong className="text-ink">
+              {excludedTecnicos.map((t) => t.label).join(', ')}
+            </strong>
+            . Use &ldquo;Adicionar técnico&rdquo; para readicionar.
+          </p>
+        )}
+
         {canonicalTecnicos.length === 0 ? (
           <p className="mt-3 text-xs text-ink-muted">
-            Nenhum técnico encontrado ainda nos relatórios ou Equipe. Adicione manualmente acima caso deseje.
+            Nenhum técnico ativo encontrado ainda nos relatórios ou Equipe. Clique em &ldquo;Adicionar técnico&rdquo; acima para incluir.
           </p>
         ) : (
           <MetaCardsGrid
@@ -840,6 +1448,12 @@ export function TabComissoes({
             onUpdateField={(key, aliases, field, raw) =>
               updatePersonMeta('metasPorTecnico', key, aliases, field, raw)
             }
+            isTecnico
+            tecnicoPhotos={tecnicoPhotos}
+            uploadingPhotoKey={uploadingPhotoKey}
+            onUploadPhoto={(c, file) => void handleUploadTecnicoPhoto(c, file)}
+            onRemovePhoto={(c) => void handleRemoveTecnicoPhoto(c)}
+            onRequestRemovePerson={handleRemoveTecnico}
           />
         )}
       </div>

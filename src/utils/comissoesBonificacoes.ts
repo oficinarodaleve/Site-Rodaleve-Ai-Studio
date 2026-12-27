@@ -11,6 +11,10 @@ export interface ComissoesConfig {
   salarioAtual: number | null;
   metasPorConsultor: Record<string, MetaConsultor>;
   metasPorTecnico: Record<string, MetaConsultor>;
+  consultoresAdicionados: string[];
+  tecnicosAdicionados: string[];
+  consultoresExcluidos: string[];
+  tecnicosExcluidos: string[];
   percentuaisPecas: PercentuaisFaixa;
   percentuaisMaoObra: PercentuaisFaixa;
   percentuaisPecasTecnico: PercentuaisFaixa;
@@ -75,6 +79,10 @@ export const defaultComissoesConfig = (): ComissoesConfig => ({
   salarioAtual: SALARIO_PADRAO_DEFAULT,
   metasPorConsultor: {},
   metasPorTecnico: {},
+  consultoresAdicionados: [],
+  tecnicosAdicionados: [],
+  consultoresExcluidos: [],
+  tecnicosExcluidos: [],
   percentuaisPecas: { semBater: null, batendo: null, acima10: null },
   percentuaisMaoObra: { semBater: null, batendo: null, acima10: null },
   percentuaisPecasTecnico: { semBater: null, batendo: null, acima10: null },
@@ -162,6 +170,60 @@ export const sanitizeMetasPorConsultor = (raw: unknown): Record<string, MetaCons
   return result;
 };
 
+export const sanitizeNameList = (raw: unknown, max = 200): string[] => {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const clean = String(item ?? '').trim().slice(0, 120);
+    const key = normalizeKey(clean);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= max) break;
+  }
+  return out;
+};
+
+export const sanitizeExcludedKeyList = (raw: unknown, max = 200): string[] => {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const key = normalizeKey(item).slice(0, 120);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(key);
+    if (out.length >= max) break;
+  }
+  return out;
+};
+
+export const isPersonExcluded = (
+  person: { key: string; aliases?: string[] },
+  excludedKeys: string[] | undefined
+): boolean => {
+  if (!excludedKeys || excludedKeys.length === 0) return false;
+  const excludedSet = new Set(excludedKeys.map((k) => normalizeKey(k)).filter(Boolean));
+  if (excludedSet.size === 0) return false;
+  const personKey = normalizeKey(person.key);
+  if (personKey && excludedSet.has(personKey)) return true;
+  for (const alias of person.aliases || []) {
+    const normAlias = normalizeKey(alias);
+    if (normAlias && excludedSet.has(normAlias)) return true;
+  }
+  return false;
+};
+
+export const deriveTecnicoPhotoId = (nameOrKey: string): string => {
+  const norm = normalizeKey(nameOrKey)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 110);
+  return norm ? `tec_${norm}` : 'tec_sem_nome';
+};
+
 /** Mescla o documento salvo ignorando campos legados (salários separados antigos, metas globais, extras Staff/Pro Honda). */
 export const mergeComissoesConfig = (raw: unknown): ComissoesConfig => {
   const d = defaultComissoesConfig();
@@ -172,6 +234,10 @@ export const mergeComissoesConfig = (raw: unknown): ComissoesConfig => {
     salarioAtual: toNullableNumberWithDefault(obj.salarioAtual, SALARIO_PADRAO_DEFAULT),
     metasPorConsultor: sanitizeMetasPorConsultor(obj.metasPorConsultor),
     metasPorTecnico: sanitizeMetasPorConsultor(obj.metasPorTecnico),
+    consultoresAdicionados: sanitizeNameList(obj.consultoresAdicionados),
+    tecnicosAdicionados: sanitizeNameList(obj.tecnicosAdicionados),
+    consultoresExcluidos: sanitizeExcludedKeyList(obj.consultoresExcluidos),
+    tecnicosExcluidos: sanitizeExcludedKeyList(obj.tecnicosExcluidos),
     percentuaisPecas: sanitizePercentuais(obj.percentuaisPecas, d.percentuaisPecas),
     percentuaisMaoObra: sanitizePercentuais(obj.percentuaisMaoObra, d.percentuaisMaoObra),
     percentuaisPecasTecnico: sanitizePercentuais(

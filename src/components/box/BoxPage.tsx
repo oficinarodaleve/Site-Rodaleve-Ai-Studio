@@ -59,6 +59,7 @@ import {
   hasFirebaseStaffSession,
   subscribeStaffProfiles,
 } from "../../lib/staffProfiles";
+import { subscribeTecnicoPhotos } from "../../lib/tecnicoPhotos";
 import {
   loadSharedTabImportState,
   migrateLocalImportsToFirestore,
@@ -988,10 +989,14 @@ export function BoxPage({
     return () => unsubAuth();
   }, []);
 
-  // Mantém aliases do Microwork sincronizados ao vivo para consultores
+  // Mantém aliases do Microwork e fotos internas dos técnicos sincronizados ao vivo
   useEffect(() => {
-    if (!firebaseSignedIn || !effectiveAuthUser) return;
-    return subscribeStaffProfiles((profiles) => {
+    if (!firebaseSignedIn) return;
+    const unsubTecPhotos = subscribeTecnicoPhotos(() => undefined);
+    if (!effectiveAuthUser) {
+      return () => unsubTecPhotos();
+    }
+    const unsubProfiles = subscribeStaffProfiles((profiles) => {
       const myMatch = findMatchingStaffProfile(profiles, {
         uid: auth.currentUser?.uid || undefined,
         email: auth.currentUser?.email || effectiveAuthUser.email,
@@ -1020,6 +1025,10 @@ export function BoxPage({
         );
       }
     });
+    return () => {
+      unsubProfiles();
+      unsubTecPhotos();
+    };
   }, [firebaseSignedIn, effectiveAuthUser?.email, effectiveAuthUser?.username]);
 
   // 3. Migração automática + carregamento inicial + listener em tempo real no Firestore

@@ -366,6 +366,25 @@ service cloud.firestore {
         && (data.updatedAt is timestamp || data.updatedAt is string);
     }
 
+    function isValidInternalTecnicoPhoto(data, photoId) {
+      return data.keys().hasAll([
+          'photoId', 'techKey', 'name', 'mime_type', 'data_url',
+          'updatedByUid', 'updatedByName', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'photoId', 'techKey', 'name', 'mime_type', 'data_url',
+          'updatedByUid', 'updatedByName', 'updatedAt'
+        ])
+        && data.photoId is string && data.photoId == photoId && isValidId(data.photoId)
+        && data.techKey is string && data.techKey.size() >= 1 && data.techKey.size() <= 120
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.mime_type in ['image/png', 'image/jpeg', 'image/webp']
+        && data.data_url is string && data.data_url.size() >= 1 && data.data_url.size() <= 250000
+        && data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128
+        && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120
+        && (data.updatedAt is timestamp || data.updatedAt is string);
+    }
+
     function isValidInternalConfig(data, configId) {
       return (
         (
@@ -383,27 +402,36 @@ service cloud.firestore {
           && data.keys().hasOnly([
             'configId', 'salarioAtual', 'salariosPorConsultor', 'metaPecas', 'metaMaoObra',
             'metasPorConsultor', 'metasPorTecnico',
+            'consultoresAdicionados', 'tecnicosAdicionados',
+            'consultoresExcluidos', 'tecnicosExcluidos',
             'percentuaisPecas', 'percentuaisMaoObra',
             'percentuaisPecasTecnico', 'percentuaisMaoObraTecnico',
             'dsrPercentual', 'bonificacoesProdutos', 'bonificacoesProdutosTecnico',
-            'extraPneus', 'extraAcessorios', 'updatedByUid', 'updatedByName', 'updatedAt'
+            'extraPneus', 'extraAcessorios', 'extraStaff', 'extraProHonda',
+            'updatedByUid', 'updatedByName', 'updatedAt'
           ])
           && data.configId is string && data.configId == configId
           && (!('salarioAtual' in data) || data.salarioAtual == null || (data.salarioAtual is number && data.salarioAtual >= 0 && data.salarioAtual <= 1000000))
-          && (!('salariosPorConsultor' in data) || (data.salariosPorConsultor is map && data.salariosPorConsultor.size() <= 100))
+          && (!('salariosPorConsultor' in data) || data.salariosPorConsultor == null || (data.salariosPorConsultor is map && data.salariosPorConsultor.size() <= 200))
           && (!('metaPecas' in data) || data.metaPecas == null || (data.metaPecas is number && data.metaPecas >= 0 && data.metaPecas <= 100000000))
           && (!('metaMaoObra' in data) || data.metaMaoObra == null || (data.metaMaoObra is number && data.metaMaoObra >= 0 && data.metaMaoObra <= 100000000))
-          && (!('metasPorConsultor' in data) || (data.metasPorConsultor is map && data.metasPorConsultor.size() <= 200))
-          && (!('metasPorTecnico' in data) || (data.metasPorTecnico is map && data.metasPorTecnico.size() <= 200))
-          && (!('percentuaisPecas' in data) || (data.percentuaisPecas is map && data.percentuaisPecas.size() <= 10))
-          && (!('percentuaisMaoObra' in data) || (data.percentuaisMaoObra is map && data.percentuaisMaoObra.size() <= 10))
-          && (!('percentuaisPecasTecnico' in data) || (data.percentuaisPecasTecnico is map && data.percentuaisPecasTecnico.size() <= 10))
-          && (!('percentuaisMaoObraTecnico' in data) || (data.percentuaisMaoObraTecnico is map && data.percentuaisMaoObraTecnico.size() <= 10))
+          && (!('metasPorConsultor' in data) || data.metasPorConsultor == null || (data.metasPorConsultor is map && data.metasPorConsultor.size() <= 500))
+          && (!('metasPorTecnico' in data) || data.metasPorTecnico == null || (data.metasPorTecnico is map && data.metasPorTecnico.size() <= 500))
+          && (!('consultoresAdicionados' in data) || (data.consultoresAdicionados is list && data.consultoresAdicionados.size() <= 200))
+          && (!('tecnicosAdicionados' in data) || (data.tecnicosAdicionados is list && data.tecnicosAdicionados.size() <= 200))
+          && (!('consultoresExcluidos' in data) || (data.consultoresExcluidos is list && data.consultoresExcluidos.size() <= 200))
+          && (!('tecnicosExcluidos' in data) || (data.tecnicosExcluidos is list && data.tecnicosExcluidos.size() <= 200))
+          && (!('percentuaisPecas' in data) || data.percentuaisPecas == null || (data.percentuaisPecas is map && data.percentuaisPecas.size() <= 10))
+          && (!('percentuaisMaoObra' in data) || data.percentuaisMaoObra == null || (data.percentuaisMaoObra is map && data.percentuaisMaoObra.size() <= 10))
+          && (!('percentuaisPecasTecnico' in data) || data.percentuaisPecasTecnico == null || (data.percentuaisPecasTecnico is map && data.percentuaisPecasTecnico.size() <= 10))
+          && (!('percentuaisMaoObraTecnico' in data) || data.percentuaisMaoObraTecnico == null || (data.percentuaisMaoObraTecnico is map && data.percentuaisMaoObraTecnico.size() <= 10))
           && (!('dsrPercentual' in data) || data.dsrPercentual == null || (data.dsrPercentual is number && data.dsrPercentual >= 0 && data.dsrPercentual <= 200))
-          && (!('bonificacoesProdutos' in data) || (data.bonificacoesProdutos is list && data.bonificacoesProdutos.size() <= 500))
-          && (!('bonificacoesProdutosTecnico' in data) || (data.bonificacoesProdutosTecnico is list && data.bonificacoesProdutosTecnico.size() <= 500))
-          && (!('extraPneus' in data) || (data.extraPneus is map && data.extraPneus.size() <= 10))
-          && (!('extraAcessorios' in data) || (data.extraAcessorios is map && data.extraAcessorios.size() <= 10))
+          && (!('bonificacoesProdutos' in data) || (data.bonificacoesProdutos is list && data.bonificacoesProdutos.size() <= 1000))
+          && (!('bonificacoesProdutosTecnico' in data) || (data.bonificacoesProdutosTecnico is list && data.bonificacoesProdutosTecnico.size() <= 1000))
+          && (!('extraPneus' in data) || data.extraPneus == null || (data.extraPneus is map && data.extraPneus.size() <= 10))
+          && (!('extraAcessorios' in data) || data.extraAcessorios == null || (data.extraAcessorios is map && data.extraAcessorios.size() <= 10))
+          && (!('extraStaff' in data) || data.extraStaff == null || (data.extraStaff is map && data.extraStaff.size() <= 10))
+          && (!('extraProHonda' in data) || data.extraProHonda == null || (data.extraProHonda is map && data.extraProHonda.size() <= 10))
           && (!('updatedByUid' in data) || (data.updatedByUid is string && data.updatedByUid.size() <= 128))
           && (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() <= 120))
           && (data.updatedAt is timestamp || data.updatedAt is string)
@@ -860,6 +888,16 @@ service cloud.firestore {
         && isValidInternalConfig(incoming(), configId)
         && (incoming().updatedAt is timestamp || incoming().updatedAt is string);
       allow delete: if isAdmin() && isValidId(configId);
+    }
+
+    match /internal_tecnico_photos/{photoId} {
+      allow get: if isAuthorizedStaff() && isValidId(photoId);
+      allow list: if isAuthorizedStaff();
+      allow create, update: if isGestorOrAdmin()
+        && isValidId(photoId)
+        && isValidInternalTecnicoPhoto(incoming(), photoId)
+        && incoming().updatedByUid == request.auth.uid;
+      allow delete: if isValidId(photoId) && isGestorOrAdmin();
     }
 
     match /history_access_requests/{requestId} {

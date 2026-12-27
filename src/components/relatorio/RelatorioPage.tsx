@@ -72,6 +72,7 @@ import {
   hasFirebaseStaffSession,
   subscribeStaffProfiles,
 } from "../../lib/staffProfiles";
+import { subscribeTecnicoPhotos } from "../../lib/tecnicoPhotos";
 import {
   loadSharedTabImportState,
   migrateLocalImportsToFirestore,
@@ -576,11 +577,12 @@ export function RelatorioPage({
     return () => unsubAuth();
   }, []);
 
-  // Hidrata cache local de fotos e mantém aliases/fotos reais da Equipe/Microwork (somente leitura por nome)
+  // Hidrata cache local de fotos e mantém aliases/fotos reais da Equipe/Microwork e técnicos (somente leitura por nome)
   useEffect(() => {
     void loadAllCachedStaffPhotos().catch(() => undefined);
     if (!firebaseSignedIn) return;
-    return subscribeStaffProfiles((profiles) => {
+    const unsubTecPhotos = subscribeTecnicoPhotos(() => undefined);
+    const unsubProfiles = subscribeStaffProfiles((profiles) => {
       syncStaffTeamPhotosToCacheSync(profiles);
       if (!effectiveAuthUser) return;
       const myMatch = findMatchingStaffProfile(profiles, {
@@ -611,6 +613,10 @@ export function RelatorioPage({
         );
       }
     });
+    return () => {
+      unsubProfiles();
+      unsubTecPhotos();
+    };
   }, [firebaseSignedIn, effectiveAuthUser?.email, effectiveAuthUser?.username]);
 
   // 3. Migração automática + carregamento inicial + listener em tempo real no Firestore

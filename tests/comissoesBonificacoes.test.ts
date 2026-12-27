@@ -8,9 +8,11 @@ import {
   calcularLinha,
   calcularLinhaTecnico,
   defaultComissoesConfig,
+  deriveTecnicoPhotoId,
   faixaDaMeta,
   getMetasDoConsultor,
   getMetasDoTecnico,
+  isPersonExcluded,
   mergeComissoesConfig,
   metaTotalConsultor,
   rankingExtra,
@@ -383,6 +385,10 @@ test('firestore.rules permite todos os campos atuais de comissoes_bonificacoes a
     'salarioAtual',
     'metasPorConsultor',
     'metasPorTecnico',
+    'consultoresAdicionados',
+    'tecnicosAdicionados',
+    'consultoresExcluidos',
+    'tecnicosExcluidos',
     'percentuaisPecas',
     'percentuaisMaoObra',
     'percentuaisPecasTecnico',
@@ -392,6 +398,8 @@ test('firestore.rules permite todos os campos atuais de comissoes_bonificacoes a
     'bonificacoesProdutosTecnico',
     'extraPneus',
     'extraAcessorios',
+    'extraStaff',
+    'extraProHonda',
     'updatedByUid',
     'updatedByName',
     'updatedAt',
@@ -404,4 +412,43 @@ test('firestore.rules permite todos os campos atuais de comissoes_bonificacoes a
   assert.ok(matchStart > -1);
   const matchBlock = rules.slice(matchStart, rules.indexOf('}', matchStart + 40));
   assert.match(matchBlock, /allow create, update: if isGestorOrAdmin\(\)/);
+
+  const photoMatchStart = rules.indexOf('match /internal_tecnico_photos/{photoId}');
+  assert.ok(photoMatchStart > -1, 'Bloco internal_tecnico_photos deve existir em firestore.rules');
+  const photoMatchBlock = rules.slice(photoMatchStart, rules.indexOf('}', photoMatchStart + 40));
+  assert.match(photoMatchBlock, /allow get: if isAuthorizedStaff\(\)/);
+  assert.match(photoMatchBlock, /allow list: if isAuthorizedStaff\(\)/);
+  assert.match(photoMatchBlock, /allow create, update: if isGestorOrAdmin\(\)/);
+  assert.match(photoMatchBlock, /allow delete: if isValidId\(photoId\) && isGestorOrAdmin\(\)/);
+});
+
+test('listas de adicionados/excluídos e deriveTecnicoPhotoId funcionam sem apagar histórico', () => {
+  const merged = mergeComissoesConfig({
+    consultoresAdicionados: ['  Maria Souza ', 'maria souza', ''],
+    tecnicosAdicionados: ['João Silva'],
+    consultoresExcluidos: ['ana caroline', 'ANA CAROLINE'],
+    tecnicosExcluidos: ['tecnico antigo'],
+  });
+  assert.deepEqual(merged.consultoresAdicionados, ['Maria Souza']);
+  assert.deepEqual(merged.tecnicosAdicionados, ['João Silva']);
+  assert.deepEqual(merged.consultoresExcluidos, ['ANA CAROLINE']);
+  assert.deepEqual(merged.tecnicosExcluidos, ['TECNICO ANTIGO']);
+
+  assert.equal(
+    isPersonExcluded({ key: 'ANA CAROLINE', aliases: ['ANA CAROLINE', 'CAROL'] }, merged.consultoresExcluidos),
+    true
+  );
+  assert.equal(
+    isPersonExcluded({ key: 'CAROL', aliases: ['ANA CAROLINE', 'CAROL'] }, merged.consultoresExcluidos),
+    true
+  );
+  assert.equal(
+    isPersonExcluded({ key: 'LAZARO VICTOR', aliases: ['LAZARO VICTOR'] }, merged.consultoresExcluidos),
+    false
+  );
+
+  const photoId = deriveTecnicoPhotoId('José Ávila Jr.');
+  assert.match(photoId, /^[a-zA-Z0-9_\-]+$/);
+  assert.equal(photoId, 'tec_jose_avila_jr');
+  assert.equal(deriveTecnicoPhotoId(''), 'tec_sem_nome');
 });

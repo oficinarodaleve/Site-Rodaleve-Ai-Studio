@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 import { auth, firestore as db } from '../../lib/firebase';
 import { hasFirebaseStaffSession, subscribeStaffProfiles } from '../../lib/staffProfiles';
+import { subscribeTecnicoPhotos } from '../../lib/tecnicoPhotos';
 import {
   buildCanonicalConsultants,
   buildCanonicalTecnicos,
@@ -9,6 +10,7 @@ import {
   calcularLinhaTecnico,
   COMISSOES_CONFIG_DOC_ID,
   defaultComissoesConfig,
+  isPersonExcluded,
   mergeComissoesConfig,
   normalizeCode,
   normalizeKey,
@@ -272,6 +274,7 @@ export default function ComissoesBonificacoesSection({
       if (!active) return;
       setStaffProfiles(profiles);
     });
+    const unsubTecPhotos = subscribeTecnicoPhotos(() => undefined);
 
     loadComissoesConfig()
       .then((c) => {
@@ -290,6 +293,7 @@ export default function ComissoesBonificacoesSection({
       return () => {
         active = false;
         unsubProfiles();
+        unsubTecPhotos();
       };
     }
 
@@ -308,6 +312,7 @@ export default function ComissoesBonificacoesSection({
     return () => {
       active = false;
       unsubProfiles();
+      unsubTecPhotos();
       unsub();
     };
   }, []);
@@ -351,6 +356,9 @@ export default function ComissoesBonificacoesSection({
     for (const k of Object.keys(cfg.metasPorConsultor || {})) {
       if (k) rawNames.push(k);
     }
+    for (const n of cfg.consultoresAdicionados || []) {
+      if (n) rawNames.push(n);
+    }
     const groups = buildCanonicalConsultants(staffProfiles, rawNames, {
       includePrimaryDefaults: true,
     });
@@ -360,7 +368,7 @@ export default function ComissoesBonificacoesSection({
       for (const a of g.aliases) byAlias.set(a, g);
     }
     return { groups, byAlias };
-  }, [rows, produtosPeriodo, staffProfiles, cfg.metasPorConsultor]);
+  }, [rows, produtosPeriodo, staffProfiles, cfg.metasPorConsultor, cfg.consultoresAdicionados]);
 
   const canonicalTecnicoMap = useMemo(() => {
     const rawNames: string[] = [];
@@ -375,6 +383,9 @@ export default function ComissoesBonificacoesSection({
     for (const k of Object.keys(cfg.metasPorTecnico || {})) {
       if (k) rawNames.push(k);
     }
+    for (const n of cfg.tecnicosAdicionados || []) {
+      if (n) rawNames.push(n);
+    }
     const groups = buildCanonicalTecnicos(staffProfiles, rawNames);
     const byAlias = new Map<string, CanonicalConsultant>();
     for (const g of groups) {
@@ -382,7 +393,7 @@ export default function ComissoesBonificacoesSection({
       for (const a of g.aliases) byAlias.set(a, g);
     }
     return { groups, byAlias };
-  }, [tecnicoRows, osRows, staffProfiles, cfg.metasPorTecnico]);
+  }, [tecnicoRows, osRows, staffProfiles, cfg.metasPorTecnico, cfg.tecnicosAdicionados]);
 
   const resolveCanonicalFrom = (
     mapInfo: { groups: CanonicalConsultant[]; byAlias: Map<string, CanonicalConsultant> },
@@ -417,6 +428,9 @@ export default function ComissoesBonificacoesSection({
       const key = canonical ? canonical.key : normalizeKey(rawName);
       const groupAliases = canonical ? canonical.aliases : [key];
       const isPrimary = Boolean(canonical?.isPrimary);
+      if (isPersonExcluded({ key, aliases: groupAliases }, cfg.consultoresExcluidos)) {
+        return null;
+      }
       if (restricted && !groupAliases.some((a) => inScope(a)) && !inScope(label)) {
         return null;
       }
@@ -429,7 +443,9 @@ export default function ComissoesBonificacoesSection({
     };
 
     for (const g of canonicalMap.groups) {
-      if (g.isPrimary) ensure(g.label);
+      if (g.isPrimary || (cfg.consultoresAdicionados || []).some((n) => g.aliases.includes(normalizeKey(n)))) {
+        ensure(g.label);
+      }
     }
 
     for (const r of rows || []) {
@@ -453,7 +469,15 @@ export default function ComissoesBonificacoesSection({
       if (ai !== undefined && bi !== undefined) return ai - bi;
       return a.consultor.localeCompare(b.consultor, 'pt-BR');
     });
-  }, [rows, produtosPeriodo, canonicalMap, restricted, aliases.join('|')]);
+  }, [
+    rows,
+    produtosPeriodo,
+    canonicalMap,
+    cfg.consultoresExcluidos,
+    cfg.consultoresAdicionados,
+    restricted,
+    aliases.join('|'),
+  ]);
 
   const tecnicos = useMemo(() => {
     const map = new Map<
@@ -471,6 +495,9 @@ export default function ComissoesBonificacoesSection({
       const label = canonical ? canonical.label : rawName;
       const key = canonical ? canonical.key : normalizeKey(rawName);
       const groupAliases = canonical ? canonical.aliases : [key];
+      if (isPersonExcluded({ key, aliases: groupAliases }, cfg.tecnicosExcluidos)) {
+        return null;
+      }
       let cur = map.get(key);
       if (!cur) {
         cur = { tecnico: label, key, aliases: groupAliases, pecas: 0, maoObra: 0 };
@@ -483,6 +510,7 @@ export default function ComissoesBonificacoesSection({
       const nome = String(r.nome || r.tecnico || '').trim();
       if (!nome) continue;
       const cur = ensure(nome);
+      if (!cur) continue;
       cur.pecas += Number(r.mercadorias || 0);
       cur.maoObra += Number(r.maoDeObra || 0);
     }
@@ -490,7 +518,7 @@ export default function ComissoesBonificacoesSection({
       ensure(g.label);
     }
     return [...map.values()].sort((a, b) => a.tecnico.localeCompare(b.tecnico, 'pt-BR'));
-  }, [tecnicoRows, canonicalTecnicoMap]);
+  }, [tecnicoRows, canonicalTecnicoMap, cfg.tecnicosExcluidos]);
 
   const osToTecnicos = useMemo(() => {
     const map = new Map<string, string[]>();

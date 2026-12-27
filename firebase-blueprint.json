@@ -431,6 +431,10 @@
         "metaMaoObra": { "type": "number" },
         "metasPorConsultor": { "type": "object" },
         "metasPorTecnico": { "type": "object" },
+        "consultoresAdicionados": { "type": "array", "items": { "type": "string" } },
+        "tecnicosAdicionados": { "type": "array", "items": { "type": "string" } },
+        "consultoresExcluidos": { "type": "array", "items": { "type": "string" } },
+        "tecnicosExcluidos": { "type": "array", "items": { "type": "string" } },
         "percentuaisPecas": { "type": "object" },
         "percentuaisMaoObra": { "type": "object" },
         "percentuaisPecasTecnico": { "type": "object" },
@@ -440,6 +444,8 @@
         "bonificacoesProdutosTecnico": { "type": "array" },
         "extraPneus": { "type": "object" },
         "extraAcessorios": { "type": "object" },
+        "extraStaff": { "type": "object" },
+        "extraProHonda": { "type": "object" },
         "updatedByUid": {
           "type": "string",
           "maxLength": 128
@@ -454,6 +460,22 @@
         }
       },
       "required": ["configId", "updatedAt"]
+    },
+    "InternalTecnicoPhotoDoc": {
+      "title": "InternalTecnicoPhotoDoc",
+      "description": "Internal compressed avatar photo for workshop technicians managed by Gestor/Admin (no login account created).",
+      "type": "object",
+      "properties": {
+        "photoId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "techKey": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "mime_type": { "type": "string", "enum": ["image/png", "image/jpeg", "image/webp"] },
+        "data_url": { "type": "string", "minLength": 1, "maxLength": 250000 },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["photoId", "techKey", "name", "mime_type", "data_url", "updatedByUid", "updatedByName", "updatedAt"]
     },
     "StaffProfileDoc": {
       "title": "StaffProfileDoc",
@@ -834,6 +856,10 @@
     "/internal_config/{configId}": {
       "schema": { "$ref": "#/entities/InternalConfigDoc" },
       "description": "Shared internal configuration for staff (e.g. data source selection)."
+    },
+    "/internal_tecnico_photos/{photoId}": {
+      "schema": { "$ref": "#/entities/InternalTecnicoPhotoDoc" },
+      "description": "Internal compressed technician avatar photos managed by Gestor/Admin."
     },
     "/history_access_requests/{requestId}": {
       "schema": { "$ref": "#/entities/HistoryAccessRequestDoc" },
