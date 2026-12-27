@@ -248,7 +248,7 @@ export function Viewer360Moto({
                 decoding="async"
                 draggable={false}
                 referrerPolicy="no-referrer"
-                className="h-full w-full select-none object-contain opacity-85 drop-shadow-[0_14px_18px_rgba(15,23,42,0.16)]"
+                className="h-full w-full select-none object-contain mix-blend-multiply opacity-85 drop-shadow-[0_14px_18px_rgba(15,23,42,0.16)]"
               />
             </picture>
           ) : (
@@ -260,7 +260,7 @@ export function Viewer360Moto({
               decoding="async"
               draggable={false}
               referrerPolicy="no-referrer"
-              className="h-full w-full select-none object-contain opacity-85 drop-shadow-[0_14px_18px_rgba(15,23,42,0.16)]"
+              className="h-full w-full select-none object-contain mix-blend-multiply opacity-85 drop-shadow-[0_14px_18px_rgba(15,23,42,0.16)]"
             />
           )}
         </div>
@@ -300,7 +300,7 @@ export function Viewer360Moto({
                   setFailedSet((prev) => ({ ...prev, [currentSrc]: true }));
                   onImageError?.(currentSrc);
                 }}
-                className="h-full w-full select-none object-contain drop-shadow-[0_14px_18px_rgba(15,23,42,0.20)]"
+                className="h-full w-full select-none object-contain mix-blend-multiply drop-shadow-[0_14px_18px_rgba(15,23,42,0.20)]"
               />
             </picture>
           ) : (
@@ -319,7 +319,7 @@ export function Viewer360Moto({
                 setFailedSet((prev) => ({ ...prev, [currentSrc]: true }));
                 onImageError?.(currentSrc);
               }}
-              className="h-full w-full select-none object-contain drop-shadow-[0_14px_18px_rgba(15,23,42,0.20)]"
+              className="h-full w-full select-none object-contain mix-blend-multiply drop-shadow-[0_14px_18px_rgba(15,23,42,0.20)]"
             />
           )}
         </div>
