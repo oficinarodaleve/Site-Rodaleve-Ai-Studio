@@ -11,16 +11,16 @@ const bundledMotoModules: Record<string, string> =
       }) as Record<string, string>)
     : {};
 
-function withBasePath(url: string): string { const base = String((import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL || '/'); if (base === '/' || base === './' || url.startsWith(base)) return url; if (url.startsWith('/assets/')) return `${base.replace(/\/$/, '')}${url}`; if (url.startsWith('assets/')) return `${base.replace(/\/$/, '')}/${url}`; return url; }
+function withBasePath(url: string): string { const base = String((import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL || '/'); if (base === '/' || base === './' || url.startsWith(base)) return url; if (url.startsWith('/')) return `${base.replace(/\/$/, '')}${url}`; if (url.startsWith('assets/')) return `${base.replace(/\/$/, '')}/${url}`; return url; }
 const byFilename: Record<string, string> = {}; const byCategoryPrefix: Record<string, string> = {};
 
 for (const [assetPath, bundledUrl] of Object.entries(bundledMotoModules)) {
   const filename = assetPath.split('/').pop()?.toLowerCase();
   if (!filename || !bundledUrl) continue;
-  byFilename[filename] = withBasePath(bundledUrl);
+  byFilename[filename] = withBasePath('/' + 'src/assets/images/' + filename);
   const prefixMatch = filename.match(/^(moto_[a-z]+_[a-z]+)_/);
   if (prefixMatch) {
-    byCategoryPrefix[prefixMatch[1]] = withBasePath(bundledUrl);
+    byCategoryPrefix[prefixMatch[1]] = withBasePath('/' + 'src/assets/images/' + filename);
   }
 }
 
