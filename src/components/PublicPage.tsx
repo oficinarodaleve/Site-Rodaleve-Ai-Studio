@@ -1984,7 +1984,7 @@ export function PublicPage({
           revisionNumber: selectedRevision,
         });
       }
-      scrollCarouselToIndex(nextIdx, 'smooth');
+      scrollCarouselToIndex(nextIdx, 'auto');
     },
     [
       computedModels,
@@ -2074,7 +2074,7 @@ export function PublicPage({
     const syncSlidePosition = () => {
       const el = railRef.current;
       if (!el || el.clientWidth <= 0) return;
-      el.scrollTo({ left: safeCarouselIndex * el.clientWidth, behavior: 'auto' });
+      el.scrollTo({ left: 0, behavior: 'auto' });
     };
     window.addEventListener('resize', syncSlidePosition, { passive: true });
     return () => {
@@ -2098,7 +2098,7 @@ export function PublicPage({
       if (targetIdx >= 0) {
         pendingJumpModelIdRef.current = null;
         window.requestAnimationFrame(() => {
-          scrollCarouselToIndex(targetIdx, 'smooth');
+          scrollCarouselToIndex(targetIdx, 'auto');
           const catalogEl = document.getElementById('catalogo-revisoes-card');
           if (catalogEl) {
             const rect = catalogEl.getBoundingClientRect();
@@ -2171,7 +2171,7 @@ export function PublicPage({
       if (directIdx >= 0) {
         pendingJumpModelIdRef.current = null;
         window.requestAnimationFrame(() => {
-          scrollCarouselToIndex(directIdx, 'smooth');
+          scrollCarouselToIndex(directIdx, 'auto');
           const catalogEl = document.getElementById('catalogo-revisoes-card');
           if (catalogEl) {
             const rect = catalogEl.getBoundingClientRect();
@@ -4250,7 +4250,7 @@ export function PublicPage({
                                       revisionNumber: selectedRevision,
                                     });
                                   }
-                                  scrollCarouselToIndex(dotIdx, 'smooth');
+                                  scrollCarouselToIndex(dotIdx, 'auto');
                                 }}
                                 className={`h-2 cursor-pointer rounded-full transition-all duration-150 ${
                                   isCurrent
