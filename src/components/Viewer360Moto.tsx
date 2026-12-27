@@ -52,7 +52,7 @@ export function Viewer360Moto({
   const framesSignature = useMemo(() => validFrames.join('|'), [validFrames]);
   const [index, setIndex] = useState(0);
   const startXRef = useRef<number | null>(null);
-  const draggingRef = useRef(false);
+  const draggingRef = useRef(false); const [transparentSrc, setTransparentSrc] = useState<string | null>(null); useEffect(() => { const src = validFrames.find((s) => s.includes('cb-500x')); if (!src) return; const img = new Image(); img.crossOrigin = 'anonymous'; img.onload = () => { try { const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight; const x = c.getContext('2d'); if (!x) return; x.drawImage(img, 0, 0); const d = x.getImageData(0, 0, c.width, c.height); for (let i = 0; i < d.data.length; i += 4) { const m = Math.min(d.data[i], d.data[i+1], d.data[i+2]); if (m > 235) d.data[i+3] = Math.max(0, (255 - m) * 12); } x.putImageData(d, 0, 0); setTransparentSrc(c.toDataURL('image/png')); } catch {} }; img.src = src; }, [validFrames]); useEffect(() => { const src = validFrames.find((s) => s.includes('cb-500x')); if (!src) { setTransparentSrc(null); return; } let cancelled = false; const img = new Image(); img.crossOrigin = 'anonymous'; img.onload = () => { try { const canvas = document.createElement('canvas'); canvas.width = img.naturalWidth; canvas.height = img.naturalHeight; const ctx = canvas.getContext('2d'); if (!ctx) return; ctx.drawImage(img, 0, 0); const data = ctx.getImageData(0, 0, canvas.width, canvas.height); const px = data.data; for (let i = 0; i < px.length; i += 4) { const min = Math.min(px[i], px[i + 1], px[i + 2]); if (min > 235) px[i + 3] = Math.max(0, Math.min(255, (255 - min) * 12)); } ctx.putImageData(data, 0, 0); if (!cancelled) setTransparentSrc(canvas.toDataURL('image/png')); } catch { /* mantém foto original */ } }; img.src = src; return () => { cancelled = true; }; }, [validFrames]);
 
   // Reinicia sempre no primeiro ângulo ao trocar o modelo ou sequência
   useEffect(() => {
@@ -86,15 +86,15 @@ export function Viewer360Moto({
   const isInteractive360 = totalFrames > 1;
   const safeIndex = totalFrames > 0 ? ((index % totalFrames) + totalFrames) % totalFrames : 0;
   const currentSrc = totalFrames > 0 ? validFrames[safeIndex] : '';
-  const useWebpSource = Boolean(webpSrc && !isInteractive360 && currentSrc === fallbackSrc);
-  const targetKey = `${modelKey}::${currentSrc}::${webpSrc || ''}`;
+  const useWebpSource = Boolean(webpSrc && !isInteractive360 && currentSrc === fallbackSrc && !currentSrc.includes('cb-500x'));
+  const targetKey = `${modelKey}::${currentSrc}::${webpSrc || ''}::${transparentSrc && currentSrc.includes('cb-500x') ? 'transparent' : ''}`;
 
   // Mantém a foto anterior visível enquanto a nova carrega (zero card em branco)
   const [displayed, setDisplayed] = useState<DisplayedSnapshot | null>(() =>
     currentSrc
       ? {
           key: targetKey,
-          src: currentSrc,
+          src: transparentSrc && currentSrc.includes('cb-500x') ? transparentSrc : currentSrc,
           webpSrc: useWebpSource ? webpSrc : undefined,
           webpSrcSet: useWebpSource ? webpSrcSet : undefined,
           alt,
@@ -114,7 +114,7 @@ export function Viewer360Moto({
       if (prev) setSwapTick((t) => t + 1);
       return {
         key: targetKey,
-        src: currentSrc,
+        src: transparentSrc && currentSrc.includes('cb-500x') ? transparentSrc : currentSrc,
         webpSrc: useWebpSource ? webpSrc : undefined,
         webpSrcSet: useWebpSource ? webpSrcSet : undefined,
         alt,
@@ -286,7 +286,7 @@ export function Viewer360Moto({
                 type="image/webp"
               />
               <img
-                src={currentSrc}
+                src={transparentSrc && currentSrc.includes('cb-500x') ? transparentSrc : currentSrc}
                 alt={currentAlt}
                 width={640}
                 height={480}
@@ -305,7 +305,7 @@ export function Viewer360Moto({
             </picture>
           ) : (
             <img
-              src={currentSrc}
+              src={transparentSrc && currentSrc.includes('cb-500x') ? transparentSrc : currentSrc}
               alt={currentAlt}
               width={640}
               height={480}
