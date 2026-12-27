@@ -32,7 +32,7 @@ import {
   resolveFallbackCoordsForAddress,
 } from '../utils/addressAutocomplete';
 import { ErrorBoundary } from './ErrorBoundary';
-import { WhatsAppIcon, buildWhatsAppHref, getUnitWhatsAppNumber } from './WhatsAppIcon';const Route3DModal = React.lazy(() => import('./Route3DModal'));
+import { WhatsAppIcon, buildWhatsAppHref, getUnitWhatsAppNumber } from './WhatsAppIcon';
 
 interface UnitsMapSectionProps {
   units: UnitLocation[];
@@ -1373,7 +1373,7 @@ export function UnitsMapSection({
   const [selectedTab, setSelectedTab] = useState<string>(units[0]?.id || 'vitoria-da-conquista');
   const [infoOpenUnitId, setInfoOpenUnitId] = useState<string | null>(units[0]?.id || 'vitoria-da-conquista');
   const [mapTypeId, setMapTypeId] = useState<'roadmap' | 'satellite'>('roadmap');
-  const [travelMode, setTravelMode] = useState<'moto' | 'carro'>('moto'); const [route3dUnitId, setRoute3dUnitId] = useState<string | null>(null);
+  const [travelMode, setTravelMode] = useState<'moto' | 'carro'>('moto'); 
   const [originInput, setOriginInput] = useState('');
   const [activeOrigin, setActiveOrigin] = useState<string | google.maps.LatLngLiteral | null>(null);
   const [routeSummary, setRouteSummary] = useState<{ distanceKm: string; durationMin: number } | null>(null);
@@ -1768,7 +1768,7 @@ export function UnitsMapSection({
                     </p>
                   </div>
 
-                  <div className="mt-4 flex flex-wrap items-center gap-2">{hasValidCoords(unit) && (<button type="button" onClick={() => { setSelectedTab(unit.id); setRoute3dUnitId(unit.id); onTrackUnitsClick?.(`route_3d:${unit.id}`); }} className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-3 py-2 text-xs font-black text-white shadow-sm transition-colors hover:bg-red-700"><Navigation className="h-3.5 w-3.5" />Ver rota em 3D</button>)}
+                  <div className="mt-4 flex flex-wrap items-center gap-2">{hasValidCoords(unit) && ()}
                     <button
                       type="button"
                       onClick={() => handleFocusOnMap(unit.id)}
@@ -2173,6 +2173,6 @@ export function UnitsMapSection({
           )}
         </ErrorBoundary>
       </div>
-    {route3dUnitId && (() => { const u = safeUnits.find((x) => x.id === route3dUnitId); if (!u) return null; const dest = u.id === 'vitoria-da-conquista' ? { lat: -14.85229, lng: -40.848481 } : coordsById[u.id]; return (<React.Suspense fallback={null}><Route3DModal unitName={u.name} address={formatUnitAddress(u)} destination={dest} origin={activeOrigin && typeof activeOrigin === 'object' ? activeOrigin : null} originLabel={typeof activeOrigin === 'string' ? activeOrigin : originInput} mapsHref={buildDirectionsUrl(u, activeOrigin)} whatsappHref={buildWhatsAppHref(getUnitWhatsAppNumber(u), 'Olá, Rodaleve! Quero agendar uma revisão Honda.')} onClose={() => setRoute3dUnitId(null)} /></React.Suspense>); })()}</section>
+    </section>
   );
 }
