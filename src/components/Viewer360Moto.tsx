@@ -215,7 +215,7 @@ export function Viewer360Moto({
           ? { touchAction: 'pan-y', userSelect: 'none', WebkitUserSelect: 'none' }
           : undefined
       }
-      className={`relative flex h-[250px] w-full items-center justify-center overflow-hidden bg-transparent p-1.5 sm:h-[310px] sm:p-2 lg:h-[416px] lg:p-2.5 focus:outline-none ${
+      className={`relative flex h-[250px] w-full items-center justify-center overflow-hidden bg-transparent mix-blend-multiply p-1.5 sm:h-[310px] sm:p-2 lg:h-[416px] lg:p-2.5 focus:outline-none ${
         isInteractive360 ? 'cursor-grab active:cursor-grabbing' : ''
       }`}
     >
