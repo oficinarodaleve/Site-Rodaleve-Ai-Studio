@@ -11,8 +11,7 @@ export interface AllowlistedModelImage {
  * Allowlist fixa (sem SSRF) das 4 imagens oficiais Honda de fundo transparente.
  * URLs full-resolution (PNG/WebP com canal alpha) obtidas diretamente de www.honda.com.br.
  */
-export const MODEL_IMAGE_ALLOWLIST = Object.freeze({
-  'crf-250f': Object.freeze({
+export const MODEL_IMAGE_ALLOWLIST = {  'crf-250f': Object.freeze({
     url: 'https://www.honda.com.br/motos/sites/hda/files/inline-images/moto-honda-crf250f-2019-vermelha-off-road.png',
     fallbackContentType: 'image/png',
     label: 'CRF 250F',
@@ -32,8 +31,7 @@ export const MODEL_IMAGE_ALLOWLIST = Object.freeze({
     fallbackContentType: 'image/webp',
     label: 'CRF 450',
   }),
-} as const satisfies Record<string, AllowlistedModelImage>);
-
+} as const satisfies Record<string, AllowlistedModelImage>;
 export type ModelImageSlug = keyof typeof MODEL_IMAGE_ALLOWLIST;
 
 export const MODEL_IMAGE_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24h em memória
