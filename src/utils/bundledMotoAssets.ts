@@ -48,6 +48,8 @@ export function resolveBundledMotoAsset(rawUrl?: string | null): string | undefi
   return withBasePath('/' + 'src/assets/images/' + webpName);
 }
 
+export const resolveBundledMotoImageUrl = resolveBundledMotoAsset;
+
 export function getBundledFallbackMotoImage(segmentSlug?: string | null): string {
   const key =
     segmentSlug === 'street_trail'
