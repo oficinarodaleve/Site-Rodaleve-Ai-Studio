@@ -557,3 +557,63 @@ export function applyAppearancePreferences(
   root.setAttribute('data-cursor', prefs.cursorStyle === 'off' ? 'off' : 'on');
   root.setAttribute('data-cursor-style', prefs.cursorStyle);
 }
+
+
+// Sincroniza cursor e sons de clique entre o Gestor e o site público:
+// a mesma preferência vale nos dois, igual ao tema já compartilhado.
+let syncingSharedAppearance = false;
+
+function syncSharedAppearancePreferences() {
+  if (typeof window === 'undefined') return;
+  window.addEventListener(APPEARANCE_CHANGE_EVENT, (event) => {
+    if (syncingSharedAppearance) return;
+    const detail = (event as CustomEvent<AppearancePreferences>).detail;
+    if (!detail) return;
+    const visitor = loadVisitorAppearancePreferences();
+    if (visitor.cursorStyle === detail.cursorStyle && visitor.clickSoundStyle === detail.tabClickSoundStyle) return;
+    syncingSharedAppearance = true;
+    try {
+      saveVisitorAppearancePreferences({
+        cursorStyle: detail.cursorStyle,
+        clickSoundStyle: detail.tabClickSoundStyle,
+      });
+    } finally {
+      syncingSharedAppearance = false;
+    }
+  });
+  window.addEventListener(VISITOR_APPEARANCE_CHANGE_EVENT, (event) => {
+    if (syncingSharedAppearance) return;
+    const detail = (event as CustomEvent<VisitorAppearancePreferences>).detail;
+    if (!detail) return;
+    const gestor = loadAppearancePreferences();
+    if (gestor.cursorStyle === detail.cursorStyle && gestor.tabClickSoundStyle === detail.clickSoundStyle) return;
+    syncingSharedAppearance = true;
+    try {
+      saveAppearancePreferences({
+        cursorStyle: detail.cursorStyle,
+        tabClickSoundStyle: detail.clickSoundStyle,
+      });
+    } finally {
+      syncingSharedAppearance = false;
+    }
+  });
+  try {
+    if (window.localStorage.getItem(VISITOR_APPEARANCE_STORAGE_KEY)) {
+      const visitor = loadVisitorAppearancePreferences();
+      const gestor = loadAppearancePreferences();
+      if (gestor.cursorStyle !== visitor.cursorStyle || gestor.tabClickSoundStyle !== visitor.clickSoundStyle) {
+        syncingSharedAppearance = true;
+        try {
+          saveAppearancePreferences({
+            cursorStyle: visitor.cursorStyle,
+            tabClickSoundStyle: visitor.clickSoundStyle,
+          });
+        } finally {
+          syncingSharedAppearance = false;
+        }
+      }
+    }
+  } catch {}
+}
+
+syncSharedAppearancePreferences();
