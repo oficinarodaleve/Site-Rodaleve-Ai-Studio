@@ -987,3 +987,7 @@ html:not(.dark) .login-glass-input::placeholder{color:#475569!important;opacity:
 html:not(.dark) .login-glass-bg .hover\:text-white:hover,html:not(.dark) .login-glass-bg .hover\:text-slate-200:hover{color:#0f172a!important}
 html:not(.dark) .login-glass-bg .text-rose-200{color:#be123c!important}
 html:not(.dark) .login-glass-bg .text-emerald-200{color:#047857!important}
+
+html:not(.dark) .login-glass-bg [class*="text-slate-300/"],html:not(.dark) .login-glass-bg [class*="text-slate-400/"],html:not(.dark) .login-glass-bg [class*="text-slate-500/"]{color:#334155!important}
+html:not(.dark) .login-glass-bg [class*="text-rose-2"],html:not(.dark) .login-glass-bg [class*="text-rose-3"]{color:#be123c!important}
+html:not(.dark) .login-glass-bg [class*="text-emerald-2"],html:not(.dark) .login-glass-bg [class*="text-emerald-3"]{color:#047857!important}
