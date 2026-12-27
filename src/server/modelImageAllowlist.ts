@@ -228,3 +228,5 @@ Object.assign(MODEL_IMAGE_ALLOWLIST, {
   'gold-wing': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2025-08/imagem-home-honda-gold-wing-lateral-branco_1.webp', fallbackContentType: 'image/webp', label: 'GL 1800 Gold Wing' }),
   'fireblade': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2026-08/Home_860x550_3.webp', fallbackContentType: 'image/webp', label: 'CBR 1000RR-R Fireblade' }),
 });
+
+Object.assign(MODEL_IMAGE_ALLOWLIST, { 'africa-twin': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2026-12/MT__2025-CRF1100_ED_L1_MT_Studio_GrandPrixRed_R-380_STD_Rh-Side_L_Home_860x550_2.webp', fallbackContentType: 'image/webp', label: 'CRF 1100 Africa Twin' }) });
