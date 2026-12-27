@@ -451,7 +451,7 @@ export function TabModelsPhotos({
                           src={previewImgUrl}
                           alt={draft.name}
                           referrerPolicy="no-referrer"
-                          className="h-full w-full object-contain drop-shadow-[0_6px_8px_rgba(15,23,42,0.18)]"
+                          className="h-full w-full object-contain mix-blend-multiply drop-shadow-[0_6px_8px_rgba(15,23,42,0.18)]"
                         />
                       ) : (
                         <ImageIcon className="h-5 w-5 text-ink-muted" />
@@ -676,7 +676,7 @@ export function TabModelsPhotos({
                               alt={`${draft.name} frame ${idx + 1}`}
                               loading="lazy"
                               referrerPolicy="no-referrer"
-                              className="h-full w-full object-contain"
+                              className="h-full w-full object-contain mix-blend-multiply"
                             />
                             <span className="absolute left-0.5 top-0.5 rounded bg-ink/80 px-1 text-[9px] font-bold text-on-ink tabular-nums">
                               {idx + 1}
