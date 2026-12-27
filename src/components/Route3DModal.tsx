@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react'; import { createPortal } from 'react-dom';
 import { X, Navigation, MapPin, RotateCcw, MessageCircle, Satellite, Map as MapIcon, LocateFixed } from 'lucide-react';
 
 type LatLng = { lat: number; lng: number };
@@ -50,7 +50,7 @@ function ribbon(THREE: any, pts: any[], width: number, y: number, color: number,
 async function satelliteTexture(THREE: any, center: LatLng, sizeM: number) {
   const z = 16; const n = Math.pow(2, z);
   const tileX = (lng: number) => (lng + 180) / 360 * n;
-  const tileY = (lat: number) => { const s = Math.sin(lat * Math.PI / 180); return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n; };
+  const tileY = (lat: number) => { const s = Math.sin(lat * Math.PI / 180); return createPortal((0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n; };
   const cx = tileX(center.lng); const cy = tileY(center.lat);
   const metersPerTile = 40075016.686 * Math.cos(center.lat * Math.PI / 180) / n;
   const half = Math.max(1, Math.ceil((sizeM / 2) / metersPerTile));
@@ -91,10 +91,10 @@ export default function Route3DModal(props: Route3DProps) {
   const applyMode = useCallback(async (m: Mode) => {
     setMode(m); try { localStorage.setItem('rodaleve-rota3d-modo', m); } catch {}
     const s = sceneRef.current; if (!s) return;
-    if (m === 'padrao') { s.ground.material.map = null; s.ground.material.color.set(0xdfe8d8); s.ground.material.needsUpdate = true; s.city.visible = true; return; }
+    if (m === 'padrao') { s.ground.material.map = null; s.ground.material.color.set(0xdfe8d8); s.ground.material.needsUpdate = true; s.city.visible = true; s.renderer?.render(s.scene, s.camera); return; }
     try {
       if (!s.sat) s.sat = await satelliteTexture(s.THREE, props.destination, 3200);
-      s.ground.material.map = s.sat.tex; s.ground.material.color.set(0xffffff); s.ground.material.needsUpdate = true; s.city.visible = true;
+      s.ground.material.map = s.sat.tex; s.ground.material.color.set(0xffffff); s.ground.material.needsUpdate = true; s.city.visible = true; s.renderer?.render(s.scene, s.camera);
     } catch { setNotice('Imagem de satélite indisponível agora. Voltamos ao modo Padrão.'); setMode('padrao'); }
   }, [props.destination]);
 
@@ -126,7 +126,7 @@ export default function Route3DModal(props: Route3DProps) {
         const ground = new THREE.Mesh(new THREE.PlaneGeometry(span, span), new THREE.MeshLambertMaterial({ color: 0xdfe8d8 }));
         ground.rotation.x = -Math.PI / 2; ground.position.y = -0.2; scene.add(ground);
         const city = new THREE.Group(); scene.add(city);
-        sceneRef.current = { THREE, ground, city, sat: null };
+        sceneRef.current = { THREE, ground, city, sat: null, renderer, scene, camera };
 
         try {
           const base = (import.meta as any).env?.BASE_URL || '/';
@@ -221,8 +221,8 @@ export default function Route3DModal(props: Route3DProps) {
     if (!navigator.geolocation) { setError('Localização não disponível neste navegador.'); return; }
     navigator.geolocation.getCurrentPosition(p => { originRef.current = { lat: p.coords.latitude, lng: p.coords.longitude }; setReplay(r => r + 1); }, () => setError('Não foi possível obter sua localização. Digite um endereço.'), { timeout: 10000 });
   };
-  return (
-    <div className="fixed inset-0 z-[120] bg-slate-950/90 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={'Rota 3D até ' + props.unitName}>
+  return 
+    createPortal((<div className="fixed inset-0 z-[200] bg-slate-950/90 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={'Rota 3D até ' + props.unitName}>
       <div className="relative h-full w-full overflow-hidden bg-sky-300">
         <div ref={mountRef} className="absolute inset-0" />
         <div className="absolute left-3 top-3 max-w-[calc(100%-7rem)] rounded-2xl bg-white/95 px-4 py-3 shadow-xl sm:left-5 sm:top-5">
@@ -264,5 +264,6 @@ export default function Route3DModal(props: Route3DProps) {
         </div>
       </div>
     </div>
-  );
-}
+  
+
+  ), document.body);}
