@@ -3,13 +3,19 @@ import { BadgeDollarSign, Plus, RotateCcw, Save, Trash2 } from 'lucide-react';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { auth, firestore as db } from '../../lib/firebase';
 import {
+  buildCanonicalConsultants,
   COMISSOES_CONFIG_DOC_ID,
   defaultComissoesConfig,
+  getMetasDoConsultor,
   mergeComissoesConfig,
+  metaTotalConsultor,
   normalizeKey,
+  sanitizeMetasPorConsultor,
   seedBonificacoes,
   type ComissoesConfig,
+  type MetaConsultor,
   type ProdutoMinimo,
+  type StaffAliasSource,
 } from '../../utils/comissoesBonificacoes';
 import { subscribeStaffProfiles } from '../../lib/staffProfiles';
 import { syncStaffTeamPhotosToCacheSync } from '../../lib/staffPhotoCache';
@@ -37,6 +43,11 @@ const FAIXA_LABELS: Record<'semBater' | 'batendo' | 'acima10', string> = {
   batendo: 'Batendo a meta',
   acima10: '10% acima da meta',
 };
+
+const fmtBRL = (v: number | null | undefined) =>
+  v == null || !Number.isFinite(v)
+    ? '—'
+    : v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
 function NumField({
   label,
@@ -94,6 +105,7 @@ export function TabComissoes({
   const [dirty, setDirty] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [knownConsultants, setKnownConsultants] = useState<string[]>([]);
+  const [staffProfiles, setStaffProfiles] = useState<StaffAliasSource[]>([]);
   const [seededProducts, setSeededProducts] = useState<ProdutoMinimo[]>([]);
   const [newConsultorInput, setNewConsultorInput] = useState('');
 
@@ -110,15 +122,7 @@ export function TabComissoes({
     const unsubProfiles = subscribeStaffProfiles((profiles) => {
       syncStaffTeamPhotosToCacheSync(profiles);
       if (cancelled) return;
-      const fromStaff = profiles
-        .filter((p) => p.active !== false && (p.role === 'consultant' || p.role === 'gestor'))
-        .map((p) => (p.microworkAliases?.[0] || p.name || '').trim())
-        .filter(Boolean);
-      if (fromStaff.length > 0) {
-        setKnownConsultants((prev) =>
-          Array.from(new Set([...prev, ...fromStaff])).sort((a, b) => a.localeCompare(b, 'pt-BR'))
-        );
-      }
+      setStaffProfiles(profiles);
     });
 
     const loadAll = async () => {
@@ -136,7 +140,7 @@ export function TabComissoes({
           : localProds;
 
         const productList: ProdutoMinimo[] = [];
-        const consultantSet = new Set<string>(Object.keys(loadedCfg.salariosPorConsultor || {}));
+        const consultantSet = new Set<string>(Object.keys(loadedCfg.metasPorConsultor || {}));
 
         if (sharedProds) {
           for (const key of PRODUCT_SALE_CATEGORY_KEYS) {
@@ -211,12 +215,21 @@ export function TabComissoes({
           }))
           .filter((b) => b.codigo || b.descricao || b.valor != null);
 
+        const cleanedMetas = sanitizeMetasPorConsultor(targetCfg.metasPorConsultor);
+        const metasToPersist: Record<string, MetaConsultor> = {};
+        for (const [k, v] of Object.entries(cleanedMetas)) {
+          if (v.metaPecas != null || v.metaMaoObra != null) {
+            metasToPersist[k] = {
+              metaPecas: v.metaPecas ?? null,
+              metaMaoObra: v.metaMaoObra ?? null,
+            };
+          }
+        }
+
         const payload = {
           configId: COMISSOES_CONFIG_DOC_ID,
           salarioAtual: targetCfg.salarioAtual,
-          salariosPorConsultor: targetCfg.salariosPorConsultor || {},
-          metaPecas: targetCfg.metaPecas,
-          metaMaoObra: targetCfg.metaMaoObra,
+          metasPorConsultor: metasToPersist,
           percentuaisPecas: targetCfg.percentuaisPecas,
           percentuaisMaoObra: targetCfg.percentuaisMaoObra,
           dsrPercentual: targetCfg.dsrPercentual ?? 16,
@@ -271,36 +284,52 @@ export function TabComissoes({
     [autoSaveEnabled, persistConfig]
   );
 
-  const consultantKeys = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const key of Object.keys(cfg.salariosPorConsultor || {})) {
-      const k = normalizeKey(key);
-      if (k && !map.has(k)) map.set(k, key);
-    }
-    for (const c of knownConsultants) {
-      const k = normalizeKey(c);
-      if (k && !map.has(k)) map.set(k, c);
-    }
-    return Array.from(map.entries())
-      .map(([normKey, label]) => ({ normKey, label }))
-      .sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
-  }, [cfg.salariosPorConsultor, knownConsultants]);
+  const canonicalConsultants = useMemo(
+    () =>
+      buildCanonicalConsultants(staffProfiles, [
+        ...knownConsultants,
+        ...Object.keys(cfg.metasPorConsultor || {}),
+      ]),
+    [staffProfiles, knownConsultants, cfg.metasPorConsultor]
+  );
 
-  const handleAddConsultantSalary = () => {
+  const handleAddConsultant = () => {
     const clean = newConsultorInput.trim();
     const norm = normalizeKey(clean);
     if (!norm) return;
     setKnownConsultants((prev) =>
       prev.some((p) => normalizeKey(p) === norm) ? prev : [...prev, clean]
     );
-    updateCfg((prev) => ({
-      ...prev,
-      salariosPorConsultor: {
-        ...prev.salariosPorConsultor,
-        [norm]: prev.salariosPorConsultor[norm] ?? prev.salarioAtual ?? null,
-      },
-    }));
     setNewConsultorInput('');
+  };
+
+  const handleUpdateMeta = (
+    canonicalKey: string,
+    aliasKeys: string[],
+    field: 'metaPecas' | 'metaMaoObra',
+    raw: string
+  ) => {
+    const parsed =
+      raw === '' ? null : Number.isFinite(Number(raw)) && Number(raw) >= 0 ? Number(raw) : null;
+    updateCfg((prev) => {
+      const nextMap: Record<string, MetaConsultor> = { ...(prev.metasPorConsultor || {}) };
+      const current = getMetasDoConsultor(prev, canonicalKey, aliasKeys);
+      for (const alias of aliasKeys) {
+        if (alias !== canonicalKey && alias in nextMap) {
+          delete nextMap[alias];
+        }
+      }
+      const updated: MetaConsultor = {
+        metaPecas: field === 'metaPecas' ? parsed : current.metaPecas,
+        metaMaoObra: field === 'metaMaoObra' ? parsed : current.metaMaoObra,
+      };
+      if (updated.metaPecas == null && updated.metaMaoObra == null) {
+        delete nextMap[canonicalKey];
+      } else {
+        nextMap[canonicalKey] = updated;
+      }
+      return { ...prev, metasPorConsultor: nextMap };
+    });
   };
 
   if (loading) {
@@ -324,7 +353,7 @@ export function TabComissoes({
               </h2>
             </div>
             <p className="mt-1 text-xs leading-relaxed text-ink-muted">
-              Defina salários, metas, percentuais por faixa, DSR e bonificações por produto/categoria. Os consultores e gestores visualizam o resultado calculado em tempo real na aba{' '}
+              Defina o salário padrão, as metas individuais por consultor, os percentuais por faixa, o DSR e as bonificações por produto/categoria (Pneus e Acessórios). Os consultores e gestores visualizam o resultado calculado em tempo real na aba{' '}
               <strong className="text-ink">Relatórios &rarr; Comissões e Bonificações</strong> (somente leitura lá).
             </p>
             <p className="mt-2 inline-flex flex-wrap items-center gap-1.5 rounded-xl border border-border/80 bg-surface px-3 py-1.5 text-[11px] font-medium text-ink">
@@ -369,24 +398,12 @@ export function TabComissoes({
         )}
 
         {/* Parâmetros gerais */}
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
           <NumField
             label="Salário padrão"
             suffix="R$"
             value={cfg.salarioAtual}
             onChange={(v) => updateCfg((p) => ({ ...p, salarioAtual: v }))}
-          />
-          <NumField
-            label="Meta peças"
-            suffix="R$"
-            value={cfg.metaPecas}
-            onChange={(v) => updateCfg((p) => ({ ...p, metaPecas: v }))}
-          />
-          <NumField
-            label="Meta mão de obra"
-            suffix="R$"
-            value={cfg.metaMaoObra}
-            onChange={(v) => updateCfg((p) => ({ ...p, metaMaoObra: v }))}
           />
           <NumField
             label="DSR"
@@ -426,15 +443,15 @@ export function TabComissoes({
         </div>
       </div>
 
-      {/* Salários por Consultor */}
+      {/* Metas por consultor */}
       <div className="glass-card rounded-2xl border p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="font-display text-sm font-bold text-ink">
-              Salário individual por Consultor (opcional)
+              Metas por consultor
             </h3>
             <p className="text-xs text-ink-muted">
-              Quando em branco, utiliza o salário padrão configurado acima.
+              Cada consultor tem sua própria meta de peças e mão de obra. Campos em branco ficam marcados como sem meta / pendente nos relatórios.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -445,7 +462,7 @@ export function TabComissoes({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
-                  handleAddConsultantSalary();
+                  handleAddConsultant();
                 }
               }}
               placeholder="Adicionar consultor..."
@@ -453,7 +470,7 @@ export function TabComissoes({
             />
             <button
               type="button"
-              onClick={handleAddConsultantSalary}
+              onClick={handleAddConsultant}
               className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-border bg-card px-3 py-1.5 text-xs font-semibold text-ink hover:bg-surface-neutral"
             >
               <Plus className="h-3.5 w-3.5 text-brand-text" />
@@ -462,54 +479,84 @@ export function TabComissoes({
           </div>
         </div>
 
-        {consultantKeys.length === 0 ? (
+        {canonicalConsultants.length === 0 ? (
           <p className="mt-3 text-xs text-ink-muted">
             Nenhum consultor encontrado ainda nas importações ou Equipe. Adicione manualmente acima caso deseje.
           </p>
         ) : (
-          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {consultantKeys.map(({ normKey, label }) => {
-              const currentSalary = cfg.salariosPorConsultor?.[normKey] ?? null;
-              return (
-                <div
-                  key={normKey}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface px-3 py-2.5"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <StaffAvatar name={label} roleLabel="Consultor" size="xs" />
-                    <span className="min-w-0 truncate text-xs font-semibold text-ink">
-                      {label}
-                    </span>
-                  </div>
-                  <input
-                    type="number"
-                    step="any"
-                    min="0"
-                    value={currentSalary ?? ''}
-                    placeholder={cfg.salarioAtual != null ? `Padrão ${cfg.salarioAtual}` : 'Padrão'}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      updateCfg((p) => {
-                        const nextMap = { ...(p.salariosPorConsultor || {}) };
-                        if (raw === '') {
-                          delete nextMap[normKey];
-                        } else {
-                          const num = Number(raw);
-                          if (Number.isFinite(num)) nextMap[normKey] = num;
-                        }
-                        return { ...p, salariosPorConsultor: nextMap };
-                      });
-                    }}
-                    className="w-28 rounded-lg border border-border bg-card px-2.5 py-1.5 text-right text-xs font-semibold text-ink tabular-nums focus:border-brand focus:outline-none"
-                  />
-                </div>
-              );
-            })}
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full min-w-[680px] text-left text-xs">
+              <thead>
+                <tr className="border-b border-border text-[11px] font-semibold text-ink-muted">
+                  <th className="py-2 pr-4">Consultor</th>
+                  <th className="py-2 pr-3">Meta de peças (R$)</th>
+                  <th className="py-2 pr-3">Meta de mão de obra (R$)</th>
+                  <th className="py-2 text-right">Meta total (R$)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/60">
+                {canonicalConsultants.map((c) => {
+                  const metas = getMetasDoConsultor(cfg, c.key, c.aliases);
+                  const total = metaTotalConsultor(metas);
+                  const extraAliases = c.rawNames.filter(
+                    (name) => normalizeKey(name) !== c.key
+                  );
+                  return (
+                    <tr key={c.key}>
+                      <td className="py-2.5 pr-4">
+                        <div className="flex items-center gap-2.5">
+                          <StaffAvatar name={c.label} roleLabel="Consultor" size="xs" />
+                          <div className="min-w-0">
+                            <div className="truncate font-semibold text-ink">{c.label}</div>
+                            {extraAliases.length > 0 && (
+                              <div className="truncate text-[10px] text-ink-muted">
+                                Vínculos: {extraAliases.join(', ')}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          aria-label={`Meta de peças de ${c.label}`}
+                          value={metas.metaPecas ?? ''}
+                          placeholder="em branco"
+                          onChange={(e) =>
+                            handleUpdateMeta(c.key, c.aliases, 'metaPecas', e.target.value)
+                          }
+                          className="w-40 rounded-lg border border-border bg-card px-2.5 py-1.5 text-right text-xs font-semibold text-ink placeholder:text-ink-muted/60 tabular-nums focus:border-brand focus:outline-none"
+                        />
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          aria-label={`Meta de mão de obra de ${c.label}`}
+                          value={metas.metaMaoObra ?? ''}
+                          placeholder="em branco"
+                          onChange={(e) =>
+                            handleUpdateMeta(c.key, c.aliases, 'metaMaoObra', e.target.value)
+                          }
+                          className="w-40 rounded-lg border border-border bg-card px-2.5 py-1.5 text-right text-xs font-semibold text-ink placeholder:text-ink-muted/60 tabular-nums focus:border-brand focus:outline-none"
+                        />
+                      </td>
+                      <td className="py-2.5 text-right font-bold text-ink tabular-nums">
+                        {fmtBRL(total)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
       </div>
 
-      {/* Bonificação extra Pneus, Acessórios, Staff e Pro Honda */}
+      {/* Bonificação extra Pneus e Acessórios */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="glass-card rounded-2xl border p-5">
           <h3 className="font-display text-sm font-bold text-ink">
@@ -562,60 +609,6 @@ export function TabComissoes({
             />
           </div>
         </div>
-        <div className="glass-card rounded-2xl border p-5">
-          <h3 className="font-display text-sm font-bold text-ink">
-            Bonificação extra — Staff
-          </h3>
-          <p className="mt-1 text-xs text-ink-muted">
-            Apto quem vender pelo menos a meta. Ganha somente o maior vendedor apto (empate não atribui). Bonificação não entra no cálculo de DSR.
-          </p>
-          <div className="mt-3 grid grid-cols-2 gap-3">
-            <NumField
-              label="Meta de venda"
-              suffix="R$"
-              value={cfg.extraStaff.meta}
-              onChange={(v) =>
-                updateCfg((p) => ({ ...p, extraStaff: { ...p.extraStaff, meta: v } }))
-              }
-            />
-            <NumField
-              label="Valor do prêmio"
-              suffix="R$"
-              value={cfg.extraStaff.premio}
-              onChange={(v) =>
-                updateCfg((p) => ({ ...p, extraStaff: { ...p.extraStaff, premio: v } }))
-              }
-            />
-          </div>
-      </div>
-        <div className="glass-card rounded-2xl border p-5">
-          <h3 className="font-display text-sm font-bold text-ink">
-            Bonificação extra — Pro Honda
-          </h3>
-          <p className="mt-1 text-xs text-ink-muted">
-            Apto quem vender pelo menos a meta. Ganha somente o maior vendedor apto (empate não atribui). Bonificação não entra no cálculo de DSR.
-          </p>
-          <div className="mt-3 grid grid-cols-2 gap-3">
-            <NumField
-              label="Meta de venda"
-              suffix="R$"
-              value={cfg.extraProHonda.meta}
-              onChange={(v) =>
-                updateCfg((p) => ({ ...p, extraProHonda: { ...p.extraProHonda, meta: v } }))
-              }
-            />
-            <NumField
-              label="Valor do prêmio"
-              suffix="R$"
-              value={cfg.extraProHonda.premio}
-              onChange={(v) =>
-                updateCfg((p) => ({ ...p, extraProHonda: { ...p.extraProHonda, premio: v } }))
-              }
-            />
-          </div>
-        </div>
-
-
       </div>
 
       {/* Bonificações por produto */}

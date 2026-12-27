@@ -4,7 +4,12 @@ import { loadSharedTabImportState, subscribeSharedTabImport } from '../../utils/
 import { adaptImportedRowsToBoxOrders } from '../../utils/localSpreadsheetAdapters';
 import { formatSpreadsheetDateBR } from '../../utils/localSpreadsheetImport';
 import { doesValueMatchConsultantAliases } from '../../utils/consultantScope';
-import { comissaoDaFaixa, normalizeKey, type ComissoesConfig } from '../../utils/comissoesBonificacoes';
+import {
+  comissaoDaFaixa,
+  getMetasDoConsultor,
+  normalizeKey,
+  type ComissoesConfig,
+} from '../../utils/comissoesBonificacoes';
 import { fmtBRL, loadComissoesConfig, sameConsultor } from './ComissoesBonificacoesSection';
 import { StaffAvatar } from '../internal/StaffAvatar';
 
@@ -106,13 +111,14 @@ export default function OsEmAbertoSection({
     const atualMao = (rows || [])
       .filter((r) => sameConsultor(String(r.nome || r.consultor || ''), c.consultor))
       .reduce((s, r) => s + Number(r.maoDeObra || 0), 0);
+    const metas = getMetasDoConsultor(cfg, c.consultor);
     const antes = [
-      comissaoDaFaixa(atualPecas, cfg.metaPecas, cfg.percentuaisPecas).valorComissao,
-      comissaoDaFaixa(atualMao, cfg.metaMaoObra, cfg.percentuaisMaoObra).valorComissao,
+      comissaoDaFaixa(atualPecas, metas.metaPecas, cfg.percentuaisPecas).valorComissao,
+      comissaoDaFaixa(atualMao, metas.metaMaoObra, cfg.percentuaisMaoObra).valorComissao,
     ];
     const depois = [
-      comissaoDaFaixa(atualPecas + c.pecas, cfg.metaPecas, cfg.percentuaisPecas).valorComissao,
-      comissaoDaFaixa(atualMao + c.maoObra, cfg.metaMaoObra, cfg.percentuaisMaoObra).valorComissao,
+      comissaoDaFaixa(atualPecas + c.pecas, metas.metaPecas, cfg.percentuaisPecas).valorComissao,
+      comissaoDaFaixa(atualMao + c.maoObra, metas.metaMaoObra, cfg.percentuaisMaoObra).valorComissao,
     ];
     if ([...antes, ...depois].some((v) => v == null)) return null;
     const diff = depois[0]! + depois[1]! - (antes[0]! + antes[1]!);

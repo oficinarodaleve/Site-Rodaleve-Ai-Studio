@@ -1,9 +1,208 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calcularLinha, defaultComissoesConfig, faixaDaMeta, rankingExtra, seedBonificacoes } from '../src/utils/comissoesBonificacoes.ts';
+import {
+  buildCanonicalConsultants,
+  calcularLinha,
+  defaultComissoesConfig,
+  faixaDaMeta,
+  getMetasDoConsultor,
+  mergeComissoesConfig,
+  metaTotalConsultor,
+  rankingExtra,
+  seedBonificacoes,
+} from '../src/utils/comissoesBonificacoes.ts';
 
-test('faixas sem bater, batendo e 10% acima', () => { assert.equal(faixaDaMeta(999, 1000), 'semBater'); assert.equal(faixaDaMeta(1000, 1000), 'batendo'); assert.equal(faixaDaMeta(1100, 1000), 'acima10'); assert.equal(faixaDaMeta(10, null), 'semMeta'); });
-test('defaults: DSR 16, extras 2500, sem percentuais inventados', () => { const c = defaultComissoesConfig(); assert.equal(c.dsrPercentual, 16); assert.equal(c.extraPneus.meta, 2500); assert.equal(c.extraAcessorios.meta, 2500); assert.equal(c.extraStaff.meta, 2500); assert.equal(c.extraProHonda.meta, 2500); assert.equal(c.extraStaff.premio, null); assert.equal(c.extraProHonda.premio, null); assert.equal(c.extraPneus.premio, null); assert.equal(c.percentuaisPecas.batendo, null); });
-test('total = salário + comissões + bonificações + DSR somente sobre (comissão peças + mão de obra)', () => { const c = { ...defaultComissoesConfig(), salarioAtual: 2000, metaPecas: 10000, metaMaoObra: 5000, percentuaisPecas: { semBater: 1, batendo: 2, acima10: 3 }, percentuaisMaoObra: { semBater: 2, batendo: 4, acima10: 5 } }; const l = calcularLinha({ consultor: 'A', pecas: 11000, maoObra: 4000, bonificacaoProdutos: 100, bonificacaoExtra: 50 }, c); assert.equal(l.comissoes, 330 + 80); assert.equal(Math.round(l.dsr! * 100) / 100, 65.6); assert.equal(l.total, 2000 + 410 + 150 + 65.6); assert.equal(l.incompleto, false); const c20 = { ...c, dsrPercentual: 20 }; const l20 = calcularLinha({ consultor: 'A', pecas: 11000, maoObra: 4000, bonificacaoProdutos: 500, bonificacaoExtra: 300 }, c20); assert.equal(Math.round(l20.dsr! * 100) / 100, 82); });
-test('extra só maior apto; abaixo da meta não ganha; empate não atribui', () => { const r = rankingExtra([{ consultor: 'A', valor: 3000 }, { consultor: 'B', valor: 2600 }, { consultor: 'C', valor: 2499 }], { meta: 2500, premio: null }); assert.equal(r.vencedor, 'A'); assert.equal(r.aptos.length, 2); const e = rankingExtra([{ consultor: 'A', valor: 3000 }, { consultor: 'B', valor: 3000 }], { meta: 2500, premio: 100 }); assert.equal(e.vencedor, null); assert.equal(e.empate, true); });
-test('seed Staff existente + códigos, descrição só existente e valor em branco', () => { const s = seedBonificacoes([], [{ category: 'staff', productCode: 'STAFF1', description: 'Linha Staff' }, { category: 'pneus', productCode: '06155LUB015', description: 'Desc existente' }]); assert.deepEqual(s.map(x => x.codigo).sort(), ['06155LUB015', '31500KRMB26', 'STAFF1']); assert.equal(s.find(x => x.codigo === '31500KRMB26')?.descricao, ''); assert.equal(s.find(x => x.codigo === '06155LUB015')?.descricao, 'Desc existente'); assert.ok(s.every(x => x.valor === null)); });
+test('faixas sem bater, batendo e 10% acima', () => {
+  assert.equal(faixaDaMeta(999, 1000), 'semBater');
+  assert.equal(faixaDaMeta(1000, 1000), 'batendo');
+  assert.equal(faixaDaMeta(1100, 1000), 'acima10');
+  assert.equal(faixaDaMeta(10, null), 'semMeta');
+  assert.equal(faixaDaMeta(10, 0), 'semMeta');
+});
+
+test('defaults: salário 1621, DSR 16, extras apenas Pneus e Acessórios, sem campos removidos', () => {
+  const c = defaultComissoesConfig();
+  assert.equal(c.salarioAtual, 1621);
+  assert.equal(c.dsrPercentual, 16);
+  assert.deepEqual(c.metasPorConsultor, {});
+  assert.equal(c.extraPneus.meta, 2500);
+  assert.equal(c.extraPneus.premio, null);
+  assert.equal(c.extraAcessorios.meta, 2500);
+  assert.equal(c.extraAcessorios.premio, null);
+  assert.equal(c.percentuaisPecas.batendo, null);
+  assert.equal('extraStaff' in c, false);
+  assert.equal('extraProHonda' in c, false);
+  assert.equal('salariosPorConsultor' in c, false);
+  assert.equal('metaPecas' in c, false);
+  assert.equal('metaMaoObra' in c, false);
+});
+
+test('mergeComissoesConfig ignora campos legados e sanitiza metasPorConsultor', () => {
+  const merged = mergeComissoesConfig({
+    salarioAtual: 1800,
+    salariosPorConsultor: { 'CONSULTOR A': 5000 },
+    metaPecas: 99999,
+    metaMaoObra: 88888,
+    extraStaff: { meta: 2500, premio: 300 },
+    extraProHonda: { meta: 2500, premio: 400 },
+    metasPorConsultor: {
+      'consultor a': { metaPecas: 10000, metaMaoObra: 5000 },
+      'consultor b': { metaPecas: 'invalido', metaMaoObra: -50 },
+    },
+  });
+  assert.equal(merged.salarioAtual, 1800);
+  assert.deepEqual(merged.metasPorConsultor['CONSULTOR A'], {
+    metaPecas: 10000,
+    metaMaoObra: 5000,
+  });
+  assert.deepEqual(merged.metasPorConsultor['CONSULTOR B'], {
+    metaPecas: null,
+    metaMaoObra: null,
+  });
+  assert.equal('extraStaff' in merged, false);
+  assert.equal('extraProHonda' in merged, false);
+  assert.equal('salariosPorConsultor' in merged, false);
+  assert.equal('metaPecas' in merged, false);
+  assert.equal('metaMaoObra' in merged, false);
+});
+
+test('metaTotalConsultor soma metas e retorna null quando ambas em branco', () => {
+  assert.equal(metaTotalConsultor({ metaPecas: null, metaMaoObra: null }), null);
+  assert.equal(metaTotalConsultor({ metaPecas: 10000, metaMaoObra: null }), 10000);
+  assert.equal(metaTotalConsultor({ metaPecas: null, metaMaoObra: 5000 }), 5000);
+  assert.equal(metaTotalConsultor({ metaPecas: 10000, metaMaoObra: 5000 }), 15000);
+});
+
+test('cálculo usa metas individuais, ignora salário individual e mantém bonificações fora do DSR', () => {
+  const c = mergeComissoesConfig({
+    salarioAtual: 1621,
+    salariosPorConsultor: { 'CONSULTOR A': 9999 },
+    metaPecas: 500,
+    metaMaoObra: 500,
+    percentuaisPecas: { semBater: 1, batendo: 2, acima10: 3 },
+    percentuaisMaoObra: { semBater: 2, batendo: 4, acima10: 5 },
+    dsrPercentual: 16,
+    metasPorConsultor: {
+      'CONSULTOR A': { metaPecas: 10000, metaMaoObra: 5000 },
+    },
+  });
+
+  const l = calcularLinha(
+    {
+      consultor: 'CONSULTOR A',
+      pecas: 11000,
+      maoObra: 4000,
+      bonificacaoProdutos: 100,
+      bonificacaoExtra: 50,
+    },
+    c
+  );
+  assert.equal(l.salario, 1621);
+  assert.equal(l.metaPecas, 10000);
+  assert.equal(l.metaMaoObra, 5000);
+  assert.equal(l.metaTotal, 15000);
+  assert.equal(l.comissoes, 330 + 80);
+  assert.equal(Math.round(l.dsr! * 100) / 100, 65.6);
+  assert.equal(l.total, 1621 + 410 + 150 + 65.6);
+  assert.equal(l.semMeta, false);
+  assert.equal(l.incompleto, false);
+
+  const c20 = { ...c, dsrPercentual: 20 };
+  const l20 = calcularLinha(
+    {
+      consultor: 'CONSULTOR A',
+      pecas: 11000,
+      maoObra: 4000,
+      bonificacaoProdutos: 500,
+      bonificacaoExtra: 300,
+    },
+    c20
+  );
+  assert.equal(Math.round(l20.dsr! * 100) / 100, 82);
+
+  // Sem meta individual: NÃO usa meta global antiga; fica semMeta / pendente.
+  const semMeta = calcularLinha(
+    {
+      consultor: 'CONSULTOR SEM META',
+      pecas: 11000,
+      maoObra: 4000,
+      bonificacaoProdutos: 50,
+      bonificacaoExtra: 0,
+    },
+    c
+  );
+  assert.equal(semMeta.metaPecas, null);
+  assert.equal(semMeta.metaMaoObra, null);
+  assert.equal(semMeta.metaTotal, null);
+  assert.equal(semMeta.pecasCalc.faixa, 'semMeta');
+  assert.equal(semMeta.maoObraCalc.faixa, 'semMeta');
+  assert.equal(semMeta.pecasCalc.valorComissao, null);
+  assert.equal(semMeta.maoObraCalc.valorComissao, null);
+  assert.equal(semMeta.semMeta, true);
+  assert.equal(semMeta.incompleto, true);
+  assert.equal(semMeta.total, 1621 + 50);
+});
+
+test('buildCanonicalConsultants deduplica apelido e nome completo vinculados sem misturar homônimos', () => {
+  const list = buildCanonicalConsultants(
+    [
+      { name: 'Consultor Alfa', role: 'consultant', active: true, microworkAliases: ['ALFA'] },
+      { name: 'Consultor Beta', role: 'consultant', active: true, microworkAliases: ['BETA'] },
+    ],
+    ['ALFA', 'Consultor Alfa', 'BETA', 'Consultor Gama', 'Consultor Delta']
+  );
+  assert.equal(list.length, 4);
+  const alfa = list.find((x) => x.label === 'Consultor Alfa');
+  assert.ok(alfa);
+  assert.ok(alfa!.aliases.includes('ALFA'));
+  assert.ok(alfa!.aliases.includes('CONSULTOR ALFA'));
+
+  const cfg = mergeComissoesConfig({
+    metasPorConsultor: {
+      ALFA: { metaPecas: 12000, metaMaoObra: 6000 },
+    },
+  });
+  assert.deepEqual(getMetasDoConsultor(cfg, 'Consultor Alfa', alfa!.aliases), {
+    metaPecas: 12000,
+    metaMaoObra: 6000,
+  });
+});
+
+test('extra só maior apto; abaixo da meta não ganha; empate não atribui', () => {
+  const r = rankingExtra(
+    [
+      { consultor: 'A', valor: 3000 },
+      { consultor: 'B', valor: 2600 },
+      { consultor: 'C', valor: 2499 },
+    ],
+    { meta: 2500, premio: null }
+  );
+  assert.equal(r.vencedor, 'A');
+  assert.equal(r.aptos.length, 2);
+  const e = rankingExtra(
+    [
+      { consultor: 'A', valor: 3000 },
+      { consultor: 'B', valor: 3000 },
+    ],
+    { meta: 2500, premio: 100 }
+  );
+  assert.equal(e.vencedor, null);
+  assert.equal(e.empate, true);
+});
+
+test('seed Staff existente + códigos, descrição só existente e valor em branco', () => {
+  const s = seedBonificacoes(
+    [],
+    [
+      { category: 'staff', productCode: 'STAFF1', description: 'Linha Staff' },
+      { category: 'pneus', productCode: '06155LUB015', description: 'Desc existente' },
+    ]
+  );
+  assert.deepEqual(
+    s.map((x) => x.codigo).sort(),
+    ['06155LUB015', '31500KRMB26', 'STAFF1']
+  );
+  assert.equal(s.find((x) => x.codigo === '31500KRMB26')?.descricao, '');
+  assert.equal(s.find((x) => x.codigo === '06155LUB015')?.descricao, 'Desc existente');
+  assert.ok(s.every((x) => x.valor === null));
+});

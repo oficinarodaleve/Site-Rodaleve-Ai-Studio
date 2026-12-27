@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 import { auth, firestore as db } from '../../lib/firebase';
-import { hasFirebaseStaffSession } from '../../lib/staffProfiles';
+import { hasFirebaseStaffSession, subscribeStaffProfiles } from '../../lib/staffProfiles';
 import {
+  buildCanonicalConsultants,
   calcularLinha,
   COMISSOES_CONFIG_DOC_ID,
   defaultComissoesConfig,
@@ -12,7 +13,9 @@ import {
   rankingExtra,
   sameConsultorName,
   seedBonificacoes,
+  type CanonicalConsultant,
   type ComissoesConfig,
+  type StaffAliasSource,
 } from '../../utils/comissoesBonificacoes';
 import { StaffAvatar } from '../internal/StaffAvatar';
 
@@ -34,7 +37,7 @@ const FAIXA_LABEL: Record<string, string> = {
   semBater: 'sem bater a meta',
   batendo: 'batendo a meta',
   acima10: '10% acima da meta',
-  semMeta: 'meta não configurada',
+  semMeta: 'sem meta / pendente',
 };
 
 export default function ComissoesBonificacoesSection({
@@ -51,6 +54,7 @@ export default function ComissoesBonificacoesSection({
   canManage: boolean;
 }) {
   const [cfg, setCfg] = useState<ComissoesConfig>(defaultComissoesConfig);
+  const [staffProfiles, setStaffProfiles] = useState<StaffAliasSource[]>([]);
   const [status, setStatus] = useState('Carregando configurações salvas…');
 
   const restricted = !!consultantScope?.isRestricted;
@@ -62,6 +66,11 @@ export default function ComissoesBonificacoesSection({
 
   useEffect(() => {
     let active = true;
+    const unsubProfiles = subscribeStaffProfiles((profiles) => {
+      if (!active) return;
+      setStaffProfiles(profiles);
+    });
+
     loadComissoesConfig()
       .then((c) => {
         if (!active) return;
@@ -78,6 +87,7 @@ export default function ComissoesBonificacoesSection({
     if (!hasFirebaseStaffSession(auth.currentUser)) {
       return () => {
         active = false;
+        unsubProfiles();
       };
     }
 
@@ -95,6 +105,7 @@ export default function ComissoesBonificacoesSection({
 
     return () => {
       active = false;
+      unsubProfiles();
       unsub();
     };
   }, []);
@@ -115,37 +126,88 @@ export default function ComissoesBonificacoesSection({
     [cfg.bonificacoesProdutos, produtosPeriodo]
   );
 
+  const canonicalMap = useMemo(() => {
+    const rawNames: string[] = [];
+    for (const r of rows || []) {
+      const n = String(r.nome || r.consultor || '').trim();
+      if (n) rawNames.push(n);
+    }
+    for (const p of produtosPeriodo) {
+      const n = String(p.consultant || '').trim();
+      if (n) rawNames.push(n);
+    }
+    const groups = buildCanonicalConsultants(staffProfiles, rawNames);
+    const byAlias = new Map<string, CanonicalConsultant>();
+    for (const g of groups) {
+      byAlias.set(g.key, g);
+      for (const a of g.aliases) {
+        byAlias.set(a, g);
+      }
+    }
+    return { groups, byAlias };
+  }, [rows, produtosPeriodo, staffProfiles]);
+
+  const resolveCanonical = (rawName: string): CanonicalConsultant | null => {
+    const trimmed = String(rawName || '').trim();
+    const norm = normalizeKey(trimmed);
+    if (!norm) return null;
+    const exact = canonicalMap.byAlias.get(norm);
+    if (exact) return exact;
+    const matches = canonicalMap.groups.filter((g) =>
+      g.aliases.some((alias) => sameConsultor(alias, norm))
+    );
+    return matches.length === 1 ? matches[0] : null;
+  };
+
   const consultores = useMemo(() => {
-    const map = new Map<string, { consultor: string; pecas: number; maoObra: number }>();
+    const map = new Map<
+      string,
+      { consultor: string; aliases: string[]; pecas: number; maoObra: number }
+    >();
+    const ensure = (rawName: string) => {
+      const canonical = resolveCanonical(rawName);
+      const label = canonical ? canonical.label : rawName;
+      const key = canonical ? canonical.key : normalizeKey(rawName);
+      const groupAliases = canonical ? canonical.aliases : [key];
+      if (restricted && !groupAliases.some((a) => inScope(a)) && !inScope(label)) {
+        return null;
+      }
+      let cur = map.get(key);
+      if (!cur) {
+        cur = { consultor: label, aliases: groupAliases, pecas: 0, maoObra: 0 };
+        map.set(key, cur);
+      }
+      return cur;
+    };
+
     for (const r of rows || []) {
       const nome = String(r.nome || r.consultor || '').trim();
-      if (!nome || !inScope(nome)) continue;
-      const key = normalizeKey(nome);
-      const cur = map.get(key) || { consultor: nome, pecas: 0, maoObra: 0 };
+      if (!nome) continue;
+      const cur = ensure(nome);
+      if (!cur) continue;
       cur.pecas += Number(r.mercadorias || 0);
       cur.maoObra += Number(r.maoDeObra || 0);
-      map.set(key, cur);
     }
     for (const p of produtosPeriodo) {
       const nome = String(p.consultant || '').trim();
-      if (!nome || !inScope(nome)) continue;
-      if (![...map.values()].some((c) => sameConsultor(c.consultor, nome))) {
-        map.set(normalizeKey(nome), { consultor: nome, pecas: 0, maoObra: 0 });
-      }
+      if (!nome) continue;
+      ensure(nome);
     }
     return [...map.values()].sort((a, b) => a.consultor.localeCompare(b.consultor, 'pt-BR'));
-  }, [rows, produtosPeriodo, restricted, aliases.join('|')]);
+  }, [rows, produtosPeriodo, canonicalMap, restricted, aliases.join('|')]);
 
-  const vendasCategoria = (cat: 'pneus' | 'acessorios' | 'staff' | 'pro_honda') => {
+  const vendasCategoria = (cat: 'pneus' | 'acessorios') => {
     const map = new Map<string, { consultor: string; valor: number }>();
     for (const p of produtosPeriodo) {
       const c = String(p.category || '').toLowerCase();
-      const ok = cat === 'pneus' ? c === 'pneus' : cat === 'staff' ? c === 'staff' : cat === 'pro_honda' ? c === 'pro_honda' : c.includes('acessorio') || c === 'boutique';
+      const ok = cat === 'pneus' ? c === 'pneus' : c.includes('acessorio') || c === 'boutique';
       if (!ok) continue;
       const nome = String(p.consultant || '').trim();
       if (!nome) continue;
-      const k = normalizeKey(nome);
-      const cur = map.get(k) || { consultor: nome, valor: 0 };
+      const canonical = resolveCanonical(nome);
+      const k = canonical ? canonical.key : normalizeKey(nome);
+      const label = canonical ? canonical.label : nome;
+      const cur = map.get(k) || { consultor: label, valor: 0 };
       cur.valor += Number(p.totalValue ?? p.grossValue ?? p.netValue ?? 0);
       map.set(k, cur);
     }
@@ -154,35 +216,41 @@ export default function ComissoesBonificacoesSection({
 
   const extraPneus = rankingExtra(vendasCategoria('pneus'), cfg.extraPneus);
   const extraAcess = rankingExtra(vendasCategoria('acessorios'), cfg.extraAcessorios);
-  const extraStaff = rankingExtra(vendasCategoria('staff'), cfg.extraStaff);
-  const extraProHonda = rankingExtra(vendasCategoria('pro_honda'), cfg.extraProHonda);
 
-  const bonusProduto = (consultor: string) =>
+  const bonusProduto = (consultor: string, groupAliases: string[]) =>
     effectiveBonificacoes.map((b) => {
       const qtd = produtosPeriodo
-        .filter(
-          (p) =>
-            normalizeCode(p.productCode) === normalizeCode(b.codigo) &&
-            sameConsultor(String(p.consultant || ''), consultor)
-        )
+        .filter((p) => {
+          if (normalizeCode(p.productCode) !== normalizeCode(b.codigo)) return false;
+          const pName = String(p.consultant || '').trim();
+          const pCanonical = resolveCanonical(pName);
+          if (pCanonical) {
+            return (
+              pCanonical.key === normalizeKey(consultor) ||
+              pCanonical.aliases.some((a) => groupAliases.includes(a))
+            );
+          }
+          return (
+            sameConsultor(pName, consultor) ||
+            groupAliases.some((a) => sameConsultor(pName, a))
+          );
+        })
         .reduce((s, p) => s + Number(p.quantity || 0), 0);
       return { ...b, qtd, total: b.valor == null ? 0 : qtd * b.valor };
     });
 
   const linhas = consultores.map((c) => {
-    const bp = bonusProduto(c.consultor);
+    const bp = bonusProduto(c.consultor, c.aliases);
     const extra =
-      (extraPneus.vencedor && sameConsultor(extraPneus.vencedor, c.consultor)
+      (extraPneus.vencedor &&
+      (sameConsultor(extraPneus.vencedor, c.consultor) ||
+        c.aliases.some((a) => sameConsultor(extraPneus.vencedor!, a)))
         ? cfg.extraPneus.premio ?? 0
         : 0) +
-      (extraAcess.vencedor && sameConsultor(extraAcess.vencedor, c.consultor)
+      (extraAcess.vencedor &&
+      (sameConsultor(extraAcess.vencedor, c.consultor) ||
+        c.aliases.some((a) => sameConsultor(extraAcess.vencedor!, a)))
         ? cfg.extraAcessorios.premio ?? 0
-          : 0) +
-        (extraStaff.vencedor && sameConsultor(extraStaff.vencedor, c.consultor)
-          ? cfg.extraStaff.premio ?? 0
-          : 0) +
-        (extraProHonda.vencedor && sameConsultor(extraProHonda.vencedor, c.consultor)
-          ? cfg.extraProHonda.premio ?? 0
         : 0);
     return {
       ...calcularLinha(
@@ -193,7 +261,8 @@ export default function ComissoesBonificacoesSection({
           bonificacaoProdutos: bp.reduce((s, x) => s + x.total, 0),
           bonificacaoExtra: extra,
         },
-        cfg
+        cfg,
+        c.aliases
       ),
       bp,
     };
@@ -302,13 +371,13 @@ export default function ComissoesBonificacoesSection({
             <p className="mt-1 text-xs text-slate-600">
               Resultado calculado automaticamente a partir das vendas de O.S. e produtos importados no período selecionado.{' '}
               {canManage
-                ? 'Metas, salários, percentuais e bonificações são configurados no Gestor Rodaleve (aba Comissões e Bonificações).'
+                ? 'Salário padrão, metas individuais por consultor, percentuais e bonificações (Pneus, Acessórios e produtos) são configurados no Gestor Rodaleve.'
                 : 'Consultor visualiza apenas o próprio resultado.'}
             </p>
             <p className="mt-2 text-xs text-slate-700">
               <b>Fórmula:</b> DSR = (comissão peças + comissão mão de obra) &times; {cfg.dsrPercentual ?? 16}% &middot;{' '}
               <b>Bonificações fora do DSR</b> &middot;{' '}
-              <b>Total = salário + comissões + bonificações + DSR</b>
+              <b>Total = salário padrão + comissões + bonificações + DSR</b>
             </p>
           </div>
           {canManage && (
@@ -322,24 +391,12 @@ export default function ComissoesBonificacoesSection({
         </div>
         {status && <p className="mt-2 text-xs font-medium text-slate-600">{status}</p>}
 
-        {/* Resumo soment-leitura das metas/faixas vigentes */}
-        <div className="mt-4 grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+        {/* Resumo somente leitura das regras vigentes */}
+        <div className="mt-4 grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2">
             <div className="text-[11px] font-medium text-slate-500">Salário padrão</div>
             <div className="mt-0.5 font-bold text-slate-900 tabular-nums">
               {fmtBRL(cfg.salarioAtual)}
-            </div>
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2">
-            <div className="text-[11px] font-medium text-slate-500">Meta peças</div>
-            <div className="mt-0.5 font-bold text-slate-900 tabular-nums">
-              {fmtBRL(cfg.metaPecas)}
-            </div>
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2">
-            <div className="text-[11px] font-medium text-slate-500">Meta mão de obra</div>
-            <div className="mt-0.5 font-bold text-slate-900 tabular-nums">
-              {fmtBRL(cfg.metaMaoObra)}
             </div>
           </div>
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2">
@@ -348,14 +405,18 @@ export default function ComissoesBonificacoesSection({
               {cfg.dsrPercentual == null ? '—' : `${cfg.dsrPercentual}%`}
             </div>
           </div>
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2">
+            <div className="text-[11px] font-medium text-slate-500">Metas</div>
+            <div className="mt-0.5 font-bold text-slate-900">
+              Individuais por consultor
+            </div>
+          </div>
         </div>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
         <RankingCard titulo="Pneus" dados={extraPneus} extra={cfg.extraPneus} />
         <RankingCard titulo="Acessórios" dados={extraAcess} extra={cfg.extraAcessorios} />
-          <RankingCard titulo="Staff" dados={extraStaff} extra={cfg.extraStaff} />
-          <RankingCard titulo="Pro Honda" dados={extraProHonda} extra={cfg.extraProHonda} />
       </div>
 
       <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-5">
@@ -375,10 +436,11 @@ export default function ComissoesBonificacoesSection({
             Nenhum consultor encontrado no período importado/filtrado.
           </p>
         ) : (
-          <table className="w-full min-w-[960px] text-left text-xs">
+          <table className="w-full min-w-[1120px] text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-500">
                 <th className="py-2.5 pr-4">Consultor</th>
+                <th className="py-2.5 pr-3">Metas (peças / M.O. / total)</th>
                 <th className="py-2.5 pr-3">Peças / comissão</th>
                 <th className="py-2.5 pr-3">Mão de obra / comissão</th>
                 <th className="py-2.5 pr-3">Bonificações (fora DSR)</th>
@@ -397,20 +459,51 @@ export default function ComissoesBonificacoesSection({
                     </div>
                     {l.incompleto && (
                       <div className="mt-1 text-[11px] font-semibold text-amber-700">
-                        incompleto: configurar salário/meta/percentuais no Gestor
+                        {l.semMeta
+                          ? 'sem meta / pendente: definir meta individual no Gestor'
+                          : 'incompleto: configurar salário/percentuais/DSR no Gestor'}
                       </div>
                     )}
                   </td>
+                  <td className="py-3 pr-3 tabular-nums text-[11px] leading-relaxed">
+                    <div>
+                      <span className="text-slate-500">Peças: </span>
+                      {l.semMetaPecas ? (
+                        <span className="font-semibold text-amber-700">sem meta / pendente</span>
+                      ) : (
+                        <span className="font-semibold text-slate-800">{fmtBRL(l.metaPecas)}</span>
+                      )}
+                    </div>
+                    <div>
+                      <span className="text-slate-500">M.O.: </span>
+                      {l.semMetaMaoObra ? (
+                        <span className="font-semibold text-amber-700">sem meta / pendente</span>
+                      ) : (
+                        <span className="font-semibold text-slate-800">{fmtBRL(l.metaMaoObra)}</span>
+                      )}
+                    </div>
+                    <div className="font-bold text-slate-900">
+                      Total: {fmtBRL(l.metaTotal)}
+                    </div>
+                  </td>
                   <td className="py-3 pr-3 tabular-nums">
                     <div>{fmtBRL(l.pecas)}</div>
-                    <div className="text-[11px] text-slate-500">
+                    <div
+                      className={`text-[11px] ${
+                        l.semMetaPecas ? 'font-semibold text-amber-700' : 'text-slate-500'
+                      }`}
+                    >
                       {FAIXA_LABEL[l.pecasCalc.faixa]} · {l.pecasCalc.percentual ?? '—'}%
                     </div>
                     <b className="text-slate-900">{fmtBRL(l.pecasCalc.valorComissao)}</b>
                   </td>
                   <td className="py-3 pr-3 tabular-nums">
                     <div>{fmtBRL(l.maoObra)}</div>
-                    <div className="text-[11px] text-slate-500">
+                    <div
+                      className={`text-[11px] ${
+                        l.semMetaMaoObra ? 'font-semibold text-amber-700' : 'text-slate-500'
+                      }`}
+                    >
                       {FAIXA_LABEL[l.maoObraCalc.faixa]} · {l.maoObraCalc.percentual ?? '—'}%
                     </div>
                     <b className="text-slate-900">{fmtBRL(l.maoObraCalc.valorComissao)}</b>
@@ -449,6 +542,9 @@ export default function ComissoesBonificacoesSection({
               <tfoot>
                 <tr className="border-t-2 border-slate-200 bg-slate-50 text-xs font-bold text-slate-950 tabular-nums">
                   <td className="py-3 pr-4">Total Geral ({linhas.length})</td>
+                  <td className="py-3 pr-3 text-[11px] font-semibold text-slate-500">
+                    Por consultor
+                  </td>
                   <td className="py-3 pr-3">
                     <div>{fmtBRL(totais.pecas)}</div>
                     <div className="text-[11px] font-semibold text-slate-600">
