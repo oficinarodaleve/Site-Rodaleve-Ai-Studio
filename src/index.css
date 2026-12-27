@@ -971,3 +971,9 @@ img[src*="1001238874_3_uqxf"] {
   background-color: transparent !important;
   box-shadow: none !important;
 }
+
+html:not(.dark) .login-glass-bg{background:linear-gradient(160deg,#fff7f7 0%,#f8fafc 55%,#eef2f7 100%)!important;color:#0f172a!important}
+html:not(.dark) .login-glass-card{background:rgba(255,255,255,.92)!important;border-color:rgba(15,23,42,.12)!important;color:#0f172a!important;box-shadow:0 24px 60px rgba(15,23,42,.14)!important}
+html:not(.dark) .login-glass-card .text-white,html:not(.dark) .login-glass-card .text-slate-200,html:not(.dark) .login-glass-card .text-slate-300{color:#0f172a!important}
+html:not(.dark) .login-glass-input{background:#fff!important;border-color:rgba(15,23,42,.18)!important;color:#0f172a!important}
+html:not(.dark) .login-glass-secondary-btn{background:#fff!important;border-color:rgba(15,23,42,.18)!important;color:#0f172a!important}
