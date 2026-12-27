@@ -232,7 +232,7 @@ export function resolveOffRoadModelLocalImage(
 ): string | null {
   const current = String(currentImageUrl || '').trim();
   // Never overwrite a manual upload or custom non-Honda URL already saved by the user.
-  if (current && !isBrokenHondaHotlink(current)) return null;
+  if (current && !isBrokenHondaHotlink(current) && !current.includes('moto_')) return null;
   const compact = String(modelName || '')
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
@@ -240,5 +240,25 @@ export function resolveOffRoadModelLocalImage(
   if (compact.includes('crf300')) return OFF_ROAD_LOCAL_MODEL_IMAGES.crf300f;
   if (compact.includes('trx420') || compact === 'trx') return OFF_ROAD_LOCAL_MODEL_IMAGES.trx420;
   if (compact.includes('crf450')) return OFF_ROAD_LOCAL_MODEL_IMAGES.crf450;
-  return null;
+    return OFF_ROAD_LOCAL_MODEL_IMAGES[compact] || null;
 }
+
+// Foto oficial Honda (proxy /api/model-image) por modelo do Gestor, chave = nome compacto.
+// CB 500X nao consta mais no site Honda BR: sem entrada, mantem fallback generico.
+Object.assign(OFF_ROAD_LOCAL_MODEL_IMAGES, {
+  pop110i: '/api/model-image/pop-110i', biz125: '/api/model-image/biz-125',
+  elite125: '/api/model-image/elite-125', adv160: '/api/model-image/adv-160',
+  cg160: '/api/model-image/cg-160', nxrbros160: '/api/model-image/bros-160',
+  pcx160: '/api/model-image/pcx-160', xre190: '/api/model-image/xre-190',
+  cb300ftwister: '/api/model-image/cb-300f', sahara300: '/api/model-image/sahara-300',
+  xr300ltornado: '/api/model-image/tornado-300', trx420fourtrax: '/api/model-image/trx-420',
+  crf450r: '/api/model-image/crf-450', cbhornet500: '/api/model-image/hornet-500',
+  nx500: '/api/model-image/nx-500', cb650r: '/api/model-image/cb-650r',
+  cbhornet750: '/api/model-image/hornet-750', nc750x: '/api/model-image/nc-750x',
+  nc750xdct: '/api/model-image/nc-750x', xadv750: '/api/model-image/x-adv-750',
+  xl750transalp: '/api/model-image/transalp-750', cbhornet1000: '/api/model-image/hornet-1000',
+  cbr1000rrrfirebladesp: '/api/model-image/fireblade',
+  crf1100africatwin: '/api/model-image/africa-twin',
+  crf1100africatwindct: '/api/model-image/africa-twin',
+  gl1800goldwing: '/api/model-image/gold-wing',
+});
