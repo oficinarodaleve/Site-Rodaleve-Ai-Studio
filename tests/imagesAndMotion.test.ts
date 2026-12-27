@@ -121,7 +121,7 @@ test('Carregamento sem tela em branco e motion leve com prefers-reduced-motion',
   assert.match(motionSrc, /RODALEVE • REVISÃO HONDA • VCA E GBI •/);
   assert.match(motionSrc, /textPath/);
   assert.match(motionSrc, /IntersectionObserver/);
-  assert.match(motionSrc, /rl-hero-accent/);
+  assert.doesNotMatch(motionSrc, /rl-hero-accent/);
   assert.match(pubSrc, /HeroAnimatedTitle/);
   assert.match(pubSrc, /HeroCircularSeal/);
   assert.match(pubSrc, /CountUpStat/);
