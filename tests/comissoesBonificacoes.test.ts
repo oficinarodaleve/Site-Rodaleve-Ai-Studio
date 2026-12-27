@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   buildCanonicalConsultants,
   buildCanonicalTecnicos,
@@ -368,4 +370,38 @@ test('seed Staff existente + códigos e seedBonificacoesTecnico não copia valor
   assert.equal(tecSeed.find((x) => x.codigo === 'STAFF1')?.valor, 8);
   assert.equal(tecSeed.find((x) => x.codigo === '06155LUB015')?.valor, null);
   assert.equal(tecSeed.find((x) => x.codigo === '31500KRMB26')?.valor, null);
+});
+
+test('firestore.rules permite todos os campos atuais de comissoes_bonificacoes apenas para gestor/admin', () => {
+  const rules = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
+  const start = rules.indexOf("configId == 'comissoes_bonificacoes'");
+  assert.ok(start > -1, 'Bloco comissoes_bonificacoes deve existir em firestore.rules');
+  const block = rules.slice(start, rules.indexOf('updatedAt is string)', start) + 30);
+
+  const requiredAllowedKeys = [
+    'configId',
+    'salarioAtual',
+    'metasPorConsultor',
+    'metasPorTecnico',
+    'percentuaisPecas',
+    'percentuaisMaoObra',
+    'percentuaisPecasTecnico',
+    'percentuaisMaoObraTecnico',
+    'dsrPercentual',
+    'bonificacoesProdutos',
+    'bonificacoesProdutosTecnico',
+    'extraPneus',
+    'extraAcessorios',
+    'updatedByUid',
+    'updatedByName',
+    'updatedAt',
+  ];
+  for (const key of requiredAllowedKeys) {
+    assert.ok(block.includes(`'${key}'`), `Chave '${key}' ausente no validator de firestore.rules`);
+  }
+
+  const matchStart = rules.indexOf('match /internal_config/{configId}');
+  assert.ok(matchStart > -1);
+  const matchBlock = rules.slice(matchStart, rules.indexOf('}', matchStart + 40));
+  assert.match(matchBlock, /allow create, update: if isGestorOrAdmin\(\)/);
 });

@@ -382,7 +382,10 @@ service cloud.firestore {
           && data.keys().hasAll(['configId', 'updatedAt'])
           && data.keys().hasOnly([
             'configId', 'salarioAtual', 'salariosPorConsultor', 'metaPecas', 'metaMaoObra',
-            'percentuaisPecas', 'percentuaisMaoObra', 'dsrPercentual', 'bonificacoesProdutos',
+            'metasPorConsultor', 'metasPorTecnico',
+            'percentuaisPecas', 'percentuaisMaoObra',
+            'percentuaisPecasTecnico', 'percentuaisMaoObraTecnico',
+            'dsrPercentual', 'bonificacoesProdutos', 'bonificacoesProdutosTecnico',
             'extraPneus', 'extraAcessorios', 'updatedByUid', 'updatedByName', 'updatedAt'
           ])
           && data.configId is string && data.configId == configId
@@ -390,12 +393,17 @@ service cloud.firestore {
           && (!('salariosPorConsultor' in data) || (data.salariosPorConsultor is map && data.salariosPorConsultor.size() <= 100))
           && (!('metaPecas' in data) || data.metaPecas == null || (data.metaPecas is number && data.metaPecas >= 0 && data.metaPecas <= 100000000))
           && (!('metaMaoObra' in data) || data.metaMaoObra == null || (data.metaMaoObra is number && data.metaMaoObra >= 0 && data.metaMaoObra <= 100000000))
-          && (!('percentuaisPecas' in data) || data.percentuaisPecas is map)
-          && (!('percentuaisMaoObra' in data) || data.percentuaisMaoObra is map)
+          && (!('metasPorConsultor' in data) || (data.metasPorConsultor is map && data.metasPorConsultor.size() <= 200))
+          && (!('metasPorTecnico' in data) || (data.metasPorTecnico is map && data.metasPorTecnico.size() <= 200))
+          && (!('percentuaisPecas' in data) || (data.percentuaisPecas is map && data.percentuaisPecas.size() <= 10))
+          && (!('percentuaisMaoObra' in data) || (data.percentuaisMaoObra is map && data.percentuaisMaoObra.size() <= 10))
+          && (!('percentuaisPecasTecnico' in data) || (data.percentuaisPecasTecnico is map && data.percentuaisPecasTecnico.size() <= 10))
+          && (!('percentuaisMaoObraTecnico' in data) || (data.percentuaisMaoObraTecnico is map && data.percentuaisMaoObraTecnico.size() <= 10))
           && (!('dsrPercentual' in data) || data.dsrPercentual == null || (data.dsrPercentual is number && data.dsrPercentual >= 0 && data.dsrPercentual <= 200))
-          && (!('bonificacoesProdutos' in data) || (data.bonificacoesProdutos is list && data.bonificacoesProdutos.size() <= 200))
-          && (!('extraPneus' in data) || data.extraPneus is map)
-          && (!('extraAcessorios' in data) || data.extraAcessorios is map) && (!('extraStaff' in data) || data.extraStaff is map) && (!('extraProHonda' in data) || data.extraProHonda is map)
+          && (!('bonificacoesProdutos' in data) || (data.bonificacoesProdutos is list && data.bonificacoesProdutos.size() <= 500))
+          && (!('bonificacoesProdutosTecnico' in data) || (data.bonificacoesProdutosTecnico is list && data.bonificacoesProdutosTecnico.size() <= 500))
+          && (!('extraPneus' in data) || (data.extraPneus is map && data.extraPneus.size() <= 10))
+          && (!('extraAcessorios' in data) || (data.extraAcessorios is map && data.extraAcessorios.size() <= 10))
           && (!('updatedByUid' in data) || (data.updatedByUid is string && data.updatedByUid.size() <= 128))
           && (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() <= 120))
           && (data.updatedAt is timestamp || data.updatedAt is string)

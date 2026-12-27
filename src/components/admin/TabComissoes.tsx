@@ -101,19 +101,23 @@ function cleanBonificacoesPayload(list: BonificacaoProduto[]) {
       descricao: String(b.descricao || '').trim().slice(0, 200),
       valor: b.valor == null || !Number.isFinite(b.valor) ? null : b.valor,
     }))
-    .filter((b) => b.codigo || b.descricao || b.valor != null);
+    .filter((b) => b.codigo || b.descricao || b.valor != null)
+    .slice(0, 500);
 }
 
 function cleanMetasPayload(map: Record<string, MetaConsultor>) {
   const cleaned = sanitizeMetasPorConsultor(map);
   const out: Record<string, MetaConsultor> = {};
+  let count = 0;
   for (const [k, v] of Object.entries(cleaned)) {
+    if (count >= 200) break;
     if (v.salario != null || v.metaPecas != null || v.metaMaoObra != null) {
       out[k] = {
         salario: v.salario ?? null,
         metaPecas: v.metaPecas ?? null,
         metaMaoObra: v.metaMaoObra ?? null,
       };
+      count++;
     }
   }
   return out;
