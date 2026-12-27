@@ -203,7 +203,7 @@ export function createModelImageHandler(options?: CreateModelImageHandlerOptions
 }
   
 // Fotos oficiais Honda (WebP lateral, honda.com.br/motos/modelos) dos demais modelos cadastrados.
-// CB 500X nao consta mais no site oficial Honda BR: mantem fallback generico de categoria.
+// CB 500X: foto oficial Honda BR (guia Honda, lateral direita vermelha).
 Object.assign(MODEL_IMAGE_ALLOWLIST, {
   'pop-110i': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2026-04/HOME_Lateral_860x550_Pop%20azul_0.webp', fallbackContentType: 'image/webp', label: 'POP 110i' }),
   'biz-125': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2026-05/Home%20-%20ES%20-%20Branco%20%28%20Ross%20White%20%29%20HERO%20%281%29_0.webp', fallbackContentType: 'image/webp', label: 'BIZ 125' }),
@@ -217,7 +217,7 @@ Object.assign(MODEL_IMAGE_ALLOWLIST, {
   'sahara-300': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2026-07/0302%20HONDA%2029-06-26_0.webp', fallbackContentType: 'image/webp', label: 'Sahara 300' }),
   'tornado-300': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2026-07/0164%20HONDA%2029-06-26%20ok_0.webp', fallbackContentType: 'image/webp', label: 'XR 300L Tornado' }),
   'hornet-500': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2025-08/Imagem-home-honda-Hornet500-Vermelha-Lateral.webp', fallbackContentType: 'image/webp', label: 'CB Hornet 500' }),
-  'nx-500': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2025-08/Imagem-home-honda-NX500-Vermelha-Lateral_0.webp', fallbackContentType: 'image/webp', label: 'NX 500' }),
+  'nx-500': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2025-08/Imagem-home-honda-NX500-Vermelha-Lateral_0.webp', fallbackContentType: 'image/webp', label: 'NX 500' }),   'cb-500x': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2024-06/lateral-direita-da-motocicleta-honda-cb-500x-vermelha.webp', fallbackContentType: 'image/webp', label: 'CB 500X' }),
   'cb-650r': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2026-06/MKYN%20-%20CB650R%20-%20Home%20-%20Azul%20Perolizado%20%E2%80%93Pearl%20CaraivaBlue_2.webp', fallbackContentType: 'image/webp', label: 'CB 650R' }),
   'hornet-750': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2025-10/360-site-16fr_MLBF_Hornet75000_4.webp', fallbackContentType: 'image/webp', label: 'CB Hornet 750' }),
   'nc-750x': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2025-10/Lateral-v_6.webp', fallbackContentType: 'image/webp', label: 'NC 750X' }),
