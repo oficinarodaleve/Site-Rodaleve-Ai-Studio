@@ -337,7 +337,7 @@ function getOptimizedMotoImageSources(
       fallbackSrc: resolvedFallback,
     };
   }
-  if (/\.webp(?:[?#].*)?$/i.test(clean) || /\.webp(?:[?#].*)?$/i.test(resolvedFallback)) {
+  const premium600 = ['forza-350','hornet-500','nx-500','cb-650r','cbr-650r','cb-1000r-black-edition'].some((n) => resolvedFallback.includes('/images/motos/' + n + '.webp')) ? resolvedFallback.replace(/\.webp(?=[?#]|$)/, '-600.webp') : ''; if (premium600) { return { webpSrc: premium600, webpSrcSet: premium600 + ' 600w, ' + resolvedFallback + ' 1200w', fallbackSrc: resolvedFallback }; } if (/\.webp(?:[?#].*)?$/i.test(clean) || /\.webp(?:[?#].*)?$/i.test(resolvedFallback)) {
     return {
       webpSrc: resolvedFallback,
       fallbackSrc: resolvedFallback,
@@ -2469,7 +2469,7 @@ export function PublicPage({
                   </button>
                 </div>
                 {/* Indicadores reais com count-up suave (dispara 1 vez via IntersectionObserver) */}
-                <div className="mt-6 flex flex-wrap items-center gap-6 border-t border-border/70 pt-4 sm:gap-8">
+                <div className="hidden">
                   <CountUpStat
                     value={data.models.filter((m) => !m.hidden).length || computedModels.length}
                     label="Modelos atendidos"
