@@ -138,7 +138,7 @@ import { useBrandLogo } from '../utils/brandLogo';
 import { CookieConsentBanner, triggerOpenCookieBanner } from './CookieConsentBanner';
 import { ErrorBoundary } from './ErrorBoundary';
 import { FloatingWhatsApp } from './FloatingWhatsApp';
-import { HeroAnimatedTitle, HeroCircularSeal, CountUpStat } from './HeroMotion';
+import { HeroAnimatedTitle, CountUpStat } from './HeroMotion';
 import { Viewer360Moto } from './Viewer360Moto';
 import { LanguageSelector } from './LanguageSelector';
 import { RevisionCalculatorSection } from './RevisionCalculatorSection';
@@ -420,7 +420,6 @@ export function PublicPage({
   const revisionDropdownRef = useRef<HTMLDivElement | null>(null);
   const [isModelPickerOpen, setIsModelPickerOpen] = useState(false);
   const modelPickerRef = useRef<HTMLDivElement | null>(null);
-  const [expandedCardDetailsIds, setExpandedCardDetailsIds] = useState<Record<number, boolean>>({});
   const [selectedVariantByModelId, setSelectedVariantByModelId] = useState<Record<number, string>>({});
   const [visitorPrefs, setVisitorPrefs] = useState<VisitorAppearancePreferences>(() =>
     loadVisitorAppearancePreferences()
@@ -435,10 +434,7 @@ export function PublicPage({
       window.removeEventListener('storage', syncVisitorPrefs);
     };
   }, []);
-  const toggleCardDetails = useCallback((modelId: number) => {
-    setExpandedCardDetailsIds((prev) => ({ ...prev, [modelId]: !prev[modelId] }));
-  }, []);
-  const [optionalOverridesByKey, setOptionalOverridesByKey] = useState<
+    const [optionalOverridesByKey, setOptionalOverridesByKey] = useState<
     Record<string, Record<string, boolean>>
   >({});
   const isOptionalPartSelected = useCallback(
@@ -2490,7 +2486,7 @@ export function PublicPage({
               </div>
 
               {/* Selo circular SVG girando devagar (desktop/tablet apenas) */}
-              <HeroCircularSeal className="absolute right-6 bottom-0 hidden md:block lg:right-8 lg:-bottom-4" />
+               
             </div>
 
             {/* Mobile: Fachada da loja empilhada logo abaixo dos textos e botões com transição suave */}
@@ -3465,7 +3461,7 @@ export function PublicPage({
                               : [];
 
                         const staticPhotoStage = (
-                          <Viewer360Moto key={`${useFallbackImg}-${retriedRemoteUrl}-${imgSources.fallbackSrc}`}
+                          <Viewer360Moto key={`${model.id}-${useFallbackImg}-${retriedRemoteUrl}-${imgSources.fallbackSrc}`}
                             frames={viewer360Frames}
                             alt={`Preço da revisão Honda ${model.name} - Concessionária Rodaleve`}
                             modelKey={model.id}
@@ -3475,7 +3471,7 @@ export function PublicPage({
                             rotateLeftLabel={dict.rotate360Left}
                             rotateRightLabel={dict.rotate360Right}
                             preloadFrames={isNearActiveSlide}
-                            priority={safeCarouselIndex === 0}
+                            priority
                             emptyLabel={`Honda ${model.name}`}
                             onImageError={(failedSrc) => {
                               if (
@@ -3768,18 +3764,7 @@ export function PublicPage({
                                         </span>
                                       )}
 
-                                      {(summary.items.length > 0 || summary.kitItems.length > 0) && (
-                                        <button
-                                          type="button"
-                                          data-html2canvas-ignore="true"
-                                          onClick={() => toggleCardDetails(model.id)}
-                                          className="inline-flex items-center gap-0.5 rounded-md border border-border bg-card px-2 py-0.5 text-[11px] font-semibold text-brand-text transition-colors hover:bg-brand-soft md:hidden"
-                                        >
-                                          {expandedCardDetailsIds[model.id]
-                                            ? dict.hideDetails
-                                            : dict.viewDetails}
-                                        </button>
-                                      )}
+                                      
                                     </div>
                                     )}
 
@@ -3906,9 +3891,7 @@ export function PublicPage({
                                                     </p>
                                                     <p
                                                       className={`part-code-mono mt-0.5 leading-snug ${
-                                                        expandedCardDetailsIds[model.id]
-                                                          ? 'block'
-                                                          : 'hidden md:block'
+                                                          'block'
                                                       }`}
                                                     >
                                                       {oilCodeSubtext}
@@ -4011,9 +3994,7 @@ export function PublicPage({
                                                           </p>
                                                           <p
                                                             className={`part-code-mono mt-0.5 leading-snug ${
-                                                              expandedCardDetailsIds[model.id]
-                                                                ? 'block'
-                                                                : 'hidden md:block'
+                                                                'block'
                                                             }`}
                                                           >
                                                             {subtext}
