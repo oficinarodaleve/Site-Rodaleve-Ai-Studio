@@ -18,7 +18,7 @@ export function HeroAnimatedTitle({ text, className = '' }: HeroAnimatedTitlePro
   const clean = (text || '').trim();
   if (!clean) return null;
 
-  const accentCandidates = ['revisão', 'revisao', 'service', 'revisión', 'revision', 'rodaleve'];
+  const accentCandidates: string[] = [];
   const words = clean.split(/\s+/);
   let accentIdx = words.findIndex((w) =>
     accentCandidates.includes(
@@ -27,7 +27,7 @@ export function HeroAnimatedTitle({ text, className = '' }: HeroAnimatedTitlePro
         .replace(/[.,!?;:()]/g, '')
     )
   );
-  if (accentIdx < 0 && words.length > 0) {
+  if (false) {
     accentIdx = words.length - 1;
   }
 
