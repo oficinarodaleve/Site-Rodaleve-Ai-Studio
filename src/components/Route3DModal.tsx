@@ -221,8 +221,7 @@ export default function Route3DModal(props: Route3DProps) {
     if (!navigator.geolocation) { setError('Localização não disponível neste navegador.'); return; }
     navigator.geolocation.getCurrentPosition(p => { originRef.current = { lat: p.coords.latitude, lng: p.coords.longitude }; setReplay(r => r + 1); }, () => setError('Não foi possível obter sua localização. Digite um endereço.'), { timeout: 10000 });
   };
-  return 
-    createPortal((<div className="fixed inset-0 z-[200] bg-slate-950/90 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={'Rota 3D até ' + props.unitName}>
+  return     createPortal((<div className="fixed inset-0 z-[200] bg-slate-950/90 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={'Rota 3D até ' + props.unitName}>
       <div className="relative h-full w-full overflow-hidden bg-sky-300">
         <div ref={mountRef} className="absolute inset-0" />
         <div className="absolute left-3 top-3 max-w-[calc(100%-7rem)] rounded-2xl bg-white/95 px-4 py-3 shadow-xl sm:left-5 sm:top-5">
