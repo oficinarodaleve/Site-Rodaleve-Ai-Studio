@@ -3465,7 +3465,7 @@ export function PublicPage({
                               : [];
 
                         const staticPhotoStage = (
-                          <Viewer360Moto
+                          <Viewer360Moto key={`${useFallbackImg}-${retriedRemoteUrl}-${imgSources.fallbackSrc}`}
                             frames={viewer360Frames}
                             alt={`Preço da revisão Honda ${model.name} - Concessionária Rodaleve`}
                             modelKey={model.id}
