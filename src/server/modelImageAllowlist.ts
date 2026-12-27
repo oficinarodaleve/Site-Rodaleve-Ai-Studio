@@ -203,3 +203,30 @@ export function createModelImageHandler(options?: CreateModelImageHandlerOptions
     }
   };
 }
+  
+// Fotos oficiais Honda (WebP lateral, honda.com.br/motos/modelos) dos demais modelos cadastrados.
+// CB 500X nao consta mais no site oficial Honda BR: mantem fallback generico de categoria.
+Object.assign(MODEL_IMAGE_ALLOWLIST, {
+  'pop-110i': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2026-04/HOME_Lateral_860x550_Pop%20azul_0.webp', fallbackContentType: 'image/webp', label: 'POP 110i' }),
+  'biz-125': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2026-05/Home%20-%20ES%20-%20Branco%20%28%20Ross%20White%20%29%20HERO%20%281%29_0.webp', fallbackContentType: 'image/webp', label: 'BIZ 125' }),
+  'elite-125': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2026-02/scooter-honda-roxa-vista-lateral_0.webp', fallbackContentType: 'image/webp', label: 'ELITE 125' }),
+  'adv-160': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2025-08/Imagem-home-Honda-ADV-Vermelha-Lateral.webp', fallbackContentType: 'image/webp', label: 'ADV 160' }),
+  'cg-160': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2026-10/CG%20Titan%20Lateral%20Azul%20copy_2.webp', fallbackContentType: 'image/webp', label: 'CG 160' }),
+  'bros-160': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2026-09/0108%20HONDA%20MOTOS%2031-08-26%20ok%20b_0.webp', fallbackContentType: 'image/webp', label: 'NXR Bros 160' }),
+  'pcx-160': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2025-08/imagem-home-honda-pcx-branco.webp', fallbackContentType: 'image/webp', label: 'PCX 160' }),
+  'xre-190': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2026-11/XRE%20190%20lateral%20vermelha_home_2.webp', fallbackContentType: 'image/webp', label: 'XRE 190' }),
+  'cb-300f': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2026-09/Twister%20ABS%20Vermelha%20-%20Lateral_2.webp', fallbackContentType: 'image/webp', label: 'CB 300F Twister' }),
+  'sahara-300': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2026-07/0302%20HONDA%2029-06-26_0.webp', fallbackContentType: 'image/webp', label: 'Sahara 300' }),
+  'tornado-300': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2026-07/0164%20HONDA%2029-06-26%20ok_0.webp', fallbackContentType: 'image/webp', label: 'XR 300L Tornado' }),
+  'hornet-500': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2025-08/Imagem-home-honda-Hornet500-Vermelha-Lateral.webp', fallbackContentType: 'image/webp', label: 'CB Hornet 500' }),
+  'nx-500': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2025-08/Imagem-home-honda-NX500-Vermelha-Lateral_0.webp', fallbackContentType: 'image/webp', label: 'NX 500' }),
+  'cb-650r': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2026-06/MKYN%20-%20CB650R%20-%20Home%20-%20Azul%20Perolizado%20%E2%80%93Pearl%20CaraivaBlue_2.webp', fallbackContentType: 'image/webp', label: 'CB 650R' }),
+  'hornet-750': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2025-10/360-site-16fr_MLBF_Hornet75000_4.webp', fallbackContentType: 'image/webp', label: 'CB Hornet 750' }),
+  'nc-750x': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2025-10/Lateral-v_6.webp', fallbackContentType: 'image/webp', label: 'NC 750X' }),
+  'transalp-750': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2025-11/honda-transalp-vista-lateral-completa-da-motocicleta_0.webp', fallbackContentType: 'image/webp', label: 'XL 750 Transalp' }),
+  'hornet-1000': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2026-08/Home_860x550_4.webp', fallbackContentType: 'image/webp', label: 'CB Hornet 1000' }),
+  'africa-twin': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2026-12/MT__2025-CRF1100_ED_L1_MT_Studio_GrandPrixRed__F1__F01_Home_860x550_2.webp', fallbackContentType: 'image/webp', label: 'CRF 1100 Africa Twin' }),
+  'x-adv-750': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2026-08/Home_860x550_0.webp', fallbackContentType: 'image/webp', label: 'X-ADV 750' }),
+  'gold-wing': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2025-08/imagem-home-honda-gold-wing-lateral-branco_1.webp', fallbackContentType: 'image/webp', label: 'GL 1800 Gold Wing' }),
+  'fireblade': Object.freeze({ url: 'https://www.honda.com.br/motos/sites/hda/files/2026-08/Home_860x550_3.webp', fallbackContentType: 'image/webp', label: 'CBR 1000RR-R Fireblade' }),
+});
