@@ -104,7 +104,10 @@ export function TabAppearance({ userKey, userLabel, onToast }: TabAppearanceProp
   const [prefs, setPrefs] = useState<AppearancePreferences>(() =>
     loadAppearancePreferences(userKey)
   );
-  const [confirmResetOpen, setConfirmResetOpen] = useState(false); const [visitorTheme, setVisitorTheme] = useState<VisitorThemeMode>(() => loadVisitorAppearancePreferences().theme););
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [visitorTheme, setVisitorTheme] = useState<VisitorThemeMode>(
+    () => loadVisitorAppearancePreferences().theme
+  );
   const [hoveredCursor, setHoveredCursor] = useState<AppearanceCursorStyle | null>(null);
   const [pressedCursor, setPressedCursor] = useState<AppearanceCursorStyle | null>(null);
 

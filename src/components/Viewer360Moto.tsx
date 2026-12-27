@@ -227,45 +227,6 @@ export function Viewer360Moto({
         />
       )}
 
-      {/* Camada anterior mantida visível até a nova foto terminar de carregar */}
-      {false && displayed && displayed.key !== targetKey && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 flex items-center justify-center p-1.5 sm:p-2 lg:p-2.5"
-        >
-          {displayed.webpSrc ? (
-            <picture className="flex h-full w-full items-center justify-center">
-              <source
-                srcSet={displayed.webpSrcSet || displayed.webpSrc}
-                sizes="(max-width: 768px) 92vw, 560px"
-                type="image/webp"
-              />
-              <img
-                src={displayed.src}
-                alt=""
-                width={640}
-                height={480}
-                decoding="async"
-                draggable={false}
-                referrerPolicy="no-referrer"
-                className="h-full w-full select-none object-contain mix-blend-multiply opacity-85 drop-shadow-[0_14px_18px_rgba(15,23,42,0.16)]"
-              />
-            </picture>
-          ) : (
-            <img
-              src={displayed.src}
-              alt=""
-              width={640}
-              height={480}
-              decoding="async"
-              draggable={false}
-              referrerPolicy="no-referrer"
-              className="h-full w-full select-none object-contain mix-blend-multiply opacity-85 drop-shadow-[0_14px_18px_rgba(15,23,42,0.16)]"
-            />
-          )}
-        </div>
-      )}
-
       {/* Camada ativa: carrega eager e revela com transição sutil tipo íris ao trocar modelo */}
       {currentSrc && (
         <div

@@ -960,7 +960,7 @@ body,
 [data-carousel-rail] img{mix-blend-mode:multiply;background:transparent!important}
 .rl-moto-iris{animation:none!important;clip-path:none!important}
 
-[data-carousel-rail] img, img[src*="model-image"]{filter:brightness(1.13) contrast(1.05) saturate(1.03)}}
+[data-carousel-rail] img, img[src*="model-image"]{filter:brightness(1.13) contrast(1.05) saturate(1.03)}
 
 
 /* Logo Rodaleve: versoes clara e escura transparentes, sem caixa/fundo branco

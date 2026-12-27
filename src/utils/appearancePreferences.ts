@@ -234,6 +234,13 @@ export function resolveVisitorIsDark(
   return systemPrefersDark;
 }
 
+export function resolveVisitorTheme(theme: VisitorThemeMode): GestorThemeMode {
+  const systemPrefersDark =
+    typeof window !== 'undefined' &&
+    Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+  return resolveVisitorIsDark(theme, systemPrefersDark) ? 'dark' : 'light';
+}
+
 export function loadVisitorAppearancePreferences(): VisitorAppearancePreferences {
   if (typeof window === 'undefined') return DEFAULT_VISITOR_APPEARANCE_PREFERENCES;
   try {
