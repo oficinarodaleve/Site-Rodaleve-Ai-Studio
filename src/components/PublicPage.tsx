@@ -6201,7 +6201,7 @@ export function PublicPage({
         })}
       </div>
 
-      {/* Botão flutuante e arrastável do WhatsApp */}
+      {false && (<>
       <FloatingWhatsApp
         href={buildWhatsAppUrl(primaryWhatsAppNumber)}
         isEditMode={isEditMode}
@@ -6253,7 +6253,7 @@ export function PublicPage({
       {/* Modal rápido de escolha de unidade para agendamento via WhatsApp */}
       {scheduleTarget && (
         <Suspense fallback={null}>
-          <WhatsAppScheduleModal
+          </>)}<WhatsAppScheduleModal
             model={scheduleTarget.model}
             revisionNumber={scheduleTarget.revisionNumber ?? selectedRevision}
             revisionLabel={scheduleTarget.revisionLabel ?? revisionLabel}
