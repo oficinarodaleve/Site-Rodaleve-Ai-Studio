@@ -1,3 +1,5 @@
+import { resolveBundledMotoAsset } from './bundledMotoAssets.ts';
+
 export function withBasePath(path: string): string { const base = (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || '/'; return base.replace(/\/$/, '') + '/' + path.replace(/^\//, ''); }
 
 export const OFFICIAL_PUBLIC_ORIGIN = 'https://oficinarodaleve.github.io/Site-Rodaleve-Ai-Studio';
@@ -22,8 +24,9 @@ export function getLocalWebpSiblingUrl(rawUrl?: string | null): string | undefin
   if (/^\/assets\/aistudio\/WhatsApp_Image_2026-12-03_at_11\.54\.27_df3bc791\.jpe?g$/i.test(noHashOrQuery)) {
     return noHashOrQuery.replace(/\.jpe?g$/i, '.webp');
   }
-  if (/^\/src\/assets\/images\/moto_[^/?#]+\.jpe?g$/i.test(noHashOrQuery)) {
-    return noHashOrQuery.replace(/\.jpe?g$/i, '.webp');
+  const bundled = resolveBundledMotoAsset(noHashOrQuery);
+  if (bundled) {
+    return bundled;
   }
   return undefined;
 }
@@ -60,15 +63,11 @@ export function isOfficialOrDevOrigin(origin?: string): boolean {
  * Converte caminhos relativos de mídia (`/uploads/...`, `/images/...` ou `/assets/aistudio/...`)
  * para a URL absoluta da origem oficial do AI Studio (`https://oficinarodaleve.ai.studio/...`).
  */
-const bundledMotoImages = typeof window !== 'undefined'
-  ? (import.meta.glob('../assets/images/moto_*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>)
-  : ({} as Record<string, string>);
-const bundledMotoByName = Object.fromEntries(Object.entries(bundledMotoImages).map(([path, url]) => [path.split('/').pop(), url]));
 export function toRemoteOfficialMediaUrl(rawUrl?: string | null): string {
   const trimmed = String(rawUrl || '').trim();
   if (!trimmed) return '';
-  const motoFile = trimmed.split('/').pop()?.split('?')[0].replace(/\.jpe?g$/i, '.webp');
-  if (motoFile && bundledMotoByName[motoFile]) return bundledMotoByName[motoFile];
+  const bundled = resolveBundledMotoAsset(trimmed);
+  if (bundled) return bundled;
   if (/^https?:\/\//i.test(trimmed) || /^data:image\//i.test(trimmed)) {
     return trimmed;
   }
@@ -92,8 +91,8 @@ export function resolvePublicMediaUrl(
 ): string {
   const trimmed = String(rawUrl || '').trim();
   if (!trimmed) return '';
-  const motoFile = trimmed.split('/').pop()?.split('?')[0].replace(/\.jpe?g$/i, '.webp');
-  if (motoFile && bundledMotoByName[motoFile]) return bundledMotoByName[motoFile];
+  const bundled = resolveBundledMotoAsset(trimmed);
+  if (bundled) return bundled;
   if (/^https?:\/\//i.test(trimmed) || /^data:image\//i.test(trimmed)) {
     return trimmed;
   }
@@ -180,6 +179,17 @@ export function isHeroFacadeUrl(url?: string | null): boolean { return Boolean(u
 export function getResponsiveUploadImage(url?: string | null): { src: string; srcSet?: string } {
   if (url == null || url === "") return { src: "" };
   if (isHeroFacadeUrl(url)) return { src: HERO_FACADE_SRC, srcSet: HERO_FACADE_SRCSET };
+  const bundled = resolveBundledMotoAsset(url);
+  if (bundled) return { src: bundled };
+  const motoMatch = url.match(/\/images\/motos\/([a-z0-9-]+)\.(?:png|jpe?g|webp)(?:[?#].*)?$/i);
+  if (motoMatch != null) {
+    const slug = motoMatch[1].replace(/-600$/i, '');
+    if (RESPONSIVE_MOTO_SLUGS.has(slug)) {
+      const src600 = withBasePath(`images/motos/${slug}-600.webp`);
+      const src1200 = withBasePath(`images/motos/${slug}.webp`);
+      return { src: src1200, srcSet: `${src600} 600w, ${src1200} 1200w` };
+    }
+  }
   const match = url.match(/uploads\/([^/?#]+)\.(png|jpe?g)(?:[?#].*)?$/i);
   if (match == null) return { src: resolvePublicMediaUrl(url) };
   const stem = match[1];
@@ -187,6 +197,15 @@ export function getResponsiveUploadImage(url?: string | null): { src: string; sr
   const src860 = withBasePath("uploads/" + stem + "-860.webp");
   return { src: src860, srcSet: src480 + " 480w, " + src860 + " 860w" };
 }
+
+const RESPONSIVE_MOTO_SLUGS = new Set([
+  'forza-350',
+  'cbr-650r',
+  'x-adv',
+  'cb-1000r-black-edition',
+  'cbr-1000-rr-r-fireblade-sp',
+  'gl-1800-gold-wing',
+]);
 
 export const OFF_ROAD_LOCAL_MODEL_IMAGES: Record<string, string> = {
   crf250f: '/api/model-image/crf-250f',

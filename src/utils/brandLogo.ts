@@ -2,17 +2,23 @@ import { useEffect, useState } from 'react';
 import { withBasePath } from './mediaUrl.ts';
 
 /**
- * Logo oficial da Rodaleve no modo claro (public/1001238866_1_xwkq.png).
+ * Logo oficial da Rodaleve no modo claro (public/1001238866_1_xwkq.png / .webp).
  */
-export const LIGHT_BRAND_LOGO_PATH = '/1001238866_1_xwkq.png?v=transparent2';
+export const LIGHT_BRAND_LOGO_PATH = '/1001238866_1_xwkq.png';
+export const LIGHT_BRAND_LOGO_WEBP_PATH = '/1001238866_1_xwkq.webp';
 
 /**
- * Logo oficial da Rodaleve no modo escuro (public/1001238874_3_uqxf.png).
+ * Logo oficial da Rodaleve no modo escuro (public/1001238874_3_uqxf.png / .webp).
  */
-export const DARK_BRAND_LOGO_PATH = '/1001238874_3_uqxf.png?v=transparent2';
+export const DARK_BRAND_LOGO_PATH = '/1001238874_3_uqxf.png';
+export const DARK_BRAND_LOGO_WEBP_PATH = '/1001238874_3_uqxf.webp';
 
 export function resolveBrandLogoSrc(isDark: boolean): string {
   return withBasePath(isDark ? DARK_BRAND_LOGO_PATH : LIGHT_BRAND_LOGO_PATH);
+}
+
+export function resolveBrandLogoWebpSrc(isDark: boolean): string {
+  return withBasePath(isDark ? DARK_BRAND_LOGO_WEBP_PATH : LIGHT_BRAND_LOGO_WEBP_PATH);
 }
 
 export function detectDocumentIsDarkTheme(): boolean {
@@ -86,10 +92,11 @@ export function useIsDarkTheme(): boolean {
   return isDark;
 }
 
-export function useBrandLogo(): { src: string; isDark: boolean } {
+export function useBrandLogo(): { src: string; webpSrc: string; isDark: boolean } {
   const isDark = useIsDarkTheme();
   return {
     src: resolveBrandLogoSrc(isDark),
+    webpSrc: resolveBrandLogoWebpSrc(isDark),
     isDark,
   };
 }

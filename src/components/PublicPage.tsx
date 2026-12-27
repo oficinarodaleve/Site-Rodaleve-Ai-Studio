@@ -125,20 +125,20 @@ import { classifyModel3dSource } from '../utils/model3d';
 import { parseModel360Images } from '../utils/model360';
 import { resolveCanonicalBaseUrl } from '../utils/seoSchema';
 import {
-  DEFAULT_HERO_FACADE_LOCAL_PATH,
   DEFAULT_HERO_FACADE_REMOTE_URL,
-  DEFAULT_HERO_FACADE_WEBP_LOCAL_PATH,
   DEFAULT_OFFICIAL_LOGO_LOCAL_PATH,
   DEFAULT_OFFICIAL_LOGO_REMOTE_URL,
-  getLocalWebpSiblingUrl, getResponsiveUploadImage, HERO_FACADE_SRC, HERO_FACADE_SRCSET, isHeroFacadeUrl,
+  getLocalWebpSiblingUrl, getResponsiveUploadImage, HERO_FACADE_SRC, HERO_FACADE_SRCSET,
   resolveOffRoadModelLocalImage,
   resolvePublicMediaUrl,
   toRemoteOfficialMediaUrl,
 } from '../utils/mediaUrl';
+import { getBundledFallbackMotoImage } from '../utils/bundledMotoAssets';
 import { useBrandLogo } from '../utils/brandLogo';
 import { CookieConsentBanner, triggerOpenCookieBanner } from './CookieConsentBanner';
 import { ErrorBoundary } from './ErrorBoundary';
 import { FloatingWhatsApp } from './FloatingWhatsApp';
+import { HeroAnimatedTitle, HeroCircularSeal, CountUpStat } from './HeroMotion';
 import { Viewer360Moto } from './Viewer360Moto';
 import { LanguageSelector } from './LanguageSelector';
 import { RevisionCalculatorSection } from './RevisionCalculatorSection';
@@ -317,14 +317,7 @@ type ActiveImageModalTarget =
   | { kind: 'custom_block'; blockId: string; title: string; currentUrl: string };
 
 function getFallbackMotoImage(segmentSlug: string): string {
-  switch (segmentSlug) {
-    case 'street_trail':
-      return '/src/assets/images/moto_trail_adventure_1795147025806.jpg';
-    case 'off_road':
-      return '/src/assets/images/moto_offroad_crf_1795147026744.jpg';
-    default:
-      return '/src/assets/images/moto_street_cg_1795147025649.jpg';
-  }
+  return getBundledFallbackMotoImage(segmentSlug);
 }
 
 function getOptimizedMotoImageSources(
@@ -351,7 +344,7 @@ function getOptimizedMotoImageSources(
     };
   }
   const sibling = getLocalWebpSiblingUrl(clean);
-  if (sibling && !sibling.startsWith('/src/assets/images/')) {
+  if (sibling) {
     return {
       webpSrc: resolvePublicMediaUrl(sibling),
       fallbackSrc: resolvedFallback,
@@ -1440,7 +1433,7 @@ export function PublicPage({
     });
   };
 
-  const { src: brandLogoSrc, isDark: isDarkBrandTheme } = useBrandLogo();
+  const { src: brandLogoSrc, webpSrc: brandLogoWebpSrc, isDark: isDarkBrandTheme } = useBrandLogo();
   const rawEffectiveLogoUrl =
     pendingLogoUrl !== undefined
       ? pendingLogoUrl
@@ -1469,9 +1462,11 @@ export function PublicPage({
     !usesCentralBrandLogo && !logoUseRemoteFallback
       ? getLocalWebpSiblingUrl(rawEffectiveLogoUrl || DEFAULT_OFFICIAL_LOGO_LOCAL_PATH)
       : undefined;
-  const effectiveLogoWebpUrl = logoWebpSibling
-    ? resolvePublicMediaUrl(logoWebpSibling)
-    : undefined;
+  const effectiveLogoWebpUrl = usesCentralBrandLogo
+    ? brandLogoWebpSrc
+    : logoWebpSibling
+      ? resolvePublicMediaUrl(logoWebpSibling)
+      : undefined;
 
   const handleLogoImageError = useCallback(() => {
     if (usesCentralBrandLogo) {
@@ -1866,6 +1861,36 @@ export function PublicPage({
       lastActiveModelIdRef.current = activeCarouselModelId;
     }
   }, [activeCarouselModelId]);
+
+  // Pré-carrega fotos da moto anterior e da próxima para troca instantânea no carrossel
+  useEffect(() => {
+    if (computedModels.length <= 1 || typeof window === 'undefined') return;
+    const neighborIndices = [
+      (safeCarouselIndex + 1) % computedModels.length,
+      (safeCarouselIndex - 1 + computedModels.length) % computedModels.length,
+    ];
+    const imgs: HTMLImageElement[] = [];
+    for (const idx of neighborIndices) {
+      const entry = computedModels[idx];
+      if (!entry) continue;
+      const offRoad = resolveOffRoadModelLocalImage(entry.model.name, entry.model.image_url);
+      const srcInfo = getOptimizedMotoImageSources(offRoad || entry.model.image_url);
+      const urlToWarm = srcInfo.webpSrc || srcInfo.fallbackSrc;
+      if (!urlToWarm) continue;
+      const img = new Image();
+      img.referrerPolicy = 'no-referrer';
+      img.decoding = 'async';
+      if (srcInfo.webpSrcSet) {
+        img.sizes = '(max-width: 768px) 92vw, 560px';
+        img.srcset = srcInfo.webpSrcSet;
+      }
+      img.src = urlToWarm;
+      imgs.push(img);
+    }
+    return () => {
+      imgs.length = 0;
+    };
+  }, [safeCarouselIndex, computedModels]);
 
   useEffect(() => {
     const q = searchQuery.trim();
@@ -2297,12 +2322,12 @@ export function PublicPage({
                   : 'pointer-events-none'
               }`}
             >
-              <picture className="block h-full w-full">
-                {heroFacadeSrc === HERO_FACADE_SRC && (
-                  <source srcSet={DEFAULT_HERO_FACADE_WEBP_LOCAL_PATH} type="image/webp" />
-                )}
+              <div className="rl-hero-wipe relative h-full w-full bg-[#e9e6df] dark:bg-[#171a21]">
                 <img
-                  src={heroFacadeSrc} srcSet={heroFacadeSrc === HERO_FACADE_SRC ? HERO_FACADE_SRCSET : undefined} sizes="(max-width: 768px) 100vw, 720px" fetchPriority="high"
+                  src={heroFacadeSrc}
+                  srcSet={heroFacadeSrc === HERO_FACADE_SRC ? HERO_FACADE_SRCSET : undefined}
+                  sizes="(max-width: 768px) 100vw, 720px"
+                  fetchPriority="high"
                   alt="Fachada da concessionária autorizada Rodaleve Honda — oficina de revisão programada para motos em Vitória da Conquista e Guanambi"
                   width={1156}
                   height={868}
@@ -2318,7 +2343,7 @@ export function PublicPage({
                   style={heroImgStyle}
                   className="h-full w-full select-none object-cover"
                 />
-              </picture>
+              </div>
               {isRepositioningHero && (
                 <div className="pointer-events-none absolute top-3 right-3 rounded-lg bg-[#111827]/80 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm backdrop-blur">
                   Arraste para cima, baixo ou lados · {heroImagePos.x}% × {heroImagePos.y}%
@@ -2354,15 +2379,22 @@ export function PublicPage({
                   onCommit={handleCommitText}
                   className="text-xs font-bold uppercase tracking-widest text-brand-text"
                 />
-                <EditableText
-                  as="h1"
-                  textKey="hero_title"
-                  defaultText={heroTitle.defaultText}
-                  entry={heroTitle.entry}
-                  isEditMode={isEditMode}
-                  onCommit={handleCommitText}
-                  className="mt-2 block text-balance font-display text-3xl font-extrabold tracking-tight text-ink sm:text-4xl lg:text-[48px] lg:leading-[1.08]"
-                />
+                {isEditMode ? (
+                  <EditableText
+                    as="h1"
+                    textKey="hero_title"
+                    defaultText={heroTitle.defaultText}
+                    entry={heroTitle.entry}
+                    isEditMode={isEditMode}
+                    onCommit={handleCommitText}
+                    className="mt-2 block text-balance font-display text-3xl font-extrabold tracking-tight text-ink sm:text-4xl lg:text-[48px] lg:leading-[1.08]"
+                  />
+                ) : (
+                  <HeroAnimatedTitle
+                    text={heroTitle.entry?.text || heroTitle.defaultText}
+                    className="mt-2 block text-balance font-display text-3xl font-extrabold tracking-tight text-ink sm:text-4xl lg:text-[48px] lg:leading-[1.08]"
+                  />
+                )}
                 <EditableText
                   as="p"
                   textKey="hero_subtitle"
@@ -2436,7 +2468,29 @@ export function PublicPage({
                     />
                   </button>
                 </div>
+                {/* Indicadores reais com count-up suave (dispara 1 vez via IntersectionObserver) */}
+                <div className="mt-6 flex flex-wrap items-center gap-6 border-t border-border/70 pt-4 sm:gap-8">
+                  <CountUpStat
+                    value={data.models.filter((m) => !m.hidden).length || computedModels.length}
+                    label="Modelos atendidos"
+                  />
+                  <div className="h-7 w-px bg-border/80" aria-hidden="true" />
+                  <CountUpStat
+                    value={(data.seo?.units?.length || 2)}
+                    label="Unidades (VCA e GBI)"
+                  />
+                  <div className="h-7 w-px bg-border/80" aria-hidden="true" />
+                  <CountUpStat
+                    value={
+                      (data.revision_tabs || []).filter((t) => t.visible !== false).length || 7
+                    }
+                    label="Revisões tabeladas"
+                  />
+                </div>
               </div>
+
+              {/* Selo circular SVG girando devagar (desktop/tablet apenas) */}
+              <HeroCircularSeal className="absolute right-6 bottom-0 hidden md:block lg:right-8 lg:-bottom-4" />
             </div>
 
             {/* Mobile: Fachada da loja empilhada logo abaixo dos textos e botões com transição suave */}
@@ -2453,12 +2507,12 @@ export function PublicPage({
                   : ''
               }`}
             >
-              <picture className="block h-full w-full">
-                {heroFacadeSrc === HERO_FACADE_SRC && (
-                  <source srcSet={DEFAULT_HERO_FACADE_WEBP_LOCAL_PATH} type="image/webp" />
-                )}
+              <div className="rl-hero-wipe relative h-full w-full bg-[#e9e6df] dark:bg-[#171a21]">
                 <img
-                  src={heroFacadeSrc} srcSet={heroFacadeSrc === HERO_FACADE_SRC ? HERO_FACADE_SRCSET : undefined} sizes="(max-width: 768px) 100vw, 720px" fetchPriority="high"
+                  src={heroFacadeSrc}
+                  srcSet={heroFacadeSrc === HERO_FACADE_SRC ? HERO_FACADE_SRCSET : undefined}
+                  sizes="(max-width: 768px) 100vw, 720px"
+                  fetchPriority="high"
                   alt="Fachada da concessionária autorizada Rodaleve Honda — oficina de revisão programada para motos em Vitória da Conquista e Guanambi"
                   width={1156}
                   height={868}
@@ -2474,7 +2528,7 @@ export function PublicPage({
                   style={heroImgStyle}
                   className="h-full w-full select-none object-cover"
                 />
-              </picture>
+              </div>
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-x-0 top-0 h-10 bg-gradient-to-b from-[#f8f7f4] via-[#f8f7f4]/40 to-transparent dark:from-[#0F1115] dark:via-[#0F1115]/40"
@@ -3421,6 +3475,7 @@ export function PublicPage({
                             rotateLeftLabel={dict.rotate360Left}
                             rotateRightLabel={dict.rotate360Right}
                             preloadFrames={isNearActiveSlide}
+                            priority={safeCarouselIndex === 0}
                             emptyLabel={`Honda ${model.name}`}
                             onImageError={(failedSrc) => {
                               if (

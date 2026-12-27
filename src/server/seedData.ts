@@ -5,13 +5,13 @@ import {
 } from './csvCatalogData.ts';
 
 export const SEED_IMAGES = {
-  cub: '/src/assets/images/moto_cub_street_1795147026311.jpg',
-  scooter: '/src/assets/images/moto_scooter_pcx_1795147026469.jpg',
-  street: '/src/assets/images/moto_street_cg_1795147025649.jpg',
-  naked: '/src/assets/images/moto_naked_hornet_1795147026272.jpg',
-  trail: '/src/assets/images/moto_trail_adventure_1795147025806.jpg',
-  touring: '/src/assets/images/moto_touring_africa_1795147026835.jpg',
-  offroad: '/src/assets/images/moto_offroad_crf_1795147026744.jpg',
+  cub: 'moto_cub_street_1795147026311.webp',
+  scooter: 'moto_scooter_pcx_1795147026469.webp',
+  street: 'moto_street_cg_1795147025649.webp',
+  naked: 'moto_naked_hornet_1795147026272.webp',
+  trail: 'moto_trail_adventure_1795147025806.webp',
+  touring: 'moto_touring_africa_1795147026835.webp',
+  offroad: 'moto_offroad_crf_1795147026744.webp',
   forza350: '/images/motos/forza-350.webp',
   cbr650r: '/images/motos/cbr-650r.webp',
   xadv: '/images/motos/x-adv.webp',

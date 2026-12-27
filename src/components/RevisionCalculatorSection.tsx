@@ -28,6 +28,8 @@ import {
   WarrantyStatusState,
 } from '../types';
 import { SiteLanguage, translatePartDescription, translateRevisionLabel } from '../utils/i18n';
+import { getBundledFallbackMotoImage } from '../utils/bundledMotoAssets';
+import { resolvePublicMediaUrl } from '../utils/mediaUrl';
 import { CrfDisplacementButtons } from './CrfDisplacementButtons';
 import { collapseCrfModelsForSelector, crfSelectorValue } from '../utils/crfDisplacement';
 import {
@@ -309,14 +311,7 @@ const CALC_TEXTS = {
 } as const;
 
 function getFallbackSegmentPhoto(segmentSlug: string): string {
-  switch (segmentSlug) {
-    case 'street_trail':
-      return '/src/assets/images/moto_trail_adventure_1795147025806.jpg';
-    case 'off_road':
-      return '/src/assets/images/moto_offroad_crf_1795147026744.jpg';
-    default:
-      return '/src/assets/images/moto_street_cg_1795147025649.jpg';
-  }
+  return getBundledFallbackMotoImage(segmentSlug);
 }
 
 export function RevisionCalculatorSection({
@@ -804,7 +799,10 @@ export function RevisionCalculatorSection({
     if (modelImgFailed && modelImgFailed === selectedModel.image_url) {
       return getFallbackSegmentPhoto(selectedModel.segment_slug);
     }
-    return selectedModel.image_url || getFallbackSegmentPhoto(selectedModel.segment_slug);
+    return (
+      resolvePublicMediaUrl(selectedModel.image_url) ||
+      getFallbackSegmentPhoto(selectedModel.segment_slug)
+    );
   }, [selectedModel, modelImgFailed]);
 
   const targetWarrantyMeta = calculation
@@ -939,6 +937,10 @@ export function RevisionCalculatorSection({
                     <img
                       src={selectedModelImg}
                       alt={`Honda ${selectedModel.name}`}
+                      width={64}
+                      height={48}
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="h-full w-full object-contain"
                       onError={() => {

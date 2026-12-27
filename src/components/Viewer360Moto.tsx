@@ -5,14 +5,24 @@ interface Viewer360MotoProps {
   frames: string[];
   alt: string;
   modelKey: number | string;
-  webpSrc?: string; webpSrcSet?: string;
+  webpSrc?: string;
+  webpSrcSet?: string;
   fallbackSrc?: string;
   badgeText?: string;
   rotateLeftLabel?: string;
   rotateRightLabel?: string;
   preloadFrames?: boolean;
+  priority?: boolean;
   emptyLabel?: string;
   onImageError?: (failedSrc: string) => void;
+}
+
+interface DisplayedSnapshot {
+  key: string;
+  src: string;
+  webpSrc?: string;
+  webpSrcSet?: string;
+  alt: string;
 }
 
 const DRAG_SENSITIVITY_PX = 12;
@@ -21,12 +31,14 @@ export function Viewer360Moto({
   frames,
   alt,
   modelKey,
-  webpSrc, webpSrcSet,
+  webpSrc,
+  webpSrcSet,
   fallbackSrc,
   badgeText = '360° • Arraste para girar',
   rotateLeftLabel = 'Girar moto para a esquerda',
   rotateRightLabel = 'Girar moto para a direita',
   preloadFrames = true,
+  priority = false,
   emptyLabel,
   onImageError,
 }: Viewer360MotoProps) {
@@ -74,6 +86,54 @@ export function Viewer360Moto({
   const isInteractive360 = totalFrames > 1;
   const safeIndex = totalFrames > 0 ? ((index % totalFrames) + totalFrames) % totalFrames : 0;
   const currentSrc = totalFrames > 0 ? validFrames[safeIndex] : '';
+  const useWebpSource = Boolean(webpSrc && !isInteractive360 && currentSrc === fallbackSrc);
+  const targetKey = `${modelKey}::${currentSrc}::${webpSrc || ''}`;
+
+  // Mantém a foto anterior visível enquanto a nova carrega (zero card em branco)
+  const [displayed, setDisplayed] = useState<DisplayedSnapshot | null>(() =>
+    currentSrc
+      ? {
+          key: targetKey,
+          src: currentSrc,
+          webpSrc: useWebpSource ? webpSrc : undefined,
+          webpSrcSet: useWebpSource ? webpSrcSet : undefined,
+          alt,
+        }
+      : null
+  );
+  const [isLoaded, setIsLoaded] = useState(false);
+  const [swapTick, setSwapTick] = useState(0);
+  const loadedUrlsRef = useRef<Set<string>>(new Set());
+
+  const handleCurrentLoaded = useCallback(() => {
+    if (currentSrc) loadedUrlsRef.current.add(currentSrc);
+    if (webpSrc) loadedUrlsRef.current.add(webpSrc);
+    setIsLoaded(true);
+    setDisplayed((prev) => {
+      if (prev && prev.key === targetKey) return prev;
+      if (prev) setSwapTick((t) => t + 1);
+      return {
+        key: targetKey,
+        src: currentSrc,
+        webpSrc: useWebpSource ? webpSrc : undefined,
+        webpSrcSet: useWebpSource ? webpSrcSet : undefined,
+        alt,
+      };
+    });
+  }, [alt, currentSrc, targetKey, useWebpSource, webpSrc, webpSrcSet]);
+
+  // Quando a URL alvo já está em cache no navegador ou muda de modelo
+  useEffect(() => {
+    if (!currentSrc) return;
+    if (
+      loadedUrlsRef.current.has(currentSrc) ||
+      (webpSrc && loadedUrlsRef.current.has(webpSrc))
+    ) {
+      handleCurrentLoaded();
+      return;
+    }
+    setIsLoaded(false);
+  }, [currentSrc, webpSrc, handleCurrentLoaded]);
 
   const step = useCallback(
     (delta: number) => {
@@ -124,15 +184,19 @@ export function Viewer360Moto({
     }
   };
 
-  if (!currentSrc) {
+  if (!currentSrc && !displayed) {
     return (
-      <div className="flex h-[250px] w-full items-center justify-center rounded-xl bg-surface-neutral text-sm font-semibold text-ink-muted sm:h-[310px] lg:h-[416px]">
-        {emptyLabel || alt}
+      <div className="flex h-[250px] w-full flex-col items-center justify-center gap-2 rounded-xl bg-surface-neutral px-4 text-center sm:h-[310px] lg:h-[416px]">
+        <span className="font-display text-lg font-extrabold tracking-tight text-brand-text">
+          RODALEVE
+        </span>
+        <span className="text-sm font-semibold text-ink-muted">{emptyLabel || alt}</span>
       </div>
     );
   }
 
-  const useWebpSource = Boolean(webpSrc && !isInteractive360 && currentSrc === fallbackSrc);
+  const showIncomingOnTop = !displayed || displayed.key === targetKey || isLoaded;
+  const currentAlt = isInteractive360 ? `${alt} (${safeIndex + 1}/${totalFrames})` : alt;
 
   return (
     <div
@@ -155,41 +219,110 @@ export function Viewer360Moto({
         isInteractive360 ? 'cursor-grab active:cursor-grabbing' : ''
       }`}
     >
-      {useWebpSource ? (
-        <picture className="flex h-full w-full items-center justify-center">
-          <source srcSet={webpSrcSet || webpSrc} sizes="(max-width: 768px) 92vw, 560px" type="image/webp" />
-          <img
-            src={currentSrc}
-            alt={alt}
-            width={640}
-            height={480}
-            loading="lazy"
-            decoding="async"
-            draggable={false}
-            referrerPolicy="no-referrer"
-            onError={() => {
-              setFailedSet((prev) => ({ ...prev, [currentSrc]: true }));
-              onImageError?.(currentSrc);
-            }}
-            className="h-full w-full select-none object-contain drop-shadow-[0_14px_18px_rgba(15,23,42,0.20)]"
-          />
-        </picture>
-      ) : (
-        <img
-          src={currentSrc}
-          alt={isInteractive360 ? `${alt} (${safeIndex + 1}/${totalFrames})` : alt}
-          width={640}
-          height={480}
-          loading={isInteractive360 ? 'eager' : 'lazy'}
-          decoding="async"
-          draggable={false}
-          referrerPolicy="no-referrer"
-          onError={() => {
-            setFailedSet((prev) => ({ ...prev, [currentSrc]: true }));
-            onImageError?.(currentSrc);
-          }}
-          className="h-full w-full select-none object-contain drop-shadow-[0_14px_18px_rgba(15,23,42,0.20)]"
+      {/* Skeleton sutil apenas antes da primeira imagem carregar */}
+      {!displayed && !isLoaded && (
+        <div
+          aria-hidden="true"
+          className="rl-img-skeleton absolute inset-3 rounded-xl"
         />
+      )}
+
+      {/* Camada anterior mantida visível até a nova foto terminar de carregar */}
+      {displayed && displayed.key !== targetKey && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 flex items-center justify-center p-1.5 sm:p-2 lg:p-2.5"
+        >
+          {displayed.webpSrc ? (
+            <picture className="flex h-full w-full items-center justify-center">
+              <source
+                srcSet={displayed.webpSrcSet || displayed.webpSrc}
+                sizes="(max-width: 768px) 92vw, 560px"
+                type="image/webp"
+              />
+              <img
+                src={displayed.src}
+                alt=""
+                width={640}
+                height={480}
+                decoding="async"
+                draggable={false}
+                referrerPolicy="no-referrer"
+                className="h-full w-full select-none object-contain opacity-85 drop-shadow-[0_14px_18px_rgba(15,23,42,0.16)]"
+              />
+            </picture>
+          ) : (
+            <img
+              src={displayed.src}
+              alt=""
+              width={640}
+              height={480}
+              decoding="async"
+              draggable={false}
+              referrerPolicy="no-referrer"
+              className="h-full w-full select-none object-contain opacity-85 drop-shadow-[0_14px_18px_rgba(15,23,42,0.16)]"
+            />
+          )}
+        </div>
+      )}
+
+      {/* Camada ativa: carrega eager e revela com transição sutil tipo íris ao trocar modelo */}
+      {currentSrc && (
+        <div
+          key={swapTick > 0 && showIncomingOnTop ? `${targetKey}-${swapTick}` : targetKey}
+          className={`relative flex h-full w-full items-center justify-center ${
+            showIncomingOnTop
+              ? swapTick > 0
+                ? 'rl-moto-iris opacity-100'
+                : 'opacity-100'
+              : 'pointer-events-none opacity-0'
+          } transition-opacity duration-200`}
+        >
+          {useWebpSource ? (
+            <picture className="flex h-full w-full items-center justify-center">
+              <source
+                srcSet={webpSrcSet || webpSrc}
+                sizes="(max-width: 768px) 92vw, 560px"
+                type="image/webp"
+              />
+              <img
+                src={currentSrc}
+                alt={currentAlt}
+                width={640}
+                height={480}
+                loading="eager"
+                fetchPriority={priority ? 'high' : 'auto'}
+                decoding="async"
+                draggable={false}
+                referrerPolicy="no-referrer"
+                onLoad={handleCurrentLoaded}
+                onError={() => {
+                  setFailedSet((prev) => ({ ...prev, [currentSrc]: true }));
+                  onImageError?.(currentSrc);
+                }}
+                className="h-full w-full select-none object-contain drop-shadow-[0_14px_18px_rgba(15,23,42,0.20)]"
+              />
+            </picture>
+          ) : (
+            <img
+              src={currentSrc}
+              alt={currentAlt}
+              width={640}
+              height={480}
+              loading="eager"
+              fetchPriority={priority ? 'high' : 'auto'}
+              decoding="async"
+              draggable={false}
+              referrerPolicy="no-referrer"
+              onLoad={handleCurrentLoaded}
+              onError={() => {
+                setFailedSet((prev) => ({ ...prev, [currentSrc]: true }));
+                onImageError?.(currentSrc);
+              }}
+              className="h-full w-full select-none object-contain drop-shadow-[0_14px_18px_rgba(15,23,42,0.20)]"
+            />
+          )}
+        </div>
       )}
 
       {isInteractive360 && (
