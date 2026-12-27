@@ -50,7 +50,7 @@ function ribbon(THREE: any, pts: any[], width: number, y: number, color: number,
 async function satelliteTexture(THREE: any, center: LatLng, sizeM: number) {
   const z = 16; const n = Math.pow(2, z);
   const tileX = (lng: number) => (lng + 180) / 360 * n;
-  const tileY = (lat: number) => { const s = Math.sin(lat * Math.PI / 180); return createPortal((0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n; };
+  const tileY = (lat: number) => { const s = Math.sin(lat * Math.PI / 180); return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n; };
   const cx = tileX(center.lng); const cy = tileY(center.lat);
   const metersPerTile = 40075016.686 * Math.cos(center.lat * Math.PI / 180) / n;
   const half = Math.max(1, Math.ceil((sizeM / 2) / metersPerTile));
