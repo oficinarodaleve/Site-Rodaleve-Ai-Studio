@@ -3458,7 +3458,7 @@ export function PublicPage({
                           resolvePublicMediaUrl(f)
                         );
                         const viewer360Frames =
-                          frames360.length > 0
+                          frames360.length > 0 && !useFallbackImg && !retriedRemoteUrl
                             ? frames360
                             : imgSources.fallbackSrc
                               ? [imgSources.fallbackSrc]
@@ -3481,7 +3481,7 @@ export function PublicPage({
                               if (
                                 !useFallbackImg &&
                                 model.image_url &&
-                                failedSrc === imgSources.fallbackSrc
+                                failedSrc
                               ) {
                                 const remoteCandidate = toRemoteOfficialMediaUrl(model.image_url);
                                 if (
