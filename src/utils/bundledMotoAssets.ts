@@ -45,7 +45,7 @@ export function resolveBundledMotoAsset(rawUrl?: string | null): string | undefi
   if (prefixMatch && byCategoryPrefix[prefixMatch[1]]) {
     return byCategoryPrefix[prefixMatch[1]];
   }
-  return undefined;
+  return withBasePath('/' + 'src/assets/images/' + webpName);
 }
 
 export function getBundledFallbackMotoImage(segmentSlug?: string | null): string {
