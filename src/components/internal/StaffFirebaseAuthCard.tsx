@@ -14,7 +14,12 @@ import {
   ShieldCheck,
   UserCheck,
 } from 'lucide-react';
-import { auth, googleAuthProvider } from '../../lib/firebase';
+import {
+  auth,
+  browserPopupRedirectResolver,
+  ensureAuthLocalPersistence,
+  googleAuthProvider,
+} from '../../lib/firebase';
 import { ensureFirestoreAdminDoc } from '../../lib/firestoreSync';
 import {
   activateStaffInviteWithPassword,
@@ -86,6 +91,7 @@ export function StaffFirebaseAuthCard({
   const firebaseConnected = hasFirebaseStaffSession(fbUser);
 
   useEffect(() => {
+    if (!auth) return;
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setFbUser(nextUser);
       const connected = hasFirebaseStaffSession(nextUser);
@@ -165,7 +171,11 @@ export function StaffFirebaseAuthCard({
     setError(null);
     setNotice(null);
     try {
-      const cred = await signInWithPopup(auth, googleAuthProvider);
+      if (!auth || !googleAuthProvider) {
+        throw new Error('auth/argument-error');
+      }
+      await ensureAuthLocalPersistence();
+      const cred = await signInWithPopup(auth, googleAuthProvider, browserPopupRedirectResolver);
       const profile = await resolveCurrentFirebaseStaffProfile();
       if (!profile) {
         clearAdminToken();
@@ -225,7 +235,7 @@ export function StaffFirebaseAuthCard({
       setPassword('');
       setEmailFormOpen(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao autenticar com E-mail e Senha.');
+      setError(formatFirebaseAuthErrorPtBr(err, 'Erro ao autenticar com E-mail e Senha.'));
     } finally {
       setBusyEmail(false);
     }
@@ -234,7 +244,9 @@ export function StaffFirebaseAuthCard({
   const handleDisconnectFirebase = async () => {
     setError(null);
     setNotice(null);
-    await signOut(auth).catch(() => {});
+    if (auth) {
+      await signOut(auth).catch(() => {});
+    }
     clearAdminToken();
     setResolvedProfile(null);
     onFirebaseStateChange?.(false);

@@ -981,6 +981,7 @@ export function BoxPage({
 
   // 2. Listener de Firebase Auth (isolado para não reiniciar relógio/API)
   useEffect(() => {
+    if (!auth) return;
     const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
       setFirebaseSignedIn(hasFirebaseStaffSession(fbUser));
     });
@@ -3230,7 +3231,7 @@ export function BoxPage({
       )}
 
       {/* Rodapé */}
-      <footer className="border-t border-slate-200 bg-white w-full px-4 sm:px-6 py-2.5 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
+      <footer className="border-t border-slate-200 bg-white w-full px-4 sm:px-6 py-2.5 text-[11px] text-slate-600 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <span className="text-emerald-600 font-bold">✓</span>
           <span>

@@ -688,8 +688,10 @@ export default function App() {
         : visitorIsDark;
     if (isDarkActive) {
       root.classList.add('dark');
+      root.dataset.theme = 'dark';
     } else {
       root.classList.remove('dark');
+      root.dataset.theme = 'light';
     }
     const surfacePrefs: AppearancePreferences = isGestorRoute
       ? appearancePrefs

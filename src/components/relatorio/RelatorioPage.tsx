@@ -569,6 +569,7 @@ export function RelatorioPage({
 
   // 2. Listener de Firebase Auth (isolado)
   useEffect(() => {
+    if (!auth) return;
     const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
       setFirebaseSignedIn(hasFirebaseStaffSession(fbUser));
     });
@@ -2431,7 +2432,7 @@ export function RelatorioPage({
       </main>
 
       {/* Rodapé discreto */}
-      <footer className="border-t border-slate-200 bg-white w-full px-2.5 sm:px-6 py-3 text-[11px] text-slate-400">
+      <footer className="border-t border-slate-200 bg-white w-full px-2.5 sm:px-6 py-3 text-[11px] text-slate-600">
         <div className="w-full max-w-none lg:max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
           <span>
             {dataSource === "import"

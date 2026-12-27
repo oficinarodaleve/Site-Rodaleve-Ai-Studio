@@ -3,6 +3,7 @@ import {
   type Auth,
   GoogleAuthProvider,
   browserLocalPersistence,
+  browserPopupRedirectResolver,
   browserSessionPersistence,
   getAuth,
   inMemoryPersistence,
@@ -15,6 +16,7 @@ import firebaseConfig from '../../firebase-applet-config.json';
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
 function createSafeAuth(): Auth {
+  const isBrowser = typeof window !== 'undefined';
   try {
     return initializeAuth(app, {
       persistence: [
@@ -22,12 +24,16 @@ function createSafeAuth(): Auth {
         browserSessionPersistence,
         inMemoryPersistence,
       ],
+      ...(isBrowser ? { popupRedirectResolver: browserPopupRedirectResolver } : {}),
     });
   } catch {
     try {
       return getAuth(app);
     } catch {
-      return initializeAuth(app, { persistence: inMemoryPersistence });
+      return initializeAuth(app, {
+        persistence: inMemoryPersistence,
+        ...(isBrowser ? { popupRedirectResolver: browserPopupRedirectResolver } : {}),
+      });
     }
   }
 }
@@ -35,6 +41,7 @@ function createSafeAuth(): Auth {
 export const auth = createSafeAuth();
 export const googleAuthProvider = new GoogleAuthProvider();
 googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
+export { browserPopupRedirectResolver };
 
 let persistenceSetupPromise: Promise<void> | null = null;
 

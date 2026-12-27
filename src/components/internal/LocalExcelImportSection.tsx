@@ -23,8 +23,14 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { auth, googleAuthProvider } from '../../lib/firebase';
 import {
+  auth,
+  browserPopupRedirectResolver,
+  ensureAuthLocalPersistence,
+  googleAuthProvider,
+} from '../../lib/firebase';
+import {
+  formatFirebaseAuthErrorPtBr,
   isAuthorizedStaffRole,
   isGestorOrAdminRole,
   resolveCurrentFirebaseStaffProfile,
@@ -381,7 +387,11 @@ export function LocalExcelImportSection({
     setSigningInGoogle(true);
     setFeedback(null);
     try {
-      await signInWithPopup(auth, googleAuthProvider);
+      if (!auth || !googleAuthProvider) {
+        throw new Error('auth/argument-error');
+      }
+      await ensureAuthLocalPersistence();
+      await signInWithPopup(auth, googleAuthProvider, browserPopupRedirectResolver);
       const profile = await resolveCurrentFirebaseStaffProfile();
       if (!profile) {
         await signOut(auth).catch(() => {});
@@ -408,7 +418,7 @@ export function LocalExcelImportSection({
     } catch (err) {
       const code =
         typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code?: unknown }).code)
+          ? String((err as { code?: unknown }).code || '').toLowerCase()
           : '';
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         setFeedback({
@@ -418,7 +428,7 @@ export function LocalExcelImportSection({
       } else {
         setFeedback({
           kind: 'error',
-          message: err instanceof Error ? err.message : 'Erro ao conectar com o Google.',
+          message: formatFirebaseAuthErrorPtBr(err, 'Erro ao conectar com o Google.'),
         });
       }
     } finally {

@@ -93,11 +93,11 @@ export interface StaffInviteDoc {
   updatedAt?: string;
 }
 
-export function normalizeStaffEmail(email?: string | null): string {
-  return String(email || '').trim().toLowerCase();
+export function normalizeStaffEmail(email?: unknown): string {
+  return typeof email === 'string' ? email.trim().toLowerCase() : '';
 }
 
-export function isValidStaffEmail(email?: string | null): boolean {
+export function isValidStaffEmail(email?: unknown): boolean {
   const norm = normalizeStaffEmail(email);
   return Boolean(norm && norm.length <= 180 && /^[^/\s@]+@[^/\s@]+\.[^/\s@]+$/.test(norm));
 }
@@ -1262,14 +1262,68 @@ export function subscribeStaffProfiles(
   };
 }
 
-export function formatFirebaseAuthErrorPtBr(err: unknown, fallbackMessage: string): string {
-  const code =
-    typeof err === 'object' && err !== null && 'code' in err
-      ? String((err as { code?: unknown }).code || '').toLowerCase()
-      : '';
-  const message = err instanceof Error ? err.message : '';
+export class StaffAuthValidationError extends Error {
+  readonly isUserFacingValidation = true;
+  constructor(message: string) {
+    super(message);
+    this.name = 'StaffAuthValidationError';
+  }
+}
 
-  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+const RAW_FIREBASE_ERROR_PATTERN = /firebase\s*:|auth\/[a-z0-9-]+|\(auth\//i;
+
+function extractFirebaseAuthCode(err: unknown): string {
+  if (typeof err === 'object' && err !== null && 'code' in err) {
+    const rawCode = (err as { code?: unknown }).code;
+    if (typeof rawCode === 'string' && rawCode.trim()) {
+      return rawCode.trim().toLowerCase();
+    }
+  }
+  const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  const match = msg.match(/\b(auth\/[a-z0-9-]+)\b/i);
+  return match ? match[1].toLowerCase() : '';
+}
+
+export function formatFirebaseAuthErrorPtBr(
+  err: unknown,
+  fallbackMessage = 'Não foi possível concluir a autenticação. Tente novamente.'
+): string {
+  const safeFallback =
+    typeof fallbackMessage === 'string' &&
+    fallbackMessage.trim() &&
+    !RAW_FIREBASE_ERROR_PATTERN.test(fallbackMessage)
+      ? fallbackMessage.trim()
+      : 'Não foi possível concluir a autenticação. Tente novamente.';
+
+  if (
+    err instanceof StaffAuthValidationError &&
+    typeof err.message === 'string' &&
+    err.message.trim() &&
+    !RAW_FIREBASE_ERROR_PATTERN.test(err.message)
+  ) {
+    return err.message.trim();
+  }
+
+  const code = extractFirebaseAuthCode(err);
+
+  if (code === 'auth/argument-error') {
+    console.error('[FirebaseAuth] Erro de configuração/argumento na autenticação:', { code });
+    return 'Não foi possível iniciar a autenticação com segurança. Recarregue a página e tente novamente.';
+  }
+  if (code === 'auth/missing-email') {
+    return 'Informe seu e-mail de acesso para continuar.';
+  }
+  if (code === 'auth/missing-password') {
+    return 'Digite sua senha para continuar.';
+  }
+  if (code === 'auth/invalid-email') {
+    return 'Informe um e-mail válido.';
+  }
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found'
+  ) {
     return 'E-mail ou senha incorretos. Se for seu 1º acesso, clique em "1º acesso — Criar minha senha" ou use "Esqueci minha senha".';
   }
   if (code === 'auth/email-already-in-use') {
@@ -1278,28 +1332,45 @@ export function formatFirebaseAuthErrorPtBr(err: unknown, fallbackMessage: strin
   if (code === 'auth/weak-password') {
     return 'A senha deve ter pelo menos 6 caracteres.';
   }
-  if (code === 'auth/invalid-email') {
-    return 'Informe um e-mail válido.';
-  }
   if (code === 'auth/too-many-requests') {
     return 'Muitas tentativas em sequência. Aguarde alguns minutos ou use "Esqueci minha senha".';
   }
+  if (code === 'auth/unauthorized-domain') {
+    console.error('[FirebaseAuth] Domínio não autorizado:', { code });
+    return 'Este endereço ainda não está autorizado para login. Avise o administrador para liberar o domínio.';
+  }
+  if (code === 'auth/invalid-api-key') {
+    console.error('[FirebaseAuth] Chave de API inválida:', { code });
+    return 'A configuração de autenticação está temporariamente indisponível. Avise o administrador.';
+  }
+  if (code === 'auth/app-not-authorized') {
+    console.error('[FirebaseAuth] Aplicativo não autorizado:', { code });
+    return 'Este aplicativo não está autorizado para autenticação no momento. Avise o administrador.';
+  }
   if (code === 'auth/operation-not-allowed') {
-    return 'Login por E-mail e Senha ainda não está habilitado no Firebase Console (Authentication → Sign-in method → E-mail/senha).';
+    return 'Este método de login não está habilitado no momento. Avise o Gestor ou Administrador.';
   }
   if (code === 'auth/user-disabled') {
-    return 'Esta conta foi desativada no Firebase Authentication.';
+    return 'Esta conta foi desativada. Entre em contato com o Gestor ou Administrador.';
   }
   if (code === 'auth/network-request-failed') {
-    return 'Sem conexão com o Firebase Auth no momento. Verifique sua internet e tente novamente.';
+    return 'Sem conexão com o serviço de login no momento. Verifique sua internet e tente novamente.';
   }
   if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
     return 'Login cancelado. Selecione sua conta Google autorizada para continuar.';
   }
   if (code === 'auth/popup-blocked') {
-    return 'O navegador bloqueou o pop-up do Google. Permita pop-ups para este site ou entre com E-mail e Senha.';
+    return 'O navegador bloqueou a janela do Google. Permita pop-ups para este site ou entre com E-mail e Senha.';
   }
-  return message || fallbackMessage;
+  if (code === 'auth/internal-error') {
+    console.error('[FirebaseAuth] Erro interno do provedor:', { code });
+    return 'Ocorreu uma falha interna temporária ao autenticar. Tente novamente em instantes.';
+  }
+
+  console.error('[FirebaseAuth] Erro não mapeado na autenticação:', {
+    code: code || 'unknown',
+  });
+  return safeFallback;
 }
 
 /**
@@ -1588,28 +1659,40 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
  * Autentica funcionário por E-mail e Senha no Firebase Auth e valida presença ativa na Equipe Autorizada.
  */
 export async function signInWithStaffEmailPassword(
-  emailRaw: string,
-  password: string
+  emailRaw?: unknown,
+  passwordRaw?: unknown
 ): Promise<StaffProfileDoc> {
   const email = normalizeStaffEmail(emailRaw);
+  const password = typeof passwordRaw === 'string' ? passwordRaw : '';
+
+  if (!email) {
+    throw new StaffAuthValidationError('Informe seu e-mail de acesso.');
+  }
   if (!isValidStaffEmail(email)) {
-    throw new Error('Informe um e-mail válido.');
+    throw new StaffAuthValidationError('Informe um e-mail válido.');
   }
   if (!password) {
-    throw new Error('Digite sua senha.');
+    throw new StaffAuthValidationError('Digite sua senha.');
+  }
+  if (!auth) {
+    throw new StaffAuthValidationError(
+      'O serviço de autenticação está indisponível no momento. Recarregue a página e tente novamente.'
+    );
   }
 
   try {
     await ensureAuthLocalPersistence();
     await signInWithEmailAndPassword(auth, email, password);
   } catch (err) {
-    throw new Error(formatFirebaseAuthErrorPtBr(err, 'Erro ao entrar com E-mail e Senha.'));
+    throw new StaffAuthValidationError(
+      formatFirebaseAuthErrorPtBr(err, 'Erro ao entrar com E-mail e Senha.')
+    );
   }
 
   const profile = await resolveCurrentFirebaseStaffProfile();
   if (!profile) {
     await signOut(auth).catch(() => {});
-    throw new Error(
+    throw new StaffAuthValidationError(
       'Este e-mail não está ativo na Equipe Autorizada (/staff_invites). Peça ao Gestor ou Administrador para autorizá-lo.'
     );
   }
@@ -1623,16 +1706,30 @@ export async function signInWithStaffEmailPassword(
  * - O funcionário cria sua própria senha; se o e-mail não estiver autorizado/ativo, exclui imediatamente a conta recém-criada.
  */
 export async function activateStaffInviteWithPassword(
-  emailRaw: string,
-  password: string,
-  displayName?: string
+  emailRaw?: unknown,
+  passwordRaw?: unknown,
+  displayNameRaw?: unknown
 ): Promise<StaffProfileDoc> {
   const email = normalizeStaffEmail(emailRaw);
+  const password = typeof passwordRaw === 'string' ? passwordRaw : '';
+  const displayName = typeof displayNameRaw === 'string' ? displayNameRaw.trim().slice(0, 120) : '';
+
+  if (!email) {
+    throw new StaffAuthValidationError('Informe seu e-mail de acesso.');
+  }
   if (!isValidStaffEmail(email)) {
-    throw new Error('Informe um e-mail válido.');
+    throw new StaffAuthValidationError('Informe um e-mail válido.');
+  }
+  if (!password) {
+    throw new StaffAuthValidationError('Crie uma senha com pelo menos 6 caracteres.');
   }
   if (password.length < 6) {
-    throw new Error('A senha deve ter pelo menos 6 caracteres.');
+    throw new StaffAuthValidationError('A senha deve ter pelo menos 6 caracteres.');
+  }
+  if (!auth) {
+    throw new StaffAuthValidationError(
+      'O serviço de autenticação está indisponível no momento. Recarregue a página e tente novamente.'
+    );
   }
 
   let createdUser: FirebaseUser;
@@ -1641,19 +1738,21 @@ export async function activateStaffInviteWithPassword(
     const cred = await createUserWithEmailAndPassword(auth, email, password);
     createdUser = cred.user;
   } catch (err) {
-    throw new Error(formatFirebaseAuthErrorPtBr(err, 'Não foi possível criar sua senha de acesso.'));
+    throw new StaffAuthValidationError(
+      formatFirebaseAuthErrorPtBr(err, 'Não foi possível criar sua senha de acesso.')
+    );
   }
 
-  if (displayName && displayName.trim()) {
-    await updateProfile(createdUser, { displayName: displayName.trim().slice(0, 120) }).catch(() => {});
+  if (createdUser && displayName) {
+    await updateProfile(createdUser, { displayName }).catch(() => {});
   }
 
   const profile = await resolveCurrentFirebaseStaffProfile();
   if (!profile) {
     // Limpeza imediata caso alguém tente ativar um e-mail que não está convidado em /staff_invites
-    await createdUser.delete().catch(() => {});
+    await createdUser?.delete?.().catch(() => {});
     await signOut(auth).catch(() => {});
-    throw new Error(
+    throw new StaffAuthValidationError(
       'E-mail não encontrado ou suspenso na Equipe Autorizada. Peça ao Gestor ou Administrador para cadastrar seu e-mail antes do 1º acesso.'
     );
   }
@@ -1665,16 +1764,28 @@ export async function activateStaffInviteWithPassword(
  * Envia link de redefinição de senha do Firebase Auth para o e-mail informado.
  * Também permite que quem já entrou com Google crie/redefina senha para entrar por E-mail/Senha.
  */
-export async function sendStaffPasswordReset(emailRaw: string): Promise<void> {
+export async function sendStaffPasswordReset(emailRaw?: unknown): Promise<void> {
   const email = normalizeStaffEmail(emailRaw);
+  if (!email) {
+    throw new StaffAuthValidationError(
+      'Informe seu e-mail para receber o link de redefinição de senha.'
+    );
+  }
   if (!isValidStaffEmail(email)) {
-    throw new Error('Informe um e-mail válido para receber o link de redefinição de senha.');
+    throw new StaffAuthValidationError(
+      'Informe um e-mail válido para receber o link de redefinição de senha.'
+    );
+  }
+  if (!auth) {
+    throw new StaffAuthValidationError(
+      'O serviço de autenticação está indisponível no momento. Recarregue a página e tente novamente.'
+    );
   }
   try {
     auth.languageCode = 'pt-BR';
     await sendPasswordResetEmail(auth, email);
   } catch (err) {
-    throw new Error(
+    throw new StaffAuthValidationError(
       formatFirebaseAuthErrorPtBr(err, 'Não foi possível enviar o e-mail de redefinição de senha.')
     );
   }

@@ -8,7 +8,12 @@ import {
   Mail,
   ShieldCheck,
 } from 'lucide-react';
-import { auth, ensureAuthLocalPersistence, googleAuthProvider } from '../../lib/firebase';
+import {
+  auth,
+  browserPopupRedirectResolver,
+  ensureAuthLocalPersistence,
+  googleAuthProvider,
+} from '../../lib/firebase';
 import { ensureFirestoreAdminDoc } from '../../lib/firestoreSync';
 import {
   activateStaffInviteWithPassword,
@@ -231,8 +236,11 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
     setError(null);
     setInfoMessage(null);
     try {
+      if (!auth || !googleAuthProvider) {
+        throw new Error('auth/argument-error');
+      }
       await ensureAuthLocalPersistence();
-      await signInWithPopup(auth, googleAuthProvider);
+      await signInWithPopup(auth, googleAuthProvider, browserPopupRedirectResolver);
       const staffProfile = await resolveCurrentFirebaseStaffProfile();
       if (!staffProfile) {
         clearAdminToken();
@@ -289,9 +297,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
     } catch (err) {
       clearAdminToken();
       setError(
-        err instanceof Error && err.message
-          ? err.message
-          : 'Erro ao autenticar com E-mail e Senha.'
+        formatFirebaseAuthErrorPtBr(err, 'Erro ao autenticar com E-mail e Senha.')
       );
     } finally {
       setLoadingEmailAuth(false);

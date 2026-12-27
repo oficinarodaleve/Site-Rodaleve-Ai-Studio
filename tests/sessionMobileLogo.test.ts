@@ -12,6 +12,7 @@ import {
 import {
   DARK_BRAND_LOGO_PATH,
   LIGHT_BRAND_LOGO_PATH,
+  detectDocumentIsDarkTheme,
   resolveBrandLogoSrc,
 } from '../src/utils/brandLogo.ts';
 
@@ -179,10 +180,10 @@ test('Mobile 360-430px: CSS e shells BOX/Relatórios/Seguradoras/Gestor garantem
 });
 
 test('Logo modo claro/escuro centralizada usa public/1001238866_1_xwkq.png no claro e public/1001238874_3_uqxf.png no escuro', () => {
-  assert.equal(LIGHT_BRAND_LOGO_PATH, '/1001238866_1_xwkq.png');
-  assert.equal(DARK_BRAND_LOGO_PATH, '/1001238874_3_uqxf.png');
-  assert.ok(resolveBrandLogoSrc(false).endsWith('/1001238866_1_xwkq.png'));
-  assert.ok(resolveBrandLogoSrc(true).endsWith('/1001238874_3_uqxf.png'));
+  assert.match(LIGHT_BRAND_LOGO_PATH, /^\/1001238866_1_xwkq\.png(\?.*)?$/);
+  assert.match(DARK_BRAND_LOGO_PATH, /^\/1001238874_3_uqxf\.png(\?.*)?$/);
+  assert.match(resolveBrandLogoSrc(false), /\/1001238866_1_xwkq\.png(\?.*)?$/);
+  assert.match(resolveBrandLogoSrc(true), /\/1001238874_3_uqxf\.png(\?.*)?$/);
 
   const lightLogoDisk = path.resolve(process.cwd(), 'public/1001238866_1_xwkq.png');
   const darkLogoDisk = path.resolve(process.cwd(), 'public/1001238874_3_uqxf.png');
@@ -201,5 +202,89 @@ test('Logo modo claro/escuro centralizada usa public/1001238866_1_xwkq.png no cl
     const src = fs.readFileSync(path.resolve(process.cwd(), file), 'utf8');
     assert.match(src, /brandLogo/, `${file} deve usar o helper centralizado brandLogo`);
     assert.match(src, /object-contain/, `${file} deve preservar object-contain sem distorcer logo`);
+  }
+});
+
+test('Rodapé modo claro/escuro: fundo claro e texto escuro no claro, dark mode preservado e logo acompanha troca de tema sem reload', () => {
+  const premiumSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/premium.css'), 'utf8');
+  const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+  const pubSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/PublicPage.tsx'), 'utf8');
+  const boxSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/box/BoxPage.tsx'), 'utf8');
+  const relSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/components/relatorio/RelatorioPage.tsx'), 'utf8');
+
+  // 1. premium.css NÃO força fundo escuro (#111827/#030712) em <footer> no modo claro
+  const mobileFooterMatch = premiumSrc.match(/@media\(max-width:767px\)\{([^\n]+)\}/);
+  assert.ok(mobileFooterMatch, 'Regra mobile do rodapé deve existir em premium.css');
+  const mobileFooterRule = mobileFooterMatch[1];
+  assert.match(mobileFooterRule, /footer\{[^}]*background:#ffffff!important/);
+  assert.match(mobileFooterRule, /footer\{[^}]*color:#334155/);
+  assert.match(mobileFooterRule, /html\.dark footer,\.dark footer\{[^}]*background:linear-gradient\(180deg,#111827,#030712\)!important/);
+  assert.doesNotMatch(
+    mobileFooterRule.replace(/html\.dark footer,\.dark footer\{[^}]*\}/g, ''),
+    /#111827|#030712/,
+    'Gradiente escuro mobile deve valer apenas dentro de .dark'
+  );
+
+  // 2. PublicPage.tsx: rodapé com classes claro/escuro corretas e sem hover:text-slate-900 dark:text-white
+  const footerStart = pubSrc.indexOf("case 'footer':");
+  const footerEnd = pubSrc.indexOf('</footer>', footerStart);
+  assert.ok(footerStart > 0 && footerEnd > footerStart);
+  const footerSection = pubSrc.slice(footerStart, footerEnd + '</footer>'.length);
+  assert.match(footerSection, /<footer className="[^"]*bg-white[^"]*text-slate-700[^"]*dark:bg-white\/5[^"]*dark:text-slate-300"/);
+  assert.match(footerSection, /border-slate-200 bg-slate-50[\s\S]*dark:border-white\/10 dark:bg-white\/\[0\.04\]/);
+  assert.doesNotMatch(footerSection, /hover:text-slate-900\s+dark:text-white/);
+  assert.match(footerSection, /src=\{effectiveLogoUrl\}/);
+  assert.match(footerSection, /object-contain/);
+  assert.match(pubSrc, /function FooterClock[\s\S]*?text-slate-600 dark:text-slate-300/);
+
+  // 3. BoxPage e RelatorioPage: rodapés claros com contraste AA (text-slate-600, não slate-400)
+  assert.match(boxSrc, /<footer[^>]*bg-white[^>]*text-slate-600/);
+  assert.match(relSrc, /<footer[^>]*bg-white[^>]*text-slate-600/);
+
+  // 4. App.tsx sincroniza data-theme com .dark para troca de logo ao vivo
+  assert.match(appSrc, /root\.classList\.add\('dark'\);\s*root\.dataset\.theme = 'dark';/);
+  assert.match(appSrc, /root\.classList\.remove\('dark'\);\s*root\.dataset\.theme = 'light';/);
+
+  // 5. detectDocumentIsDarkTheme respeita data-theme='light' mesmo com localStorage/sistema escuro
+  const prevWindow = (globalThis as { window?: unknown }).window;
+  const prevDocument = (globalThis as { document?: unknown }).document;
+  const localStorage = new MemoryStorage();
+  localStorage.setItem('rodaleve_visitor_appearance_v1', JSON.stringify({ theme: 'dark' }));
+  const classSet = new Set<string>();
+  const dataset: { theme?: string } = { theme: 'light' };
+  (globalThis as { window?: unknown }).window = {
+    localStorage,
+    matchMedia: () => ({ matches: true }),
+  };
+  (globalThis as { document?: unknown }).document = {
+    documentElement: {
+      dataset,
+      classList: { contains: (cls: string) => classSet.has(cls) },
+    },
+  };
+  try {
+    assert.equal(detectDocumentIsDarkTheme(), false, 'Modo claro explícito deve retornar false e usar logo clara');
+    assert.match(resolveBrandLogoSrc(detectDocumentIsDarkTheme()), /1001238866_1_xwkq\.png/);
+
+    classSet.add('dark');
+    dataset.theme = 'dark';
+    assert.equal(detectDocumentIsDarkTheme(), true, 'Modo escuro deve retornar true e usar logo escura');
+    assert.match(resolveBrandLogoSrc(detectDocumentIsDarkTheme()), /1001238874_3_uqxf\.png/);
+
+    classSet.delete('dark');
+    dataset.theme = 'light';
+    assert.equal(detectDocumentIsDarkTheme(), false, 'Voltar para claro sem recarregar deve voltar logo clara');
+    assert.match(resolveBrandLogoSrc(detectDocumentIsDarkTheme()), /1001238866_1_xwkq\.png/);
+  } finally {
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = prevWindow;
+    }
+    if (prevDocument === undefined) {
+      delete (globalThis as { document?: unknown }).document;
+    } else {
+      (globalThis as { document?: unknown }).document = prevDocument;
+    }
   }
 });

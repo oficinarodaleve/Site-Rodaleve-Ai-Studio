@@ -526,9 +526,11 @@ export function TabSeguradoras({
     };
     window.addEventListener(CLOUD_SYNC_UPDATED_EVENT, handleCloudUpdated);
     window.addEventListener('storage', handleStorage);
-    const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
-      setFirebaseSignedIn(hasFirebaseStaffSession(fbUser));
-    });
+    const unsubAuth = auth
+      ? onAuthStateChanged(auth, (fbUser) => {
+          setFirebaseSignedIn(hasFirebaseStaffSession(fbUser));
+        })
+      : () => {};
     return () => {
       window.removeEventListener(CLOUD_SYNC_UPDATED_EVENT, handleCloudUpdated);
       window.removeEventListener('storage', handleStorage);

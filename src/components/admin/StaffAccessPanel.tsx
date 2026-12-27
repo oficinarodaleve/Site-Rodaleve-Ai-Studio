@@ -224,6 +224,11 @@ export function StaffAccessPanel({
   }, [initialMerged, onProfilesUpdated]);
 
   useEffect(() => {
+    if (!auth) {
+      setFbReady(true);
+      setFbSignedIn(false);
+      return;
+    }
     const unsub = onAuthStateChanged(auth, (user) => {
       setFbReady(true);
       const valid = hasFirebaseStaffSession(user);
