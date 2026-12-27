@@ -215,7 +215,7 @@ export function Viewer360Moto({
           ? { touchAction: 'pan-y', userSelect: 'none', WebkitUserSelect: 'none' }
           : undefined
       }
-      className={`relative flex h-[250px] w-full items-center justify-center overflow-hidden bg-white p-1.5 sm:h-[310px] sm:p-2 lg:h-[416px] lg:p-2.5 focus:outline-none ${
+      className={`relative flex h-[250px] w-full items-center justify-center overflow-hidden bg-transparent p-1.5 sm:h-[310px] sm:p-2 lg:h-[416px] lg:p-2.5 focus:outline-none ${
         isInteractive360 ? 'cursor-grab active:cursor-grabbing' : ''
       }`}
     >
@@ -228,7 +228,7 @@ export function Viewer360Moto({
       )}
 
       {/* Camada anterior mantida visível até a nova foto terminar de carregar */}
-      {displayed && displayed.key !== targetKey && (
+      {false && displayed && displayed.key !== targetKey && (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 flex items-center justify-center p-1.5 sm:p-2 lg:p-2.5"
@@ -273,7 +273,7 @@ export function Viewer360Moto({
           className={`relative flex h-full w-full items-center justify-center ${
             showIncomingOnTop
               ? swapTick > 0
-                ? 'rl-moto-iris opacity-100'
+                ? 'opacity-100'
                 : 'opacity-100'
               : 'pointer-events-none opacity-100'
           } transition-opacity duration-200`}
