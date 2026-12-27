@@ -1768,7 +1768,7 @@ export function UnitsMapSection({
                     </p>
                   </div>
 
-                  <div className="mt-4 flex flex-wrap items-center gap-2">{hasValidCoords(unit) && ()}
+                  <div className="mt-4 flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => handleFocusOnMap(unit.id)}
