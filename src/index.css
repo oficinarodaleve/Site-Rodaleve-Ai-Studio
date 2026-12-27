@@ -959,3 +959,5 @@ body,
 @keyframes rl-moto-fade{from{opacity:.55}to{opacity:1}}
 [data-carousel-rail] img{mix-blend-mode:multiply;background:transparent!important}
 .rl-moto-iris{animation:none!important;clip-path:none!important}
+
+[data-carousel-rail] img, img[src*="model-image"]{filter:brightness(1.13) contrast(1.05) saturate(1.03)}
