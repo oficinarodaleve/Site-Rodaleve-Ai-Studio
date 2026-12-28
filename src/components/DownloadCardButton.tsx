@@ -48,8 +48,8 @@ export default function DownloadCardButton({ targetId, modelName, revisionLabel,
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url; a.download = fileName;
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      document.body.appendChild(a); a.click(); a.remove(); window.open(url, '_blank');
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch (error) {
       console.error('Erro ao gerar imagem do card', error);
       alert('Erro ao gerar imagem: ' + ((error as Error)?.message || String(error)));
