@@ -323,7 +323,7 @@ export async function downloadElementAsPng(
 
     const renderPromise = html2canvas(element, {
       useCORS: true,
-      scale: 2,
+      scale: element.clientWidth > 900 ? 1.5 : 2,
       backgroundColor: darkMode ? '#171A21' : '#FFFFFF',
       logging: false,
       ignoreElements: (el) => el.getAttribute('data-html2canvas-ignore') === 'true',
@@ -416,7 +416,7 @@ export async function downloadElementAsPng(
     const canvas = await Promise.race([
       renderPromise,
       new Promise<never>((_, reject) => {
-        window.setTimeout(() => reject(new Error('Tempo limite na captura da imagem.')), 3500);
+        window.setTimeout(() => reject(new Error('Tempo limite na captura da imagem.')), 25000);
       }),
     ]);
 
@@ -430,7 +430,7 @@ export async function downloadElementAsPng(
 
     if (blob) {
       const objectUrl = URL.createObjectURL(blob);
-      triggerFileDownload(objectUrl, filename, 2500);
+      const file = new File([blob], filename, { type: 'image/png' }); const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean; share?: (d: ShareData) => Promise<void> }; if (/Android|iPhone|iPad/i.test(navigator.userAgent) && nav.canShare?.({ files: [file] })) { try { await nav.share?.({ files: [file], title: filename }); return true; } catch { /* cai para download */ } } triggerFileDownload(objectUrl, filename, 2500);
       return true;
     }
 
