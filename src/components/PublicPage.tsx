@@ -3394,7 +3394,7 @@ export function PublicPage({
                         const mandatoryItems = summary.items.filter(({ part }) => !part.is_optional);
                         const optionalItems = isInspectionOnly
                           ? []
-                          : summary.items.filter(({ part }) => part.is_optional && (selectedRevision > 2 || ['1000040100','06155LUB015','1000019824'].includes(part.code)) && !['1000019131','1000029101','1000107110'].includes(part.code) && (part.code !== '10000050051' || !/pop\s*110/i.test(model.name) || /\bes\b/i.test(activeVariantPdf || '')) && (!['06155LUB015','1000019824'].includes(part.code) || !/(elite|adv\s*160|pcx|forza|gold wing|trx)/i.test(model.name)));
+                          : summary.items.filter(({ part }) => part.is_optional && (selectedRevision > 2 || ['1000040100','06155LUB015'].includes(part.code)) && !['1000019131','1000029101','1000107110'].includes(part.code) && (part.code !== '10000050051' || !/pop\s*110/i.test(model.name) || /\bes\b/i.test(activeVariantPdf || '')) && (!['06155LUB015','1000019824'].includes(part.code) || !/(elite|adv\s*160|pcx|forza|gold wing|trx)/i.test(model.name)));
                         const selectedOptionalCodes = optionalItems
                           .filter(({ part }) =>
                             isOptionalPartSelected(model.id, selectedRevision, part.code)
