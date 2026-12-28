@@ -599,7 +599,7 @@ export function computeModelRevision(
   for (const rp of matching) {
     const rawPart = safePartsMap[rp.part_code]; const part = rawPart ? normalizeStaffPart(rawPart) : rawPart;
     if (!part) continue;
-    if (oilConfig?.publicDisplay && part.is_optional && !isPublicOptionalAllowed(part.description, part.code, revisionNumber, oilConfig?.modelName)) continue;
+    if (oilConfig?.publicDisplay && (part.is_optional || /(neutralizador|cristalizador|repara\s*pneu|redutor|graxa|limpa\s*bico|kit\s*(revis|limpeza|lubrifica))/.test((part.description || '').toLowerCase()) || ['1000019824','06155LUB015'].includes(String(part.code || '').toUpperCase())) && !isPublicOptionalAllowed(part.description, part.code, revisionNumber, oilConfig?.modelName)) continue;
 
     const pendingPrice = isPartPricePending(part);
     if (isKitPart(part)) {
