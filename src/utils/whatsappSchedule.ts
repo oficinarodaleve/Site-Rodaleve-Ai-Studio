@@ -397,16 +397,16 @@ export async function downloadElementAsPng(
           ];
           for (const [prop, fallback] of colorProps) {
             const val = cs[prop];
-            if (val && /oklab|oklch|color-mix/i.test(val)) {
+            if (val && /oklab|oklch|color-mix|lab\(|lch\(/i.test(val)) {
               el.style[prop] = normalizeColorForHtml2Canvas(colorCtx, val, fallback);
             }
           }
-          if (cs.backgroundImage && /oklab|oklch|color-mix/i.test(cs.backgroundImage)) {
+          if (cs.backgroundImage && /oklab|oklch|color-mix|lab\(|lch\(/i.test(cs.backgroundImage)) {
             if (!el.hasAttribute('data-capture-footer-gradient')) {
               el.style.backgroundImage = 'none';
             }
           }
-          if (cs.boxShadow && /oklab|oklch|color-mix/i.test(cs.boxShadow)) {
+          if (cs.boxShadow && /oklab|oklch|color-mix|lab\(|lch\(/i.test(cs.boxShadow)) {
             el.style.boxShadow = 'none';
           }
         }
