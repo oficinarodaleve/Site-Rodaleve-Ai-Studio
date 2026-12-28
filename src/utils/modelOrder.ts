@@ -48,8 +48,8 @@ export function sortModelsByDisplacement<T extends MotoModel>(models: T[]): T[] 
     .sort(compareModelsByDisplacement);
 }
 
-export function modelCategoryLabel(m: Pick<MotoModel, "segment_slug"> & { category?: string; name?: string }): string { const n = String(m.name || "").toLowerCase(); if (/(pcx|elite|adv\s*160|forza|x-adv)/.test(n)) return "Scooter"; if (/(africa twin|bros|xre|sahara|tornado|cb 500x|nx 500|nc 750|transalp)/.test(n)) return "Adventure"; if (/(crf\s*(250f|300f|450)|trx|^honda crf$|^crf$)/.test(n)) return "Off Road"; if (/gold wing/.test(n)) return "Touring"; if (/cbr/.test(n)) return "Sport";
-  const n = String(m.name || "").toLowerCase(); if (/(pcx|elite|adv\s*160|forza|x-adv)/.test(n)) return "Scooter"; if (/(africa twin|bros|xre|sahara|tornado|cb 500x|nx 500|nc 750|transalp)/.test(n)) return "Adventure"; if (/(crf\s*(250f|300f|450)|trx|^honda crf$|^crf$)/.test(n)) return "Off Road"; if (/gold wing/.test(n)) return "Touring"; if (/cbr/.test(n)) return "Sport"; if (/(pop|biz|\bcg\b|cb 300f|hornet|cb 650r|cb 1000)/.test(n)) return "Street"; const raw = String(m.category || m.segment_slug || "Outras").trim();
+export function modelCategoryLabel(m: Pick<MotoModel, "segment_slug"> & { category?: string; name?: string }): string { const nm = String(m.name || "").toLowerCase(); if (/(pcx|elite|adv\s*160|forza|x-adv)/.test(nm)) return "Scooter"; if (/(africa twin|bros|xre|sahara|tornado|cb 500x|nx 500|nc 750|transalp)/.test(nm)) return "Adventure"; if (/(crf\s*(250f|300f|450)|trx|^honda crf$|^crf$)/.test(nm)) return "Off Road"; if (/gold wing/.test(nm)) return "Touring"; if (/cbr/.test(nm)) return "Sport";
+  if (/(pop|biz|\bcg\b|cb 300f|hornet|cb 650r|cb 1000)/.test(nm)) return "Street"; const raw = String(m.category || m.segment_slug || "Outras").trim();
   const key = raw.toLowerCase().replace(/[_-]+/g, " ");
   if (key.includes("adventure")) return "Adventure";
   if (key.includes("off")) return "Off Road";
