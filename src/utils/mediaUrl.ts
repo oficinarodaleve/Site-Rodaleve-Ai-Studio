@@ -114,7 +114,7 @@ export function resolvePublicMediaUrl(
 export function isLegacyBusinessHoursString(raw?: string | null): boolean {
   const trimmed = String(raw || '').trim();
   if (!trimmed) return false;
-  return /07[:h]30|7[:h]30|18[:h]00|12[:h]00/i.test(trimmed);
+  return /07[:h]30|7[:h]30|18[:h]00|18[:h]30|12[:h]00/i.test(trimmed);
 }
 
 export function normalizeUnitHoursValue(raw?: string | null): string {
@@ -128,7 +128,7 @@ export function normalizeUnitHoursValue(raw?: string | null): string {
 export function normalizeLegacyHoursInFaqAnswer(answer: string): string {
   const trimmed = String(answer || '');
   if (!isLegacyBusinessHoursString(trimmed)) return trimmed;
-  if (/segunda\s+a\s+sexta/i.test(trimmed) && /s[aá]bado/i.test(trimmed)) {
+  if (/segunda|07[:h]30|18[:h]30/i.test(trimmed)) {
     return 'Atendemos de segunda a sexta-feira das 07h36 às 18h24. Aos sábados e domingos estamos fechados. Unidades em Vitória da Conquista e Guanambi.';
   }
   return trimmed;
