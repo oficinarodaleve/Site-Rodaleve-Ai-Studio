@@ -48,7 +48,7 @@ const FAIXA_LABEL: Record<string, string> = {
 
 type CalculatedRow = ReturnType<typeof calcularLinha> & {
   bp: Array<{ codigo: string; descricao: string; valor: number | null; qtd: number; total: number }>;
-  isPrimary?: boolean;
+  isPrimary?: boolean; bonificacaoExtraPneus?: number; bonificacaoExtraAcessorios?: number;
 };
 
 function ResultadoTable({
@@ -89,7 +89,7 @@ function ResultadoTable({
     [rows]
   );
 
-  const fmtQtd = (q: number) =>
+  const [bonifAberta, setBonifAberta] = useState<string | null>(null); const categoriaBonif = (x: { codigo: string; descricao?: string }) => { const t = `${x.descricao || ''} ${x.codigo}`.toLowerCase(); if (t.includes('pro honda')) return 'Pro Honda'; if (t.includes('staff')) return 'Staff'; if (t.includes('pneu')) return 'Bonificação extra — Pneus'; if (t.includes('acess')) return 'Bonificação extra — Acessórios'; return 'Staff / Pro Honda'; }; const fmtQtd = (q: number) =>
     Number.isInteger(q) ? String(q) : q.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
 
   return (
@@ -176,8 +176,8 @@ function ResultadoTable({
                 <b className="text-slate-900">{fmtBRL(l.maoObraCalc.valorComissao)}</b>
               </td>
               <td className="py-3 pr-3 tabular-nums">
-                <div className="font-semibold text-slate-900">{fmtBRL(l.bonificacoes)}</div>
-                <div className="mt-0.5 text-[11px] text-slate-500">
+                <button type="button" title="Clique para ver o detalhamento da bonificação" onClick={() => setBonifAberta(bonifAberta === l.consultor ? null : l.consultor)} className="font-semibold text-slate-900 underline decoration-dotted underline-offset-4 hover:text-emerald-700">{fmtBRL(l.bonificacoes)}</button>{bonifAberta === l.consultor ? (<><button type="button" aria-label="Fechar detalhamento" className="fixed inset-0 z-40 cursor-default bg-slate-900/30" onClick={() => setBonifAberta(null)} /><span className="fixed left-1/2 top-1/2 z-50 block max-h-[85vh] w-[min(92vw,440px)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-2xl"><span className="flex items-start justify-between gap-3"><strong className="text-base text-slate-900">Bonificação — {l.consultor}</strong><button type="button" aria-label="Fechar" onClick={() => setBonifAberta(null)} className="rounded-full bg-slate-100 px-2 py-0.5 text-sm font-bold text-slate-600">×</button></span><span className="mt-1 block text-xs text-slate-500">Referente a que foi vendido, quantas unidades e quanto vale cada uma:</span>{l.bp.filter((x) => x.qtd > 0).map((x) => (<span key={x.codigo} className="mt-3 block rounded-lg bg-slate-50 p-3"><span className="inline-block rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">{categoriaBonif(x)}</span><span className="mt-1 block font-semibold text-slate-800">{x.descricao || x.codigo}</span><span className="block text-xs text-slate-500">Código: {x.codigo}</span><span className="mt-1 block text-sm text-slate-700">{fmtQtd(x.qtd)} un. × {x.valor == null ? 'em branco' : fmtBRL(x.valor)} por unidade = <strong>{fmtBRL(x.total)}</strong></span></span>))}{(l.bonificacaoExtraPneus || 0) > 0 ? (<span className="mt-3 block rounded-lg bg-slate-50 p-3"><span className="inline-block rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">Bonificação extra — Pneus</span><span className="mt-1 block font-semibold text-slate-800">Prêmio de maior vendedor de pneus</span><span className="mt-1 block text-sm text-slate-700">1 prêmio × {fmtBRL(l.bonificacaoExtraPneus)} = <strong>{fmtBRL(l.bonificacaoExtraPneus)}</strong></span></span>) : null}{(l.bonificacaoExtraAcessorios || 0) > 0 ? (<span className="mt-3 block rounded-lg bg-slate-50 p-3"><span className="inline-block rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">Bonificação extra — Acessórios</span><span className="mt-1 block font-semibold text-slate-800">Prêmio de maior vendedor de acessórios</span><span className="mt-1 block text-sm text-slate-700">1 prêmio × {fmtBRL(l.bonificacaoExtraAcessorios)} = <strong>{fmtBRL(l.bonificacaoExtraAcessorios)}</strong></span></span>) : null}{!l.bp.some((x) => x.qtd > 0) && !(l.bonificacaoExtraPneus || 0) && !(l.bonificacaoExtraAcessorios || 0) && l.bonificacaoExtra ? (<span className="mt-3 block rounded-lg bg-slate-50 p-3"><span className="inline-block rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">Bonificação extra — Pneus/Acessórios</span><span className="mt-1 block text-sm text-slate-700">1 prêmio × {fmtBRL(l.bonificacaoExtra)} = <strong>{fmtBRL(l.bonificacaoExtra)}</strong></span></span>) : null}{!l.bp.some((x) => x.qtd > 0) && !l.bonificacaoExtra ? (<span className="mt-3 block text-sm text-slate-600">Sem bonificação neste período.</span>) : null}<span className="mt-4 flex items-center justify-between border-t border-slate-200 pt-3 text-sm"><span className="text-slate-600">Total da bonificação</span><strong className="text-base text-emerald-700">{fmtBRL(l.bonificacoes)}</strong></span></span></>) : null}
+                <div className="hidden">
                   {l.bp
                     .filter((x) => x.qtd > 0)
                     .map(
@@ -640,7 +640,7 @@ export default function ComissoesBonificacoesSection({
         c.aliases
       ),
       bp,
-      isPrimary: c.isPrimary,
+      bonificacaoExtraPneus: extraPneus.vencedor && (sameConsultor(extraPneus.vencedor, c.consultor) || c.aliases.some((a) => sameConsultor(extraPneus.vencedor!, a))) ? cfg.extraPneus.premio ?? 0 : 0, bonificacaoExtraAcessorios: extraAcess.vencedor && (sameConsultor(extraAcess.vencedor, c.consultor) || c.aliases.some((a) => sameConsultor(extraAcess.vencedor!, a))) ? cfg.extraAcessorios.premio ?? 0 : 0, isPrimary: c.isPrimary,
     };
   });
 
