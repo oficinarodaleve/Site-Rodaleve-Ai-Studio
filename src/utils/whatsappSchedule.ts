@@ -374,9 +374,9 @@ export async function downloadElementAsPng(
         });
 
         const defaultView = clonedDoc.defaultView || window;
-        clonedDoc.querySelectorAll('style').forEach((s) => { s.textContent = (s.textContent || '').replace(/(?:lab|lch|oklch|oklab)\([^)]*\)/gi, (m) => normalizeColorForHtml2Canvas(colorCtx, m, '#111827')); }); const allNodes = [clonedEl, ...Array.from(clonedEl.querySelectorAll<HTMLElement>('*'))];
+        clonedDoc.querySelectorAll('style').forEach((s) => { s.textContent = (s.textContent || '').replace(/(?:lab|lch|oklch|oklab)\([^)]*\)/gi, (m) => normalizeColorForHtml2Canvas(colorCtx, m, '#111827')); }); const pseudoStyle = clonedDoc.createElement('style'); pseudoStyle.textContent = '*::before,*::after{color:inherit!important;background-color:transparent!important;border-color:transparent!important;box-shadow:none!important;outline-color:transparent!important}'; clonedDoc.head.appendChild(pseudoStyle); const allNodes = [clonedEl, ...Array.from(clonedEl.querySelectorAll<HTMLElement>('*'))];
         const allNodes = [clonedEl, ...Array.from(clonedEl.querySelectorAll<HTMLElement>('*'))]; for (const el of allNodes) {
-          const cs = defaultView.getComputedStyle(el);
+          if (el.style.cssText && /lab\(|lch\(|oklch|oklab/i.test(el.style.cssText)) el.style.cssText = el.style.cssText.replace(/(?:lab|lch|oklch|oklab)\([^)]*\)/gi, (m) => normalizeColorForHtml2Canvas(colorCtx, m, '#111827')); const cs = defaultView.getComputedStyle(el);
           const colorProps: Array<
             [
               | 'color'
