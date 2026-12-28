@@ -374,8 +374,8 @@ export async function downloadElementAsPng(
         });
 
         const defaultView = clonedDoc.defaultView || window;
-        const allNodes = [clonedEl, ...Array.from(clonedEl.querySelectorAll<HTMLElement>('*'))];
-        for (const el of allNodes) {
+        clonedDoc.querySelectorAll('style').forEach((s) => { s.textContent = (s.textContent || '').replace(/(?:lab|lch|oklch|oklab)\([^)]*\)/gi, (m) => normalizeColorForHtml2Canvas(colorCtx, m, '#111827')); }); const allNodes = [clonedEl, ...Array.from(clonedEl.querySelectorAll<HTMLElement>('*'))];
+        const allNodes = [clonedEl, ...Array.from(clonedEl.querySelectorAll<HTMLElement>('*'))]; for (const el of allNodes) {
           const cs = defaultView.getComputedStyle(el);
           const colorProps: Array<
             [
@@ -401,7 +401,7 @@ export async function downloadElementAsPng(
               el.style[prop] = normalizeColorForHtml2Canvas(colorCtx, val, fallback);
             }
           }
-          if (cs.backgroundImage && /oklab|oklch|color-mix|lab\(|lch\(/i.test(cs.backgroundImage)) {
+          for (const prop of Array.from(cs)) { const v = cs.getPropertyValue(prop); if (v && /lab\(|lch\(|oklch|oklab|color-mix/i.test(v)) { try { el.style.setProperty(prop, v.replace(/(?:lab|lch|oklch|oklab)\([^)]*\)/gi, (m) => normalizeColorForHtml2Canvas(colorCtx, m, '#111827'))); } catch { /* ignora */ } } } if (cs.backgroundImage && /oklab|oklch|color-mix|lab\(|lch\(/i.test(cs.backgroundImage)) {
             if (!el.hasAttribute('data-capture-footer-gradient')) {
               el.style.backgroundImage = 'none';
             }
