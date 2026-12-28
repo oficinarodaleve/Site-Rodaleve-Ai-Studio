@@ -335,7 +335,7 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
                     </tr>
                   );
                 }),
-                <tr key={`sub-${nome}`} className="border-t border-slate-200 bg-slate-50/80 text-xs font-bold text-slate-700">
+                <tr key={`sub-${nome}`} className={expandidos[nome] ? 'border-t border-slate-200 bg-slate-50/80 text-xs font-bold text-slate-700' : 'hidden'}>
                   <td colSpan={12} className="px-3 py-2 text-right">
                     Subtotal ({nome} · {items.length} O.S.):
                   </td>
