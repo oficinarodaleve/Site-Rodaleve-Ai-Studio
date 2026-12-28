@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';import DownloadCardButton from './DownloadCardButton';
 import {
   AlertCircle,
   ArrowDown,
@@ -2732,7 +2732,7 @@ export function PublicPage({
               };
         return (
           <section className="w-full bg-transparent">
-            <div className="mx-auto w-full max-w-7xl px-4 pt-3 pb-1 sm:px-6 lg:px-8">
+            <div data-revision-warnings className="mx-auto w-full max-w-7xl px-4 pt-3 pb-1 sm:px-6 lg:px-8">
               <div
                 onClick={
                   activeHtmlEditMode
@@ -4174,10 +4174,7 @@ export function PublicPage({
                                   </div>
                                 </div>
                               </div>
-                            </article>
-                          </div>
-                        );
-                      })}
+                            </article><DownloadCardButton targetId={`model-card-${model.id}`} modelName={model.name} revisionLabel={revisionLabel} label="Baixar informações" /></div>);})}
                     </div>
 
                     {/* Seta lateral direita (desktop) */}
