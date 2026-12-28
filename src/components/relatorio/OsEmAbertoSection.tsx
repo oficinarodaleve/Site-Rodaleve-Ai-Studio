@@ -40,7 +40,7 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
 }) {
   const [orders, setOrders] = useState<any[]>([]);
   const [cfg, setCfg] = useState<ComissoesConfig | null>(null);
-  const [info, setInfo] = useState(''); const [relatorioNumeros, setRelatorioNumeros] = useState<string[]>([]); const [periodoCopiado, setPeriodoCopiado] = useState(false);
+  const [info, setInfo] = useState(''); const [relatorioNumeros, setRelatorioNumeros] = useState<string[]>([]); const [periodoCopiado, setPeriodoCopiado] = useState(false); const [expandidos, setExpandidos] = useState<Record<string, boolean>>({}); const toggleExpandido = (nome: string) => setExpandidos((prev) => ({ ...prev, [nome]: !prev[nome] }));
 
   const reload = async () => {
     try {
@@ -122,7 +122,7 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
     ];
     if ([...antes, ...depois].some((v) => v == null)) return null;
     const diff = depois[0]! + depois[1]! - (antes[0]! + antes[1]!);
-    return cfg.dsrPercentual == null ? diff : diff * (1 + cfg.dsrPercentual / 100);
+    const fatorDsr = cfg.dsrPercentual == null ? 1 : 1 + cfg.dsrPercentual / 100; const atual = (antes[0]! + antes[1]!) * fatorDsr; const total = (depois[0]! + depois[1]!) * fatorDsr; return { atual, aumento: total - atual, total };
   };
 
   const totalFalta = abertas.reduce(
@@ -130,7 +130,7 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
     0
   );
 
-  const groupedByConsultor = useMemo(() => {
+  const hojeBR = (() => { const d = new Date(); return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`; })(); const resumoDe = (lista: any[]) => { const valorDe = (o: any) => Number(o.valorTotal ?? Number(o.totalServico || 0) + Number(o.totalMercadoria || 0)); const comValor = lista.filter((o) => valorDe(o) > 0); const datas = comValor.map((o) => { const s = String(o.emissao || ''); const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/); if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`; const br = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/); return br ? s.slice(0, 10) : ''; }).filter(Boolean).sort((a, b) => a.slice(6).localeCompare(b.slice(6)) || a.slice(3, 5).localeCompare(b.slice(3, 5)) || a.slice(0, 2).localeCompare(b.slice(0, 2))); return { qtd: comValor.length, total: comValor.reduce((s, o) => s + valorDe(o), 0), periodo: datas.length ? `${datas[0]} até ${hojeBR}` : 'sem O.S. com valor', revisoes: lista.filter((o) => valorDe(o) <= 0 && String(o.tipo || '').toLowerCase().includes('revis')).length }; }; const resumoGeral = resumoDe(abertas); const groupedByConsultor = useMemo(() => {
     const m = new Map<string, any[]>();
     for (const o of abertas) {
       const n = String(o.consultor || 'Sem consultor');
@@ -156,7 +156,7 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
         </p>
         <p className="mt-3 text-lg text-slate-900">
           Falta faturar: <b>{fmtBRL(totalFalta)}</b> em <b>{abertasComValor.length}</b> O.S. com valor em aberto{abertasSemValor > 0 && <span className="block text-xs font-normal opacity-80">+ {abertasSemValor} O.S. de R$ 0,00 (revisões de entrega) em aberto — só informativo, continuam na lista abaixo.</span>}
-          {restricted ? ' (somente as suas)' : ''}.
+          {restricted ? ' (somente as suas)' : ''}.</p><p className="mt-1 text-sm text-amber-900"><strong>Resumo geral do que falta faturar:</strong> {resumoGeral.qtd} O.S. com valor · {fmtBRL(resumoGeral.total)} · <strong>Período: {resumoGeral.periodo}</strong>{resumoGeral.revisoes > 0 ? <> · + {resumoGeral.revisoes} revisões de entrega R$ 0 (separadas)</> : null}.
         </p>
       </div>
 
@@ -186,7 +186,7 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
               <th className="py-2 pr-3">Peças</th>
               <th className="py-2 pr-3">Mão de obra</th>
               <th className="py-2 pr-3">Falta faturar</th>
-              <th className="py-2">Aumento potencial de comissão + DSR</th>
+              <th className="py-2">Comissão + DSR: atual + o que falta faturar = total</th>
             </tr>
           </thead>
           <tbody>
@@ -207,7 +207,7 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
                     {fmtBRL(c.falta)}
                   </td>
                   <td className="py-2 tabular-nums">
-                    {fmtBRL(pot)}
+                    {pot ? (<span className="block text-slate-700"><span className="block">Atual (já faturado): <strong>{fmtBRL(pot.atual)}</strong></span><span className="block">Se faturar tudo que falta: <strong className="text-emerald-700">+ {fmtBRL(pot.aumento)}</strong></span><span className="block">Ficaria no total: <strong className="text-emerald-800">{fmtBRL(pot.total)}</strong></span><span className="block text-[11px] text-slate-500">comissão + DSR</span></span>) : fmtBRL(null)}
                     {pot == null && (
                       <span className="text-xs text-slate-500">
                         {' '}
@@ -227,7 +227,7 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
 
       <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-5">
         <h3 className="mb-3 font-bold text-slate-900">
-          O.S. em aberto ({abertas.length}) — agrupado por Consultor
+          O.S. em aberto ({abertas.length}) — agrupado por Consultor <span className="ml-3 inline-flex gap-2 align-middle"><button type="button" className="rounded-full border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-700" onClick={() => setExpandidos(Object.fromEntries(groupedByConsultor.map(([nome]) => [nome, true])))}>Expandir todos</button><button type="button" className="rounded-full border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-700" onClick={() => setExpandidos({})}>Recolher todos</button></span>
         </h3>
         <table className="min-w-full text-sm">
           <thead>
@@ -272,7 +272,7 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
                       <span className="inline-flex items-center gap-2">
                         <StaffAvatar name={nome} size="xs" />
                         <span>
-                          Consultor: {nome} — {items.length} O.S.
+                          <button type="button" onClick={() => toggleExpandido(nome)} aria-expanded={!!expandidos[nome]} className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 text-left"><span aria-hidden="true">{expandidos[nome] ? '▼' : '▶'}</span><span>Consultor: {nome}</span><span className="font-normal text-slate-600">— {resumoDe(items).qtd} O.S. com valor · Falta faturar {fmtBRL(resumoDe(items).total)} · Período: {resumoDe(items).periodo}{resumoDe(items).revisoes > 0 ? ` · + ${resumoDe(items).revisoes} revisões de entrega R$ 0` : ''}</span><span className="ml-auto rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-slate-600">{expandidos[nome] ? 'Recolher' : 'Expandir'}</span></button>
                         </span>
                       </span>
                       <span className="text-xs font-bold tabular-nums text-slate-700">
@@ -282,7 +282,7 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
                     </div>
                   </td>
                 </tr>,
-                ...items.map((o, idx) => {
+                ...(expandidos[nome] ? items : []).map((o, idx) => {
                   const numeroOs = o.os || o.numeroOS || o.numeroOs || '—';
                   const tipoOs = o.tipo || o.tipoOS || o.tipoOs || '—';
                   const pessoa = o.cliente || o.pessoa || '—';
