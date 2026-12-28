@@ -41,7 +41,7 @@ export default function DownloadCardButton({ targetId, modelName, revisionLabel,
       const fileName = `rodaleve-${slugify(modelName)}-${slugify(revision)}.png`;
       await downloadElementAsPng(target, document.documentElement.classList.contains('dark'), fileName);
     } catch (error) {
-      console.error('Erro ao gerar imagem do card', error);
+      console.error('Erro ao gerar imagem do card', error); alert('Não foi possível gerar a imagem. Tente novamente.');
     } finally {
       warningsClone?.remove();
       setGenerating(false);
