@@ -25,7 +25,7 @@ function formatDateOnlyBR(raw: unknown): string {
   return formatted.split(' ')[0] || '—';
 }
 
-export default function OsEmAbertoSection({
+function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOnlyBR(raw);   const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(txt);   if (!m) return null;   const d = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));   return Number.isNaN(d.getTime()) ? null : d; } function fmtDateBR(d: Date): string { return d.toLocaleDateString('pt-BR'); } function normalizeOsNumero(raw: unknown): string {   return String(raw ?? '').replace(/\D/g, '').replace(/^0+/, ''); } function extrairNumerosOs(lista: any[]): string[] {   const out = new Set<string>();   for (const r of lista || []) {     if (!r || typeof r !== 'object') continue;     for (const [k, v] of Object.entries(r)) {       const key = normalizeKey(k);       if (key === 'os' || key.includes('ordem') || key.includes('numeroos') || key === 'numero') {         const n = normalizeOsNumero(v);         if (n.length >= 3) out.add(n);       }     }   }   return [...out]; } export default function OsEmAbertoSection({
   rows,
   consultantScope,
   canManage,
@@ -40,13 +40,13 @@ export default function OsEmAbertoSection({
 }) {
   const [orders, setOrders] = useState<any[]>([]);
   const [cfg, setCfg] = useState<ComissoesConfig | null>(null);
-  const [info, setInfo] = useState('');
+  const [info, setInfo] = useState(''); const [relatorioNumeros, setRelatorioNumeros] = useState<string[]>([]); const [periodoCopiado, setPeriodoCopiado] = useState(false);
 
   const reload = async () => {
     try {
       const st: any = await loadSharedTabImportState('osAberto');
       const all = adaptImportedRowsToBoxOrders(st?.rows || []);
-      setOrders(all);
+      setOrders(all); try { const stRel: any = await loadSharedTabImportState('relatorio'); setRelatorioNumeros(extrairNumerosOs(stRel?.rows || [])); } catch { setRelatorioNumeros([]); }
       const fileLabel = String(st?.lastFileName || st?.fileName || '').trim();
       setInfo(
         fileLabel
@@ -86,7 +86,7 @@ export default function OsEmAbertoSection({
     [orders, restricted, consultantScope]
   );
 
-  const porConsultor = useMemo(() => {
+  const alertaAbertas = useMemo(() => { const hoje = new Date(); hoje.setHours(0,0,0,0); const comData = abertas.map((o:any)=>({o,d:parseDateOnlyBR(o.emissao)})).filter((x:any)=>!!x.d); if (!comData.length) return null; const maisAntiga = comData.reduce((a:any,b:any)=>(b.d<a.d?b:a), comData[0]); const idade = (d:Date)=>Math.floor((hoje.getTime()-d.getTime())/86400000); const relSet = new Set(relatorioNumeros); const jaNoRelatorio = abertas.filter((o:any)=>{ const n=normalizeOsNumero(o.numero||o.os||o.id); return !!n && relSet.has(n); }); return { total: abertas.length, maisAntigaData: maisAntiga.d as Date, idadeMaisAntiga: idade(maisAntiga.d), mais7: comData.filter((x:any)=>idade(x.d)>7).length, mais14: comData.filter((x:any)=>idade(x.d)>14).length, mais30: comData.filter((x:any)=>idade(x.d)>30).length, jaNoRelatorio, periodo: fmtDateBR(maisAntiga.d)+' a '+fmtDateBR(hoje) }; }, [abertas, relatorioNumeros]); const porConsultor = useMemo(() => {
     const map = new Map<string, any>();
     for (const o of abertas) {
       const nome = String(o.consultor || 'Sem consultor');
@@ -160,7 +160,7 @@ export default function OsEmAbertoSection({
         </p>
       </div>
 
-      <LocalExcelImportSection
+      {alertaAbertas && alertaAbertas.idadeMaisAntiga > 7 && (<div role="alert" className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-100"><p className="font-bold">⚠️ Você tem {alertaAbertas.total} O.S. em aberto desde {fmtDateBR(alertaAbertas.maisAntigaData)} ({alertaAbertas.idadeMaisAntiga} dias) — puxe um novo relatório a partir dessa data pra conferir se já faturaram.</p><p className="mt-1 opacity-90">Mais de 7 dias: {alertaAbertas.mais7} · Mais de 14 dias: {alertaAbertas.mais14} · Mais de 30 dias: {alertaAbertas.mais30}</p>{alertaAbertas.jaNoRelatorio.length > 0 && (<p className="mt-1 font-semibold">✅ {alertaAbertas.jaNoRelatorio.length} dessas O.S. já aparecem em Relatórios (possível faturamento): {alertaAbertas.jaNoRelatorio.slice(0,10).map((o:any)=>String(o.numero||o.os||o.id)).join(', ')}{alertaAbertas.jaNoRelatorio.length > 10 ? '…' : ''}</p>)}<div className="mt-3 flex flex-wrap items-center gap-2"><span>Período sugerido pra exportar no Microwork: <strong>{alertaAbertas.periodo}</strong></span><button type="button" className="rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-black" onClick={async()=>{try{await navigator.clipboard.writeText(alertaAbertas.periodo);setPeriodoCopiado(true);}catch{setPeriodoCopiado(false);}}}>{periodoCopiado ? 'Período copiado ✓' : 'Copiar período'}</button></div></div>)} <LocalExcelImportSection
         tabKey="osAberto"
         canImport={canManage}
         canManageImport={canManage}
