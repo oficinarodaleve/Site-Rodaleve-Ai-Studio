@@ -439,8 +439,7 @@ export async function downloadElementAsPng(
       triggerFileDownload(dataUrl, filename);
       return true;
     }
-  } catch {
-    // Nunca trava o envio para o WhatsApp se a captura falhar
+  } catch (error) { alert('Erro ao gerar imagem: ' + ((error as Error)?.message || String(error)));
   }
 
   return false;
