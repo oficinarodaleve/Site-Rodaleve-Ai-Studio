@@ -1590,7 +1590,7 @@ export function PublicPage({
           oilLiters: model.oil_liters,
           oilSaleMode: model.oil_sale_mode,
           tmoHours: tmoMatch?.tmo_hours ?? null,
-          modelName: model.name,
+          publicDisplay: true, modelName: model.name,
           freeFirstTwoLabor: model.free_first_two_labor,
         }
       );
@@ -1740,7 +1740,7 @@ export function PublicPage({
                 oilLiters: model.oil_liters,
                 oilSaleMode: model.oil_sale_mode,
                 tmoHours: baseTmo,
-                modelName: model.name,
+                publicDisplay: true, modelName: model.name,
                 freeFirstTwoLabor: model.free_first_two_labor,
               }
             );
@@ -1794,8 +1794,8 @@ export function PublicPage({
 
   const quickJumpModels = useMemo(() => {
     const hiddenSet = new Set(vbConfig.hiddenModelIds);
-    return orderedModels.filter((m) => isEditMode || !hiddenSet.has(m.id));
-  }, [orderedModels, vbConfig.hiddenModelIds, isEditMode]);
+    return orderedModels.filter((m) => isEditMode || !hiddenSet.has(m.id)).map((m) => ({ ...m, image_url: pendingModelImageById?.[m.id] ?? vbConfig.imageOverrides?.[m.id] ?? m.image_url }));
+  }, [orderedModels, vbConfig.hiddenModelIds, vbConfig.imageOverrides, pendingModelImageById, isEditMode]);
 
   const smartDropdownModels = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -3382,7 +3382,7 @@ export function PublicPage({
                       {visibleModels.slice(safeCarouselIndex, safeCarouselIndex + 1).map(
                         ({ model, summary, variantsGroup, activeVariantPdf, isVisuallyHidden }) => { const slideIdx = safeCarouselIndex;
                         const categoryLabel =
-                          segmentNameMap[model.segment_slug] || modelCategoryLabel(model);
+                          modelCategoryLabel(model) || segmentNameMap[model.segment_slug];
                         const revTitleUpper = `${dict.totalOfPrefix} ${revisionLabel.toUpperCase()}`;
                         const isConsultationOnly = isConsultationOnlyModel(
                           model,
@@ -3394,7 +3394,7 @@ export function PublicPage({
                         const mandatoryItems = summary.items.filter(({ part }) => !part.is_optional);
                         const optionalItems = isInspectionOnly
                           ? []
-                          : summary.items.filter(({ part }) => part.is_optional && (selectedRevision !== 1 || ['1000040100','06155LUB015'].includes(part.code)) && !['1000019131','1000029101','1000107110'].includes(part.code) && (part.code !== '10000050051' || !/pop\s*110/i.test(model.name) || /\bes\b/i.test(activeVariantPdf || '')) && (part.code !== '06155LUB015' || !/(elite|adv\s*160|pcx|forza|x-adv|gold wing)/i.test(model.name)));
+                          : summary.items.filter(({ part }) => part.is_optional && (selectedRevision > 2 || ['1000040100','06155LUB015'].includes(part.code)) && !['1000019131','1000029101','1000107110'].includes(part.code) && (part.code !== '10000050051' || !/pop\s*110/i.test(model.name) || /\bes\b/i.test(activeVariantPdf || '')) && (part.code !== '06155LUB015' || !/(elite|adv\s*160|pcx|forza|x-adv|gold wing)/i.test(model.name)));
                         const selectedOptionalCodes = optionalItems
                           .filter(({ part }) =>
                             isOptionalPartSelected(model.id, selectedRevision, part.code)

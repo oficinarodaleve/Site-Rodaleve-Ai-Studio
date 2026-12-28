@@ -563,6 +563,9 @@ export function isUnderConsultation(
 
 export const isConsultationOnlyModel = isUnderConsultation;
 
+const PUBLIC_HIDDEN_OPTIONAL = /(neutralizador|odores|cristalizador|viseira|repara\s*pneu)/;
+export function isScooterModelName(name?: string | null): boolean { const n = (name || '').toLowerCase(); return /(pcx|elite|adv\s*160|forza|x-adv|sh\s*150|lead)/.test(n); }
+function isPublicOptionalAllowed(description: string, code: string, revisionNumber: number, modelName?: string | null): boolean { const d = (description || '').toLowerCase(); const c = (code || '').toLowerCase(); const m = (modelName || '').toLowerCase(); if (PUBLIC_HIDDEN_OPTIONAL.test(d) || PUBLIC_HIDDEN_OPTIONAL.test(c)) return false; const isRedutor = /redutor/.test(d); const isKitLimpeza = /(kit.*(limpeza|lubrifica)|limpeza.*corrente|kit revis)/.test(d); if (isKitLimpeza && (isScooterModelName(m) && !/x-adv/.test(m) || /(gold wing|trx)/.test(m))) return false; if (revisionNumber <= 2) return isRedutor || isKitLimpeza; if (/graxa/.test(d) && /(pop|start|tambor|drum)/.test(m)) return false; return true; }
 export function computeModelRevision(
   modelId: number,
   revisionNumber: number,
@@ -575,6 +578,7 @@ export function computeModelRevision(
     tmoHours?: number | null;
     modelName?: string | null;
     freeFirstTwoLabor?: boolean | null;
+    publicDisplay?: boolean | null;
   },
   tmoHoursArg?: number | null
 ): ComputedRevisionSummary {
@@ -595,6 +599,7 @@ export function computeModelRevision(
   for (const rp of matching) {
     const rawPart = safePartsMap[rp.part_code]; const part = rawPart ? normalizeStaffPart(rawPart) : rawPart;
     if (!part) continue;
+    if (oilConfig?.publicDisplay && part.is_optional && !isPublicOptionalAllowed(part.description, part.code, revisionNumber, oilConfig?.modelName)) continue;
 
     const pendingPrice = isPartPricePending(part);
     if (isKitPart(part)) {
@@ -713,7 +718,7 @@ export function collectOptionalRecommendations(
   const collected: OptionalPartRecommendation[] = [];
 
   for (const part of Array.isArray(partsList) ? partsList : []) {
-    if (!part || !part.is_optional) continue;
+    if (!part || !part.is_optional || PUBLIC_HIDDEN_OPTIONAL.test((part.description || '').toLowerCase())) continue;
     const reason = String(part.descricao_recomendacao || '').trim();
     if (!reason) continue;
     const cleanName = stripOptionalTag(part.description) || part.code;

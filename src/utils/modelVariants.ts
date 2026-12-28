@@ -2695,7 +2695,7 @@ export function computeSummaryForModelVariant(
       oilLiters: model.oil_liters,
       oilSaleMode: model.oil_sale_mode,
       tmoHours: variantTmo,
-      modelName: model.name,
+      publicDisplay: true, modelName: model.name,
       freeFirstTwoLabor: model.free_first_two_labor,
     });
   }
@@ -2754,7 +2754,7 @@ export function computeSummaryForModelVariant(
       oilLiters: model.oil_liters,
       oilSaleMode: model.oil_sale_mode,
       tmoHours: variantTmo,
-      modelName: model.name,
+      publicDisplay: true, modelName: model.name,
       freeFirstTwoLabor: model.free_first_two_labor,
     }
   );

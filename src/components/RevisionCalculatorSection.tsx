@@ -419,7 +419,7 @@ export function RevisionCalculatorSection({
     const segNameBySlug = new Map(segments.map((s) => [s.slug, s.name]));
     const groups = new Map<string, { label: string; items: MotoModel[] }>();
     for (const model of models) {
-      const slug = model.segment_slug || 'outros';
+      const slug = modelCategoryLabel(model);
       const rawSegName = (segNameBySlug.get(slug) || '').trim();
       const label =
         /^off[_\s-]*road$/i.test(slug) &&
@@ -506,7 +506,7 @@ export function RevisionCalculatorSection({
         oilLiters: selectedModel.oil_liters,
         oilSaleMode: selectedModel.oil_sale_mode,
         tmoHours: tmoMap[`${selectedModel.id}_${revNum}`] ?? null,
-        modelName: selectedModel.name,
+        publicDisplay: true, modelName: selectedModel.name,
         freeFirstTwoLabor: selectedModel.free_first_two_labor,
       }
     );
@@ -530,7 +530,7 @@ export function RevisionCalculatorSection({
         oilLiters: selectedModel.oil_liters,
         oilSaleMode: selectedModel.oil_sale_mode,
         tmoHours: tmoMap[`${selectedModel.id}_${targetRevisionNumber}`] ?? null,
-        modelName: selectedModel.name,
+        publicDisplay: true, modelName: selectedModel.name,
         freeFirstTwoLabor: selectedModel.free_first_two_labor,
       }
     );
@@ -933,16 +933,16 @@ export function RevisionCalculatorSection({
 
               {selectedModel && (
                 <div className="glass-soft mt-2.5 flex items-center gap-3 rounded-xl border p-2.5">
-                  <div className="flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-white p-1">
+                  <div className="flex h-20 w-32 shrink-0 items-center justify-center overflow-hidden bg-transparent">
                     <img
                       src={selectedModelImg}
                       alt={`Honda ${selectedModel.name}`}
-                      width={64}
-                      height={48}
+                      width={128}
+                  height={80}
                       loading="lazy"
                       decoding="async"
                       referrerPolicy="no-referrer"
-                      className="h-full w-full object-contain"
+                      className="h-full w-full object-contain mix-blend-multiply dark:mix-blend-normal"
                       onError={() => {
                         if (selectedModel.image_url && modelImgFailed !== selectedModel.image_url) {
                           setModelImgFailed(selectedModel.image_url);
@@ -955,7 +955,7 @@ export function RevisionCalculatorSection({
                       Honda {selectedModel.name}
                     </p>
                     <p className="text-sm font-normal text-gray-600 dark:text-gray-300">
-                      {segments.find((s) => s.slug === selectedModel.segment_slug)?.name || 'Honda'}
+                      {modelCategoryLabel(selectedModel)}
                     </p>
                   </div>
                 </div>
@@ -1626,12 +1626,12 @@ export function RevisionCalculatorSection({
               {/* Quadro de Resumo da Moto com miniatura à esquerda de MODELO */}
               <div className="mt-4 flex items-center gap-4 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-4">
                 {selectedModel && selectedModelImg && (
-                  <div className="flex h-16 w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#E5E7EB] bg-[#FFFFFF] p-1.5">
+                  <div className="flex h-20 w-32 shrink-0 items-center justify-center overflow-hidden bg-transparent">
                     <img
                       src={selectedModelImg}
                       alt={`Preço da revisão Honda ${selectedModel.name} - Concessionária Rodaleve`}
                       referrerPolicy="no-referrer"
-                      className="h-full w-full object-contain"
+                      className="h-full w-full object-contain mix-blend-multiply dark:mix-blend-normal"
                     />
                   </div>
                 )}
