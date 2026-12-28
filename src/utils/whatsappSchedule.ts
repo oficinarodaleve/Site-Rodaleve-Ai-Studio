@@ -231,7 +231,7 @@ export function openExternalLink(url: string): void {
 }
 
 export function preloadHtml2Canvas(): void {
-  void import('html2canvas').catch(() => {});
+  void import('html2canvas-pro').catch(() => {});
 }
 
 function normalizeColorForHtml2Canvas(
@@ -241,7 +241,7 @@ function normalizeColorForHtml2Canvas(
 ): string {
   if (!value) return value;
   const lower = value.toLowerCase();
-  if (!lower.includes('oklab') && !lower.includes('oklch') && !lower.includes('color-mix')) {
+  if (!lower.includes('oklab') && !lower.includes('oklch') && !lower.includes('color-mix') && !lower.includes('lab(') && !lower.includes('lch(')) {
     return value;
   }
   if (ctx) {
@@ -312,7 +312,7 @@ export async function downloadElementAsPng(
 ): Promise<boolean> {
   try {
     await waitForImagesInElement(element);
-    const { default: html2canvas } = await import('html2canvas');
+    const { default: html2canvas } = await import('html2canvas-pro');
 
     const tmpCanvas = document.createElement('canvas');
     tmpCanvas.width = 1;
