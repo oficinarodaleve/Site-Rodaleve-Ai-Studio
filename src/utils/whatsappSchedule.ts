@@ -231,7 +231,7 @@ export function openExternalLink(url: string): void {
 }
 
 export function preloadHtml2Canvas(): void {
-  void import('html2canvas-pro').catch(() => {});
+  void import('html2canvas').catch(() => {});
 }
 
 function normalizeColorForHtml2Canvas(
@@ -312,7 +312,7 @@ export async function downloadElementAsPng(
 ): Promise<boolean> {
   try {
     await waitForImagesInElement(element);
-    const { default: html2canvas } = await import('html2canvas-pro');
+    const { default: html2canvas } = await import('html2canvas');
 
     const tmpCanvas = document.createElement('canvas');
     tmpCanvas.width = 1;
