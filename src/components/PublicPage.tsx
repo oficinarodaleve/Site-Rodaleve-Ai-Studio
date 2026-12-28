@@ -3611,10 +3611,7 @@ export function PublicPage({
                                       </ErrorBoundary>
                                     </div>
                                   ) : (
-                                    staticPhotoStage
-                                  )}
-
-                                  {isEditMode && (
+                                    staticPhotoStage)}<DownloadCardButton targetId={`model-card-${model.id}`} modelName={model.name} revisionLabel={revisionLabel} label="Baixar informações" wrapperClassName="absolute inset-x-0 bottom-0 z-20 hidden h-16 md:block" />{isEditMode && ( && (
                                     <button
                                       type="button"
                                       data-html2canvas-ignore="true"
@@ -4044,7 +4041,7 @@ export function PublicPage({
                                     )}
 
                                   {/* Rodapé do card: Barra vermelha de total + CTA verde Agendar no WhatsApp */}
-                                  <div className="flex flex-col overflow-hidden sm:flex-row sm:items-stretch">
+                                  <div className="flex flex-col overflow-hidden sm:flex-row sm:items-stretch"><DownloadCardButton targetId={`model-card-${model.id}`} modelName={model.name} revisionLabel={revisionLabel} label="Baixar informações" wrapperClassName="shrink-0 sm:w-40 md:hidden" />
                                     <div
                                       data-capture-footer-gradient="true"
                                       className="flex flex-1 items-center justify-between gap-3 bg-gradient-to-r from-brand to-brand-hover px-5 py-3 text-on-brand"
@@ -4174,7 +4171,7 @@ export function PublicPage({
                                   </div>
                                 </div>
                               </div>
-                            </article><DownloadCardButton targetId={`model-card-${model.id}`} modelName={model.name} revisionLabel={revisionLabel} label="Baixar informações" /></div>);})}
+                            </article></div>);})}
                     </div>
 
                     {/* Seta lateral direita (desktop) */}
