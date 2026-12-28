@@ -274,14 +274,14 @@ export function initDatabase() {
             u.id === 'vitoria-da-conquista' &&
             (u.name === 'Rodaleve Vitória da Conquista' ||
               u.zip === '45005-075' ||
-              u.street === 'Av. Presidente Dutra' ||
+              u.street !== 'Av. Presidente Dutra' || String(u.street || '').includes('Brumado') || u.number === '1659' || u.neighborhood === 'Ibirapuera' || String(u.phone || '').includes('2101') || /07[:h]30|18[:h]30/.test(String(u.hours || '')) ||
               !String(u.gmb_url || '').includes('Rodaleve'))
           ) {
             changed = true;
             return {
               ...u,
               name: 'Rodaleve Honda – Vitória da Conquista',
-              street: 'Av. Pres. Dutra',
+              street: 'Av. Presidente Dutra', phone: '(77) 3427-8000', hours: 'Seg a Sex: 07:36–18:24 | Sáb/Dom: Fechado',
               number: '2879',
               neighborhood: 'Centro',
               city: 'Vitória da Conquista',
