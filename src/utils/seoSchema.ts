@@ -9,13 +9,13 @@ import type {
 } from '../types.ts';
 import { normalizeUnitHoursValue } from './mediaUrl.ts';
 
-export const DEFAULT_PUBLIC_ORIGIN = 'https://oficinarodaleve.ai.studio';
+export const DEFAULT_PUBLIC_ORIGIN = 'https://oficina.rodaleve.com.br';
 export const LEGACY_CANONICAL_HOST = 'revisoes.rodaleve.com.br';
 
 export const DEFAULT_DOMAIN_CONFIG: DomainConfig = {
-  custom_domain: '',
+  custom_domain: 'oficina.rodaleve.com.br',
   domain_type: 'subdomain',
-  enabled: false,
+  enabled: true,
 };
 
 const DAY_ORDER = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] as const;
