@@ -184,10 +184,10 @@ export function SeguradorasPage({
           {/* Esquerda: Marca + Título */}
           <div className="flex items-center gap-3.5 min-w-0">
             <a
-              href="/"
+              href="https://oficina.rodaleve.com.br/"
               onClick={(e) => {
                 e.preventDefault();
-                onNavigate('/');
+                window.location.assign('https://oficina.rodaleve.com.br/');
               }}
               className="flex shrink-0 items-center"
             >
@@ -223,10 +223,10 @@ export function SeguradorasPage({
             className="flex w-full sm:w-auto items-center gap-4 sm:gap-5 overflow-x-auto no-scrollbar text-sm font-medium text-ink-muted"
           >
             <a
-              href="/"
+              href="https://oficina.rodaleve.com.br/"
               onClick={(e) => {
                 e.preventDefault();
-                onNavigate('/');
+                window.location.assign('https://oficina.rodaleve.com.br/');
               }}
               className="whitespace-nowrap shrink-0 border-b-2 border-transparent py-1 transition-colors hover:text-ink"
             >
