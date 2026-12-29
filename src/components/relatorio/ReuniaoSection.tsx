@@ -38,7 +38,7 @@ const cell=(r:AnyRow,keys:string[])=>{const src=r.cells||r;const e=Object.entrie
  </section>;
 }
 export function ReuniaoSection({ rows, tecnicoRows, osRows, productRecords, filters, canManage, onMonthChange }: ReuniaoSectionProps) { const osNorm=osRows.map((r)=>({...r,dataEmissaoIso:cell(r,['EMISSAO','CONCLUSAO','DATA']),valorPecas:money(cell(r,['PECAS','MERCADORIA'])),valorServicos:money(cell(r,['SERVICO'])),valorTotal:money(cell(r,['TOTAL'])),tecnico:cell(r,['TECNICO']),tipoOs:cell(r,['TIPO'])}));
- const meses = useMemo(() => Array.from(new Set([...osNorm.map((r) => mesDe(r.dataEmissaoIso || r.dataEmissao || r.date)), ...productRecords.map((r) => mesDe(r.dataIso || r.date))].filter(Boolean))).sort(), [osRows, productRecords]);
+ const meses = useMemo(() => Array.from(new Set([...osNorm.map((r) => mesDe(r.dataEmissaoIso || r.dataEmissao || r.date)), ...productRecords.map((r) => mesDe(r.dateIso || r.dataIso || r.date))].filter(Boolean))).sort(), [osRows, productRecords]);
  const mesAtual = filters.mes || mesDe(filters.dataInicial) || meses[meses.length - 1] || new Date().toISOString().slice(0, 7);
  const [mes, setMes] = useState(mesAtual);
  useEffect(() => { setMes(mesAtual); }, [mesAtual]);
@@ -55,11 +55,11 @@ export function ReuniaoSection({ rows, tecnicoRows, osRows, productRecords, filt
  const osAnoAnterior = useMemo(() => osNorm.filter((r) => mesDe(r.dataEmissaoIso || r.dataEmissao || r.date) === mesAnterior), [osRows, mesAnterior]);
  const osAcumulado = useMemo(() => osNorm.filter((r) => { const m = mesDe(r.dataEmissaoIso || r.dataEmissao || r.date); return m.startsWith(ano) && m <= mes; }), [osRows, ano, mes]);
  const atual = somaOs(osMes); const anterior = somaOs(osAnoAnterior); const acumulado = somaOs(osAcumulado);
- const produtosMes = useMemo(() => productRecords.filter((r) => mesDe(r.dataIso || r.date) === mes), [productRecords, mes]);
- const bonusProduto = (r: AnyRow) => { const q = num(r.quantidade ?? r.quantity); const cfg: any = config || {}; const extra = (cfg.produtosExtras || []).find((x: any) => norm(x.codigo) === norm(r.codigo) || norm(r.descricao).includes(norm(x.nome))); return extra ? q * num(extra.bonusPorUnidade) : 0; };
- const rankingProdutos = (match: (r: AnyRow) => boolean) => { const map = new Map<string, RankItem>(); produtosMes.filter(match).forEach((r) => { const nome = String(r.consultor || r.consultant || 'Sem consultor'); const it = map.get(nome) || { nome, qtd: 0, valor: 0, bonus: 0 }; it.qtd += num(r.quantidade ?? r.quantity); it.valor += num(r.total ?? r.totalValue); it.bonus += bonusProduto(r); map.set(nome, it); }); return Array.from(map.values()).sort((a, b) => b.qtd - a.qtd || b.valor - a.valor); };
- const kitRepara = rankingProdutos((r) => /KIT LIMPEZA|REPARA PNEU/.test(norm(`${r.codigo} ${r.descricao}`)));
- const staffConsultores = rankingProdutos((r) => r.categoria === 'staff');
+ const produtosMes = useMemo(() => productRecords.filter((r) => mesDe(r.dateIso || r.dataIso || r.date) === mes), [productRecords, mes]);
+ const bonusProduto = (r: AnyRow) => { const q = num(r.quantity ?? r.quantidade); const cfg: any = config || {}; const extra = (cfg.produtosExtras || []).find((x: any) => norm(x.codigo) === norm(r.productCode || r.codigo) || norm(r.description || r.descricao).includes(norm(x.nome))); return extra ? q * num(extra.bonusPorUnidade) : 0; };
+ const rankingProdutos = (match: (r: AnyRow) => boolean) => { const map = new Map<string, RankItem>(); produtosMes.filter(match).forEach((r) => { const nome = String(r.consultant || r.consultor || 'Sem consultor'); const it = map.get(nome) || { nome, qtd: 0, valor: 0, bonus: 0 }; it.qtd += num(r.quantity ?? r.quantidade); it.valor += num(r.totalValue ?? r.total); it.bonus += bonusProduto(r); map.set(nome, it); }); return Array.from(map.values()).sort((a, b) => b.qtd - a.qtd || b.valor - a.valor); };
+ const kitRepara = rankingProdutos((r) => /KIT LIMPEZA|REPARA PNEU/.test(norm(`${r.productCode || r.codigo} ${r.description || r.descricao}`)));
+ const staffConsultores = rankingProdutos((r) => r.category === 'staff');
  const rankingProdutivos = (express: boolean) => { const map = new Map<string, RankItem>(); osMes.forEach((r) => { const tipo = norm(r.serviceType || r.tipoOs || r.tipo); const isExpress = tipo.includes('EXPRESS'); if (isExpress !== express) return; const nome = String(r.technician || r.tecnico || '').trim(); if (!nome || norm(nome).includes('SEM TECNICO')) return; const it = map.get(nome) || { nome, qtd: 0, valor: 0, bonus: 0, detalhe: express ? 'O.S. expressas no mes' : 'O.S. internas no mes' }; it.qtd += 1; it.valor += num(r.valorTotal ?? r.total ?? (num(r.valorPecas) + num(r.valorServicos))); map.set(nome, it); }); return Array.from(map.values()).sort((a, b) => b.qtd - a.qtd || b.valor - a.valor); };
  const boxExpress = rankingProdutivos(true); const interna = rankingProdutivos(false);
  const consultores = useMemo(() => Array.from(new Set([...rows.map((r) => String(r.nome || '')), ...produtosMes.map((r) => String(r.consultor || r.consultant || ''))].filter(Boolean))).sort(), [rows, produtosMes]);
