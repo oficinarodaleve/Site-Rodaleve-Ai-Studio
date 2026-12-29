@@ -820,7 +820,7 @@ export function RevisionCalculatorSection({
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '');
       const filename = `revisoes-honda-${rawModelSlug || 'rodaleve'}.png`;
-      await downloadElementAsPng(printSheetRef.current, false, filename);
+      await downloadElementAsPng(printSheetRef.current, false, filename, 'portrait');
       onTrackLead?.(
         `${selectedModel ? `Honda ${selectedModel.name}` : t.genericLabel} - Cronograma PNG`,
         'Calcular minha revisão'
