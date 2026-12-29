@@ -51,10 +51,10 @@ export const DEFAULT_SECTIONS: PageSectionBlock[] = [
   {
     id: 'revision_calculator',
     type: 'revision_calculator',
-    label: 'Calculadora de Revisões',
+    label: 'Calcular minha revisão',
     visible: true,
   },
-  { id: 'faq_section', type: 'faq_section', label: 'Perguntas Frequentes', visible: true },
+  { id: 'faq_section', type: 'faq_section', label: 'Tirar uma dúvida', visible: true },
   { id: 'units_map', type: 'units_map', label: 'Unidades e Mapa', visible: true },
   { id: 'footer', type: 'footer', label: 'Rodapé', visible: true },
 ];
@@ -67,36 +67,36 @@ export const DEFAULT_SITE_CONTENT: Record<string, string> = {
   nav_units: 'Unidades',
   header_cta: 'Agendar revisão',
   hero_eyebrow: 'Concessionária Autorizada Honda',
-  hero_title: 'Faça a revisão da sua moto na Rodaleve',
+  hero_title: 'Revisão da sua Honda, no prazo certo',
   hero_subtitle:
-    'Consulte preço por modelo, calcule pelo quilômetro, escolha a unidade mais perto de você e agende pelo WhatsApp.',
-  hero_tab_table: 'Tabela por Modelo',
-  hero_tab_calculator: 'Calculadora de Revisões',
-  hero_tab_faq: 'Perguntas Frequentes',
+    'Veja quanto fica a revisão da sua moto, confira se já está na hora e chame a gente no WhatsApp. Você sabe o valor antes de vir.',
+  hero_tab_table: 'Ver preço da minha moto',
+  hero_tab_calculator: 'Calcular minha revisão',
+  hero_tab_faq: 'Tirar uma dúvida',
   revisions_prompt_above: 'Escolha a revisão desejada',
   revisions_prompt_below: 'Escolha o modelo da sua motocicleta Honda',
   notice_line_1:
-    '1ª e 2ª revisão: mão de obra gratuita (exceto CRF 250F, CRF 300F, CRF 450 e TRX 420 — cobrada desde a 1ª). Cobramos só as peças utilizadas.',
+    'Na 1ª e na 2ª revisão, a mão de obra é gratuita e você paga só as peças trocadas. Exceto CRF 250F, CRF 300F, CRF 450 e TRX 420, que pagam mão de obra desde a 1ª.',
   notice_line_2:
-    '3ª a 7ª revisão: peças e mão de obra conforme tabela vigente.',
+    'A 1ª e a 2ª revisão são por ordem de chegada. Da 3ª em diante, agende pelo WhatsApp: peças, óleo, filtro e mão de obra são cobrados pela tabela vigente.',
   notice_oil_condition:
     'O óleo e o filtro são cobrados conforme a tabela vigente, desde que a revisão seja realizada na nossa concessionária e que a moto tenha sido comprada conosco e esteja dentro do prazo estipulado pela montadora, conforme o manual do proprietário.',
   filter_all_label: 'Todos os modelos',
-  faq_title: 'Dúvidas Frequentes sobre Revisões Honda',
+  faq_title: 'Perguntas que ouvimos no balcão',
   faq_subtitle:
-    'Tudo o que você precisa saber sobre prazos, garantia e agendamento na Rodaleve.',
+    'Prazo, garantia, preço e agendamento: resposta direta, sem enrolação. Não achou a sua dúvida? Chama no WhatsApp.',
   units_eyebrow: 'Onde estamos',
-  units_title: 'Unidades e Como Chegar',
+  units_title: 'Venha pra Rodaleve mais perto de você',
   units_subtitle:
-    'Localize nossas concessionárias autorizadas em Vitória da Conquista e Guanambi.',
+    'Em Vitória da Conquista, na Av. Presidente Dutra, 2879, Centro. Também em Guanambi. De segunda a sexta, das 07h36 às 18h24.',
   footer_brand_text: 'RODALEVE',
-  footer_social_label: 'Siga nossas redes sociais',
-  footer_hours_title: 'Horários de Funcionamento',
+  footer_social_label: 'Acompanhe a Rodaleve',
+  footer_hours_title: 'Quando a gente atende',
   footer_hours_weekdays: 'Segunda a sexta: 07h36 às 18h24',
   footer_hours_saturday: 'Sábado e domingo: Fechado',
   footer_policies_title: 'Políticas e Termos',
   footer_disclaimer:
-    'Os valores exibidos nesta tabela são estimados para peças genuínas e insumos básicos de cada revisão e podem variar conforme inspeção técnica ou necessidade adicional da motocicleta.',
+    'Os valores da tabela são uma estimativa das peças e do óleo de cada revisão. Se a sua moto precisar de algo a mais, o valor pode mudar depois da inspeção na oficina.',
   footer_slogan: 'DESACELERE, SEU BEM MAIOR É A VIDA',
   footer_credits: 'Site criado por',
 };
@@ -245,7 +245,7 @@ export function mergeWithDefaultVisualConfig(
       text: DEFAULT_SITE_CONTENT.footer_hours_saturday,
     };
   }
-  const siteContent = rawSiteContent;
+  const prevCopy: Record<string, string[]> = { hero_title: ['Faça a revisão da sua moto na Rodaleve'], hero_subtitle: ['Consulte preço por modelo, calcule pelo quilômetro, escolha a unidade mais perto de você e agende pelo WhatsApp.'], hero_tab_table: ['Tabela por Modelo'], hero_tab_calculator: ['Calculadora de Revisões'], hero_tab_faq: ['Perguntas Frequentes'], notice_line_1: ['1ª e 2ª revisão: mão de obra gratuita (exceto CRF 250F, CRF 300F, CRF 450 e TRX 420 — cobrada desde a 1ª). Cobramos só as peças utilizadas.'], notice_line_2: ['3ª revisão em diante: mão de obra e peças cobradas conforme tabela vigente. Óleo e filtro cobrados conforme tabela.', '3ª a 7ª revisão: peças e mão de obra conforme tabela vigente.'], faq_title: ['Dúvidas Frequentes sobre Revisões Honda'], faq_subtitle: ['Tudo o que você precisa saber sobre prazos, garantia e agendamento na Rodaleve.'], units_title: ['Unidades e Como Chegar'], units_subtitle: ['Localize nossas concessionárias autorizadas em Vitória da Conquista e Guanambi.'], footer_social_label: ['Siga nossas redes sociais'], footer_hours_title: ['Horários de Funcionamento'], footer_disclaimer: ['Os valores exibidos nesta tabela são estimados para peças genuínas e insumos básicos de cada revisão e podem variar conforme inspeção técnica ou necessidade adicional da motocicleta.'] }; for (const [k, olds] of Object.entries(prevCopy)) { const cur = rawSiteContent[k]?.text?.trim(); if (cur && olds.includes(cur)) rawSiteContent[k] = { ...rawSiteContent[k], text: DEFAULT_SITE_CONTENT[k] }; } const siteContent = rawSiteContent;
   const hiddenModelIds = Array.isArray(saved.hiddenModelIds)
     ? saved.hiddenModelIds.filter((id) => typeof id === 'number')
     : [];

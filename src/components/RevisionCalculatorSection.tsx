@@ -118,7 +118,7 @@ const CALC_TEXTS = {
     kmPlaceholder: 'Ex.: 8.450',
     saleDateLabel: 'Data de venda do veículo (manual ou nota fiscal)',
     clearBtn: 'Limpar',
-    emptyTitle: 'Preencha os dados para simular sua revisão',
+    emptyTitle: 'Preencha e veja na hora',
     emptyDesc:
       'Informe a quilometragem atual e a data de venda constante no manual do proprietário ou na nota fiscal. A calculadora aplica as prazos oficiais e informa se há risco para a garantia.',
     ruleCard1Title: '1ª Revisão',
@@ -155,9 +155,9 @@ const CALC_TEXTS = {
     estimateGenericTitle: (n: number) => `Orçamento personalizado · ${n}ª Revisão`,
     estimateGenericDesc:
       'Para modelos sem tabela pré-cadastrada ou revisões além da tabela exibida, selecione sua unidade Rodaleve para receber a confirmação de peças e valores no WhatsApp.',
-    bookWhatsAppBtn: 'Agendar esta revisão no WhatsApp',
+    bookWhatsAppBtn: 'Chamar no WhatsApp e agendar',
     bookOverdueWhatsAppBtn: (n: number) => `Agendar ${n}ª Revisão no WhatsApp`,
-    viewTableBtn: 'Ver na Tabela por Modelo',
+    viewTableBtn: 'Ver na Ver preço da minha moto',
     timelineTitle: 'Linha do tempo das revisões Honda',
     badgeDone: 'Realizada',
     badgeOverdue: 'Vencida',
@@ -724,7 +724,7 @@ export function RevisionCalculatorSection({
 
     onTrackLead?.(
       `${modelLabel} - ${snap.revisionNumber}ª Revisão (Calculadora)`,
-      'Calculadora de Revisões'
+      'Calcular minha revisão'
     );
 
     onOpenScheduleModal(
@@ -831,7 +831,7 @@ export function RevisionCalculatorSection({
       await downloadElementAsPng(printSheetRef.current, false, filename);
       onTrackLead?.(
         `${selectedModel ? `Honda ${selectedModel.name}` : t.genericLabel} - Cronograma PNG`,
-        'Calculadora de Revisões'
+        'Calcular minha revisão'
       );
     } finally {
       setIsDownloadingInfo(false);

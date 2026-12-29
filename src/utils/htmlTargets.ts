@@ -32,7 +32,7 @@ export const HTML_CATEGORY_LABELS: Record<HtmlTargetCategory, string> = {
   hero_textos: 'Hero & Chamadas',
   secoes: 'Seções & Blocos da Página',
   modelos: 'Modelos Honda (Cards)',
-  faqs: 'Perguntas Frequentes (FAQ)',
+  faqs: 'Tirar uma dúvida (FAQ)',
   rodape_unidades: 'Unidades & Rodapé',
 };
 
@@ -141,9 +141,9 @@ export function buildHtmlEditableTargets({
   pushTextTarget('hero_eyebrow', 'Sobretítulo do Hero', 'hero_textos', 'Etiqueta superior acima do título principal.');
   pushTextTarget('hero_title', 'Título Principal (H1)', 'hero_textos', 'Título principal exibido no topo da página.');
   pushTextTarget('hero_subtitle', 'Subtítulo do Hero', 'hero_textos', 'Descrição logo abaixo do título principal.');
-  pushTextTarget('hero_tab_table', 'Botão Aba "Tabela por Modelo"', 'hero_textos', 'Texto da aba principal do seletor do Hero.');
-  pushTextTarget('hero_tab_calculator', 'Botão Aba "Calculadora de Revisões"', 'hero_textos', 'Texto da aba da calculadora no seletor do Hero.');
-  pushTextTarget('hero_tab_faq', 'Botão Aba "Perguntas Frequentes"', 'hero_textos', 'Texto da aba de FAQ no seletor do Hero.');
+  pushTextTarget('hero_tab_table', 'Botão Aba "Ver preço da minha moto"', 'hero_textos', 'Texto da aba principal do seletor do Hero.');
+  pushTextTarget('hero_tab_calculator', 'Botão Aba "Calcular minha revisão"', 'hero_textos', 'Texto da aba da calculadora no seletor do Hero.');
+  pushTextTarget('hero_tab_faq', 'Botão Aba "Tirar uma dúvida"', 'hero_textos', 'Texto da aba de FAQ no seletor do Hero.');
   pushTextTarget('revisions_prompt_above', 'Chamada: Escolha a revisão', 'hero_textos', 'Texto exibido acima das abas de 1ª a 7ª revisão.');
   pushTextTarget('revisions_prompt_below', 'Chamada: Escolha o modelo', 'hero_textos', 'Texto exibido acima da barra de busca e filtros.');
   pushTextTarget('filter_all_label', 'Botão "Todos os modelos"', 'hero_textos', 'Texto do chip inicial de filtro de segmento.');
@@ -180,7 +180,7 @@ export function buildHtmlEditableTargets({
     });
   }
 
-  // 5. Perguntas Frequentes (FAQ)
+  // 5. Tirar uma dúvida (FAQ)
   pushTextTarget('faq_title', 'Título do FAQ', 'faqs', 'Título da seção de Dúvidas Frequentes.');
   pushTextTarget('faq_subtitle', 'Subtítulo do FAQ', 'faqs', 'Subtítulo explicativo da seção de Dúvidas Frequentes.');
   for (const faq of faqs) {
@@ -202,7 +202,7 @@ export function buildHtmlEditableTargets({
 
   // 6. Unidades & Rodapé
   pushTextTarget('units_eyebrow', 'Unidades: Sobretítulo', 'rodape_unidades', 'Texto pequeno acima do título de Unidades.');
-  pushTextTarget('units_title', 'Unidades: Título', 'rodape_unidades', 'Título da seção de Unidades e Como Chegar.');
+  pushTextTarget('units_title', 'Unidades: Título', 'rodape_unidades', 'Título da seção de Venha pra Rodaleve mais perto de você.');
   pushTextTarget('units_subtitle', 'Unidades: Subtítulo', 'rodape_unidades', 'Descrição abaixo do título de Unidades.');
   pushTextTarget('footer_hours_title', 'Rodapé: Título Horários', 'rodape_unidades', 'Título da coluna de horários no rodapé.');
   pushTextTarget('footer_hours_weekdays', 'Rodapé: Horário Semana', 'rodape_unidades', 'Texto de funcionamento de segunda a sexta.');

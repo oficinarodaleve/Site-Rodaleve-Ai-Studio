@@ -290,7 +290,7 @@ export function WhatsAppScheduleModal({
             </div>
           </div>
 
-          {/* Dados preenchidos da Calculadora de Revisões */}
+          {/* Dados preenchidos da Calcular minha revisão */}
           {calculatorContext && (
             <div
               className={`rounded-xl border p-3.5 text-xs ${

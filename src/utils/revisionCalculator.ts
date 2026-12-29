@@ -8,9 +8,9 @@ export const DEFAULT_CALCULATOR_SETTINGS: CalculatorSettings = {
   warning_km_window: 500,
   warning_days_window: 30,
   eyebrow_text: 'SIMULADOR OFICIAL DE REVISÕES',
-  title_text: 'Calculadora de Revisões Honda',
+  title_text: 'Calcular minha revisão Honda',
   subtitle_text:
-    'Descubra qual é a sua próxima revisão e o que vence primeiro — 1ª revisão com 1.000 km ou 6 meses e as seguintes a cada 6.000 km ou 6 meses a partir da data de venda.',
+    'Informe o km e a data da compra. A gente mostra qual revisão é a sua e o que vence primeiro: o km ou o prazo. A 1ª é com 1.000 km ou 6 meses, sem tolerância, e passar disso coloca a garantia em risco. As demais são a cada 6.000 km ou 6 meses.',
   rule_badge_text: '1ª em 1.000 km ou 6 meses · Demais a cada 6.000 km ou 6 meses',
   sale_date_help_text:
     'Informe a data de venda constante no manual do proprietário ou na nota fiscal de compra da motocicleta.',

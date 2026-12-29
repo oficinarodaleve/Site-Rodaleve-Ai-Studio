@@ -2090,14 +2090,14 @@ export function UnitsMapSection({
               renderTitle()
             ) : (
               <h2 className="mt-1 text-2xl font-bold tracking-tight text-ink sm:text-3xl">
-                Unidades e Como Chegar
+                Venha pra Rodaleve mais perto de você
               </h2>
             )}
             {renderSubtitle ? (
               renderSubtitle()
             ) : (
               <p className="mt-1.5 text-sm text-ink-muted">
-                Localize nossas concessionárias autorizadas em Vitória da Conquista e Guanambi.
+                Em Vitória da Conquista, na Av. Presidente Dutra, 2879, Centro. Também em Guanambi. De segunda a sexta, das 07h36 às 18h24.
               </p>
             )}
           </div>

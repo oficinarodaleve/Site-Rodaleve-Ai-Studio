@@ -306,7 +306,7 @@ const FALLBACK_EDITORIAL_FAQS = [
     sort_order: 6,
     question: 'A revisão é gratuita?',
     answer:
-      'Na 1ª e na 2ª revisão programada, a mão de obra é gratuita (custeada pela Honda) para a maioria dos modelos, havendo cobrança apenas das peças, lubrificantes e itens de desgaste natural substituídos. Exceção: nos modelos CRF 250F, CRF 300F, CRF 450 e TRX 420, a mão de obra é cobrada desde a 1ª revisão. A partir da 3ª revisão aplicam-se peças e mão de obra conforme tabela vigente.',
+      'Na 1ª e na 2ª revisão, a mão de obra é gratuita na maioria dos modelos. havendo cobrança apenas das peças, lubrificantes e itens de desgaste natural substituídos. Exceção: nos modelos CRF 250F, CRF 300F, CRF 450 e TRX 420, a mão de obra é cobrada desde a 1ª revisão. A partir da 3ª revisão aplicam-se peças e mão de obra conforme tabela vigente.',
   },
 ];
 
@@ -2225,7 +2225,7 @@ export function PublicPage({
           {
             content_name: activeEntry
               ? `Honda ${activeEntry.model.name}`
-              : 'Menu: Unidades e Como Chegar',
+              : 'Menu: Venha pra Rodaleve mais perto de você',
             content_category: 'Unidades',
             model_name: activeEntry ? `Honda ${activeEntry.model.name}` : 'Geral',
             revision: revisionLabel,
@@ -3162,7 +3162,7 @@ export function PublicPage({
                               {
                                 content_name: activeEntry
                                   ? `Honda ${activeEntry.model.name}`
-                                  : 'Atalho: Unidades e Como Chegar',
+                                  : 'Atalho: Venha pra Rodaleve mais perto de você',
                                 content_category: 'Unidades',
                                 model_name: activeEntry
                                   ? `Honda ${activeEntry.model.name}`
@@ -3180,7 +3180,7 @@ export function PublicPage({
                               modelId: activeEntry?.model.id ?? null,
                               modelName: activeEntry
                                 ? `Honda ${activeEntry.model.name}`
-                                : 'Atalho: Unidades e Como Chegar',
+                                : 'Atalho: Venha pra Rodaleve mais perto de você',
                               revisionNumber: selectedRevision,
                             });
                           }
@@ -3810,7 +3810,7 @@ export function PublicPage({
                                     )}
                                   </div>
 
-                                  {/* Lista de peças obrigatórias + seção interativa de Itens Recomendados / Opcionais */}
+                                  {/* Lista de peças obrigatórias + seção interativa de Opcional: você escolhe se quer incluir */}
                                   <div
                                     data-capture-scroll-list="true"
                                     className="max-h-[260px] flex-1 overflow-y-auto px-5"
@@ -4315,8 +4315,8 @@ export function PublicPage({
                     content_category: revisionLabel,
                     revision_label: revisionLabel,
                     segment_name: calcModel
-                      ? segmentNameMap[calcModel.segment_slug] || 'Calculadora de Revisões'
-                      : 'Calculadora de Revisões',
+                      ? segmentNameMap[calcModel.segment_slug] || 'Calcular minha revisão'
+                      : 'Calcular minha revisão',
                     content_ids: [String(modelId)],
                     ...(calcVal !== undefined ? { value: calcVal } : {}),
                     revision_number: selectedRevision,
@@ -4408,7 +4408,7 @@ export function PublicPage({
                   data.seo,
                   {
                     content_name: name,
-                    content_category: cat || 'Calculadora de Revisões',
+                    content_category: cat || 'Calcular minha revisão',
                     event_category: 'WhatsApp',
                   },
                   data.tracking_config
@@ -4447,7 +4447,7 @@ export function PublicPage({
               return {
                 ...faq,
                 answer:
-                  'Na 1ª e na 2ª revisão programada, a mão de obra é gratuita (custeada pela Honda) para a maioria dos modelos, sendo cobrado apenas o valor das peças e insumos substituídos. Exceção: nos modelos CRF 250F, CRF 300F, CRF 450 e TRX 420, a mão de obra é cobrada desde a 1ª revisão. A partir da 3ª revisão aplicam-se peças e mão de obra conforme tabela vigente.',
+                  'Na 1ª e na 2ª revisão, a mão de obra é gratuita na maioria dos modelos. sendo cobrado apenas o valor das peças e insumos substituídos. Exceção: nos modelos CRF 250F, CRF 300F, CRF 450 e TRX 420, a mão de obra é cobrada desde a 1ª revisão. A partir da 3ª revisão aplicam-se peças e mão de obra conforme tabela vigente.',
               };
             }
           }
@@ -4530,7 +4530,7 @@ export function PublicPage({
             ? 'Search your question (e.g. warranty, mileage, oil...)'
             : language === 'es'
               ? 'Buscar tu duda (ej.: garantía, plazo, aceite...)'
-              : 'Pesquisar dúvida (ex.: garantia, prazo, óleo...)';
+              : 'Qual é a sua dúvida? Ex.: garantia, prazo, óleo';
         const faqShowMoreLabel =
           language === 'en'
             ? `Show more questions (+${hiddenFaqCount})`
@@ -4844,7 +4844,7 @@ export function PublicPage({
                           ? `Como chegar - ${matchedUnit.name}`
                           : detail
                             ? `Unidades (${detail})`
-                            : 'Unidades e Como Chegar',
+                            : 'Venha pra Rodaleve mais perto de você',
                         content_category: matchedUnit?.city || 'Unidades',
                         model_name: activeEntry ? `Honda ${activeEntry.model.name}` : 'Geral',
                         revision: revisionLabel,
@@ -5069,7 +5069,7 @@ export function PublicPage({
                   </div>
                 </div>
 
-                {/* Coluna 2: Horários de Funcionamento */}
+                {/* Coluna 2: Quando a gente atende */}
                 <div>
                   <EditableText
                     as="h3"
