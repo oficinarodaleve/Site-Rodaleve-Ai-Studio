@@ -64,7 +64,7 @@ export function rankProdutivosFromOs(osList: ProdutivoOsRow[], express: boolean)
     const share = names.length;
     for (const nome of names) {
       if (!nome || norm(nome).includes('SEM TECNICO')) continue;
-      if (!express && isBoxExpressOnlyTecnico(nome)) continue;
+      if (express !== isBoxExpressOnlyTecnico(nome)) continue; // Box Express: somente Eric, Wanderley e Wallas
       const it = map.get(nome) || {
         nome,
         qtd: 0,
