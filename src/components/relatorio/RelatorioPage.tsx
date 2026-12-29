@@ -360,7 +360,7 @@ export function RelatorioPage({
     message: string;
   } | null>(null);
   const [activeRelatorioTab, setActiveRelatorioTab] = useState<'relatorios' | 'comissoes' | 'os-aberto'>('relatorios');
-  const [consultorRankSort, setConsultorRankSort] = useState<RankingSortMetric>('passagens');
+  const [consultorRankSort, setConsultorRankSort] = useState<RankingSortMetric>('passagens'); const [showAllConsultantsRanking, setShowAllConsultantsRanking] = useState(false);
   const [tecnicoRankSort, setTecnicoRankSort] = useState<RankingSortMetric>('passagens');
   const [topProdutosExpanded, setTopProdutosExpanded] = useState(false);
   const [logoImgFailed, setLogoImgFailed] = useState(false);
@@ -2119,7 +2119,7 @@ export function RelatorioPage({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-100 dark:divide-white/5 text-xs">
-                    {consultorRankings.map((row, idx) => (
+                    {consultorRankings.some((r) => !isDefaultConsultantName(r.nome)) ? (<tr><td colSpan={10} className="px-4 py-2"><button type="button" onClick={() => setShowAllConsultantsRanking((v) => !v)} className="rounded-full border border-red-600/40 px-3 py-1 text-xs font-semibold text-red-700 dark:text-red-300">{showAllConsultantsRanking ? "Mostrar só os 4 consultores padrão" : "Mostrar todos os consultores"}</button></td></tr>) : null}{(showAllConsultantsRanking ? consultorRankings : consultorRankings.filter((r) => isDefaultConsultantName(r.nome))).map((row, idx) => (
                       <tr key={row.nome} className="hover:bg-zinc-50/80 dark:hover:bg-zinc-800/40 transition-colors">
                         <td className="py-2.5 px-3 text-center tabular-nums font-bold text-zinc-500 dark:text-zinc-400">
                           {idx + 1}º
