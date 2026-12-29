@@ -55,7 +55,7 @@ jobs:
           grep -rn 'object-cover' src/components | head -50 || true
       - name: Build check
         run: |
-          npm ci --ignore-scripts --no-audit --no-fund || npm install --ignore-scripts --no-audit --no-fund
+          npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund || npm install --legacy-peer-deps --ignore-scripts --no-audit --no-fund
           npm run build
       - name: Commit
         run: |
