@@ -1260,10 +1260,10 @@ export function RelatorioPage({
           {/* Zona 1: Marca Rodaleve + Título Oficina */}
           <div className="flex items-center gap-4 min-w-0">
             <a
-              href="/"
+              href="https://oficina.rodaleve.com.br/"
               onClick={(e) => {
                 e.preventDefault();
-                onNavigate("/");
+                window.location.assign('https://oficina.rodaleve.com.br/');
               }}
               className="flex items-center shrink-0"
             >
@@ -1293,10 +1293,10 @@ export function RelatorioPage({
           {/* Zona 2: Navegação limpa */}
           <nav className="flex w-full sm:w-auto items-center gap-4 sm:gap-5 text-sm font-medium text-slate-600 overflow-x-auto no-scrollbar">
             <a
-              href="/"
+              href="https://oficina.rodaleve.com.br/"
               onClick={(e) => {
                 e.preventDefault();
-                onNavigate("/");
+                window.location.assign('https://oficina.rodaleve.com.br/');
               }}
               className="hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
             >
