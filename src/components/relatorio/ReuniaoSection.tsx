@@ -36,6 +36,50 @@ const PODIUM_TITLES = {
 const hasMetaCadastrada = (m: { metaPecas: number | null; metaMaoObra: number | null }) =>
   (m.metaPecas != null && m.metaPecas > 0) || (m.metaMaoObra != null && m.metaMaoObra > 0);
 
+// Mecânicos exclusivos do Box Express: não entram no pódio da Equipe Interna.
+export const BOX_EXPRESS_ONLY_FIRST_NAMES = new Set([
+  'WANDERLEY',
+  'ERIC',
+  'WALLAS',
+]);
+
+export const isBoxExpressOnlyTecnico = (nome: string): boolean => {
+  const firstName = norm(nome).split(/\s+/)[0] || '';
+  return BOX_EXPRESS_ONLY_FIRST_NAMES.has(firstName);
+};
+
+export type ProdutivoOsRow = {
+  tecnico: string;
+  tipoOs: string;
+  total: number;
+};
+
+export function rankProdutivosFromOs(osList: ProdutivoOsRow[], express: boolean): RankItem[] {
+  const map = new Map<string, RankItem>();
+  osList.forEach((r) => {
+    const isExpress = norm(r.tipoOs).includes('EXPRESS');
+    if (isExpress !== express) return;
+    const names = splitUniqueTecnicoNames(r.tecnico);
+    if (names.length === 0) return;
+    const share = names.length;
+    for (const nome of names) {
+      if (!nome || norm(nome).includes('SEM TECNICO')) continue;
+      if (!express && isBoxExpressOnlyTecnico(nome)) continue;
+      const it = map.get(nome) || {
+        nome,
+        qtd: 0,
+        valor: 0,
+        bonus: 0,
+        detalhe: express ? 'O.S. expressas no mês' : 'O.S. internas no mês',
+      };
+      it.qtd += 1;
+      it.valor += r.total / share;
+      map.set(nome, it);
+    }
+  });
+  return Array.from(map.values()).sort((a, b) => b.qtd - a.qtd || b.valor - a.valor);
+}
+
 export interface ReuniaoSectionProps {
   rows: AnyRow[];
   tecnicoRows: AnyRow[];
@@ -413,30 +457,7 @@ export function ReuniaoSection({
         ? `A importação atual trouxe apenas 1 un. de ${KIT_LIMPEZA_CODIGO}/Repara Pneu em ${labelMes(mes)} — falta importação de produtos com ${KIT_LIMPEZA_CODIGO}/Repara do mês.`
         : null;
 
-  const rankingProdutivos = (express: boolean) => {
-    const map = new Map<string, RankItem>();
-    osMes.forEach((r) => {
-      const isExpress = norm(r.tipoOs).includes('EXPRESS');
-      if (isExpress !== express) return;
-      const names = splitUniqueTecnicoNames(r.tecnico);
-      if (names.length === 0) return;
-      const share = names.length;
-      for (const nome of names) {
-        if (!nome || norm(nome).includes('SEM TECNICO')) continue;
-        const it = map.get(nome) || {
-          nome,
-          qtd: 0,
-          valor: 0,
-          bonus: 0,
-          detalhe: express ? 'O.S. expressas no mês' : 'O.S. internas no mês',
-        };
-        it.qtd += 1;
-        it.valor += r.total / share;
-        map.set(nome, it);
-      }
-    });
-    return Array.from(map.values()).sort((a, b) => b.qtd - a.qtd || b.valor - a.valor);
-  };
+  const rankingProdutivos = (express: boolean) => rankProdutivosFromOs(osMes, express);
 
   const boxExpress = useMemo(() => rankingProdutivos(true), [osMes]);
   const interna = useMemo(() => rankingProdutivos(false), [osMes]);
