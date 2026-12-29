@@ -72,7 +72,7 @@ jobs:
           PY
       - name: Build
         run: |
-          npm ci --no-audit --no-fund
+          npm ci --no-audit --no-fund --legacy-peer-deps --ignore-scripts
           npm run build
       - name: Commit
         run: |
