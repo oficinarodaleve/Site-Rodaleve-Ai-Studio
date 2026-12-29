@@ -195,7 +195,7 @@ export default function App() {
   );
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
   const [isAdminLoggedIn, setIsAdminLoggedIn] = useState<boolean>(
-    () => Boolean(getAdminToken()) || readAdminHint()
+    false /* visitante nao ve botoes internos: so apos verificacao de sessao confirmar funcionario */
   );
   const [authUser, setAuthUser] = useState<AdminUser | null>(null);
   const [checkingStaffAuth, setCheckingStaffAuth] = useState<boolean>(() => {
