@@ -1098,3 +1098,308 @@ export const calcularLinhaTecnico = (
     cfg.dsrPercentual
   );
 };
+
+export const KIT_LIMPEZA_CODIGO = '06155LUB015';
+
+export type PrimaryConsultantDef = (typeof PRIMARY_COMISSOES_CONSULTANTS)[number];
+
+/** Resolve um nome de consultor estritamente para um dos 4 consultores padrão da Reunião.
+ * Retorna null para quaisquer outros nomes (Clara, Jenes, Luan, Tainá, Willians, Sem consultor, etc.). */
+export const resolvePrimaryConsultant = (rawName: unknown): PrimaryConsultantDef | null => {
+  const norm = normalizeKey(rawName);
+  if (!norm || norm === 'SEM CONSULTOR') return null;
+
+  for (const def of PRIMARY_COMISSOES_CONSULTANTS) {
+    const defNorms = [def.key, ...def.knownAliases.map((a) => normalizeKey(a))];
+    if (defNorms.includes(norm)) return def;
+  }
+
+  const matches = PRIMARY_COMISSOES_CONSULTANTS.filter((def) => {
+    const defNorms = [def.key, ...def.knownAliases.map((a) => normalizeKey(a))];
+    return defNorms.some((alias) => sameConsultorName(norm, alias));
+  });
+
+  return matches.length === 1 ? matches[0] : null;
+};
+
+export interface ReuniaoOsInput {
+  consultor?: string;
+  numeroOs?: string;
+  pecas: number;
+  mo: number;
+}
+
+const roundMoney2 = (value: number): number =>
+  Math.round((value + Number.EPSILON) * 100) / 100;
+
+/** Soma Peças, M.O. e Total (exatamente Peças + M.O.) apenas das O.S. dos 4 consultores padrão. */
+export const somarOsQuatroConsultores = (osList: ReuniaoOsInput[]) => {
+  let pecas = 0;
+  let mo = 0;
+  const distinctOs = new Set<string>();
+  let fallbackRows = 0;
+
+  for (let i = 0; i < (osList || []).length; i += 1) {
+    const row = osList[i];
+    if (!resolvePrimaryConsultant(row.consultor)) continue;
+    pecas += Number.isFinite(row.pecas) ? row.pecas : 0;
+    mo += Number.isFinite(row.mo) ? row.mo : 0;
+    const osKey = String(row.numeroOs ?? '').trim().toUpperCase();
+    if (osKey) {
+      distinctOs.add(osKey);
+    } else {
+      fallbackRows += 1;
+    }
+  }
+
+  const pecasR = roundMoney2(pecas);
+  const moR = roundMoney2(mo);
+  return {
+    pecas: pecasR,
+    mo: moR,
+    total: roundMoney2(pecasR + moR),
+    os: distinctOs.size + fallbackRows,
+  };
+};
+
+export interface ReuniaoKitRankItem {
+  key: string;
+  nome: string;
+  qtd: number;
+  valor: number;
+  bonus: number;
+  qtdKit: number;
+  qtdRepara: number;
+  detalhe: string;
+}
+
+export interface ReuniaoStaffRankItem {
+  key: string;
+  nome: string;
+  qtd: number;
+  valor: number;
+  bonus: number;
+  qtdRedutor: number;
+  qtdLimpaBico: number;
+  qtdKitRevisao: number;
+  qtdLimpezaCapacete: number;
+  bonusLimpezaCapacete: number;
+  detalhe: string;
+}
+
+const fmtQtdReuniao = (q: number): string =>
+  Number.isInteger(q) ? String(q) : q.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+
+/** Calcula os rankings separados de Kit Limpeza + Repara Pneu e Staff (+ Limpeza Capacete na bonificação)
+ * exclusivamente para os 4 consultores padrão, lendo valores unitários da configuração salva no Gestor. */
+export const calcularReuniaoBonificacoes = (
+  produtosMes: ProdutoMinimo[],
+  config: Pick<ComissoesConfig, 'bonificacoesProdutos'> | null | undefined
+) => {
+  const effective = seedBonificacoes(config?.bonificacoesProdutos || [], produtosMes || []);
+
+  const findRows = (pred: (b: BonificacaoProduto) => boolean) => effective.filter(pred);
+  const isRedutorRow = (b: BonificacaoProduto) => {
+    const code = normalizeCode(b.codigo);
+    const desc = normalizeKey(b.descricao);
+    return code === '1000040100' || (desc.includes('REDUTOR') && desc.includes('ATRITO'));
+  };
+  const isLimpaBicoRow = (b: BonificacaoProduto) => {
+    const code = normalizeCode(b.codigo);
+    const desc = normalizeKey(b.descricao);
+    return code === '1000034100' || (desc.includes('LIMPA') && desc.includes('BICO'));
+  };
+  const isKitRevisaoRow = (b: BonificacaoProduto) => {
+    const code = normalizeCode(b.codigo);
+    const desc = normalizeKey(b.descricao);
+    return code === '1000019824' || (desc.includes('KIT') && desc.includes('REVIS'));
+  };
+  const isReparaRow = (b: BonificacaoProduto) => {
+    const code = normalizeCode(b.codigo);
+    const desc = normalizeKey(b.descricao);
+    return code === '1000107110' || (desc.includes('REPARA') && desc.includes('PNEU'));
+  };
+  const isKitLimpezaRow = (b: BonificacaoProduto) =>
+    normalizeCode(b.codigo) === KIT_LIMPEZA_CODIGO;
+  const isLimpezaCapaceteRow = (b: BonificacaoProduto) =>
+    !normalizeCode(b.codigo) && isLimpezaCapaceteText(b.descricao);
+
+  const unitBonusFromRows = (rows: BonificacaoProduto[]): number => {
+    const withValue = rows.find((r) => r.valor != null && Number.isFinite(r.valor));
+    return withValue ? Number(withValue.valor) : 0;
+  };
+
+  const kitLimpezaRows = findRows(isKitLimpezaRow);
+  const reparaRows = findRows(isReparaRow);
+  const redutorRows = findRows(isRedutorRow);
+  const limpaBicoRows = findRows(isLimpaBicoRow);
+  const kitRevisaoRows = findRows(isKitRevisaoRow);
+  const limpezaCapaceteRows = findRows(isLimpezaCapaceteRow);
+
+  const reparaCodes = new Set(reparaRows.map((r) => normalizeCode(r.codigo)).filter(Boolean));
+  const redutorCodes = new Set(redutorRows.map((r) => normalizeCode(r.codigo)).filter(Boolean));
+  const limpaBicoCodes = new Set(limpaBicoRows.map((r) => normalizeCode(r.codigo)).filter(Boolean));
+  const kitRevisaoCodes = new Set(kitRevisaoRows.map((r) => normalizeCode(r.codigo)).filter(Boolean));
+
+  const codeBonusMap = new Map<string, number>();
+  for (const r of effective) {
+    const code = normalizeCode(r.codigo);
+    if (code && r.valor != null && Number.isFinite(r.valor)) {
+      codeBonusMap.set(code, Number(r.valor));
+    }
+  }
+
+  const unitValues = {
+    kitLimpeza: unitBonusFromRows(kitLimpezaRows),
+    reparaPneu: unitBonusFromRows(reparaRows),
+    redutor: unitBonusFromRows(redutorRows),
+    limpaBico: unitBonusFromRows(limpaBicoRows),
+    kitRevisao: unitBonusFromRows(kitRevisaoRows),
+    limpezaCapacete: unitBonusFromRows(limpezaCapaceteRows),
+  };
+
+  const kitMap = new Map<string, ReuniaoKitRankItem>();
+  const staffMap = new Map<string, ReuniaoStaffRankItem>();
+
+  PRIMARY_COMISSOES_CONSULTANTS.forEach((def) => {
+    kitMap.set(def.key, {
+      key: def.key,
+      nome: def.label,
+      qtd: 0,
+      valor: 0,
+      bonus: 0,
+      qtdKit: 0,
+      qtdRepara: 0,
+      detalhe: '',
+    });
+    staffMap.set(def.key, {
+      key: def.key,
+      nome: def.label,
+      qtd: 0,
+      valor: 0,
+      bonus: 0,
+      qtdRedutor: 0,
+      qtdLimpaBico: 0,
+      qtdKitRevisao: 0,
+      qtdLimpezaCapacete: 0,
+      bonusLimpezaCapacete: 0,
+      detalhe: '',
+    });
+  });
+
+  for (const p of produtosMes || []) {
+    const def = resolvePrimaryConsultant(p.consultant);
+    if (!def) continue;
+
+    const code = normalizeCode(p.productCode);
+    const qty = Number(p.quantity || 0);
+    const val = Number(p.totalValue ?? p.grossValue ?? p.netValue ?? 0);
+    if (!Number.isFinite(qty) || qty === 0) continue;
+    const safeVal = Number.isFinite(val) ? val : 0;
+
+    // 1) Kit Limpeza (SOMENTE 06155LUB015) + Repara Pneu (códigos configurados no Gestor)
+    if (code === KIT_LIMPEZA_CODIGO) {
+      const kItem = kitMap.get(def.key)!;
+      kItem.qtdKit += qty;
+      kItem.qtd += qty;
+      kItem.valor += safeVal;
+      kItem.bonus += qty * (codeBonusMap.get(code) ?? unitValues.kitLimpeza);
+      continue; // 06155LUB015 NUNCA entra no Staff!
+    }
+
+    if (code && reparaCodes.has(code)) {
+      const kItem = kitMap.get(def.key)!;
+      kItem.qtdRepara += qty;
+      kItem.qtd += qty;
+      kItem.valor += safeVal;
+      kItem.bonus += qty * (codeBonusMap.get(code) ?? unitValues.reparaPneu);
+      continue;
+    }
+
+    // 2) Staff — Consultores: SOMENTE Redutor de Atrito, Limpa Bico e Kit Revisão
+    if (code && redutorCodes.has(code)) {
+      const sItem = staffMap.get(def.key)!;
+      sItem.qtdRedutor += qty;
+      sItem.qtd += qty;
+      sItem.valor += safeVal;
+      sItem.bonus += qty * (codeBonusMap.get(code) ?? unitValues.redutor);
+      continue;
+    }
+    if (code && limpaBicoCodes.has(code)) {
+      const sItem = staffMap.get(def.key)!;
+      sItem.qtdLimpaBico += qty;
+      sItem.qtd += qty;
+      sItem.valor += safeVal;
+      sItem.bonus += qty * (codeBonusMap.get(code) ?? unitValues.limpaBico);
+      continue;
+    }
+    if (code && kitRevisaoCodes.has(code)) {
+      const sItem = staffMap.get(def.key)!;
+      sItem.qtdKitRevisao += qty;
+      sItem.qtd += qty;
+      sItem.valor += safeVal;
+      sItem.bonus += qty * (codeBonusMap.get(code) ?? unitValues.kitRevisao);
+      continue;
+    }
+
+    // 3) Limpeza Capacete — soma apenas na bonificação Staff (detalhada à parte, SEM inflar qtd Staff dos 3 produtos)
+    if (isLimpezaCapaceteText(p.description)) {
+      const sItem = staffMap.get(def.key)!;
+      sItem.qtdLimpezaCapacete += qty;
+      const bonusCap = qty * unitValues.limpezaCapacete;
+      sItem.bonusLimpezaCapacete += bonusCap;
+      sItem.bonus += bonusCap;
+    }
+  }
+
+  const primaryOrder = new Map<string, number>();
+  PRIMARY_COMISSOES_CONSULTANTS.forEach((d, idx) => primaryOrder.set(d.key, idx));
+
+  const kitRepara: ReuniaoKitRankItem[] = Array.from(kitMap.values())
+    .map((item) => ({
+      ...item,
+      valor: roundMoney2(item.valor),
+      bonus: roundMoney2(item.bonus),
+      detalhe: `${fmtQtdReuniao(item.qtdKit)} Kit Limpeza + ${fmtQtdReuniao(item.qtdRepara)} Repara`,
+    }))
+    .sort(
+      (a, b) =>
+        b.qtd - a.qtd ||
+        b.valor - a.valor ||
+        (primaryOrder.get(a.key) ?? 99) - (primaryOrder.get(b.key) ?? 99)
+    );
+
+  const staffConsultores: ReuniaoStaffRankItem[] = Array.from(staffMap.values())
+    .map((item) => {
+      const parts = [
+        `${fmtQtdReuniao(item.qtdRedutor)} Redutor`,
+        `${fmtQtdReuniao(item.qtdLimpaBico)} Limpa Bico`,
+        `${fmtQtdReuniao(item.qtdKitRevisao)} Kit Revisão`,
+      ];
+      const base = parts.join(' + ');
+      const capBonusRounded = roundMoney2(item.bonusLimpezaCapacete);
+      const detalhe =
+        item.qtdLimpezaCapacete > 0
+          ? `${base} · +${fmtQtdReuniao(item.qtdLimpezaCapacete)} Limpeza Capacete (${capBonusRounded.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })})`
+          : base;
+      return {
+        ...item,
+        valor: roundMoney2(item.valor),
+        bonus: roundMoney2(item.bonus),
+        bonusLimpezaCapacete: capBonusRounded,
+        detalhe,
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.qtd - a.qtd ||
+        b.valor - a.valor ||
+        (primaryOrder.get(a.key) ?? 99) - (primaryOrder.get(b.key) ?? 99)
+    );
+
+  return {
+    kitRepara,
+    staffConsultores,
+    unitValues,
+  };
+};
