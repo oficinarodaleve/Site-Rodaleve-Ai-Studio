@@ -312,7 +312,7 @@ export async function downloadElementAsPng(
       listEl.style.height = 'auto'; listEl.style.maxHeight = 'none';
       listEl.style.overflow = 'visible'; listEl.style.flex = 'none';
     });
-    clone.style.position = 'static'; clone.style.left = 'auto'; clone.style.top = 'auto';
+    /* PNG: drop Anterior/Proxima, expand list+ancestors, embed local photo as data URL. */ clone.querySelectorAll('button, a, [role="button"]').forEach((node) => { const label = ((node.getAttribute('aria-label') || '') + ' ' + (node.textContent || '')).toLowerCase(); if (label.includes('anterior') || label.includes('próxima') || label.includes('proxima')) node.remove(); }); clone.querySelectorAll<HTMLElement>('[data-capture-scroll-list=true]').forEach((listEl) => { let node: HTMLElement | null = listEl; while (node) { node.style.height = 'auto'; node.style.maxHeight = 'none'; node.style.minHeight = '0'; node.style.overflow = 'visible'; node.style.flex = 'none'; if (node === clone) break; node = node.parentElement; } listEl.querySelectorAll<HTMLElement>('*').forEach((child) => { child.style.minHeight = '0'; }); }); clone.querySelectorAll<HTMLElement>('*').forEach((node) => { node.style.animation = 'none'; node.style.transition = 'none'; }); await Promise.all(Array.from(clone.querySelectorAll('img')).map(async (img) => { const src = img.getAttribute('src') || ''; if (!src || src.startsWith('data:')) return; try { const url = new URL(src, window.location.href); if (url.origin !== window.location.origin) return; const response = await fetch(url.href, { credentials: 'same-origin' }); if (!response.ok) return; const blob = await response.blob(); if (!blob.type.startsWith('image/')) return; const dataUrl = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result || '')); reader.onerror = () => reject(reader.error); reader.readAsDataURL(blob); }); if (dataUrl.startsWith('data:image/')) { img.src = dataUrl; img.removeAttribute('srcset'); img.removeAttribute('sizes'); img.loading = 'eager'; await img.decode().catch(() => undefined); } } catch { /* keep resolved src */ } })); clone.style.position = 'static'; clone.style.left = 'auto'; clone.style.top = 'auto';
     clone.style.transform = 'none'; clone.style.transition = 'none'; clone.style.opacity = '1';
     clone.style.filter = 'none'; clone.style.margin = '0';
     clone.style.width = element.clientWidth + 'px'; clone.style.maxWidth = 'none';
@@ -321,11 +321,11 @@ export async function downloadElementAsPng(
     wrapper.style.cssText = 'position:fixed;left:-100000px;top:0;pointer-events:none;z-index:-1;';
     wrapper.appendChild(clone); document.body.appendChild(wrapper);
     try {
-      await waitForImagesInElement(clone);
+      await waitForImagesInElement(clone); await Promise.all(Array.from(clone.querySelectorAll('img')).map((img) => img.decode().catch(() => undefined))); await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const width = Math.ceil(clone.scrollWidth || clone.clientWidth || element.clientWidth);
       const height = Math.ceil(clone.scrollHeight || clone.clientHeight);
       const canvas = await Promise.race([
-        toCanvas(clone, { cacheBust: true, pixelRatio: element.clientWidth > 900 ? 1.5 : 2,
+        toCanvas(clone, { cacheBust: false, pixelRatio: element.clientWidth > 900 ? 1.5 : 2,
           backgroundColor: darkMode ? '#171A21' : '#FFFFFF', width, height,
           style: { margin: '0', transform: 'none' },
           filter: (node) => !(node instanceof HTMLElement && node.getAttribute('data-html2canvas-ignore') === 'true'), }),
