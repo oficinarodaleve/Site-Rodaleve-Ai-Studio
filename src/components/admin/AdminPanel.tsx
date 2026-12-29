@@ -118,7 +118,7 @@ import { TabIntegrations } from './TabIntegrations';
 import { TabLabor } from './TabLabor';
 import { TabModelsPhotos } from './TabModelsPhotos';
 import { TabPricesParts } from './TabPricesParts';
-import { TabAppearance } from './TabAppearance';
+import { TabAppearance } from './TabAppearance'; import CustomLayoutSection from './CustomLayoutSection'; import { GESTOR_LAYOUT_EVENT, loadGestorLayout, orderGestorTabs } from '../../utils/gestorLayoutPreferences';
 import { TabComissoes } from './TabComissoes';
 import { TabRevisions } from './TabRevisions';
 import { TabSeoIdentity } from './TabSeoIdentity';
@@ -356,7 +356,7 @@ export function AdminPanel({
     setActiveAppearanceUser(appearanceUserKey || null);
   }, [appearanceUserKey]);
 
-  const [autoSaveEnabled, setAutoSaveEnabled] = useState<boolean>(() => getAutoSavePreference());
+  const [layoutPrefs, setLayoutPrefs] = useState(() => loadGestorLayout(appearanceUserKey)); useEffect(() => { const syncLayout = () => setLayoutPrefs(loadGestorLayout(appearanceUserKey)); syncLayout(); window.addEventListener(GESTOR_LAYOUT_EVENT, syncLayout); return () => window.removeEventListener(GESTOR_LAYOUT_EVENT, syncLayout); }, [appearanceUserKey]); const [autoSaveEnabled, setAutoSaveEnabled] = useState<boolean>(() => getAutoSavePreference());
   const [tabDirty, setTabDirty] = useState(false);
   const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [autoSaveErrorMsg, setAutoSaveErrorMsg] = useState<string | null>(null);
@@ -1173,7 +1173,7 @@ export function AdminPanel({
   }
 
   const isConsultant = user.role === 'consultant' || user.role === 'gestor';
-  const visibleTabs = isConsultant ? TABS.filter((t) => t.id === 'precos') : TABS;
+  const visibleTabs = isConsultant ? TABS.filter((t) => t.id === 'precos') : TABS; const orderedTabs = orderGestorTabs(visibleTabs, layoutPrefs);
   const effectiveTab: GestorTab =
     isConsultant && activeTab !== 'precos' ? 'precos' : activeTab;
   const isWideTab =
@@ -1488,8 +1488,8 @@ export function AdminPanel({
           onClick={() => setMobileMenuOpen(false)}
         >
           <aside
-            className="glass-sidebar relative flex h-full w-72 max-w-[85vw] flex-col overflow-hidden rounded-r-[26px] border-r p-4"
-            onClick={(e) => e.stopPropagation()}
+            className="glass-sidebar relative flex h-full max-w-[85vw] flex-col overflow-hidden rounded-r-[26px] border-r p-4"
+            style={{ width: layoutPrefs.sidebarWidth + 32 }} onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-slate-900/8 pb-3 dark:border-white/10">
               <span className="font-display text-sm font-extrabold uppercase tracking-wider text-brand-text">
@@ -1505,7 +1505,7 @@ export function AdminPanel({
               </button>
             </div>
             <nav aria-label="Navegação do Gestor" className="mt-3 flex-1 space-y-1.5 overflow-y-auto px-1 py-1">
-              {visibleTabs.map((t) => {
+              {orderedTabs.map((t) => {
                 const Icon = t.icon;
                 const active = effectiveTab === t.id;
                 return (
@@ -1519,7 +1519,7 @@ export function AdminPanel({
                     }`}
                   >
                     <Icon
-                      className={`h-4 w-4 shrink-0 ${
+                      style={{ width: layoutPrefs.iconSize, height: layoutPrefs.iconSize }} className={`shrink-0 ${
                         active ? 'text-brand-text' : 'text-ink-muted'
                       }`}
                     />
@@ -1542,9 +1542,9 @@ export function AdminPanel({
         {/* Barra Lateral Esquerda Desktop (Fixa / Retrátil) */}
         <aside
           className={`glass-sidebar sticky top-[88px] hidden shrink-0 flex-col overflow-hidden rounded-[24px] border p-3 transition-[width] duration-200 lg:flex ${
-            sidebarCollapsed ? 'w-[74px]' : 'w-64'
+            sidebarCollapsed ? 'w-[74px]' : ''
           }`}
-          style={{ maxHeight: 'calc(100vh - 108px)' }}
+          style={{ width: sidebarCollapsed ? 74 : layoutPrefs.sidebarWidth, maxHeight: 'calc(100vh - 108px)' }}
         >
           <div
             className={`mb-2.5 flex items-center border-b border-slate-900/8 pb-2.5 dark:border-white/10 ${
@@ -1575,7 +1575,7 @@ export function AdminPanel({
             aria-label="Módulos do Gestor Rodaleve"
             className="no-scrollbar flex-1 space-y-1.5 overflow-y-auto p-1"
           >
-            {visibleTabs.map((t) => {
+            {orderedTabs.map((t) => {
               const Icon = t.icon;
               const active = effectiveTab === t.id;
               return (
@@ -1590,7 +1590,7 @@ export function AdminPanel({
                   } ${active ? 'gestor-tab--active' : ''}`}
                 >
                   <Icon
-                    className={`h-4 w-4 shrink-0 ${
+                    style={{ width: layoutPrefs.iconSize, height: layoutPrefs.iconSize }} className={`shrink-0 ${
                       active ? 'text-brand-text' : 'text-ink-muted group-hover:text-brand-text'
                     }`}
                   />
@@ -1841,11 +1841,7 @@ export function AdminPanel({
                 />
               )}
               {!isConsultant && effectiveTab === 'aparencia' && (
-                <TabAppearance
-                  userKey={appearanceUserKey}
-                  userLabel={user.name || user.email}
-                  onToast={showToast}
-                />
+                <div className="space-y-6"><CustomLayoutSection userKey={appearanceUserKey} tabs={visibleTabs} /><TabAppearance userKey={appearanceUserKey} /></div>
               )}
             </React.Fragment>
           </ErrorBoundary>
@@ -1860,8 +1856,7 @@ export function AdminPanel({
           onClick={() => !savingBranding && setBrandingModalOpen(false)}
         >
           <div
-            className="glass-card w-full max-w-lg rounded-2xl border p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+            className="glass-card w-full max-w-lg rounded-2xl border p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-border/70 pb-3">
               <div>
