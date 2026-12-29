@@ -7,10 +7,13 @@ export type MetaConsultor = {
   metaMaoObra: number | null;
 };
 
+export type MetasDoMes = { metasPorConsultor: Record<string, MetaConsultor>; metasPorTecnico: Record<string, MetaConsultor>; extraPneus?: ExtraCategoria; extraAcessorios?: ExtraCategoria };
+
 export interface ComissoesConfig {
   salarioAtual: number | null;
   metasPorConsultor: Record<string, MetaConsultor>;
   metasPorTecnico: Record<string, MetaConsultor>;
+  metasPorMes?: Record<string, MetasDoMes>;
   consultoresAdicionados: string[];
   tecnicosAdicionados: string[];
   consultoresExcluidos: string[];
@@ -295,6 +298,7 @@ export const mergeComissoesConfig = (raw: unknown): ComissoesConfig => {
     salarioAtual: toNullableNumberWithDefault(obj.salarioAtual, SALARIO_PADRAO_DEFAULT),
     metasPorConsultor: sanitizeMetasPorConsultor(obj.metasPorConsultor),
     metasPorTecnico: sanitizeMetasPorConsultor(obj.metasPorTecnico),
+    metasPorMes: sanitizeMetasPorMes(obj.metasPorMes),
     consultoresAdicionados: sanitizeNameList(obj.consultoresAdicionados),
     tecnicosAdicionados: sanitizeNameList(obj.tecnicosAdicionados),
     consultoresExcluidos: sanitizeExcludedKeyList(obj.consultoresExcluidos),
@@ -636,18 +640,22 @@ const getMetaFromMap = (
 };
 
 /** Busca somente a meta/salário individual do consultor (sem fallback para meta global). */
+export const mesAtualKey = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); };
+export const resolverMetasDoMes = (cfg: Pick<ComissoesConfig, 'metasPorConsultor' | 'metasPorTecnico' | 'metasPorMes' | 'extraPneus' | 'extraAcessorios'>, mes?: string) => { const alvo = mes && /^[0-9]{4}-[0-9]{2}$/.test(mes) ? mes : mesAtualKey(); const meses = Object.keys(cfg.metasPorMes ?? {}).filter((m) => /^[0-9]{4}-[0-9]{2}$/.test(m) && m <= alvo).sort(); const origem = meses.length ? meses[meses.length - 1] : null; const entrada = origem ? cfg.metasPorMes?.[origem] : undefined; return { mes: alvo, mesOrigem: origem, propria: origem === alvo, metasPorConsultor: entrada?.metasPorConsultor ?? cfg.metasPorConsultor ?? {}, metasPorTecnico: entrada?.metasPorTecnico ?? cfg.metasPorTecnico ?? {}, extraPneus: entrada?.extraPneus ?? cfg.extraPneus, extraAcessorios: entrada?.extraAcessorios ?? cfg.extraAcessorios }; };
+export const sanitizeMetasPorMes = (raw: unknown): Record<string, MetasDoMes> => { if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}; const out: Record<string, MetasDoMes> = {}; for (const [mes, valor] of Object.entries(raw as Record<string, unknown>)) { if (!/^[0-9]{4}-[0-9]{2}$/.test(mes) || !valor || typeof valor !== 'object') continue; const v = valor as Record<string, unknown>; out[mes] = { metasPorConsultor: sanitizeMetasPorConsultor(v.metasPorConsultor), metasPorTecnico: sanitizeMetasPorConsultor(v.metasPorTecnico), ...(v.extraPneus ? { extraPneus: sanitizeExtra(v.extraPneus, DEFAULT_COMISSOES_CONFIG.extraPneus) } : {}), ...(v.extraAcessorios ? { extraAcessorios: sanitizeExtra(v.extraAcessorios, DEFAULT_COMISSOES_CONFIG.extraAcessorios) } : {}) }; } return out; };
+
 export const getMetasDoConsultor = (
-  cfg: Pick<ComissoesConfig, 'metasPorConsultor'>,
+  cfg: Pick<ComissoesConfig, 'metasPorConsultor' | 'metasPorTecnico' | 'metasPorMes' | 'extraPneus' | 'extraAcessorios'>,
   consultor: string,
-  aliasCandidates: string[] = []
-): MetaConsultor => getMetaFromMap(cfg.metasPorConsultor, consultor, aliasCandidates, true);
+  aliasCandidates: string[] = [], mes?: string
+): MetaConsultor => getMetaFromMap(resolverMetasDoMes(cfg, mes).metasPorConsultor, consultor, aliasCandidates, true);
 
 /** Busca somente a meta/salário individual do técnico (sem fallback para consultor ou meta global). */
 export const getMetasDoTecnico = (
-  cfg: Pick<ComissoesConfig, 'metasPorTecnico'>,
+  cfg: Pick<ComissoesConfig, 'metasPorConsultor' | 'metasPorTecnico' | 'metasPorMes' | 'extraPneus' | 'extraAcessorios'>,
   tecnico: string,
-  aliasCandidates: string[] = []
-): MetaConsultor => getMetaFromMap(cfg.metasPorTecnico, tecnico, aliasCandidates, false);
+  aliasCandidates: string[] = [], mes?: string
+): MetaConsultor => getMetaFromMap(resolverMetasDoMes(cfg, mes).metasPorTecnico, tecnico, aliasCandidates, false);
 
 export type Faixa = 'semBater' | 'batendo' | 'acima10' | 'semMeta';
 export const faixaDaMeta = (valor: number, meta: number | null): Faixa => {
@@ -1062,9 +1070,9 @@ const calcularLinhaComEscopo = (
 export const calcularLinha = (
   input: LinhaComissaoInput,
   cfg: ComissoesConfig,
-  aliasCandidates: string[] = []
+  aliasCandidates: string[] = [], mes?: string
 ) => {
-  const metas = getMetasDoConsultor(cfg, input.consultor, aliasCandidates);
+  const metas = getMetasDoConsultor(cfg, input.consultor, aliasCandidates, mes);
   return calcularLinhaComEscopo(
     input,
     metas,
@@ -1078,9 +1086,9 @@ export const calcularLinha = (
 export const calcularLinhaTecnico = (
   input: LinhaComissaoInput,
   cfg: ComissoesConfig,
-  aliasCandidates: string[] = []
+  aliasCandidates: string[] = [], mes?: string
 ) => {
-  const metas = getMetasDoTecnico(cfg, input.consultor, aliasCandidates);
+  const metas = getMetasDoTecnico(cfg, input.consultor, aliasCandidates, mes);
   return calcularLinhaComEscopo(
     input,
     metas,

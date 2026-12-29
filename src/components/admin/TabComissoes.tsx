@@ -14,6 +14,9 @@ import {
   isLimpezaCapaceteText,
   isPersonExcluded,
   mergeComissoesConfig,
+  mesAtualKey,
+  resolverMetasDoMes,
+  sanitizeMetasPorMes,
   metaTotalConsultor,
   normalizeCode,
   normalizeKey,
@@ -468,6 +471,7 @@ export function TabComissoes({
   onAutoSaveError,
 }: TabComissoesProps) {
   const [cfg, setCfg] = useState<ComissoesConfig>(defaultComissoesConfig);
+  const [mesMetas, setMesMetas] = useState(mesAtualKey());
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -628,6 +632,7 @@ export function TabComissoes({
         salarioAtual: clampNullableNumber(targetCfg.salarioAtual, 1_000_000),
         metasPorConsultor: cleanMetasPayload(targetCfg.metasPorConsultor),
         metasPorTecnico: cleanMetasPayload(targetCfg.metasPorTecnico),
+        metasPorMes: sanitizeMetasPorMes(targetCfg.metasPorMes),
         consultoresAdicionados: sanitizeNameList(targetCfg.consultoresAdicionados, 200),
         tecnicosAdicionados: sanitizeNameList(targetCfg.tecnicosAdicionados, 200),
         consultoresExcluidos: sanitizeExcludedKeyList(targetCfg.consultoresExcluidos, 200),
@@ -801,7 +806,7 @@ export function TabComissoes({
       const nextExcluded = sanitizeExcludedKeyList(prev.consultoresExcluidos).filter(
         (k) => !targetAliases.has(k)
       );
-      const nextMetas = { ...(prev.metasPorConsultor || {}) };
+      const nextMetas = { ...resolverMetasDoMes(prev, mesMetas).metasPorConsultor };
       if (salario != null || metaPecas != null || metaMaoObra != null) {
         nextMetas[targetKey] = {
           salario: salario ?? nextMetas[targetKey]?.salario ?? null,
@@ -813,7 +818,7 @@ export function TabComissoes({
         ...prev,
         consultoresAdicionados: nextAdded,
         consultoresExcluidos: nextExcluded,
-        metasPorConsultor: nextMetas,
+        metasPorConsultor: nextMetas, metasPorMes: { ...(prev.metasPorMes || {}), [mesMetas]: { metasPorConsultor: nextMetas, metasPorTecnico: resolverMetasDoMes(prev, mesMetas).metasPorTecnico, extraPneus: resolverMetasDoMes(prev, mesMetas).extraPneus, extraAcessorios: resolverMetasDoMes(prev, mesMetas).extraAcessorios } },
       };
     });
     if (!matched?.isPrimary) setShowOtherConsultants(true);
@@ -877,7 +882,7 @@ export function TabComissoes({
       const nextExcluded = sanitizeExcludedKeyList(prev.tecnicosExcluidos).filter(
         (k) => !targetAliases.has(k)
       );
-      const nextMetas = { ...(prev.metasPorTecnico || {}) };
+      const nextMetas = { ...resolverMetasDoMes(prev, mesMetas).metasPorTecnico };
       if (salario != null || metaPecas != null || metaMaoObra != null) {
         nextMetas[targetKey] = {
           salario: salario ?? nextMetas[targetKey]?.salario ?? null,
@@ -889,7 +894,7 @@ export function TabComissoes({
         ...prev,
         tecnicosAdicionados: nextAdded,
         tecnicosExcluidos: nextExcluded,
-        metasPorTecnico: nextMetas,
+        metasPorTecnico: nextMetas, metasPorMes: { ...(prev.metasPorMes || {}), [mesMetas]: { metasPorConsultor: resolverMetasDoMes(prev, mesMetas).metasPorConsultor, metasPorTecnico: nextMetas, extraPneus: resolverMetasDoMes(prev, mesMetas).extraPneus, extraAcessorios: resolverMetasDoMes(prev, mesMetas).extraAcessorios } },
       };
     });
 
@@ -999,6 +1004,8 @@ export function TabComissoes({
     }
   };
 
+  const metasDoMesAtual = resolverMetasDoMes(cfg, mesMetas);
+  const updateExtraMes = (campo: 'extraPneus' | 'extraAcessorios', chave: 'meta' | 'premio', v: number) => updateCfg((p) => { const r = resolverMetasDoMes(p, mesMetas); const extra = { ...r[campo], [chave]: v }; return { ...p, metasPorMes: { ...(p.metasPorMes || {}), [mesMetas]: { metasPorConsultor: r.metasPorConsultor, metasPorTecnico: r.metasPorTecnico, extraPneus: campo === 'extraPneus' ? extra : r.extraPneus, extraAcessorios: campo === 'extraAcessorios' ? extra : r.extraAcessorios } } }; });
   const updatePersonMeta = (
     target: 'metasPorConsultor' | 'metasPorTecnico',
     canonicalKey: string,
@@ -1008,11 +1015,12 @@ export function TabComissoes({
   ) => {
     const parsed = parseNullableNonNeg(raw);
     updateCfg((prev) => {
-      const nextMap: Record<string, MetaConsultor> = { ...(prev[target] || {}) };
+      const resolvidas = resolverMetasDoMes(prev, mesMetas);
+      const nextMap: Record<string, MetaConsultor> = { ...(resolvidas[target] || {}) };
       const current =
         target === 'metasPorConsultor'
-          ? getMetasDoConsultor(prev, canonicalKey, aliasKeys)
-          : getMetasDoTecnico(prev, canonicalKey, aliasKeys);
+          ? getMetasDoConsultor(prev, canonicalKey, aliasKeys, mesMetas)
+          : getMetasDoTecnico(prev, canonicalKey, aliasKeys, mesMetas);
       for (const alias of aliasKeys) {
         if (alias !== canonicalKey && alias in nextMap) {
           delete nextMap[alias];
@@ -1028,7 +1036,7 @@ export function TabComissoes({
       } else {
         nextMap[canonicalKey] = updated;
       }
-      return { ...prev, [target]: nextMap };
+      return { ...prev, metasPorMes: { ...(prev.metasPorMes || {}), [mesMetas]: { metasPorConsultor: target === 'metasPorConsultor' ? nextMap : resolvidas.metasPorConsultor, metasPorTecnico: target === 'metasPorTecnico' ? nextMap : resolvidas.metasPorTecnico, extraPneus: resolvidas.extraPneus, extraAcessorios: resolvidas.extraAcessorios } } };
     });
   };
 
@@ -1062,7 +1070,7 @@ export function TabComissoes({
               <span className="text-ink-muted">&middot;</span>
               <span>Bonificações ficam fora do DSR</span>
               <span className="text-ink-muted">&middot;</span>
-              <span>Total = salário + comissões + bonificações + DSR</span>
+              <span>Total = salário + comissões + bonificações + DSR</span></p><div className="mt-3 flex flex-wrap items-center gap-2"><label className="text-xs font-semibold text-ink" htmlFor="mes-metas">Mês das metas</label><input id="mes-metas" type="month" value={mesMetas} onChange={(e) => e.target.value && setMesMetas(e.target.value)} className="rounded-xl border border-border bg-surface px-3 py-2 text-sm text-ink" /><span className="text-xs text-ink-muted">{metasDoMesAtual.propria ? 'Meta própria deste mês.' : metasDoMesAtual.mesOrigem ? 'Herdada de ' + metasDoMesAtual.mesOrigem + ' — edite para criar a meta deste mês.' : 'Herdada da meta atual — edite para criar a meta deste mês.'} Meses seguintes herdam esta meta até serem alterados.</span></div><p className="hidden">
             </p>
           </div>
 
@@ -1298,7 +1306,7 @@ export function TabComissoes({
             items={visibleConsultants}
             roleLabel="Consultor"
             defaultSalary={cfg.salarioAtual}
-            getMeta={(c) => getMetasDoConsultor(cfg, c.key, c.aliases)}
+            getMeta={(c) => getMetasDoConsultor(cfg, c.key, c.aliases, mesMetas)}
             onUpdateField={(key, aliases, field, raw) =>
               updatePersonMeta('metasPorConsultor', key, aliases, field, raw)
             }
@@ -1467,7 +1475,7 @@ export function TabComissoes({
             items={canonicalTecnicos}
             roleLabel="Técnico"
             defaultSalary={cfg.salarioAtual}
-            getMeta={(c) => getMetasDoTecnico(cfg, c.key, c.aliases)}
+            getMeta={(c) => getMetasDoTecnico(cfg, c.key, c.aliases, mesMetas)}
             onUpdateField={(key, aliases, field, raw) =>
               updatePersonMeta('metasPorTecnico', key, aliases, field, raw)
             }
@@ -1492,15 +1500,15 @@ export function TabComissoes({
             <NumField
               label="Meta de venda"
               suffix="R$"
-              value={cfg.extraPneus.meta}
-              onChange={(v) => updateCfg((p) => ({ ...p, extraPneus: { ...p.extraPneus, meta: v } }))}
+              value={metasDoMesAtual.extraPneus.meta}
+              onChange={(v) => updateExtraMes('extraPneus', 'meta', v)}
             />
             <NumField
               label="Valor do prêmio"
               suffix="R$"
-              value={cfg.extraPneus.premio}
+              value={metasDoMesAtual.extraPneus.premio}
               onChange={(v) =>
-                updateCfg((p) => ({ ...p, extraPneus: { ...p.extraPneus, premio: v } }))
+                updateExtraMes('extraPneus', 'premio', v)
               }
             />
           </div>
@@ -1517,17 +1525,17 @@ export function TabComissoes({
             <NumField
               label="Meta de venda"
               suffix="R$"
-              value={cfg.extraAcessorios.meta}
+              value={metasDoMesAtual.extraAcessorios.meta}
               onChange={(v) =>
-                updateCfg((p) => ({ ...p, extraAcessorios: { ...p.extraAcessorios, meta: v } }))
+                updateExtraMes('extraAcessorios', 'meta', v)
               }
             />
             <NumField
               label="Valor do prêmio"
               suffix="R$"
-              value={cfg.extraAcessorios.premio}
+              value={metasDoMesAtual.extraAcessorios.premio}
               onChange={(v) =>
-                updateCfg((p) => ({ ...p, extraAcessorios: { ...p.extraAcessorios, premio: v } }))
+                updateExtraMes('extraAcessorios', 'premio', v)
               }
             />
           </div>

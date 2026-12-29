@@ -401,7 +401,7 @@ service cloud.firestore {
           && data.keys().hasAll(['configId', 'updatedAt'])
           && data.keys().hasOnly([
             'configId', 'salarioAtual', 'salariosPorConsultor', 'metaPecas', 'metaMaoObra',
-            'metasPorConsultor', 'metasPorTecnico',
+            'metasPorConsultor', 'metasPorTecnico', 'metasPorMes',
             'consultoresAdicionados', 'tecnicosAdicionados',
             'consultoresExcluidos', 'tecnicosExcluidos',
             'percentuaisPecas', 'percentuaisMaoObra',
