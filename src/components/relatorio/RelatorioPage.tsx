@@ -2415,7 +2415,7 @@ export function RelatorioPage({
         </section>
 
       </>)}
-        {activeRelatorioTab === 'reuniao' && (<ReuniaoSection rows={reportData.performanceConsultor} tecnicoRows={reportData.performanceTecnico} osRows={importState.rows} productRecords={allProductRecords} filters={filters} canManage={canManageImport} onMonthChange={handleMonthChange} />)}         {activeRelatorioTab === 'comissoes' && (
+        {activeRelatorioTab === 'reuniao' ? <ReuniaoSection rows={reportData.performanceConsultor} tecnicoRows={reportData.performanceTecnico} osRows={importState.rows} productRecords={allProductRecords} filters={filters} canManage={canManageImport} onMonthChange={handleMonthChange} /> : null}
           {activeRelatorioTab === 'comissoes' && (<ComissoesBonificacoesSection
             rows={reportData.performanceConsultor}
             tecnicoRows={reportData.performanceTecnico}
