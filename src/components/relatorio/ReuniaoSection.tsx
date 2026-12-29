@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Award, CalendarDays, Crown, GraduationCap, Medal, Sparkles, Target, Trophy, Upload } from 'lucide-react';
-import { doc, getDoc, getFirestore, setDoc } from 'firebase/firestore';
-import { app } from '../../lib/firebase';
+import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { db } from '../../lib/firebase';
 import { StaffAvatar } from '../internal/StaffAvatar';
 import { formatCurrencyBRL } from '../../utils/relatorioSync';
 import { loadComissoesConfig } from './ComissoesBonificacoesSection';
@@ -47,8 +47,8 @@ export function ReuniaoSection({ rows, tecnicoRows, osRows, productRecords, filt
  const [lmsMsg, setLmsMsg] = useState('');
  const fileRef = useRef<HTMLInputElement>(null);
  useEffect(() => { loadComissoesConfig().then(setConfig).catch(() => {}); }, []);
- useEffect(() => { getDoc(doc(getFirestore(app), 'relatorioConfig', 'reuniaoLms')).then((s) => { if (s.exists()) setLms((s.data() as any).porMes || {}); }).catch(() => { try { setLms(JSON.parse(localStorage.getItem('reuniaoLms') || '{}')); } catch {} }); }, []);
- const salvarLms = async (next: Record<string, Record<string, number>>) => { setLms(next); localStorage.setItem('reuniaoLms', JSON.stringify(next)); try { await setDoc(doc(getFirestore(app), 'relatorioConfig', 'reuniaoLms'), { porMes: next, atualizadoEm: new Date().toISOString() }, { merge: true }); setLmsMsg('LMS salvo na nuvem.'); } catch { setLmsMsg('LMS salvo neste navegador; nuvem indisponivel agora.'); } };
+ useEffect(() => { getDoc(doc(db, 'relatorioConfig', 'reuniaoLms')).then((s) => { if (s.exists()) setLms((s.data() as any).porMes || {}); }).catch(() => { try { setLms(JSON.parse(localStorage.getItem('reuniaoLms') || '{}')); } catch {} }); }, []);
+ const salvarLms = async (next: Record<string, Record<string, number>>) => { setLms(next); localStorage.setItem('reuniaoLms', JSON.stringify(next)); try { await setDoc(doc(db, 'relatorioConfig', 'reuniaoLms'), { porMes: next, atualizadoEm: new Date().toISOString() }, { merge: true }); setLmsMsg('LMS salvo na nuvem.'); } catch { setLmsMsg('LMS salvo neste navegador; nuvem indisponivel agora.'); } };
  const ano = mes.slice(0, 4); const mesAnterior = `${Number(ano) - 1}-${mes.slice(5)}`;
  const somaOs = (lista: AnyRow[]) => lista.reduce((a, r) => ({ pecas: a.pecas + num(r.mercadoria ?? r.totalPecas), mo: a.mo + num(r.servico ?? r.totalServicos), total: a.total + num(r.total ?? (num(r.mercadoria) + num(r.servico))), os: a.os + 1 }), { pecas: 0, mo: 0, total: 0, os: 0 });
  const osMes = useMemo(() => osRows.filter((r) => mesDe(r.date || r.data) === mes), [osRows, mes]);
