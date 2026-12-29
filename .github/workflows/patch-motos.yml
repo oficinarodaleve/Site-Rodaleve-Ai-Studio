@@ -28,7 +28,6 @@ jobs:
               write(p,s2); return n
           def plain(p, old, new, count=1, required=True):
               return sub(p, re.escape(old), new.replace('\\','\\\\'), count=count, required=required)
-          # --- mediaUrl: fonte unica local para todos os modelos ---
           m='src/utils/mediaUrl.ts'
           plain(m, "return OFF_ROAD_LOCAL_MODEL_IMAGES[compact] || null;", "const hit = Object.entries(OFF_ROAD_LOCAL_MODEL_IMAGES).sort((a, b) => b[0].length - a[0].length).find(([key]) => compact === key || compact.includes(key)); return hit ? hit[1] : null;")
           sub(m, r"if \(!isOffRoadModelName\(name\)\) return null;", "", required=False)
@@ -36,7 +35,6 @@ jobs:
           plain(m, "Object.assign(OFF_ROAD_LOCAL_MODEL_IMAGES, {", "export const resolveLocalMotoImageByName = resolveOffRoadModelLocalImage;\nObject.assign(OFF_ROAD_LOCAL_MODEL_IMAGES, {")
           plain(m, "forza350: '/images/motos/forza-350.webp',", "forza350: '/images/motos/forza-350.webp', bros160: '/images/motos/bros-160.webp', nxr160bros: '/images/motos/bros-160.webp', hornet500: '/images/motos/hornet-500.webp', hornet750: '/images/motos/hornet-750.webp', hornet1000: '/images/motos/hornet-1000.webp', transalp: '/images/motos/transalp-750.webp', xadv: '/images/motos/x-adv-750.webp', africatwin: '/images/motos/africa-twin.webp', goldwing: '/images/motos/gold-wing.webp', fireblade: '/images/motos/fireblade.webp', sahara: '/images/motos/sahara-300.webp', tornado: '/images/motos/tornado-300.webp', xre300: '/images/motos/sahara-300.webp', xr300l: '/images/motos/tornado-300.webp', cb300f: '/images/motos/cb-300f.webp', pop110: '/images/motos/pop-110i.webp',")
           sub(m, r"if \(RESPONSIVE_MOTO_SLUGS\.has\(slug\)\) \{.*?\n\s*\}", "if (RESPONSIVE_MOTO_SLUGS.has(slug)) { return { src: withBasePath('images/motos/' + slug + '.webp') }; }", flags=re.S, required=False)
-          # --- Card de revisao (PublicPage) ---
           p='src/components/PublicPage.tsx'
           sub(p, r"^import ", "import { resolveLocalMotoImageByName } from '../utils/mediaUrl';\nimport ", flags=re.M)
           sub(p, r"const effectiveImage =.*?model\.image_url;", "const effectiveImage = resolveLocalMotoImageByName(model.name) || '';", flags=re.S)
@@ -44,23 +42,18 @@ jobs:
           sub(p, r"const frames360 =[^;]*;", "const frames360: string[] = [];")
           sub(p, r"const mount3dViewer =[^;]*;", "const mount3dViewer = false;")
           plain(p, "mix-blend-multiply", "", count=0, required=False)
-          # --- Calculadora ---
           c='src/components/RevisionCalculatorSection.tsx'
           sub(c, r"^import ", "import { resolveLocalMotoImageByName } from '../utils/mediaUrl';\nimport ", flags=re.M)
-          sub(c, r"const selectedModelImg =.*?;\n", "const selectedModelImg = !modelImgFailed ? resolveLocalMotoImageByName(selectedModel?.name) : null;\n", flags=re.S)
+          sub(c, r"const selectedModelImg = useMemo\(.*?\[selectedModel, modelImgFailed\]\);", "const selectedModelImg = !modelImgFailed ? resolveLocalMotoImageByName(selectedModel?.name) : null;", flags=re.S)
           plain(c, "mix-blend-multiply", "", count=0, required=False)
-          # --- Box ---
           b='src/components/box/BoxPage.tsx'
           sub(b, r"^import ", "import { resolveLocalMotoImageByName } from '../../utils/mediaUrl';\nimport ", flags=re.M)
           sub(b, r"resolveOffRoadModelLocalImage\(\s*matchedModel\.name,\s*matchedModel\.image_url\s*\) \|\|\s*matchedModel\.image_url\?\.trim\(\) \|\|", "resolveLocalMotoImageByName(matchedModel.name) ||", count=0)
           plain(b, "mix-blend-multiply", "", count=0, required=False)
-          # --- Viewer do card: sem blend, foto sempre visivel ---
           v='src/components/Viewer360Moto.tsx'
           plain(v, "mix-blend-multiply", "", count=0, required=False)
-          # --- PNG Baixar informacoes: forcar foto da moto no clone ---
           w='src/utils/whatsappSchedule.ts'
           plain(w, "onclone: (clonedDoc, clonedEl) => {", "onclone: (clonedDoc, clonedEl) => { clonedEl.querySelectorAll('canvas').forEach((cv) => cv.remove()); clonedEl.querySelectorAll('img').forEach((im) => { const src = im.getAttribute('src') || ''; if (src.includes('/images/motos/')) { im.style.mixBlendMode = 'normal'; im.style.opacity = '1'; im.style.filter = 'none'; im.style.transform = 'none'; im.style.objectFit = 'contain'; im.style.display = 'block'; im.style.visibility = 'visible'; } });")
-          # --- limpar imports que ficaram sem uso nos 3 lugares ---
           for path, names in [(c,['getFallbackSegmentPhoto','resolvePublicMediaUrl']),(b,['resolveOffRoadModelLocalImage'])]:
               s=read(path)
               for name in names:
