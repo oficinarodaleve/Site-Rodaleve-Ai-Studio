@@ -723,9 +723,6 @@ async function applyMotoWebpImagesBackfillIfNeeded(): Promise<void> {
 }
 
 async function runInitialSeedIfEmpty(): Promise<void> {
-  await db.execute(
-    sql`ALTER TABLE models ADD COLUMN IF NOT EXISTS free_first_two_labor integer NOT NULL DEFAULT 1`
-  );
   const [{ total: segTotal }] = await db.select({ total: count() }).from(segments);
   const [{ total: adminTotal }] = await db.select({ total: count() }).from(admins);
   if (Number(segTotal) > 0 && Number(adminTotal) > 0) {

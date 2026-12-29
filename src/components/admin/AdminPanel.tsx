@@ -199,7 +199,7 @@ function clearAdminBootstrapCache(): void {
   }
 }
 
-const TABS: Array<{ id: GestorTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+const TABS: Array<{ id: GestorTab; label: string; icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }> }> = [
   { id: 'revisoes', label: 'Revisões', icon: Wrench },
   { id: 'calculadora', label: 'Calculadora', icon: Calculator },
   { id: 'mao_de_obra', label: 'Mão de Obra, TMO e Óleo', icon: Clock },
