@@ -327,7 +327,7 @@ export async function downloadElementAsPng(
       backgroundColor: darkMode ? '#171A21' : '#FFFFFF',
       logging: false,
       ignoreElements: (el) => el.getAttribute('data-html2canvas-ignore') === 'true',
-      onclone: (clonedDoc, clonedEl) => {
+      onclone: (clonedDoc, clonedEl) => { clonedEl.querySelectorAll('canvas').forEach((cv) => cv.remove()); clonedEl.querySelectorAll('img').forEach((im) => { const src = im.getAttribute('src') || ''; if (src.includes('/images/motos/')) { im.style.mixBlendMode = 'normal'; im.style.opacity = '1'; im.style.filter = 'none'; im.style.transform = 'none'; im.style.objectFit = 'contain'; im.style.display = 'block'; im.style.visibility = 'visible'; } });
         clonedEl.style.position = 'static';
         clonedEl.style.left = 'auto';
         clonedEl.style.top = 'auto';

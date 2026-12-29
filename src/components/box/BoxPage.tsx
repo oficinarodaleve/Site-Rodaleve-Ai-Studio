@@ -1,3 +1,4 @@
+import { resolveLocalMotoImageByName } from '../../utils/mediaUrl';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"; import PremiumDashboardSummary from "../dashboard/PremiumDashboardSummary"; import InternalThemeToggle from "../internal/InternalThemeToggle";
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronDown, Filter, X } from "lucide-react";
 import {
@@ -2636,11 +2637,7 @@ export function BoxPage({
                           );
                           const modelImgUrl =
                             matchedModel && !failedVehicleImgIds[matchedModel.id]
-                              ? resolveOffRoadModelLocalImage(
-                                  matchedModel.name,
-                                  matchedModel.image_url
-                                ) ||
-                                matchedModel.image_url?.trim() ||
+                              ? resolveLocalMotoImageByName(matchedModel.name) ||
                                 ""
                               : "";
                           return (
@@ -2972,11 +2969,7 @@ export function BoxPage({
                     );
                     const modelImgUrl =
                       matchedModel && !failedVehicleImgIds[matchedModel.id]
-                        ? resolveOffRoadModelLocalImage(
-                            matchedModel.name,
-                            matchedModel.image_url
-                          ) ||
-                          matchedModel.image_url?.trim() ||
+                        ? resolveLocalMotoImageByName(matchedModel.name) ||
                           ""
                         : "";
                     return (

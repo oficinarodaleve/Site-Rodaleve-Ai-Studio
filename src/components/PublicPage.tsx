@@ -1,3 +1,4 @@
+import { resolveLocalMotoImageByName } from '../utils/mediaUrl';
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';import DownloadCardButton from './DownloadCardButton';
 import {
   AlertCircle,
@@ -1708,10 +1709,7 @@ export function PublicPage({
 
     return orderedModels
       .map((model) => {
-        const effectiveImage =
-          pendingModelImageById[model.id] ??
-          vbConfig.imageOverrides?.[`model_${model.id}`] ??
-          model.image_url;
+        const effectiveImage = resolveLocalMotoImageByName(model.name) || '';
         const baseTmo = tmoMap[`${model.id}_${selectedRevision}`] ?? null;
         const variantsGroup = getClientVariantsForModel(model.name);
         const activeVariantPdf = variantsGroup
@@ -3449,10 +3447,8 @@ export function PublicPage({
                           model.free_first_two_labor ?? undefined
                         );
                         const isNearActiveSlide = Math.abs(slideIdx - safeCarouselIndex) <= 1;
-                        const mount3dViewer = Boolean(model3dSource && isNearActiveSlide);
-                        const frames360 = parseModel360Images(model.imagens_360).map((f) =>
-                          resolvePublicMediaUrl(f)
-                        );
+                        const mount3dViewer = false;
+                        const frames360: string[] = [];
                         const viewer360Frames =
                           frames360.length > 0 && !useFallbackImg && !retriedRemoteUrl
                             ? frames360

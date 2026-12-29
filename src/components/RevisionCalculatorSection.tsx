@@ -1,3 +1,4 @@
+import { resolveLocalMotoImageByName } from '../utils/mediaUrl';
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -794,16 +795,7 @@ export function RevisionCalculatorSection({
         : `No ritmo atual, o limite por tempo vence primeiro: data limite em ${snap.targetDateBR} (em ${formatDurationBreakdown(snap.timeRemainingBreakdown)}), enquanto faltam ${formatKmPT(snap.kmRemaining)} km.`;
   };
 
-  const selectedModelImg = useMemo(() => {
-    if (!selectedModel) return '';
-    if (modelImgFailed && modelImgFailed === selectedModel.image_url) {
-      return getFallbackSegmentPhoto(selectedModel.segment_slug);
-    }
-    return (
-      resolvePublicMediaUrl(selectedModel.image_url) ||
-      getFallbackSegmentPhoto(selectedModel.segment_slug)
-    );
-  }, [selectedModel, modelImgFailed]);
+  const selectedModelImg = !modelImgFailed ? resolveLocalMotoImageByName(selectedModel?.name) : null;
 
   const targetWarrantyMeta = calculation
     ? getWarrantyStatusMeta(calculation.targetRevision)
@@ -942,7 +934,7 @@ export function RevisionCalculatorSection({
                       loading="lazy"
                       decoding="async"
                       referrerPolicy="no-referrer"
-                      className="h-full w-full object-contain mix-blend-multiply dark:mix-blend-normal"
+                      className="h-full w-full object-contain  dark:mix-blend-normal"
                       onError={() => {
                         if (selectedModel.image_url && modelImgFailed !== selectedModel.image_url) {
                           setModelImgFailed(selectedModel.image_url);
@@ -1631,7 +1623,7 @@ export function RevisionCalculatorSection({
                       src={selectedModelImg}
                       alt={`Preço da revisão Honda ${selectedModel.name} - Concessionária Rodaleve`}
                       referrerPolicy="no-referrer"
-                      className="h-full w-full object-contain mix-blend-multiply dark:mix-blend-normal"
+                      className="h-full w-full object-contain  dark:mix-blend-normal"
                     />
                   </div>
                 )}

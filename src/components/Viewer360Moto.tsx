@@ -215,7 +215,7 @@ export function Viewer360Moto({
           ? { touchAction: 'pan-y', userSelect: 'none', WebkitUserSelect: 'none' }
           : undefined
       }
-      className={`relative flex h-[250px] w-full items-center justify-center overflow-hidden bg-transparent mix-blend-multiply p-1.5 sm:h-[310px] sm:p-2 lg:h-[416px] lg:p-2.5 focus:outline-none ${
+      className={`relative flex h-[250px] w-full items-center justify-center overflow-hidden bg-transparent  p-1.5 sm:h-[310px] sm:p-2 lg:h-[416px] lg:p-2.5 focus:outline-none ${
         isInteractive360 ? 'cursor-grab active:cursor-grabbing' : ''
       }`}
     >
@@ -261,7 +261,7 @@ export function Viewer360Moto({
                   setFailedSet((prev) => ({ ...prev, [currentSrc]: true }));
                   onImageError?.(currentSrc);
                 }}
-                className="h-full w-full select-none object-contain mix-blend-multiply drop-shadow-[0_14px_18px_rgba(15,23,42,0.20)]"
+                className="h-full w-full select-none object-contain  drop-shadow-[0_14px_18px_rgba(15,23,42,0.20)]"
               />
             </picture>
           ) : (
@@ -280,7 +280,7 @@ export function Viewer360Moto({
                 setFailedSet((prev) => ({ ...prev, [currentSrc]: true }));
                 onImageError?.(currentSrc);
               }}
-              className="h-full w-full select-none object-contain mix-blend-multiply drop-shadow-[0_14px_18px_rgba(15,23,42,0.20)]"
+              className="h-full w-full select-none object-contain  drop-shadow-[0_14px_18px_rgba(15,23,42,0.20)]"
             />
           )}
         </div>

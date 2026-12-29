@@ -184,11 +184,7 @@ export function getResponsiveUploadImage(url?: string | null): { src: string; sr
   const motoMatch = url.match(/\/images\/motos\/([a-z0-9-]+)\.(?:png|jpe?g|webp)(?:[?#].*)?$/i);
   if (motoMatch != null) {
     const slug = motoMatch[1].replace(/-600$/i, '');
-    if (RESPONSIVE_MOTO_SLUGS.has(slug)) {
-      const src600 = withBasePath(`images/motos/${slug}-600.webp`);
-      const src1200 = withBasePath(`images/motos/${slug}.webp`);
-      return { src: src1200, srcSet: `${src600} 600w, ${src1200} 1200w` };
-    }
+    if (RESPONSIVE_MOTO_SLUGS.has(slug)) { return { src: withBasePath('images/motos/' + slug + '.webp') }; }
   }
   const match = url.match(/uploads\/([^/?#]+)\.(png|jpe?g)(?:[?#].*)?$/i);
   if (match == null) return { src: resolvePublicMediaUrl(url) };
@@ -240,11 +236,12 @@ export function resolveOffRoadModelLocalImage(
   if (compact.includes('crf300')) return OFF_ROAD_LOCAL_MODEL_IMAGES.crf300f;
   if (compact.includes('trx420') || compact === 'trx') return OFF_ROAD_LOCAL_MODEL_IMAGES.trx420;
   if (compact.includes('crf450')) return OFF_ROAD_LOCAL_MODEL_IMAGES.crf450;
-    return OFF_ROAD_LOCAL_MODEL_IMAGES[compact] || null;
+    const hit = Object.entries(OFF_ROAD_LOCAL_MODEL_IMAGES).sort((a, b) => b[0].length - a[0].length).find(([key]) => compact === key || compact.includes(key)); return hit ? hit[1] : null;
 }
 
 // Foto oficial Honda (proxy /api/model-image) por modelo do Gestor, chave = nome compacto.
 // CB 500X: foto oficial Honda BR transparente, mesmo container/tamanho das demais.
+export const resolveLocalMotoImageByName = resolveOffRoadModelLocalImage;
 Object.assign(OFF_ROAD_LOCAL_MODEL_IMAGES, {
   pop110i: '/images/motos/pop-110i.webp', biz125: '/images/motos/biz-125.webp',
   elite125: '/images/motos/elite-125.webp', adv160: '/images/motos/adv-160.webp',
@@ -263,7 +260,7 @@ Object.assign(OFF_ROAD_LOCAL_MODEL_IMAGES, {
   gl1800goldwing: '/images/motos/gold-wing.webp',
   cb1000r: '/images/motos/cb-1000r.webp',
   cbr650r: '/images/motos/cbr-650r.webp',
-  forza350: '/images/motos/forza-350.webp',
+  forza350: '/images/motos/forza-350.webp', bros160: '/images/motos/bros-160.webp', nxr160bros: '/images/motos/bros-160.webp', hornet500: '/images/motos/hornet-500.webp', hornet750: '/images/motos/hornet-750.webp', hornet1000: '/images/motos/hornet-1000.webp', transalp: '/images/motos/transalp-750.webp', xadv: '/images/motos/x-adv-750.webp', africatwin: '/images/motos/africa-twin.webp', goldwing: '/images/motos/gold-wing.webp', fireblade: '/images/motos/fireblade.webp', sahara: '/images/motos/sahara-300.webp', tornado: '/images/motos/tornado-300.webp', xre300: '/images/motos/sahara-300.webp', xr300l: '/images/motos/tornado-300.webp', cb300f: '/images/motos/cb-300f.webp', pop110: '/images/motos/pop-110i.webp',
 });
 
 // Cloudflare Pages/GitHub Pages nao tem /api: proxy de fotos sempre na origem ai.studio.
