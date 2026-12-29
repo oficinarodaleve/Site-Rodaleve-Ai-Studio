@@ -24,7 +24,17 @@ import {
 } from '../../utils/comissoesBonificacoes';
 
 type AnyRow = Record<string, any>;
-type RankItem = { nome: string; qtd: number; valor: number; bonus: number; detalhe?: string };
+type RankItem = { key?: string; nome: string; qtd: number; valor: number; bonus: number; detalhe?: string };
+
+const PODIUM_TITLES = {
+  proHonda: 'Pódio - Pro Honda (Consultores)',
+  staffConsultores: 'Pódio - Staff (Consultores)',
+  boxExpress: 'Pódio - Staff (Equipe Box Express)',
+  interna: 'Pódio - Staff (Equipe Interna)',
+} as const;
+
+const hasMetaCadastrada = (m: { metaPecas: number | null; metaMaoObra: number | null }) =>
+  (m.metaPecas != null && m.metaPecas > 0) || (m.metaMaoObra != null && m.metaMaoObra > 0);
 
 export interface ReuniaoSectionProps {
   rows: AnyRow[];
@@ -117,6 +127,9 @@ function Podium({
     'from-orange-200 to-amber-700 text-white',
   ];
 
+  const qtyLabelBelow =
+    role === 'Técnico' ? 'Quantidade de O.S.' : 'Quantidade de itens vendidos';
+
   return (
     <section className={`${glass} overflow-hidden p-5 sm:p-6`}>
       <div className="flex items-start justify-between gap-3">
@@ -180,11 +193,11 @@ function Podium({
                 <p className="text-[11px] font-bold text-zinc-500 dark:text-zinc-400">
                   {item.qtd.toLocaleString('pt-BR')} {unit}
                 </p>
-                <p className="text-xs font-black tabular-nums text-zinc-800 dark:text-zinc-100">
-                  {formatCurrencyBRL(item.valor)}
+                <p className="mt-0.5 text-xs font-black tabular-nums text-zinc-800 dark:text-zinc-100">
+                  Faturamento: {formatCurrencyBRL(item.valor)}
                 </p>
                 <p className="text-[11px] font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                  Bonificação {formatCurrencyBRL(item.bonus)}
+                  Bonificação: {formatCurrencyBRL(item.bonus)}
                 </p>
                 {item.detalhe && (
                   <p className="mt-0.5 text-[10px] leading-snug text-zinc-500 dark:text-zinc-400">
@@ -210,31 +223,36 @@ function Podium({
 
       {below.length > 0 && (
         <ol className="mt-4 divide-y divide-zinc-100 dark:divide-white/5">
-          {below.slice(0, 8).map((item, i) => (
-            <li key={item.nome} className="flex items-center gap-3 py-2 text-xs">
-              <span className="w-6 shrink-0 font-black text-zinc-400">
+          {below.map((item, i) => (
+            <li key={item.nome} className="flex items-start gap-3 py-2.5 text-xs">
+              <span className="w-6 shrink-0 pt-0.5 font-black text-zinc-400">
                 {top.length + i + 1}
               </span>
-              <StaffAvatar name={item.nome} roleLabel={role} size="xs" />
+              <StaffAvatar name={item.nome} roleLabel={role} size="xs" className="mt-0.5 shrink-0" />
               <div className="min-w-0 flex-1">
                 <p className="truncate font-bold text-zinc-800 dark:text-zinc-100">
                   {item.nome}
                 </p>
+                <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] leading-snug">
+                  <span className="font-semibold tabular-nums text-zinc-700 dark:text-zinc-200">
+                    Total faturamento: <b>{formatCurrencyBRL(item.valor)}</b>
+                  </span>
+                  <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                    Bonificação: <b>{formatCurrencyBRL(item.bonus)}</b>
+                  </span>
+                  <span className="tabular-nums text-zinc-500 dark:text-zinc-400">
+                    {qtyLabelBelow}:{' '}
+                    <b className="text-zinc-800 dark:text-zinc-100">
+                      {item.qtd.toLocaleString('pt-BR')}
+                    </b>
+                  </span>
+                </div>
                 {item.detalhe && (
-                  <p className="truncate text-[10px] text-zinc-500 dark:text-zinc-400">
+                  <p className="mt-0.5 text-[10px] text-zinc-500 dark:text-zinc-400">
                     {item.detalhe}
                   </p>
                 )}
               </div>
-              <span className="shrink-0 tabular-nums text-zinc-500">
-                {item.qtd.toLocaleString('pt-BR')} {unit}
-              </span>
-              <span className="shrink-0 font-black tabular-nums">
-                {formatCurrencyBRL(item.valor)}
-              </span>
-              <span className="shrink-0 font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                {formatCurrencyBRL(item.bonus)}
-              </span>
             </li>
           ))}
         </ol>
@@ -323,6 +341,7 @@ export function ReuniaoSection({
   }, [mesAtual]);
 
   const [config, setConfig] = useState<ComissoesConfig | null>(null);
+  const [showTechWithoutMeta, setShowTechWithoutMeta] = useState(false);
   const [lms, setLms] = useState<Record<string, Record<string, number>>>({});
   const [lmsMsg, setLmsMsg] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
@@ -427,6 +446,10 @@ export function ReuniaoSection({
 
   const cfgSafe = config || defaultComissoesConfig();
   const mesSeguinte = proximoMes(mes);
+  const metasMesAtual = useMemo(
+    () => resolverMetasDoMes(cfgSafe, mes),
+    [cfgSafe, mes]
+  );
   const metasResolvidas = useMemo(
     () => resolverMetasDoMes(cfgSafe, mesSeguinte),
     [cfgSafe, mesSeguinte]
@@ -435,9 +458,46 @@ export function ReuniaoSection({
   // Regra 1 e 6: Consultores = somente os 4 padrão.
   const consultoresPadrao = PRIMARY_COMISSOES_CONSULTANTS;
 
+  // Consultores com meta para os pódios (mês atual) e para a lista de metas (próximo mês).
+  const consultoresComMetaMes = useMemo(
+    () =>
+      new Set(
+        consultoresPadrao
+          .filter((def) =>
+            hasMetaCadastrada(
+              getMetasDoConsultor(cfgSafe, def.label, [...def.knownAliases], mes)
+            )
+          )
+          .map((def) => def.key)
+      ),
+    [consultoresPadrao, cfgSafe, mes]
+  );
+
+  const consultoresMetasProximo = useMemo(
+    () =>
+      consultoresPadrao.filter((def) =>
+        hasMetaCadastrada(
+          getMetasDoConsultor(cfgSafe, def.label, [...def.knownAliases], mesSeguinte)
+        )
+      ),
+    [consultoresPadrao, cfgSafe, mesSeguinte]
+  );
+
+  const kitReparaExibido = useMemo(
+    () => kitRepara.filter((i) => consultoresComMetaMes.has(i.key)),
+    [kitRepara, consultoresComMetaMes]
+  );
+  const staffConsultoresExibido = useMemo(
+    () => staffConsultores.filter((i) => consultoresComMetaMes.has(i.key)),
+    [staffConsultores, consultoresComMetaMes]
+  );
+
   // Regra 6: Técnicos vindos das metas salvas no Gestor + relatórios + O.S. do mês.
   const tecnicosMetas = useMemo(() => {
     const rawNames: string[] = [];
+    for (const k of Object.keys(metasMesAtual.metasPorTecnico || {})) {
+      if (k && !norm(k).includes('SEM TECNICO')) rawNames.push(k);
+    }
     for (const k of Object.keys(metasResolvidas.metasPorTecnico || {})) {
       if (k && !norm(k).includes('SEM TECNICO')) rawNames.push(k);
     }
@@ -455,7 +515,53 @@ export function ReuniaoSection({
         !norm(t.label).includes('SEM TECNICO') &&
         !isPersonExcluded({ key: t.key, aliases: t.aliases }, cfgSafe.tecnicosExcluidos)
     );
-  }, [metasResolvidas.metasPorTecnico, tecnicoRows, osMes, cfgSafe.tecnicosExcluidos]);
+  }, [
+    metasMesAtual.metasPorTecnico,
+    metasResolvidas.metasPorTecnico,
+    tecnicoRows,
+    osMes,
+    cfgSafe.tecnicosExcluidos,
+  ]);
+
+  const tecnicoTemMetaNoMes = (rawName: string, targetMes: string) => {
+    const normName = normalizeKey(rawName);
+    const matched = tecnicosMetas.find(
+      (t) => t.key === normName || t.aliases.includes(normName)
+    );
+    const m = getMetasDoTecnico(
+      cfgSafe,
+      matched?.label || rawName,
+      matched?.aliases || [],
+      targetMes
+    );
+    return hasMetaCadastrada(m);
+  };
+
+  const boxExpressExibido = useMemo(
+    () =>
+      showTechWithoutMeta
+        ? boxExpress
+        : boxExpress.filter((item) => tecnicoTemMetaNoMes(item.nome, mes)),
+    [boxExpress, showTechWithoutMeta, tecnicosMetas, cfgSafe, mes]
+  );
+
+  const internaExibido = useMemo(
+    () =>
+      showTechWithoutMeta
+        ? interna
+        : interna.filter((item) => tecnicoTemMetaNoMes(item.nome, mes)),
+    [interna, showTechWithoutMeta, tecnicosMetas, cfgSafe, mes]
+  );
+
+  const tecnicosMetasExibidos = useMemo(
+    () =>
+      showTechWithoutMeta
+        ? tecnicosMetas
+        : tecnicosMetas.filter((tec) =>
+            hasMetaCadastrada(getMetasDoTecnico(cfgSafe, tec.label, tec.aliases, mesSeguinte))
+          ),
+    [tecnicosMetas, showTechWithoutMeta, cfgSafe, mesSeguinte]
+  );
 
   const pessoasLms = useMemo(
     () =>
@@ -598,31 +704,42 @@ export function ReuniaoSection({
 
       <div className="grid gap-5 xl:grid-cols-2">
         <Podium
-          title="Kit Limpeza + Repara Pneu"
+          title={PODIUM_TITLES.proHonda}
           subtitle={`Somente ${KIT_LIMPEZA_CODIGO} (${formatCurrencyBRL(unitValues.kitLimpeza)}/un.) + Repara Pneu (${formatCurrencyBRL(unitValues.reparaPneu)}/un.) dos 4 consultores padrão.`}
-          items={kitRepara}
+          items={kitReparaExibido}
           role="Consultor"
           unit="un."
           notice={kitNotice}
         />
         <Podium
-          title="Staff — Consultores"
+          title={PODIUM_TITLES.staffConsultores}
           subtitle={`Redutor (${formatCurrencyBRL(unitValues.redutor)}), Limpa Bico (${formatCurrencyBRL(unitValues.limpaBico)}) e Kit Revisão (${formatCurrencyBRL(unitValues.kitRevisao)}). Bonificação inclui Limpeza Capacete (${formatCurrencyBRL(unitValues.limpezaCapacete)}) à parte, sem somar na qtd. Staff.`}
-          items={staffConsultores}
+          items={staffConsultoresExibido}
           role="Consultor"
           unit="un."
         />
+        <div className="flex items-center justify-end xl:col-span-2">
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-2xl border border-zinc-200/80 bg-white/80 px-4 py-2 text-xs font-bold text-zinc-700 shadow-sm backdrop-blur transition hover:border-[#C8102E]/40 dark:border-white/10 dark:bg-zinc-900/70 dark:text-zinc-200">
+            <input
+              type="checkbox"
+              checked={showTechWithoutMeta}
+              onChange={(e) => setShowTechWithoutMeta(e.target.checked)}
+              className="h-4 w-4 rounded border-zinc-300 accent-[#C8102E]"
+            />
+            <span>Mostrar técnicos sem meta</span>
+          </label>
+        </div>
         <Podium
-          title="Staff Produtivos — Box Express"
+          title={PODIUM_TITLES.boxExpress}
           subtitle="Técnicos por O.S. expressas no mês e valor total das O.S."
-          items={boxExpress}
+          items={boxExpressExibido}
           role="Técnico"
           unit="O.S."
         />
         <Podium
-          title="Staff Produtivos — Interna"
+          title={PODIUM_TITLES.interna}
           subtitle="Técnicos por O.S. internas/não expressas no mês e valor total das O.S."
-          items={interna}
+          items={internaExibido}
           role="Técnico"
           unit="O.S."
         />
@@ -651,43 +768,49 @@ export function ReuniaoSection({
         <div className="mt-5 grid gap-5 lg:grid-cols-2">
           <div className="rounded-[24px] bg-white/60 p-4 dark:bg-white/5">
             <h4 className="text-sm font-black text-zinc-900 dark:text-white">
-              Consultores (4 padrão)
+              Consultores
             </h4>
-            <ul className="mt-3 divide-y divide-zinc-100 dark:divide-white/5">
-              {consultoresPadrao.map((def) => {
-                const m = getMetasDoConsultor(cfgSafe, def.label, [...def.knownAliases], mesSeguinte);
-                return (
-                  <li key={def.key} className="flex items-center gap-3 py-2.5 text-xs">
-                    <StaffAvatar name={def.label} roleLabel="Consultor" size="xs" />
-                    <span className="min-w-0 flex-1 truncate font-bold">{def.label}</span>
-                    <span className="text-right tabular-nums text-zinc-500">
-                      Peças{' '}
-                      <b className="text-zinc-900 dark:text-white">
-                        {fmtMetaVal(m.metaPecas)}
-                      </b>
-                      <br />
-                      M.O.{' '}
-                      <b className="text-zinc-900 dark:text-white">
-                        {fmtMetaVal(m.metaMaoObra)}
-                      </b>
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
+            {consultoresMetasProximo.length === 0 ? (
+              <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
+                Nenhum consultor com meta cadastrada para {labelMes(mesSeguinte)}.
+              </p>
+            ) : (
+              <ul className="mt-3 divide-y divide-zinc-100 dark:divide-white/5">
+                {consultoresMetasProximo.map((def) => {
+                  const m = getMetasDoConsultor(cfgSafe, def.label, [...def.knownAliases], mesSeguinte);
+                  return (
+                    <li key={def.key} className="flex items-center gap-3 py-2.5 text-xs">
+                      <StaffAvatar name={def.label} roleLabel="Consultor" size="xs" />
+                      <span className="min-w-0 flex-1 truncate font-bold">{def.label}</span>
+                      <span className="text-right tabular-nums text-zinc-500">
+                        Peças{' '}
+                        <b className="text-zinc-900 dark:text-white">
+                          {fmtMetaVal(m.metaPecas)}
+                        </b>
+                        <br />
+                        M.O.{' '}
+                        <b className="text-zinc-900 dark:text-white">
+                          {fmtMetaVal(m.metaMaoObra)}
+                        </b>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
 
           <div className="rounded-[24px] bg-white/60 p-4 dark:bg-white/5">
             <h4 className="text-sm font-black text-zinc-900 dark:text-white">
               Técnicos / Produtivos
             </h4>
-            {tecnicosMetas.length === 0 ? (
+            {tecnicosMetasExibidos.length === 0 ? (
               <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
-                Nenhum técnico com meta cadastrada ou O.S. no mês.
+                Nenhum técnico com meta cadastrada para {labelMes(mesSeguinte)}.
               </p>
             ) : (
               <ul className="mt-3 divide-y divide-zinc-100 dark:divide-white/5">
-                {tecnicosMetas.map((tec) => {
+                {tecnicosMetasExibidos.map((tec) => {
                   const m = getMetasDoTecnico(cfgSafe, tec.label, tec.aliases, mesSeguinte);
                   const displayName =
                     tec.label === normalizeKey(tec.label)
@@ -730,29 +853,29 @@ export function ReuniaoSection({
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             <div className="rounded-[22px] bg-gradient-to-br from-amber-100/90 to-white/60 p-4 dark:from-amber-400/15 dark:to-white/5">
               <p className="text-xs font-black uppercase tracking-wider text-amber-700 dark:text-amber-300">
-                Kit + Repara Pneu
+                {PODIUM_TITLES.proHonda}
               </p>
               <p className="mt-1 text-2xl font-black tabular-nums">
                 {formatCurrencyBRL(totalKitBonus)}
               </p>
               <p className="text-xs text-zinc-500">
-                {totalKitReparaQtd.toLocaleString('pt-BR')} un. · Venda {formatCurrencyBRL(totalKitValor)}
+                {totalKitReparaQtd.toLocaleString('pt-BR')} un. · Faturamento {formatCurrencyBRL(totalKitValor)}
               </p>
             </div>
             <div className="rounded-[22px] bg-gradient-to-br from-emerald-100/90 to-white/60 p-4 dark:from-emerald-400/15 dark:to-white/5">
               <p className="text-xs font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
-                Staff consultores
+                {PODIUM_TITLES.staffConsultores}
               </p>
               <p className="mt-1 text-2xl font-black tabular-nums">
                 {formatCurrencyBRL(totalStaffBonus)}
               </p>
               <p className="text-xs text-zinc-500">
-                {totalStaffQtd.toLocaleString('pt-BR')} un. Staff · Venda {formatCurrencyBRL(totalStaffValor)}
+                {totalStaffQtd.toLocaleString('pt-BR')} un. Staff · Faturamento {formatCurrencyBRL(totalStaffValor)}
               </p>
             </div>
           </div>
           <p className="mt-4 rounded-2xl border border-dashed border-zinc-300 p-4 text-xs text-zinc-500 dark:border-white/15">
-            Cada pódio exibe individualmente quantidade, valor vendido e bonificação pelas regras vigentes no Gestor. O bônus de Limpeza Capacete entra apenas na bonificação Staff (detalhado à parte).
+            Cada pódio exibe individualmente quantidade, faturamento e bonificação pelas regras vigentes no Gestor. O bônus de Limpeza Capacete entra apenas na bonificação de {PODIUM_TITLES.staffConsultores} (detalhado à parte).
           </p>
         </section>
 
@@ -768,10 +891,10 @@ export function ReuniaoSection({
               • Cards do mês: Peças e Mão de Obra das O.S. importadas dos 4 consultores, com Total = Peças + M.O. Sem importação de fechamento do mês, não inclui balcão/fechamento.
             </li>
             <li>
-              • Kit Limpeza + Repara Pneu: somente {KIT_LIMPEZA_CODIGO} e códigos de Repara Pneu do Gestor (06155LUB015 não entra no Staff).
+              • {PODIUM_TITLES.proHonda}: somente {KIT_LIMPEZA_CODIGO} e códigos de Repara Pneu do Gestor (06155LUB015 não entra no Staff).
             </li>
             <li>
-              • Staff — Consultores: somente Redutor de Atrito, Limpa Bico e Kit Revisão na quantidade; bonificação inclui Limpeza Capacete detalhada à parte pelo valor do Gestor.
+              • {PODIUM_TITLES.staffConsultores}: somente Redutor de Atrito, Limpa Bico e Kit Revisão na quantidade; bonificação inclui Limpeza Capacete detalhada à parte pelo valor do Gestor.
             </li>
             <li>
               • Metas do próximo mês vêm do Gestor (Peças e M.O. para consultores e técnicos).
