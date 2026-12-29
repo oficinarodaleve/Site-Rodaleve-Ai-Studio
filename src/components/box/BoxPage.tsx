@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"; import PremiumDashboardSummary from "../dashboard/PremiumDashboardSummary";
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronDown, Filter, X } from "lucide-react";
 import {
   BoxConsultorItem,
@@ -2049,7 +2049,7 @@ export function BoxPage({
           />
         )}
 
-        {/* Barra de 6 Indicadores (KPIs) calculados sobre as O.S. filtradas */}
+        <PremiumDashboardSummary eyebrow="Box · Oficina" title="Resumo do Box" subtitle="O.S. em acompanhamento, pendências e valor aberto no período selecionado." periodLabel={activePeriodLabel} cards={[{ label: 'O.S. em acompanhamento', value: kpis.total, detail: 'ordens no período', tone: 'sky' }, { label: 'Atrasadas', value: kpis.atrasadas, detail: 'precisam de atenção', tone: 'red' }, { label: 'Prontas', value: kpis.prontas, detail: 'liberadas para entrega', tone: 'emerald' }, { label: 'Valor total aberto', value: formatMoneyBRL(tableFinancialTotals.valorTotal), detail: 'total exibido na tabela', tone: 'amber' }]} chartTitle="O.S. por situação" bars={[{ label: 'Em andamento', value: kpis.emAndamento, tone: 'sky' }, { label: 'Prontas', value: kpis.prontas, tone: 'emerald' }, { label: 'Atrasadas', value: kpis.atrasadas, tone: 'red' }, { label: 'Entrega próxima', value: kpis.entregaProxima, tone: 'amber' }, { label: 'Sem técnico', value: kpis.semTecnico, tone: 'violet' }]} emptyText="Nenhuma O.S. neste período. Ajuste o período ou os filtros para ver os dados." /> {/* Barra de 6 Indicadores (KPIs) calculados sobre as O.S. filtradas */}
         <section className="bg-white border border-slate-200 rounded-lg px-5 py-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
           <div className="px-2">
             <div className="border-l-2 border-slate-800 pl-2.5 text-2xl font-bold text-slate-800 tabular-nums">
