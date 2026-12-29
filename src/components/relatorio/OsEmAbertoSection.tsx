@@ -237,7 +237,7 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
             </tr>
           </thead>
           <tbody>
-            {porConsultor.map((c) => {
+            {porConsultor.some((c) => !isDefaultConsultantName(c.nome)) ? (<tr><td colSpan={8} className="px-3 py-2"><button type="button" onClick={() => setShowAllConsultantsOs((v) => !v)} className="rounded-full border border-red-600/40 px-3 py-1 text-xs font-semibold text-red-700 dark:text-red-300">{showAllConsultantsOs ? 'Mostrar só os 4 consultores padrão' : 'Mostrar todos os consultores'}</button></td></tr>) : null}{(showAllConsultantsOs ? porConsultor : porConsultor.filter((c) => isDefaultConsultantName(c.nome))).map((c) => {
               const pot = potencial(c);
               return (
                 <tr key={c.consultor} className="border-t border-zinc-100 dark:border-white/10 text-zinc-800 dark:text-zinc-200">
