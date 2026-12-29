@@ -302,11 +302,11 @@ function getVistoriaBadgeClass(status: VistoriaComplementarStatus): string {
 /** Logo da seguradora/associacao no card da O.S.: usa o cadastro/vinculos do Gestor (findLogoForInsurerName). Sem logo, mostra iniciais + nome limpo; nunca outra marca. Quando a O.S. veio sem seguradora (Nao informada) mas o cliente e a propria associacao cadastrada, resolve pelo nome Microwork do cliente. */
 function InsurerLogoBadge({ insurerName, customerName, logosById }: { insurerName?: string; customerName?: string; logosById: Record<string, SeguradoraLogoRecord>; }) {
   const [imgFailed, setImgFailed] = useState(false);
-  const rawName = (insurerName || '').trim();
+  const rawName = typeof insurerName === 'string' ? insurerName.trim() : '';
   const lower = rawName.toLowerCase();
   const isMissing = !rawName || lower.startsWith('não informad') || lower.startsWith('nao informad');
-  const record = !isMissing ? findLogoForInsurerName(rawName, logosById) : customerName ? findLogoForInsurerName(customerName, logosById) : undefined;
-  const displayName = record?.insurer_name || (isMissing ? 'Não informada' : rawName);
+  const record = !isMissing ? findLogoForInsurerName(rawName, logosById) : customerName ? findLogoForInsurerName(typeof customerName === 'string' ? customerName : '', logosById) : undefined;
+  const displayName = (typeof record?.insurer_name === 'string' && record.insurer_name.trim()) || (isMissing ? 'Não informada' : rawName);
   const logoUrl = record?.data_url || '';
   useEffect(() => { setImgFailed(false); }, [logoUrl]);
   const showLogo = !!logoUrl && !imgFailed;
@@ -1742,7 +1742,7 @@ export function TabSeguradoras({
       customer_name: order.customer_name,
       whatsapp: order.whatsapp,
       insurer_name: order.insurer_name,
-      insurer_type: sanitizeInsurerEntityType(order.insurer_type, order.insurer_name && !order.insurer_name.toLowerCase().startsWith('não informad') && !order.insurer_name.toLowerCase().startsWith('nao informad') ? order.insurer_name : order.customer_name),
+      insurer_type: sanitizeInsurerEntityType(order.insurer_type, typeof order.insurer_name === 'string' && order.insurer_name && !order.insurer_name.toLowerCase().startsWith('não informad') && !order.insurer_name.toLowerCase().startsWith('nao informad') ? order.insurer_name : order.customer_name),
       consultant_username: order.consultant_username,
       consultant_name: order.consultant_name,
       status: order.status,
@@ -3527,10 +3527,10 @@ export function TabSeguradoras({
                           <InsurerLogoBadge insurerName={order.insurer_name} customerName={order.customer_name} logosById={logosById} />
                           <span
                             className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${getEntityTypeBadgeClass(
-                              sanitizeInsurerEntityType(order.insurer_type, order.insurer_name && !order.insurer_name.toLowerCase().startsWith('não informad') && !order.insurer_name.toLowerCase().startsWith('nao informad') ? order.insurer_name : order.customer_name)
+                              sanitizeInsurerEntityType(order.insurer_type, typeof order.insurer_name === 'string' && order.insurer_name && !order.insurer_name.toLowerCase().startsWith('não informad') && !order.insurer_name.toLowerCase().startsWith('nao informad') ? order.insurer_name : order.customer_name)
                             )}`}
                           >
-                            {sanitizeInsurerEntityType(order.insurer_type, order.insurer_name && !order.insurer_name.toLowerCase().startsWith('não informad') && !order.insurer_name.toLowerCase().startsWith('nao informad') ? order.insurer_name : order.customer_name)}
+                            {sanitizeInsurerEntityType(order.insurer_type, typeof order.insurer_name === 'string' && order.insurer_name && !order.insurer_name.toLowerCase().startsWith('não informad') && !order.insurer_name.toLowerCase().startsWith('nao informad') ? order.insurer_name : order.customer_name)}
                           </span>
                         </span>
                         {(() => {
