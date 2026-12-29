@@ -16,7 +16,7 @@ const mesDe = (v: unknown) => { const s = String(v ?? ''); const iso = s.match(/
 const labelMes = (mes: string) => { const [y, m] = mes.split('-').map(Number); if (!y || !m) return mes; const s = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(y, m - 1, 15))); return s.charAt(0).toUpperCase() + s.slice(1); };
 const proximoMes = (mes: string) => { const [y, m] = mes.split('-').map(Number); const d = new Date(Date.UTC(y, m, 15)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`; };
 const pct = (a: number, b: number) => b > 0 ? `${a >= b ? '+' : ''}${(((a - b) / b) * 100).toFixed(1).replace('.', ',')}%` : 'sem base no ano anterior';
-function Podium({ title, subtitle, items, role, unit }: { title: string; subtitle: string; items: RankItem[]; role: string; unit: string }) {
+const cell=(r:AnyRow,keys:string[])=>{const src=r.cells||r;const e=Object.entries(src).find(([k])=>keys.some((key)=>norm(k).includes(key)));return e?.[1];}; const money=(v:unknown)=>typeof v==='number'?v:Number(String(v??'').replace(/[^0-9,.-]/g,'').replace(/\.(?=\d{3})/g,'').replace(',','.'))||0; function Podium({ title, subtitle, items, role, unit }: { title: string; subtitle: string; items: RankItem[]; role: string; unit: string }) {
  const top = items.slice(0, 3); const order = [top[1], top[0], top[2]].filter(Boolean) as RankItem[];
  const heights = ['h-20 sm:h-24', 'h-28 sm:h-36', 'h-16 sm:h-20'];
  const medals = ['from-zinc-200 to-zinc-400 text-zinc-800', 'from-amber-200 via-yellow-400 to-amber-600 text-amber-950', 'from-orange-200 to-amber-700 text-white'];
@@ -37,8 +37,8 @@ function Podium({ title, subtitle, items, role, unit }: { title: string; subtitl
   </>}
  </section>;
 }
-export function ReuniaoSection({ rows, tecnicoRows, osRows, productRecords, filters, canManage, onMonthChange }: ReuniaoSectionProps) {
- const meses = useMemo(() => Array.from(new Set([...osRows.map((r) => mesDe(r.dataEmissaoIso || r.dataEmissao || r.date)), ...productRecords.map((r) => mesDe(r.dataIso || r.date))].filter(Boolean))).sort(), [osRows, productRecords]);
+export function ReuniaoSection({ rows, tecnicoRows, osRows, productRecords, filters, canManage, onMonthChange }: ReuniaoSectionProps) { const osNorm=osRows.map((r)=>({...r,dataEmissaoIso:cell(r,['EMISSAO','CONCLUSAO','DATA']),valorPecas:money(cell(r,['PECAS','MERCADORIA'])),valorServicos:money(cell(r,['SERVICO'])),valorTotal:money(cell(r,['TOTAL'])),tecnico:cell(r,['TECNICO']),tipoOs:cell(r,['TIPO'])}));
+ const meses = useMemo(() => Array.from(new Set([...osNorm.map((r) => mesDe(r.dataEmissaoIso || r.dataEmissao || r.date)), ...productRecords.map((r) => mesDe(r.dataIso || r.date))].filter(Boolean))).sort(), [osRows, productRecords]);
  const mesAtual = filters.mes || mesDe(filters.dataInicial) || meses[meses.length - 1] || new Date().toISOString().slice(0, 7);
  const [mes, setMes] = useState(mesAtual);
  useEffect(() => { setMes(mesAtual); }, [mesAtual]);
@@ -51,9 +51,9 @@ export function ReuniaoSection({ rows, tecnicoRows, osRows, productRecords, filt
  const salvarLms = async (next: Record<string, Record<string, number>>) => { setLms(next); localStorage.setItem('reuniaoLms', JSON.stringify(next)); try { await setDoc(doc(firestore, 'relatorioConfig', 'reuniaoLms'), { porMes: next, atualizadoEm: new Date().toISOString() }, { merge: true }); setLmsMsg('LMS salvo na nuvem.'); } catch { setLmsMsg('LMS salvo neste navegador; nuvem indisponivel agora.'); } };
  const ano = mes.slice(0, 4); const mesAnterior = `${Number(ano) - 1}-${mes.slice(5)}`;
  const somaOs = (lista: AnyRow[]) => lista.reduce((a, r) => ({ pecas: a.pecas + num(r.valorPecas ?? r.mercadoria), mo: a.mo + num(r.valorServicos ?? r.servico), total: a.total + num(r.valorTotal ?? r.total ?? (num(r.valorPecas) + num(r.valorServicos))), os: a.os + 1 }), { pecas: 0, mo: 0, total: 0, os: 0 });
- const osMes = useMemo(() => osRows.filter((r) => mesDe(r.dataEmissaoIso || r.dataEmissao || r.date) === mes), [osRows, mes]);
- const osAnoAnterior = useMemo(() => osRows.filter((r) => mesDe(r.dataEmissaoIso || r.dataEmissao || r.date) === mesAnterior), [osRows, mesAnterior]);
- const osAcumulado = useMemo(() => osRows.filter((r) => { const m = mesDe(r.dataEmissaoIso || r.dataEmissao || r.date); return m.startsWith(ano) && m <= mes; }), [osRows, ano, mes]);
+ const osMes = useMemo(() => osNorm.filter((r) => mesDe(r.dataEmissaoIso || r.dataEmissao || r.date) === mes), [osRows, mes]);
+ const osAnoAnterior = useMemo(() => osNorm.filter((r) => mesDe(r.dataEmissaoIso || r.dataEmissao || r.date) === mesAnterior), [osRows, mesAnterior]);
+ const osAcumulado = useMemo(() => osNorm.filter((r) => { const m = mesDe(r.dataEmissaoIso || r.dataEmissao || r.date); return m.startsWith(ano) && m <= mes; }), [osRows, ano, mes]);
  const atual = somaOs(osMes); const anterior = somaOs(osAnoAnterior); const acumulado = somaOs(osAcumulado);
  const produtosMes = useMemo(() => productRecords.filter((r) => mesDe(r.dataIso || r.date) === mes), [productRecords, mes]);
  const bonusProduto = (r: AnyRow) => { const q = num(r.quantidade ?? r.quantity); const cfg: any = config || {}; const extra = (cfg.produtosExtras || []).find((x: any) => norm(x.codigo) === norm(r.codigo) || norm(r.descricao).includes(norm(x.nome))); return extra ? q * num(extra.bonusPorUnidade) : 0; };
