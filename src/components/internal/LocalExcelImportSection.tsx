@@ -1459,7 +1459,7 @@ export function LocalExcelImportSection({
         </div>
       )}
 
-      {/* Barra de progresso para arquivos grandes */}
+      {progress && (<div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{[{ id: 'exportando', label: '1. Exportando do Microwork', fases: ['reading', 'parsing'] }, { id: 'importando', label: '2. Importando o arquivo', fases: ['parsing', 'uploading'] }, { id: 'mesclando', label: '3. Mesclando os dados', fases: ['merging', 'saving'] }, { id: 'salvo', label: '4. Salvo no Firebase', fases: ['success'] }].map((etapa, idx, arr) => { const ordem = ['reading', 'parsing', 'uploading', 'merging', 'saving', 'success']; const atual = ordem.indexOf(progress.phase); const minha = Math.max(...etapa.fases.map((f) => ordem.indexOf(f))); const feita = progress.phase === 'success' || atual > minha; const ativa = !feita && etapa.fases.includes(progress.phase); return (<div key={etapa.id} className={feita ? 'rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800' : ativa ? 'rounded-xl border border-[#C8102E]/40 bg-red-50 px-3 py-2 text-xs font-bold text-[#C8102E] shadow-sm' : 'rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-400'}><span className="mr-1">{feita ? '✓' : ativa ? '●' : '○'}</span>{etapa.label}{ativa ? <span className="block pt-0.5 font-mono text-[11px]">{progress.percent}%</span> : null}</div>); })}</div>)}{/* Barra de progresso para arquivos grandes */}
       {progress && (
         <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 space-y-1.5">
           <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-800">
