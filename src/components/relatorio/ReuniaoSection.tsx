@@ -134,10 +134,7 @@ function Podium({
     <section className={`${glass} overflow-hidden p-5 sm:p-6`}>
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-[11px] font-black uppercase tracking-[.22em] text-[#C8102E]">
-            PÓDIO DA REUNIÃO
-          </p>
-          <h3 className="mt-1 text-xl font-black tracking-tight text-zinc-950 dark:text-white">
+          <h3 className="text-xl font-black tracking-tight text-zinc-950 dark:text-white">
             {title}
           </h3>
           <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">{subtitle}</p>
