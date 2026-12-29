@@ -54,11 +54,11 @@ jobs:
           plain(v, "mix-blend-multiply", "", count=0, required=False)
           w='src/utils/whatsappSchedule.ts'
           plain(w, "onclone: (clonedDoc, clonedEl) => {", "onclone: (clonedDoc, clonedEl) => { clonedEl.querySelectorAll('canvas').forEach((cv) => cv.remove()); clonedEl.querySelectorAll('img').forEach((im) => { const src = im.getAttribute('src') || ''; if (src.includes('/images/motos/')) { im.style.mixBlendMode = 'normal'; im.style.opacity = '1'; im.style.filter = 'none'; im.style.transform = 'none'; im.style.objectFit = 'contain'; im.style.display = 'block'; im.style.visibility = 'visible'; } });")
-          for path, names in [(c,['getFallbackSegmentPhoto','resolvePublicMediaUrl']),(b,['resolveOffRoadModelLocalImage'])]:
+          for path, names in [(c,['resolvePublicMediaUrl']),(b,['resolveOffRoadModelLocalImage'])]:
               s=read(path)
               for name in names:
                   if s.count(name)==1:
-                      s=s.replace(name+', ','').replace(', '+name,'').replace(name,'')
+                      s=s.replace(name+', ','').replace(', '+name,'')
                       print('import removido',path,name)
               write(path,s)
           print('patch ok')
