@@ -1,7 +1,7 @@
 // @ts-nocheck
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowUpRight, BarChart3, Car, ClipboardList, Clock3, Flame, LayoutDashboard, ShieldCheck, TrendingUp, Wallet, Wrench } from 'lucide-react';
-import { fetchBoxOrders } from '../../utils/boxSync';
+import { fetchCachedBoxSnapshot } from '../../utils/boxSync';
 import { loadAllLocalProductStates, loadAllSharedProductStates } from '../../utils/relatorioProductSalesStore';
 import { buildConsultantScope, doesValueMatchConsultantAliases } from '../../utils/consultantScope';
 import { subscribeFirestoreOrders } from '../../lib/firestoreSync';
@@ -44,7 +44,7 @@ export default function TabGeral({ user, onNavigate }) {
     let alive = true;
     (async () => {
       const errs = [];
-      try { const box = await fetchBoxOrders(); if (alive) setOrders(Array.isArray(box) ? box : box?.orders || []); } catch { errs.push('Box/O.S.'); }
+      try { const box = await fetchCachedBoxSnapshot(); if (alive) setOrders(Array.isArray(box) ? box : box?.orders || []); } catch { errs.push('Box/O.S.'); }
       try {
         const [shared, local] = await Promise.allSettled([loadAllSharedProductStates(), loadAllLocalProductStates()]);
         const seen = new Set(); const rows = [];
