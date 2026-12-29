@@ -469,7 +469,7 @@ export function AdminPanel({
 
   const loadBootstrapForUser = useCallback(
     async (targetUser: AdminUser) => {
-      if (targetUser.role === 'consultant' || targetUser.role === 'gestor') {
+      if (targetUser.role === 'consultant') {
         setBootstrapError(null);
         try {
           const [pubRes, segRes] = await Promise.all([
@@ -615,7 +615,7 @@ export function AdminPanel({
             setUser(staticUser);
             setCheckingAuth(false);
             onAuthChangeRef.current?.(true, staticUser);
-            if (staticUser.role === 'consultant' || staticUser.role === 'gestor') {
+            if (staticUser.role === 'consultant') {
               onNavigateRef.current('/seguradoras');
               return;
             }
@@ -641,7 +641,7 @@ export function AdminPanel({
           setUser(json.user);
           setCheckingAuth(false);
           onAuthChangeRef.current?.(true, json.user);
-          if (json.user.role === 'consultant' || json.user.role === 'gestor') {
+          if (json.user.role === 'consultant') {
             onNavigateRef.current('/seguradoras');
             return;
           }
@@ -660,7 +660,7 @@ export function AdminPanel({
             setUser(restored);
             setCheckingAuth(false);
             onAuthChangeRef.current?.(true, restored);
-            if (restored.role === 'consultant' || restored.role === 'gestor') {
+            if (restored.role === 'consultant') {
               onNavigateRef.current('/seguradoras');
               return;
             }
@@ -683,7 +683,7 @@ export function AdminPanel({
         if (active && staticUser) {
           setUser(staticUser);
           onAuthChangeRef.current?.(true, staticUser);
-          if (staticUser.role === 'consultant' || staticUser.role === 'gestor') {
+          if (staticUser.role === 'consultant') {
             onNavigateRef.current('/seguradoras');
             return;
           }
@@ -740,7 +740,7 @@ export function AdminPanel({
   }, [autoSaveEnabled, tabDirty]);
 
   const handleSavedAndRefresh = useCallback(async () => {
-    if (user?.role === 'consultant' || user?.role === 'gestor') {
+    if (user?.role === 'consultant') {
       await loadBootstrapForUser(user);
       return;
     }
