@@ -2727,7 +2727,7 @@ export function PublicPage({
               }
             : {
                 defaultText:
-                  '3ª revisão em diante: mão de obra e peças cobradas conforme tabela vigente. Óleo e filtro cobrados conforme tabela.',
+                  'A 1ª e a 2ª revisão são por ordem de chegada. Da 3ª em diante, agende pelo WhatsApp: peças, óleo, filtro e mão de obra são cobrados pela tabela vigente.',
                 entry: undefined,
               };
         return (
