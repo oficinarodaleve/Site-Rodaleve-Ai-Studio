@@ -155,12 +155,59 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
             : info}
         </p>
         <p className="mt-3 text-lg text-zinc-900 dark:text-white">
-          Falta faturar: <b>{fmtBRL(totalFalta)}</b> em <b>{abertasComValor.length}</b> O.S. com valor em aberto{abertasSemValor > 0 && <span className="block text-xs font-normal opacity-80">+ {abertasSemValor} O.S. de R$ 0,00 (revisões de entrega) em aberto — só informativo, continuam na lista abaixo.</span>}
-          {restricted ? ' (somente as suas)' : ''}.</p><p className="mt-1 text-sm text-amber-900 dark:text-amber-200"><strong>Resumo geral do que falta faturar:</strong> {resumoGeral.qtd} O.S. com valor · {fmtBRL(resumoGeral.total)} · <strong>Período: {resumoGeral.periodo}</strong>{resumoGeral.revisoes > 0 ? <> · + {resumoGeral.revisoes} revisões de entrega R$ 0 (separadas)</> : null}.
+          Falta faturar: <b>{fmtBRL(totalFalta)}</b> em <b>{abertasComValor.length}</b> O.S. com valor em aberto
+          {restricted ? ' (somente as suas)' : ''}.
+          {abertasSemValor > 0 && (
+            <span className="mt-1 block text-xs font-normal opacity-80">
+              + {abertasSemValor} O.S. de R$ 0,00 (revisões de entrega) em aberto — só informativo, continuam na lista abaixo.
+            </span>
+          )}
         </p>
       </div>
 
-      {alertaAbertas && alertaAbertas.idadeMaisAntiga > 7 && (<div role="alert" className="rounded-2xl border border-amber-400 dark:border-amber-500/40 bg-amber-100 dark:bg-amber-500/15 p-4 text-sm text-amber-950 dark:text-amber-100 shadow-sm"><p className="font-bold">⚠️ Você tem {alertaAbertas.total} O.S. com valor a faturar em aberto desde {fmtDateBR(alertaAbertas.maisAntigaData)} ({alertaAbertas.idadeMaisAntiga} dias) — puxe um novo relatório a partir dessa data pra conferir se já faturaram.</p><p className="mt-1 opacity-90">Mais de 7 dias: {alertaAbertas.mais7} · Mais de 14 dias: {alertaAbertas.mais14} · Mais de 30 dias: {alertaAbertas.mais30}</p>{abertasSemValor > 0 && (<p className="mt-1 text-xs opacity-80">Além disso, {abertasSemValor} O.S. de R$ 0,00 (revisões de entrega) em aberto — só informativo.</p>)}{alertaAbertas.jaNoRelatorio.length > 0 && (<p className="mt-1 font-semibold">✅ {alertaAbertas.jaNoRelatorio.length} dessas O.S. já aparecem em Relatórios (possível faturamento): {alertaAbertas.jaNoRelatorio.slice(0,10).map((o:any)=>String(o.numero||o.os||o.id)).join(', ')}{alertaAbertas.jaNoRelatorio.length > 10 ? '…' : ''}</p>)}<div className="mt-3 flex flex-wrap items-center gap-2"><span>Período sugerido pra exportar no Microwork: <strong>{alertaAbertas.periodo}</strong></span><button type="button" className="rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-black" onClick={async()=>{try{await navigator.clipboard.writeText(alertaAbertas.periodo);setPeriodoCopiado(true);}catch{setPeriodoCopiado(false);}}}>{periodoCopiado ? 'Período copiado ✓' : 'Copiar período'}</button></div></div>)} <LocalExcelImportSection
+      {alertaAbertas && alertaAbertas.idadeMaisAntiga > 7 && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-amber-400 dark:border-amber-500/40 bg-amber-100 dark:bg-amber-500/15 p-4 text-sm text-amber-950 dark:text-amber-100 shadow-sm"
+        >
+          <p className="font-bold">
+            ⚠️ Em aberto desde {fmtDateBR(alertaAbertas.maisAntigaData)} ({alertaAbertas.idadeMaisAntiga} dias) — puxe um novo relatório a partir dessa data pra conferir se já faturaram.
+          </p>
+          <p className="mt-1 opacity-90">
+            Mais de 7 dias: {alertaAbertas.mais7} · Mais de 14 dias: {alertaAbertas.mais14} · Mais de 30 dias: {alertaAbertas.mais30}
+          </p>
+          {alertaAbertas.jaNoRelatorio.length > 0 && (
+            <p className="mt-1 font-semibold">
+              ✅ {alertaAbertas.jaNoRelatorio.length} dessas O.S. já aparecem em Relatórios (possível faturamento):{' '}
+              {alertaAbertas.jaNoRelatorio
+                .slice(0, 10)
+                .map((o: any) => String(o.numero || o.os || o.id))
+                .join(', ')}
+              {alertaAbertas.jaNoRelatorio.length > 10 ? '…' : ''}
+            </p>
+          )}
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span>
+              Período sugerido pra exportar no Microwork: <strong>{alertaAbertas.periodo}</strong>
+            </span>
+            <button
+              type="button"
+              className="rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-black"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(alertaAbertas.periodo);
+                  setPeriodoCopiado(true);
+                } catch {
+                  setPeriodoCopiado(false);
+                }
+              }}
+            >
+              {periodoCopiado ? 'Período copiado ✓' : 'Copiar período'}
+            </button>
+          </div>
+        </div>
+      )}
+      <LocalExcelImportSection
         tabKey="osAberto"
         canImport={canManage}
         canManageImport={canManage}

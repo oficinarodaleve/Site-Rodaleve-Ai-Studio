@@ -924,15 +924,15 @@ export function LocalExcelImportSection({
   const containerClass =
     variant === 'glass'
       ? 'glass-card rounded-2xl border p-5 space-y-4'
-      : 'bg-white border border-slate-200 rounded-lg p-5 space-y-4';
+      : 'bg-white dark:bg-zinc-900 border border-slate-200 dark:border-white/10 rounded-2xl p-5 space-y-4';
 
   const cardClass =
     variant === 'glass'
       ? 'rounded-xl border border-border/70 bg-surface/65 px-3.5 py-2.5'
-      : 'rounded-md border border-slate-200 bg-slate-50/70 px-3.5 py-2.5';
+      : 'rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-zinc-800/60 px-3.5 py-2.5';
 
-  const labelTextClass = variant === 'glass' ? 'text-ink-muted' : 'text-slate-500';
-  const valueTextClass = variant === 'glass' ? 'text-ink' : 'text-slate-900';
+  const labelTextClass = variant === 'glass' ? 'text-ink-muted' : 'text-slate-500 dark:text-zinc-400';
+  const valueTextClass = variant === 'glass' ? 'text-ink' : 'text-slate-900 dark:text-white';
 
   const totalLabel = tabKey === 'seguradoras' ? 'Total Serviço' : 'Total de Serviço';
   const mercadoriaLabel =
@@ -949,10 +949,10 @@ export function LocalExcelImportSection({
           className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
             variant === 'glass'
               ? 'border-amber-300/70 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300'
-              : 'border-amber-200 bg-amber-50 text-amber-800'
+              : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300'
           }`}
         >
-          <CloudOff className="h-3.5 w-3.5 text-amber-600" />
+          <CloudOff className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
           Login Firebase necessário
         </span>
       );
@@ -960,8 +960,8 @@ export function LocalExcelImportSection({
 
     if (importing || clearing || state.cloudSyncStatus === 'syncing') {
       return (
-        <span className="inline-flex items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-600" />
+        <span className="inline-flex items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-800 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-600 dark:text-sky-400" />
           {clearing ? 'Limpando Firebase...' : 'Enviando para o Firebase...'}
         </span>
       );
@@ -969,8 +969,8 @@ export function LocalExcelImportSection({
 
     if (!hydrated || retryingRead) {
       return (
-        <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-500" />
+        <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:border-white/10 dark:bg-zinc-800 dark:text-zinc-200">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-500 dark:text-zinc-400" />
           Sincronizando...
         </span>
       );
@@ -1018,18 +1018,18 @@ export function LocalExcelImportSection({
           className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
             variant === 'glass'
               ? 'border-emerald-300/70 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300'
-              : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300'
           }`}
         >
-          <Cloud className="h-3.5 w-3.5 text-emerald-600" />
+          <Cloud className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
           Salvo no Firebase (Nuvem)
         </span>
       );
     }
 
     return (
-      <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
-        <Cloud className="h-3.5 w-3.5 text-slate-400" />
+      <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:border-white/10 dark:bg-zinc-800 dark:text-zinc-300">
+        <Cloud className="h-3.5 w-3.5 text-slate-400 dark:text-zinc-500" />
         Aguardando importação
       </span>
     );
@@ -1055,12 +1055,12 @@ export function LocalExcelImportSection({
               <span
                 className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium tabular-nums ${
                   coverageSummary.missingRanges.length > 0
-                    ? 'border-amber-300 bg-amber-50 text-amber-900'
+                    ? 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-200'
                     : coverageSummary.isUpToDate
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300'
                       : variant === 'glass'
                         ? 'border-border bg-surface/70 text-ink-muted'
-                        : 'border-slate-200 bg-slate-50 text-slate-600'
+                        : 'border-slate-200 bg-slate-50 text-slate-600 dark:border-white/10 dark:bg-zinc-800 dark:text-zinc-300'
                 }`}
               >
                 <CalendarDays className="h-3 w-3 shrink-0" />
@@ -1080,8 +1080,8 @@ export function LocalExcelImportSection({
               </span>
             )}
             {!panelExpanded && pendingResume && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
-                <AlertTriangle className="h-3 w-3 shrink-0 text-amber-600" />
+              <span className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-200">
+                <AlertTriangle className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
                 Envio pendente
               </span>
             )}
@@ -1131,7 +1131,7 @@ export function LocalExcelImportSection({
                   className={`inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-3.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
                     variant === 'glass'
                       ? 'border-border bg-card text-ink hover:border-red-300 hover:bg-red-50 hover:text-red-700'
-                      : 'border-slate-200 bg-white text-slate-700 hover:border-red-300 hover:bg-red-50 hover:text-red-700'
+                      : 'border-slate-200 dark:border-white/15 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:border-red-300 hover:bg-red-50 dark:hover:bg-red-500/15 hover:text-red-700 dark:hover:text-red-300'
                   }`}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -1149,7 +1149,7 @@ export function LocalExcelImportSection({
             className={`inline-flex h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-semibold transition-colors ${
               variant === 'glass'
                 ? 'border-border bg-card text-ink hover:bg-surface'
-                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                : 'border-slate-300 dark:border-white/15 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-700'
             }`}
           >
             {panelExpanded ? (
@@ -1202,12 +1202,12 @@ export function LocalExcelImportSection({
       <div
         className={`rounded-xl border px-4 py-3 space-y-2.5 ${
           coverageSummary.missingRanges.length > 0
-            ? 'border-amber-300 bg-amber-50/75 text-amber-950'
+            ? 'border-amber-300 bg-amber-50/75 text-amber-950 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-100'
             : coverageSummary.isUpToDate
-              ? 'border-emerald-200 bg-emerald-50/70 text-emerald-950'
+              ? 'border-emerald-200 bg-emerald-50/70 text-emerald-950 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-100'
               : variant === 'glass'
                 ? 'border-border bg-surface/65 text-ink'
-                : 'border-slate-200 bg-slate-50/75 text-slate-800'
+                : 'border-slate-200 bg-slate-50/75 text-slate-800 dark:border-white/10 dark:bg-zinc-800/60 dark:text-zinc-100'
         }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1215,14 +1215,14 @@ export function LocalExcelImportSection({
             <CalendarDays
               className={`h-4 w-4 shrink-0 ${
                 coverageSummary.missingRanges.length > 0
-                  ? 'text-amber-600'
+                  ? 'text-amber-600 dark:text-amber-400'
                   : coverageSummary.isUpToDate
-                    ? 'text-emerald-600'
-                    : 'text-slate-500'
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-slate-500 dark:text-zinc-400'
               }`}
             />
             <span className="font-bold">Cobertura de Importação ({tabName})</span>
-            <span className="rounded border border-black/10 bg-white/80 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-700">
+            <span className="rounded border border-black/10 dark:border-white/15 bg-white/80 dark:bg-zinc-900/70 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-700 dark:text-zinc-200">
               {getImportCoverageDateBasisLabel(tabKey)}
             </span>
             <span className="text-[11px] font-medium">
@@ -1232,7 +1232,7 @@ export function LocalExcelImportSection({
               </strong>
             </span>
             {coverageSummary.isUpToDate && (
-              <span className="inline-flex items-center gap-1 rounded border border-emerald-300 bg-emerald-100/90 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+              <span className="inline-flex items-center gap-1 rounded border border-emerald-300 dark:border-emerald-500/35 bg-emerald-100/90 dark:bg-emerald-500/20 px-2 py-0.5 text-[11px] font-bold text-emerald-800 dark:text-emerald-200">
                 <CheckCircle2 className="h-3 w-3" />
                 Cobertura em dia (escala 5x2)
               </span>
@@ -1242,7 +1242,7 @@ export function LocalExcelImportSection({
           <button
             type="button"
             onClick={() => setHistoryExpanded((prev) => !prev)}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-black/10 bg-white/85 px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:bg-white"
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-black/10 dark:border-white/15 bg-white/85 dark:bg-zinc-800 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-zinc-200 transition-colors hover:bg-white dark:hover:bg-zinc-700"
           >
             <History className="h-3 w-3" />
             Histórico ({importHistory.length})
@@ -1263,10 +1263,10 @@ export function LocalExcelImportSection({
               return (
                 <div
                   key={key}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200/90 bg-white/90 px-3 py-2 text-xs"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200/90 dark:border-amber-500/30 bg-white/90 dark:bg-zinc-900/70 px-3 py-2 text-xs"
                 >
-                  <div className="flex flex-wrap items-center gap-2 text-amber-950">
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                  <div className="flex flex-wrap items-center gap-2 text-amber-950 dark:text-amber-100">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
                     <span>
                       <strong>Faltam importar:</strong>{' '}
                       <span className="font-mono font-bold tabular-nums">{label}</span>
@@ -1302,22 +1302,22 @@ export function LocalExcelImportSection({
             Base limpa. Ao importar uma planilha, confirme o período coberto para retomar o controle de dias úteis (5x2).
           </p>
         ) : (
-          <p className="text-[11px] text-emerald-900/90">
+          <p className="text-[11px] text-emerald-900/90 dark:text-emerald-200/90">
             Nenhum dia útil (seg–sex) sem importação até hoje ({formatIsoDateBR(coverageSummary.todayIso)}).
           </p>
         )}
 
         {historyExpanded && (
-          <div className="mt-2 overflow-x-auto rounded-lg border border-black/10 bg-white">
+          <div className="mt-2 overflow-x-auto rounded-lg border border-black/10 dark:border-white/10 bg-white dark:bg-zinc-900">
             {importHistory.length === 0 ? (
-              <div className="px-3.5 py-3 text-[11px] text-slate-500">
+              <div className="px-3.5 py-3 text-[11px] text-slate-500 dark:text-zinc-400">
                 {coverageSummary.baselineCoveredThrough
                   ? `Base histórica considerada coberta até ${formatIsoDateBR(coverageSummary.baselineCoveredThrough)}. As próximas importações aparecerão aqui com arquivo, período, linhas e O.S. distintas.`
                   : 'Nenhum registro de importação salvo ainda.'}
               </div>
             ) : (
-              <table className="w-full min-w-[680px] text-left text-[11px] text-slate-700">
-                <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-bold uppercase tracking-wide text-slate-500">
+              <table className="w-full min-w-[680px] text-left text-[11px] text-slate-700 dark:text-zinc-200">
+                <thead className="border-b border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-zinc-800/70 text-[10px] font-bold uppercase tracking-wide text-slate-500 dark:text-zinc-400">
                   <tr>
                     <th className="px-3 py-2">Período coberto</th>
                     <th className="px-3 py-2">Importado em</th>
@@ -1327,10 +1327,10 @@ export function LocalExcelImportSection({
                     <th className="px-3 py-2">Por</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-100 dark:divide-white/5">
                   {importHistory.map((entry) => (
-                    <tr key={entry.id} className="hover:bg-slate-50/80">
-                      <td className="px-3 py-2 font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                    <tr key={entry.id} className="hover:bg-slate-50/80 dark:hover:bg-zinc-800/40">
+                      <td className="px-3 py-2 font-mono font-semibold tabular-nums text-slate-900 dark:text-white whitespace-nowrap">
                         {formatCoverageRangeBR({
                           start: entry.periodStart,
                           end: entry.periodEnd,
@@ -1461,15 +1461,15 @@ export function LocalExcelImportSection({
 
       {progress && (<div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{[{ id: 'exportando', label: '1. Exportando do Microwork', fases: ['reading', 'parsing'] }, { id: 'importando', label: '2. Importando o arquivo', fases: ['parsing', 'uploading'] }, { id: 'mesclando', label: '3. Mesclando os dados', fases: ['merging', 'uploading'] }, { id: 'salvo', label: '4. Salvo no Firebase', fases: ['done'] }].map((etapa) => { const ordem = ['reading', 'parsing', 'merging', 'uploading', 'done']; const atual = ordem.indexOf(progress.phase); const minha = Math.max(...etapa.fases.map((f) => ordem.indexOf(f))); const feita = progress.phase === 'done' || atual > minha; const ativa = !feita && etapa.fases.includes(progress.phase); return (<div key={etapa.id} className={feita ? 'rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800' : ativa ? 'rounded-xl border border-[#C8102E]/40 bg-red-50 px-3 py-2 text-xs font-bold text-[#C8102E] shadow-sm' : 'rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-400'}><span className="mr-1">{feita ? '✓' : ativa ? '●' : '○'}</span>{etapa.label}{ativa ? <span className="block pt-0.5 font-mono text-[11px]">{progress.percent}%</span> : null}</div>); })}</div>)}{/* Barra de progresso para arquivos grandes */}
       {progress && (
-        <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 space-y-1.5">
-          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-800">
+        <div className="rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-zinc-800/60 px-4 py-3 space-y-1.5">
+          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-800 dark:text-zinc-100">
             <span className="flex items-center gap-1.5">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C8102E]" />
               {progress.message}
             </span>
             <span className="font-mono tabular-nums text-[11px]">{progress.percent}%</span>
           </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-zinc-700">
             <div
               className="h-full rounded-full bg-[#C8102E] transition-all duration-200"
               style={{ width: `${Math.max(4, Math.min(100, progress.percent))}%` }}
@@ -1480,20 +1480,20 @@ export function LocalExcelImportSection({
 
       {/* Relatório da última importação */}
       {displayReport && (
-        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-slate-50/80 px-3.5 py-2 text-[11px] font-semibold text-slate-700 tabular-nums">
-          <span className="text-slate-500 uppercase tracking-wide text-[10px]">
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50/80 dark:bg-zinc-800/60 px-3.5 py-2 text-[11px] font-semibold text-slate-700 dark:text-zinc-200 tabular-nums">
+          <span className="text-slate-500 dark:text-zinc-400 uppercase tracking-wide text-[10px]">
             Último relatório:
           </span>
-          <span className="text-emerald-700">
+          <span className="text-emerald-700 dark:text-emerald-400">
             Importadas: <strong>{displayReport.addedCount}</strong>
           </span>
-          <span className="text-sky-700">
+          <span className="text-sky-700 dark:text-sky-400">
             Atualizadas: <strong>{displayReport.updatedCount}</strong>
           </span>
-          <span className="text-slate-600">
+          <span className="text-slate-600 dark:text-zinc-300">
             Duplicadas ignoradas: <strong>{displayReport.duplicateCount}</strong>
           </span>
-          <span className={displayReport.errorCount > 0 ? 'text-red-700' : 'text-slate-500'}>
+          <span className={displayReport.errorCount > 0 ? 'text-red-700 dark:text-red-400' : 'text-slate-500 dark:text-zinc-400'}>
             Erros: <strong>{displayReport.errorCount}</strong>
           </span>
         </div>
@@ -1751,7 +1751,7 @@ export function LocalExcelImportSection({
       {!hydrated ? (
         <div
           className={`rounded-lg border border-dashed px-4 py-8 text-center text-xs ${labelTextClass} ${
-            variant === 'glass' ? 'border-border' : 'border-slate-200'
+            variant === 'glass' ? 'border-border' : 'border-slate-200 dark:border-white/10'
           }`}
         >
           Sincronizando dados compartilhados do Firebase...
@@ -1762,10 +1762,10 @@ export function LocalExcelImportSection({
             className={`rounded-lg border border-dashed px-4 py-8 text-center ${
               variant === 'glass'
                 ? 'border-amber-300/70 bg-amber-50/40'
-                : 'border-amber-300 bg-amber-50/50'
+                : 'border-amber-300 bg-amber-50/50 dark:border-amber-500/35 dark:bg-amber-500/10'
             }`}
           >
-            <AlertTriangle className="mx-auto h-8 w-8 text-amber-600" />
+            <AlertTriangle className="mx-auto h-8 w-8 text-amber-600 dark:text-amber-400" />
             <p className={`mt-2 text-xs font-semibold ${valueTextClass}`}>
               A aba {tabName} possui{' '}
               {state.cloudMetaStats.totalRows.toLocaleString('pt-BR')} linha(s) salvas na nuvem, mas ainda não foi possível baixar a lista neste navegador.
@@ -1779,7 +1779,7 @@ export function LocalExcelImportSection({
             className={`rounded-lg border border-dashed px-4 py-8 text-center ${
               variant === 'glass'
                 ? 'border-border bg-surface/40'
-                : 'border-slate-200 bg-slate-50/50'
+                : 'border-slate-200 bg-slate-50/50 dark:border-white/10 dark:bg-zinc-800/40'
             }`}
           >
             <FileSpreadsheet className={`mx-auto h-8 w-8 opacity-40 ${labelTextClass}`} />
@@ -1812,7 +1812,7 @@ export function LocalExcelImportSection({
                   className={`h-9 w-full rounded-lg border pl-8 pr-8 text-xs focus:outline-none focus:ring-2 focus:ring-[#C8102E]/25 ${
                     variant === 'glass'
                       ? 'border-border bg-card text-ink placeholder:text-ink-muted focus:border-brand'
-                      : 'border-slate-200 bg-white text-slate-800 placeholder:text-slate-400 focus:border-[#C8102E]'
+                      : 'border-slate-200 dark:border-white/15 bg-white dark:bg-zinc-800 text-slate-800 dark:text-zinc-100 placeholder:text-slate-400 dark:placeholder:text-zinc-500 focus:border-[#C8102E]'
                   }`}
                 />
                 {searchQuery && (
@@ -1844,7 +1844,7 @@ export function LocalExcelImportSection({
                 className={`cursor-pointer rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
                   variant === 'glass'
                     ? 'border-border bg-card text-ink hover:bg-surface'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    : 'border-slate-200 dark:border-white/15 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-700'
                 }`}
               >
                 {tableExpanded
@@ -1858,7 +1858,7 @@ export function LocalExcelImportSection({
             <>
               <div
                 className={`overflow-x-auto rounded-lg border ${
-                  variant === 'glass' ? 'border-border bg-card/85' : 'border-slate-200 bg-white'
+                  variant === 'glass' ? 'border-border bg-card/85' : 'border-slate-200 dark:border-white/10 bg-white dark:bg-zinc-900'
                 }`}
               >
                 <table className="w-full border-collapse text-left text-xs">
@@ -1866,7 +1866,7 @@ export function LocalExcelImportSection({
                     className={
                       variant === 'glass'
                         ? 'border-b border-border bg-surface/80 text-ink-muted'
-                        : 'border-b border-slate-200 bg-slate-50 text-slate-600'
+                        : 'border-b border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-zinc-800/70 text-slate-600 dark:text-zinc-400'
                     }
                   >
                     <tr>
@@ -1886,7 +1886,7 @@ export function LocalExcelImportSection({
                     className={
                       variant === 'glass'
                         ? 'divide-y divide-border/60'
-                        : 'divide-y divide-slate-100'
+                        : 'divide-y divide-slate-100 dark:divide-white/5'
                     }
                   >
                     {pageRows.length === 0 ? (
@@ -1905,7 +1905,7 @@ export function LocalExcelImportSection({
                           className={
                             variant === 'glass'
                               ? 'transition-colors hover:bg-surface/40'
-                              : 'transition-colors hover:bg-slate-50/80'
+                              : 'transition-colors hover:bg-slate-50/80 dark:hover:bg-zinc-800/40'
                           }
                         >
                           {columns.map((col) => {
@@ -1964,7 +1964,7 @@ export function LocalExcelImportSection({
                       className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${
                         variant === 'glass'
                           ? 'border-border bg-card text-ink'
-                          : 'border-slate-200 bg-white text-slate-700'
+                          : 'border-slate-200 dark:border-white/15 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200'
                       }`}
                     >
                       <ChevronLeft className="h-3.5 w-3.5" />
@@ -1977,7 +1977,7 @@ export function LocalExcelImportSection({
                       className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${
                         variant === 'glass'
                           ? 'border-border bg-card text-ink'
-                          : 'border-slate-200 bg-white text-slate-700'
+                          : 'border-slate-200 dark:border-white/15 bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-200'
                       }`}
                     >
                       Próxima

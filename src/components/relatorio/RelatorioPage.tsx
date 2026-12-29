@@ -1496,7 +1496,7 @@ export function RelatorioPage({
               : undefined
           }
           onStateChange={handleImportStateChange}
-        titleSuffix="— Relatórios">
+        >
         <ProductSalesSection
           allStates={productStates}
           hydrated={productHydrated}
@@ -1750,11 +1750,6 @@ export function RelatorioPage({
             { label: "Mão de obra", value: summary.vendasMaoDeObra, display: formatCurrencyBRL(summary.vendasMaoDeObra), tone: "sky" },
             { label: "Mercadorias", value: summary.vendasMercadorias, display: formatCurrencyBRL(summary.vendasMercadorias), tone: "emerald" },
           ]}
-          extraMetric={{
-            label: "Ticket médio por O.S.",
-            value: formatCurrencyBRL(summary.ticketPorPassagem),
-            detail: "vendas gerais ÷ passagens",
-          }}
           emptyText="Sem vendas registradas neste período. Confira o período ou importe os dados para atualizar o resumo."
         />
 
@@ -2013,23 +2008,21 @@ export function RelatorioPage({
           />
         </section>
 
-        <section className="rounded-2xl border border-zinc-200 bg-white p-5 dark:border-white/10 dark:bg-zinc-900">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-bold text-zinc-900 dark:text-white">
-                Mapa de calor de passagens (dia × hora)
-              </h2>
-              <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-                Baseado apenas em horários reais de emissão/abertura presentes na planilha importada.
-              </p>
-            </div>
-            {passagensHeatmap.timed > 0 && (
+        {passagensHeatmap.timed > 0 && (
+          <section className="rounded-2xl border border-zinc-200 bg-white p-5 dark:border-white/10 dark:bg-zinc-900">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-zinc-900 dark:text-white">
+                  Mapa de calor de passagens (dia × hora)
+                </h2>
+                <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+                  Baseado apenas em horários reais de emissão/abertura presentes na planilha importada.
+                </p>
+              </div>
               <span className="text-xs font-semibold tabular-nums text-zinc-500 dark:text-zinc-400">
                 {passagensHeatmap.timed} registros com horário
               </span>
-            )}
-          </div>
-          {passagensHeatmap.timed > 0 ? (
+            </div>
             <div className="mt-4 grid grid-cols-[40px_repeat(4,1fr)] gap-1.5 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
               <span />
               {passagensHeatmap.bands.map(([, , label]) => (
@@ -2062,12 +2055,8 @@ export function RelatorioPage({
                 </React.Fragment>
               ))}
             </div>
-          ) : (
-            <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
-              Sem dado de hora nas passagens importadas neste período — nenhuma estimativa exibida.
-            </p>
-          )}
-        </section>
+          </section>
+        )}
 
         {/* Rankings de Consultor e Técnico (antes de Top Produtos) */}
         <section className="space-y-5">
