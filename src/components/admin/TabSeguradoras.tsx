@@ -115,6 +115,7 @@ import {
   countPendingSeguradoraLogos,
   createSeguradoraLogoSyncHandler,
   findLogoForInsurerName,
+  hintLogoNeedsDarkBackdrop,
   resolveCanonicalInsurerId,
   subscribeSeguradoraLogos,
   type LogosCloudStatus,
@@ -296,6 +297,29 @@ function getVistoriaBadgeClass(status: VistoriaComplementarStatus): string {
     return 'border-brand/30 bg-brand-soft text-brand-text';
   }
   return 'border-border bg-surface-neutral text-ink-muted';
+}
+
+/** Logo da seguradora/associacao no card da O.S.: usa o cadastro/vinculos do Gestor (findLogoForInsurerName). Sem logo, mostra iniciais + nome limpo; nunca outra marca. Quando a O.S. veio sem seguradora (Nao informada) mas o cliente e a propria associacao cadastrada, resolve pelo nome Microwork do cliente. */
+function InsurerLogoBadge({ insurerName, customerName, logosById }: { insurerName?: string; customerName?: string; logosById: Record<string, SeguradoraLogoRecord>; }) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const rawName = (insurerName || '').trim();
+  const lower = rawName.toLowerCase();
+  const isMissing = !rawName || lower.startsWith('não informad') || lower.startsWith('nao informad');
+  const record = !isMissing ? findLogoForInsurerName(rawName, logosById) : customerName ? findLogoForInsurerName(customerName, logosById) : undefined;
+  const displayName = record?.insurer_name || (isMissing ? 'Não informada' : rawName);
+  const logoUrl = record?.data_url || '';
+  useEffect(() => { setImgFailed(false); }, [logoUrl]);
+  const showLogo = !!logoUrl && !imgFailed;
+  const initials = displayName.split(' ').filter((w) => w.length > 2 && !['DE', 'DA', 'DO', 'E', 'S/A', 'SA'].includes(w.toUpperCase())).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || displayName.slice(0, 2).toUpperCase();
+  const dark = showLogo && hintLogoNeedsDarkBackdrop(displayName);
+  return (
+    <span className="inline-flex min-w-0 items-center gap-2" title={displayName}>
+      <span className={'flex h-9 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border px-1 ' + (dark ? 'border-slate-700 bg-slate-900' : 'border-border bg-white')}>
+        {showLogo ? <img src={logoUrl} alt={'Logo ' + displayName} className="max-h-7 w-full object-contain" loading="lazy" onError={() => setImgFailed(true)} /> : <span className="text-[11px] font-extrabold tracking-wide text-ink-muted">{initials}</span>}
+      </span>
+      <span className="truncate">{displayName}</span>
+    </span>
+  );
 }
 
 export function TabSeguradoras({
@@ -1718,7 +1742,7 @@ export function TabSeguradoras({
       customer_name: order.customer_name,
       whatsapp: order.whatsapp,
       insurer_name: order.insurer_name,
-      insurer_type: sanitizeInsurerEntityType(order.insurer_type, order.insurer_name),
+      insurer_type: sanitizeInsurerEntityType(order.insurer_type, order.insurer_name && !order.insurer_name.toLowerCase().startsWith('não informad') && !order.insurer_name.toLowerCase().startsWith('nao informad') ? order.insurer_name : order.customer_name),
       consultant_username: order.consultant_username,
       consultant_name: order.consultant_name,
       status: order.status,
@@ -3499,15 +3523,14 @@ export function TabSeguradoras({
                         {order.bike_model && (
                           <span className="text-ink-muted">{order.bike_model}</span>
                         )}
-                        <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
-                          <Building2 className="h-3.5 w-3.5 text-brand-text" />
-                          <span>{order.insurer_name}</span>
+                        <span className="inline-flex min-w-0 items-center gap-2 font-semibold text-ink">
+                          <InsurerLogoBadge insurerName={order.insurer_name} customerName={order.customer_name} logosById={logosById} />
                           <span
                             className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${getEntityTypeBadgeClass(
-                              sanitizeInsurerEntityType(order.insurer_type, order.insurer_name)
+                              sanitizeInsurerEntityType(order.insurer_type, order.insurer_name && !order.insurer_name.toLowerCase().startsWith('não informad') && !order.insurer_name.toLowerCase().startsWith('nao informad') ? order.insurer_name : order.customer_name)
                             )}`}
                           >
-                            {sanitizeInsurerEntityType(order.insurer_type, order.insurer_name)}
+                            {sanitizeInsurerEntityType(order.insurer_type, order.insurer_name && !order.insurer_name.toLowerCase().startsWith('não informad') && !order.insurer_name.toLowerCase().startsWith('nao informad') ? order.insurer_name : order.customer_name)}
                           </span>
                         </span>
                         {(() => {
