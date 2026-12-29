@@ -305,7 +305,7 @@ function InsurerLogoBadge({ insurerName, customerName, logosById }: { insurerNam
   const rawName = typeof insurerName === 'string' ? insurerName.trim() : '';
   const lower = rawName.toLowerCase();
   const isMissing = !rawName || lower.startsWith('não informad') || lower.startsWith('nao informad');
-  const record = !isMissing ? findLogoForInsurerName(rawName, logosById) : customerName ? findLogoForInsurerName(typeof customerName === 'string' ? customerName : '', logosById) : undefined;
+  const record = !isMissing ? findLogoForInsurerName(logosById, rawName) : customerName ? findLogoForInsurerName(logosById, typeof customerName === 'string' ? customerName : '') : undefined;
   const displayName = (typeof record?.insurer_name === 'string' && record.insurer_name.trim()) || (isMissing ? 'Não informada' : rawName);
   const logoUrl = record?.data_url || '';
   useEffect(() => { setImgFailed(false); }, [logoUrl]);
