@@ -265,8 +265,8 @@ export default function ComissoesBonificacoesSection({
   const aliases: string[] = consultantScope?.normalizedAliases || [];
   const inScope = (name: string) =>
     !restricted ||
-    aliases.some((a) => sameConsultor(name, a)) ||
-    sameConsultor(name, consultantScope?.consultantName || '');
+    aliases.some((a) => sameConsultorName(name, a)) ||
+    sameConsultorName(name, consultantScope?.consultantName || '');
 
   useEffect(() => {
     let active = true;
@@ -405,7 +405,7 @@ export default function ComissoesBonificacoesSection({
     const exact = mapInfo.byAlias.get(norm);
     if (exact) return exact;
     const matches = mapInfo.groups.filter((g) =>
-      g.aliases.some((alias) => sameConsultor(alias, norm))
+      g.aliases.some((alias) => sameConsultorName(alias, norm))
     );
     return matches.length === 1 ? matches[0] : null;
   };
@@ -567,8 +567,8 @@ export default function ComissoesBonificacoesSection({
             );
           }
           return (
-            sameConsultor(pName, consultor) ||
-            groupAliases.some((a) => sameConsultor(pName, a))
+            sameConsultorName(pName, consultor) ||
+            groupAliases.some((a) => sameConsultorName(pName, a))
           );
         })
         .reduce((s, p) => s + Number(p.quantity || 0), 0);
@@ -592,8 +592,8 @@ export default function ComissoesBonificacoesSection({
             const c = resolveCanonicalFrom(canonicalTecnicoMap, tName);
             if (c) return c.key === tecnicoKey;
             return (
-              sameConsultor(tName, tecnicoLabel) ||
-              groupAliases.some((a) => sameConsultor(tName, a))
+              sameConsultorName(tName, tecnicoLabel) ||
+              groupAliases.some((a) => sameConsultorName(tName, a))
             );
           });
           if (matchesThisTec) qtd += pQtd / share;
@@ -618,13 +618,13 @@ export default function ComissoesBonificacoesSection({
     const bp = bonusProdutoConsultor(c.consultor, c.aliases);
     const extra =
       (extraPneus.vencedor &&
-      (sameConsultor(extraPneus.vencedor, c.consultor) ||
-        c.aliases.some((a) => sameConsultor(extraPneus.vencedor!, a)))
+      (sameConsultorName(extraPneus.vencedor, c.consultor) ||
+        c.aliases.some((a) => sameConsultorName(extraPneus.vencedor!, a)))
         ? cfg.extraPneus.premio ?? 0
         : 0) +
       (extraAcess.vencedor &&
-      (sameConsultor(extraAcess.vencedor, c.consultor) ||
-        c.aliases.some((a) => sameConsultor(extraAcess.vencedor!, a)))
+      (sameConsultorName(extraAcess.vencedor, c.consultor) ||
+        c.aliases.some((a) => sameConsultorName(extraAcess.vencedor!, a)))
         ? cfg.extraAcessorios.premio ?? 0
         : 0);
     return {
@@ -640,7 +640,7 @@ export default function ComissoesBonificacoesSection({
         c.aliases
       ),
       bp,
-      bonificacaoExtraPneus: extraPneus.vencedor && (sameConsultor(extraPneus.vencedor, c.consultor) || c.aliases.some((a) => sameConsultor(extraPneus.vencedor!, a))) ? cfg.extraPneus.premio ?? 0 : 0, bonificacaoExtraAcessorios: extraAcess.vencedor && (sameConsultor(extraAcess.vencedor, c.consultor) || c.aliases.some((a) => sameConsultor(extraAcess.vencedor!, a))) ? cfg.extraAcessorios.premio ?? 0 : 0, isPrimary: c.isPrimary,
+      bonificacaoExtraPneus: extraPneus.vencedor && (sameConsultorName(extraPneus.vencedor, c.consultor) || c.aliases.some((a) => sameConsultorName(extraPneus.vencedor!, a))) ? cfg.extraPneus.premio ?? 0 : 0, bonificacaoExtraAcessorios: extraAcess.vencedor && (sameConsultorName(extraAcess.vencedor, c.consultor) || c.aliases.some((a) => sameConsultorName(extraAcess.vencedor!, a))) ? cfg.extraAcessorios.premio ?? 0 : 0, isPrimary: c.isPrimary,
     };
   });
 
@@ -669,7 +669,7 @@ export default function ComissoesBonificacoesSection({
       ? linhasConsultores
       : linhasConsultores.filter((l) => l.isPrimary);
 
-  const mesBaseDash = filters.mes && /^\d{4}-\d{2}$/.test(filters.mes) ? filters.mes : new Date().toISOString().slice(0, 7); const mesesDashboard = Array.from({ length: 6 }, (_, i) => { const [yy, mm] = mesBaseDash.split('-').map(Number); const d = new Date(yy, mm - 1 - (5 - i), 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }); const mesDeData = (s: any) => { const t = String(s || ''); const iso = t.match(/^(\d{4})-(\d{2})/); if (iso) return `${iso[1]}-${iso[2]}`; const br = t.match(/^(\d{2})\/(\d{2})\/(\d{4})/); return br ? `${br[3]}-${br[2]}` : ''; }; const dashboard6 = mesesDashboard.map((mes) => { const osMes = osRows.filter((o: any) => mesDeData(o.fechamento || o.dataFechamento || o.emissao || o.dateIso) === mes); const prodMes = productRecords.filter((p: any) => mesDeData(p.dateIso || p.data) === mes); const temDado = osMes.length > 0 || prodMes.length > 0; const extraPneusMes = rankingExtra(prodMes, cfg.extraPneus); const extraAcessMes = rankingExtra(prodMes, cfg.extraAcessorios); const porConsultor = consultoresVisiveis.map((l) => { const nome = l.consultor; const os = osMes.filter((o: any) => sameConsultor(o.consultor || o.vendedor || '', nome)); const pecas = os.reduce((s: number, o: any) => s + Number(o.totalMercadoria ?? o.pecas ?? 0), 0); const maoObra = os.reduce((s: number, o: any) => s + Number(o.totalServico ?? o.maoObra ?? 0), 0); const bpMes = cfg.bonificacoes.reduce((s: number, b: any) => s + prodMes.filter((p: any) => String(p.codigo) === String(b.codigo) && sameConsultor(p.consultor || '', nome)).reduce((ss: number, p: any) => ss + Number(p.quantidade ?? p.qtd ?? 0), 0) * (b.valor ?? 0), 0); const extraMes = (extraPneusMes.vencedor && sameConsultor(extraPneusMes.vencedor, nome) ? cfg.extraPneus.premio ?? 0 : 0) + (extraAcessMes.vencedor && sameConsultor(extraAcessMes.vencedor, nome) ? cfg.extraAcessorios.premio ?? 0 : 0); const linha: any = calcularLinha({ consultor: nome, pecas, maoObra, bonificacaoProdutos: bpMes, bonificacaoExtra: extraMes } as any, cfg, [] as any); return { nome, pecas, maoObra, comissao: (linha.pecasCalc?.valorComissao || 0) + (linha.maoObraCalc?.valorComissao || 0), bonificacao: bpMes + extraMes, dsr: linha.dsr || 0, total: linha.total || 0 }; }); const total = porConsultor.reduce((acc: any, c: any) => ({ pecas: acc.pecas + c.pecas, maoObra: acc.maoObra + c.maoObra, comissao: acc.comissao + c.comissao, bonificacao: acc.bonificacao + c.bonificacao, dsr: acc.dsr + c.dsr, total: acc.total + c.total }), { pecas: 0, maoObra: 0, comissao: 0, bonificacao: 0, dsr: 0, total: 0 }); return { mes, temDado, porConsultor, total }; }); const maxDashTotal = Math.max(1, ...dashboard6.map((d) => d.total.total)); const RankingCard = ({
+  const mesBaseDash = filters.mes && /^\d{4}-\d{2}$/.test(filters.mes) ? filters.mes : new Date().toISOString().slice(0, 7); const mesesDashboard = Array.from({ length: 6 }, (_, i) => { const [yy, mm] = mesBaseDash.split('-').map(Number); const d = new Date(yy, mm - 1 - (5 - i), 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }); const mesDeData = (s: any) => { const t = String(s || ''); const iso = t.match(/^(\d{4})-(\d{2})/); if (iso) return `${iso[1]}-${iso[2]}`; const br = t.match(/^(\d{2})\/(\d{2})\/(\d{4})/); return br ? `${br[3]}-${br[2]}` : ''; }; const dashboard6 = mesesDashboard.map((mes) => { const osMes = osRows.filter((o: any) => mesDeData(o.fechamento || o.dataFechamento || o.emissao || o.dateIso) === mes); const prodMes = productRecords.filter((p: any) => mesDeData(p.dateIso || p.data) === mes); const temDado = osMes.length > 0 || prodMes.length > 0; const vendasExtraMes = (extraCfg: any) => consultoresVisiveis.map((l) => ({ consultor: l.consultor, valor: prodMes.filter((p: any) => (extraCfg.codigos || []).map((c: string) => normalizeCode(c)).includes(normalizeCode(p.productCode)) && sameConsultorName(p.consultant || '', l.consultor)).reduce((s: number, p: any) => s + Number(p.totalValue || 0), 0) })); const extraPneusMes = rankingExtra(vendasExtraMes(cfg.extraPneus), cfg.extraPneus); const extraAcessMes = rankingExtra(vendasExtraMes(cfg.extraAcessorios), cfg.extraAcessorios); const porConsultor = consultoresVisiveis.map((l) => { const nome = l.consultor; const os = osMes.filter((o: any) => sameConsultorName(o.consultor || o.vendedor || '', nome)); const pecas = os.reduce((s: number, o: any) => s + Number(o.totalMercadoria ?? o.pecas ?? 0), 0); const maoObra = os.reduce((s: number, o: any) => s + Number(o.totalServico ?? o.maoObra ?? 0), 0); const bpMes = effectiveBonificacoes.reduce((s: number, b: any) => s + prodMes.filter((p: any) => normalizeCode(p.productCode) === normalizeCode(b.codigo) && sameConsultorName(p.consultant || '', nome)).reduce((ss: number, p: any) => ss + Number(p.quantity ?? 0), 0) * (b.valor ?? 0), 0); const extraMes = (extraPneusMes.vencedor && sameConsultorName(extraPneusMes.vencedor, nome) ? cfg.extraPneus.premio ?? 0 : 0) + (extraAcessMes.vencedor && sameConsultorName(extraAcessMes.vencedor, nome) ? cfg.extraAcessorios.premio ?? 0 : 0); const linha: any = calcularLinha({ consultor: nome, pecas, maoObra, bonificacaoProdutos: bpMes, bonificacaoExtra: extraMes } as any, cfg, [] as any); return { nome, pecas, maoObra, comissao: (linha.pecasCalc?.valorComissao || 0) + (linha.maoObraCalc?.valorComissao || 0), bonificacao: bpMes + extraMes, dsr: linha.dsr || 0, total: linha.total || 0 }; }); const total = porConsultor.reduce((acc: any, c: any) => ({ pecas: acc.pecas + c.pecas, maoObra: acc.maoObra + c.maoObra, comissao: acc.comissao + c.comissao, bonificacao: acc.bonificacao + c.bonificacao, dsr: acc.dsr + c.dsr, total: acc.total + c.total }), { pecas: 0, maoObra: 0, comissao: 0, bonificacao: 0, dsr: 0, total: 0 }); return { mes, temDado, porConsultor, total }; }); const maxDashTotal = Math.max(1, ...dashboard6.map((d) => d.total.total)); const RankingCard = ({
     titulo,
     dados,
     extra,
