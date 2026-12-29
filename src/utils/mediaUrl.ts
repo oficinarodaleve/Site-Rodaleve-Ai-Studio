@@ -232,7 +232,7 @@ export function resolveOffRoadModelLocalImage(
 ): string | null {
   const current = String(currentImageUrl || '').trim();
   // Never overwrite a manual upload or custom non-Honda URL already saved by the user.
-  if (current && !isBrokenHondaHotlink(current) && !current.includes('moto_')) return null;
+  void current; // Local transparent catalog photo always wins over stored uploads/hotlinks.
   const compact = String(modelName || '')
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
