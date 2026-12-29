@@ -393,3 +393,9 @@ export function scopeRelatorioPayloadForConsultant<T extends RelatorioPayloadSco
   };
 }
 
+
+export const DEFAULT_CONSULTANT_PAIRS = [["LAZARO","VICTOR"],["KAILANE","ALMEIDA"],["ANA","CAROLINE"],["RAFAEL","SERTAO"]] as const;
+export function isDefaultConsultantName(name?: string | null): boolean {
+  const tokens = new Set(normalizeConsultantMatchKey(String(name || "")).split(" ").filter(Boolean));
+  return DEFAULT_CONSULTANT_PAIRS.some(([a, b]) => tokens.has(a) && tokens.has(b));
+}
