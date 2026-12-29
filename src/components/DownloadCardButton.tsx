@@ -32,7 +32,7 @@ export default function DownloadCardButton({ targetId, modelName, revisionLabel,
   };
   return (
     <div data-html2canvas-ignore="true" className={wrapperClassName}>
-      <button type="button" onClick={handleDownload} disabled={generating} className="flex h-full min-h-14 w-full items-center justify-center gap-2 border border-brand/40 bg-gradient-to-r from-brand/15 via-white to-brand/10 px-3 py-3 text-center text-xs font-extrabold uppercase leading-tight tracking-wider text-brand-text shadow-sm transition hover:border-brand hover:bg-brand/10 disabled:cursor-wait disabled:opacity-70">
+      <button type="button" onClick={handleDownload} disabled={generating} className="flex h-full min-h-14 w-full items-center justify-center gap-2 border border-brand/20 bg-white/40 px-3 py-3 text-center text-xs font-semibold uppercase leading-tight tracking-wider text-brand-text/70 backdrop-blur-sm transition hover:border-brand/40 hover:bg-white/70 hover:text-brand-text disabled:cursor-wait disabled:opacity-70">
         <Download size={16} className="shrink-0" />
         <span>{generating ? 'Gerando imagem...' : label}</span>
       </button>
