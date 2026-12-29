@@ -1440,7 +1440,7 @@ export function RelatorioPage({
       {/* Conteúdo Principal */}
       <main className="flex-1 w-full max-w-none lg:max-w-[1440px] mx-auto px-2 sm:px-6 py-3 sm:py-6 space-y-4 sm:space-y-6 min-w-0">
         <nav aria-label="Relatórios" className="flex flex-wrap gap-2 rounded-2xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-900 p-2">
-          {([['relatorios', 'Relatórios'], ['comissoes', 'Comissões, Bonificações e Metas'], ['os-aberto', 'O.S. em Aberto'], ...(boxContent ? [['box', 'Box']] : []), ...(seguradorasContent ? [['seguradoras', 'Seguradoras']] : [])] as const).map(([key, label]) => (
+          {([['relatorios', 'Relatórios'], ['reuniao', 'Relatório da Reunião'], ['comissoes', 'Comissões, Bonificações e Metas'], ['os-aberto', 'O.S. em Aberto'], ...(boxContent ? [['box', 'Box']] : []), ...(seguradorasContent ? [['seguradoras', 'Seguradoras']] : [])] as const).map(([key, label]) => (
             <button key={key} type="button" onClick={() => setActiveRelatorioTab(key)} aria-pressed={activeRelatorioTab === key} className={activeRelatorioTab === key ? 'rounded-xl bg-[#C8102E] px-4 py-2.5 font-bold text-white' : 'rounded-xl px-4 py-2.5 font-bold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'}>{label}</button>
           ))}
         </nav>
