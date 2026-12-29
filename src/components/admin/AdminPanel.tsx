@@ -1649,7 +1649,7 @@ export function AdminPanel({
               onReset={() => void loadBootstrapForUser(user)}
             >
             <React.Fragment key={restoreVersion}>
-              {effectiveTab === 'geral' && (<TabGeral user={user} onNavigate={(t) => setActiveTab(t)} />)} {!isConsultant && effectiveTab === 'revisoes' && (
+              {effectiveTab === 'geral' && (<TabGeral user={user} onNavigate={(t: GestorTab) => setActiveTab(t)} />)} {!isConsultant && effectiveTab === 'revisoes' && (
                 <TabRevisions
                   models={adminData.models}
                   revisionTabs={adminData.revision_tabs}
