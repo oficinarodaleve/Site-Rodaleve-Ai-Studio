@@ -31,7 +31,7 @@ jobs:
             slug=$(basename "$src" .src)
             convert "$src" -auto-orient -resize '860x550' -background white -gravity center -extent 860x550 -alpha on -channel RGBA -fuzz 32% -fill none -draw 'color 0,0 floodfill' -draw 'color 859,0 floodfill' -draw 'color 0,549 floodfill' -draw 'color 859,549 floodfill' -strip -quality 92 "public/images/motos/$slug.webp"
             echo "$slug $(identify -format '%wx%h opaque=%[opaque]' "public/images/motos/$slug.webp")"
-            test "$(identify -format '%[opaque]' "public/images/motos/$slug.webp")" = "false"
+            test "$(identify -format '%[opaque]' "public/images/motos/$slug.webp")" = "False"
           done
       - name: Point code at local photos
         run: |
