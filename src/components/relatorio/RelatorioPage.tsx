@@ -106,7 +106,8 @@ export interface RelatorioPageProps {
   seoConfig?: PanelPageSeoConfig | null;
   onNavigate: (path: string) => void;
   onPanelAuthExpired?: () => void;
-  onLogoutPanel?: () => void;
+  onLogoutPanel?: () => void; boxContent?: any; seguradorasContent?: any; initialTab?: 'relatorios' | 'comissoes' | 'os-aberto' | 'box' | 'seguradoras';
+  
 }
 
 const DEFAULT_RODALEVE_LOGO_SRC = "/rodaleve-gestor-logo.svg";
@@ -316,7 +317,7 @@ export function RelatorioPage({
   authUser,
   seoConfig,
   onNavigate,
-  onLogoutPanel,
+  onLogoutPanel, boxContent, seguradorasContent, initialTab,
 }: RelatorioPageProps) {
   const [effectiveAuthUser, setEffectiveAuthUser] = useState<AdminUser | null>(authUser ?? null);
   useEffect(() => {
@@ -359,7 +360,7 @@ export function RelatorioPage({
     title: string;
     message: string;
   } | null>(null);
-  const [activeRelatorioTab, setActiveRelatorioTab] = useState<'relatorios' | 'comissoes' | 'os-aberto'>('relatorios');
+  const [activeRelatorioTab, setActiveRelatorioTab] = useState<'relatorios' | 'comissoes' | 'os-aberto' | 'box' | 'seguradoras'>(initialTab && ((initialTab !== 'box' || boxContent) && (initialTab !== 'seguradoras' || seguradorasContent)) ? initialTab : 'relatorios');
   const [consultorRankSort, setConsultorRankSort] = useState<RankingSortMetric>('passagens'); const [showAllConsultantsRanking, setShowAllConsultantsRanking] = useState(false);
   const [tecnicoRankSort, setTecnicoRankSort] = useState<RankingSortMetric>('passagens');
   const [topProdutosExpanded, setTopProdutosExpanded] = useState(false);
@@ -1302,7 +1303,7 @@ export function RelatorioPage({
               Voltar para o Site (Tabela de Revisões)
             </a>
             <a
-              href="/box"
+              href="/relatorio?aba=box" style={{ display: 'none' }}
               onClick={(e) => {
                 e.preventDefault();
                 onNavigate("/box");
@@ -1322,7 +1323,7 @@ export function RelatorioPage({
               Relatório
             </a>
             <a
-              href="/seguradoras"
+              href="/relatorio?aba=seguradoras" style={{ display: 'none' }}
               onClick={(e) => {
                 e.preventDefault();
                 onNavigate("/seguradoras");
@@ -1439,11 +1440,11 @@ export function RelatorioPage({
       {/* Conteúdo Principal */}
       <main className="flex-1 w-full max-w-none lg:max-w-[1440px] mx-auto px-2 sm:px-6 py-3 sm:py-6 space-y-4 sm:space-y-6 min-w-0">
         <nav aria-label="Relatórios" className="flex flex-wrap gap-2 rounded-2xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-900 p-2">
-          {([['relatorios', 'Relatórios'], ['comissoes', 'Comissões, Bonificações e Metas'], ['os-aberto', 'O.S. em Aberto']] as const).map(([key, label]) => (
+          {([['relatorios', 'Relatórios'], ['comissoes', 'Comissões, Bonificações e Metas'], ['os-aberto', 'O.S. em Aberto'], ...(boxContent ? [['box', 'Box']] : []), ...(seguradorasContent ? [['seguradoras', 'Seguradoras']] : [])] as const).map(([key, label]) => (
             <button key={key} type="button" onClick={() => setActiveRelatorioTab(key)} aria-pressed={activeRelatorioTab === key} className={activeRelatorioTab === key ? 'rounded-xl bg-[#C8102E] px-4 py-2.5 font-bold text-white' : 'rounded-xl px-4 py-2.5 font-bold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'}>{label}</button>
           ))}
         </nav>
-        <StaffFirebaseAuthCard
+        {(activeRelatorioTab === 'box' && boxContent) || (activeRelatorioTab === 'seguradoras' && seguradorasContent) ? (<div className="relatorio-embedded-tab"><style>{".relatorio-embedded-tab>div{min-height:0!important}.relatorio-embedded-tab>div>header{display:none!important}.relatorio-embedded-tab~*{display:none!important}"}</style>{activeRelatorioTab === 'box' ? boxContent : seguradorasContent}</div>) : null}<StaffFirebaseAuthCard
           variant="slate"
           currentUser={effectiveAuthUser}
           onAuthResolved={(resolvedUser) => {

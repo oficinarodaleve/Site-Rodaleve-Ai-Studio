@@ -1028,7 +1028,7 @@ export default function App() {
                 onBackToSite={() => navigate('/')}
               />
             ) : (
-              <RelatorioPage
+              <RelatorioPage initialTab={(new URLSearchParams(window.location.search).get('aba') as any) || undefined} boxContent={<BoxPage logoUrl={panelLogoUrl} authUser={authUser} seoConfig={panelModules?.box_seo || null} catalogModels={publicData?.models || []} onNavigate={navigate} onPanelAuthExpired={handlePanelAuthExpired} onLogoutPanel={handlePanelLogout} />} seguradorasContent={<SeguradorasPage user={authUser as any} logoUrl={panelLogoUrl} seoConfig={panelModules?.seguradoras_seo || null} onNavigate={navigate} onLogout={handlePanelLogout} onUserUpdated={setAuthUser} />}
                 logoUrl={panelLogoUrl}
                 authUser={authUser}
                 isAdminLoggedIn={isAdminLoggedIn}
