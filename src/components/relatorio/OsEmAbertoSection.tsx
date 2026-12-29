@@ -3,7 +3,7 @@ import { LocalExcelImportSection } from '../internal/LocalExcelImportSection';
 import { loadSharedTabImportState, subscribeSharedTabImport } from '../../utils/sharedSpreadsheetStore';
 import { adaptImportedRowsToBoxOrders } from '../../utils/localSpreadsheetAdapters';
 import { formatSpreadsheetDateBR } from '../../utils/localSpreadsheetImport';
-import { doesValueMatchConsultantAliases } from '../../utils/consultantScope';
+import { doesValueMatchConsultantAliases, isDefaultConsultantName } from '../../utils/consultantScope';
 import {
   comissaoDaFaixa,
   getMetasDoConsultor,
@@ -40,7 +40,7 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
 }) {
   const [orders, setOrders] = useState<any[]>([]);
   const [cfg, setCfg] = useState<ComissoesConfig | null>(null);
-  const [info, setInfo] = useState(''); const [relatorioNumeros, setRelatorioNumeros] = useState<string[]>([]); const [periodoCopiado, setPeriodoCopiado] = useState(false); const [expandidos, setExpandidos] = useState<Record<string, boolean>>({}); const toggleExpandido = (nome: string) => setExpandidos((prev) => ({ ...prev, [nome]: !prev[nome] }));
+  const [info, setInfo] = useState(''); const [relatorioNumeros, setRelatorioNumeros] = useState<string[]>([]); const [periodoCopiado, setPeriodoCopiado] = useState(false); const [expandidos, setExpandidos] = useState<Record<string, boolean>>({}); const [showAllConsultantsOs, setShowAllConsultantsOs] = useState(false); const toggleExpandido = (nome: string) => setExpandidos((prev) => ({ ...prev, [nome]: !prev[nome] }));
 
   const reload = async () => {
     try {
@@ -303,7 +303,7 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
             </tr>
           </thead>
           <tbody>
-            {groupedByConsultor.flatMap(([nome, items]) => {
+            {groupedByConsultor.some(([n]) => !isDefaultConsultantName(n)) ? (<tr><td colSpan={12} className="px-4 py-2"><button type="button" onClick={() => setShowAllConsultantsOs((v) => !v)} className="rounded-full border border-red-600/40 px-3 py-1 text-xs font-semibold text-red-700 dark:text-red-300">{showAllConsultantsOs ? "Mostrar só os 4 consultores padrão" : "Mostrar todos os consultores"}</button></td></tr>) : null}{(showAllConsultantsOs ? groupedByConsultor : groupedByConsultor.filter(([n]) => isDefaultConsultantName(n))).flatMap(([nome, items]) => {
               const sumServico = items.reduce((s, o) => s + Number(o.totalServico || 0), 0);
               const sumMercadoria = items.reduce((s, o) => s + Number(o.totalMercadoria || 0), 0);
               const sumValor = items.reduce(
