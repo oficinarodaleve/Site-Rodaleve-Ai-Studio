@@ -2920,15 +2920,14 @@ export function TabSeguradoras({
                   </>
                 ) : (
                   <>
-                    Fonte: Planilha Excel/CSV compartilhada no Firebase (sem chamadas automáticas à API MicroWork).
                     {importState.lastImportedAt ? (
-                      <span className="ml-2 font-mono text-[11px] opacity-80">
-                        · Última atualização na nuvem: {formatDateTimePt(importState.lastImportedAt)}
+                      <span className="font-mono text-[11px] opacity-80">
+                        Última atualização na nuvem: {formatDateTimePt(importState.lastImportedAt)}
                         {importState.importedByName ? ` (${importState.importedByName})` : ''}
                       </span>
                     ) : firebaseSignedIn ? (
-                      <span className="ml-2 text-[11px] opacity-80">
-                        · Nenhuma planilha importada na nuvem ainda
+                      <span className="text-[11px] opacity-80">
+                        Nenhuma planilha importada na nuvem ainda
                       </span>
                     ) : null}
                   </>
@@ -3188,102 +3187,27 @@ export function TabSeguradoras({
         />
       )}
 
-      <PremiumDashboardSummary eyebrow="Seguradoras · Sinistros" title="Resumo das seguradoras" subtitle="OS abertas, pendências e vistorias do painel. Concluídas continuam ocultas por padrão." cards={[{ label: 'OS em aberto', value: kpis.openCount, detail: 'em atendimento ou aguardando etapas', tone: 'amber' }, { label: 'OS pendentes', value: kpis.pendingCount, detail: 'aguardando aprovação ou resposta', tone: 'red' }, { label: 'Vistoria solicitada', value: kpis.vistoriaSolicitadaCount, detail: 'complementar solicitada', tone: 'violet' }, { label: 'Vistoria autorizada', value: kpis.vistoriaAutorizadaCount, detail: 'complementar autorizada', tone: 'emerald' }]} chartTitle="OS por situação" bars={[{ label: 'Em aberto', value: kpis.openCount, tone: 'amber' }, { label: 'Pendentes', value: kpis.pendingCount, tone: 'red' }, { label: 'Vistoria solicitada', value: kpis.vistoriaSolicitadaCount, tone: 'violet' }, { label: 'Vistoria autorizada', value: kpis.vistoriaAutorizadaCount, tone: 'emerald' }, { label: 'Fechadas', value: kpis.closedCount, tone: 'sky' }]} emptyText="Sem OS de seguradora neste período." /> {/* 5 Cards de Resumo KPI (tabular-nums) */}
-      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-5">
-        <div className="glass-card rounded-2xl border p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
-              OS em Aberto
-            </span>
-            <Wrench className="h-4 w-4 text-brand-text" />
-          </div>
-          <p className="mt-2 font-display text-3xl font-extrabold text-ink tabular-nums">
-            {kpis.openCount}
-          </p>
-          <p className="mt-1 text-[11px] text-ink-muted">
-            Em atendimento ou aguardando peças/etapas
-          </p>
-        </div>
-
-        <div className="glass-card rounded-2xl border p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
-              OS Pendentes
-            </span>
-            <AlertTriangle className="h-4 w-4 text-amber-500" />
-          </div>
-          <p className="mt-2 font-display text-3xl font-extrabold text-ink tabular-nums">
-            {kpis.pendingCount}
-          </p>
-          <p className="mt-1 text-[11px] text-ink-muted">
-            Aguardando aprovação, resposta ou complemento
-          </p>
-        </div>
-
-        <div className="glass-card rounded-2xl border p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
-              Vistoria Complementar
-            </span>
-            <FileSearch className="h-4 w-4 text-amber-500" />
-          </div>
-          <div className="mt-2 flex items-baseline gap-3">
-            <div>
-              <span className="font-display text-2xl font-extrabold text-amber-600 dark:text-amber-300 tabular-nums">
-                {kpis.vistoriaSolicitadaCount}
-              </span>
-              <span className="ml-1 text-[11px] font-semibold text-ink-muted">
-                Solicitada(s)
-              </span>
-            </div>
-            <span className="text-border">·</span>
-            <div>
-              <span className="font-display text-2xl font-extrabold text-emerald-600 dark:text-emerald-300 tabular-nums">
-                {kpis.vistoriaAutorizadaCount}
-              </span>
-              <span className="ml-1 text-[11px] font-semibold text-ink-muted">
-                Autorizada(s)
-              </span>
-            </div>
-          </div>
-          <p className="mt-1 text-[11px] text-ink-muted tabular-nums">
-            {kpis.vistoriaAguardandoSolicitacaoCount} aguardando solicitação ·{' '}
-            {kpis.vistoriaNegadaCount} negada(s)
-          </p>
-        </div>
-
-        <div className="glass-card rounded-2xl border p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
-              OS Fechadas
-            </span>
-            <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-          </div>
-          <p className="mt-2 font-display text-3xl font-extrabold text-ink tabular-nums">
-            {kpis.closedCount}
-          </p>
-          <p className="mt-1 text-[11px] text-ink-muted tabular-nums">
-            Prontas para pagamento/retirada
-          </p>
-        </div>
-
-        <div className="glass-card rounded-2xl border p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
-              OS Concluídas
-            </span>
-            <ShieldCheck className="h-4 w-4 text-sky-500" />
-          </div>
-          <p className="mt-2 font-display text-3xl font-extrabold text-sky-700 dark:text-sky-300 tabular-nums">
-            {kpis.completedCount}
-          </p>
-          <p className="mt-1 text-[11px] text-ink-muted tabular-nums">
-            {hiddenCompletedCount > 0
-              ? `Ocultas por padrão (${hiddenCompletedCount} no histórico)`
-              : `8/8 etapas · de ${kpis.total} OS no painel`}
-          </p>
-        </div>
-      </div>
+      <PremiumDashboardSummary
+        eyebrow="Seguradoras · Sinistros"
+        title="Resumo das seguradoras"
+        subtitle="OS abertas, pendências, vistorias, fechadas e concluídas do painel. Concluídas continuam ocultas por padrão."
+        cards={[
+          { label: 'OS em aberto', value: kpis.openCount, detail: 'em atendimento ou etapas', tone: 'amber' },
+          { label: 'OS pendentes', value: kpis.pendingCount, detail: 'aguardando aprovação', tone: 'red' },
+          { label: 'Vistoria solicitada', value: kpis.vistoriaSolicitadaCount, detail: 'complementar solicitada', tone: 'violet' },
+          { label: 'Vistoria autorizada', value: kpis.vistoriaAutorizadaCount, detail: 'complementar autorizada', tone: 'emerald' },
+          { label: 'OS fechadas', value: kpis.closedCount, detail: 'prontas p/ retirada', tone: 'sky' },
+          {
+            label: 'OS concluídas',
+            value: kpis.completedCount,
+            detail:
+              hiddenCompletedCount > 0
+                ? `${hiddenCompletedCount} ocultas no histórico`
+                : `de ${kpis.total} OS no painel`,
+            tone: 'slate',
+          },
+        ]}
+      />
 
       {/* Barra de Busca e Filtros */}
       <div className="glass-card rounded-2xl border p-4">

@@ -372,7 +372,10 @@ function resolveSoundSettings(
 export function normalizeAppearancePreferences(
   raw: Partial<AppearancePreferences> | null | undefined
 ): AppearancePreferences {
-  const gestorTheme: GestorThemeMode = sharedGestorTheme();
+  const gestorTheme: GestorThemeMode =
+    raw?.gestorTheme === 'dark' || raw?.gestorTheme === 'light'
+      ? raw.gestorTheme
+      : DEFAULT_APPEARANCE_PREFERENCES.gestorTheme;
   const fontSize: AppearanceFontSize =
     raw?.fontSize === 'compact' || raw?.fontSize === 'large' ? raw.fontSize : 'normal';
   const tableDensity: AppearanceTableDensity =
@@ -458,7 +461,6 @@ export function saveAppearancePreferences(
       : 'off';
   }
 
-  if (patch.gestorTheme) saveVisitorAppearancePreferences({ theme: patch.gestorTheme });
   const merged = normalizeAppearancePreferences({
     ...current,
     ...patch,

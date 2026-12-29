@@ -259,40 +259,26 @@ export function StaffFirebaseAuthCard({
 
   const containerClass =
     variant === 'glass'
-      ? 'glass-card rounded-2xl border px-4 py-3 text-xs'
-      : 'bg-white border border-slate-200 rounded-lg px-4 py-3 text-xs shadow-xs';
+      ? 'glass-card rounded-2xl border px-4 py-2.5 text-xs dark:border-white/10 dark:bg-zinc-900/80'
+      : 'rounded-2xl border border-zinc-200/90 bg-white px-4 py-2.5 text-xs shadow-xs dark:border-white/10 dark:bg-zinc-900';
 
   if (firebaseConnected) {
     return (
       <div className={containerClass}>
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300/70 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-              <Cloud className="h-3.5 w-3.5" />
-              Firebase conectado ({getProviderLabel(fbUser)})
-            </span>
-            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-ink truncate">
-              <UserCheck className="h-3.5 w-3.5 text-[#C8102E] shrink-0" />
-              <span className="truncate">{displayUserName}</span>
-            </span>
-            {displayEmail && (
-              <span className="font-mono text-[11px] text-slate-500 dark:text-ink-muted truncate">
-                {displayEmail}
-              </span>
-            )}
-            <span className="rounded-full border border-slate-300/70 bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-700 dark:border-border dark:bg-surface-neutral dark:text-ink">
-              {displayRole}
-            </span>
-          </div>
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+            <Cloud className="h-3.5 w-3.5 shrink-0" />
+            Firebase conectado ({getProviderLabel(fbUser)})
+          </span>
 
           <button
             type="button"
             onClick={() => void handleDisconnectFirebase()}
             title="Desconectar ou trocar conta Firebase (Google / E-mail)"
-            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600 transition-colors hover:border-red-300 hover:text-red-700 dark:border-border dark:bg-surface dark:text-ink-muted"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-zinc-700 transition-colors hover:border-red-300 hover:text-red-700 dark:border-white/15 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:border-red-400/50 dark:hover:text-red-300"
           >
             <LogOut className="h-3 w-3" />
-            Trocar conta Firebase
+            Trocar conta
           </button>
         </div>
         {notice && (

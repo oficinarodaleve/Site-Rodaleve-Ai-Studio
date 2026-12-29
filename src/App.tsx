@@ -681,11 +681,10 @@ export default function App() {
       normalizedPath === '/box' ||
       normalizedPath === '/relatorio' ||
       normalizedPath === '/seguradoras';
-    const isDarkActive = visitorIsDark; const _legacyThemeRoutes = isStandaloneLightRoute
-      ? false
-      : isGestorRoute
-        ? appearancePrefs.gestorTheme === 'dark'
-        : visitorIsDark;
+    const isInternalThemeRoute = isGestorRoute || isStandaloneLightRoute;
+    const isDarkActive = isInternalThemeRoute
+      ? appearancePrefs.gestorTheme === 'dark'
+      : visitorIsDark;
     if (isDarkActive) {
       root.classList.add('dark');
       root.dataset.theme = 'dark';

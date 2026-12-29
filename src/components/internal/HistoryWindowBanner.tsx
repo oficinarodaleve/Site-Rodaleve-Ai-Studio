@@ -244,14 +244,7 @@ export function HistoryWindowBanner({
   const showQueueButton = isGestorOrAdmin && (pendingRequests.length > 0 || activeApprovedRequests.length > 0);
   const shouldRender = isBlockedOlderRequest || showQueueButton || Boolean(feedback);
   if (!shouldRender) {
-    return (
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-        <span>
-          Janela rápida ativa: últimos 6 meses (<strong>{formatIsoDateBR(windowMinDate)}</strong> a{' '}
-          <strong>{formatIsoDateBR(windowMaxDate)}</strong> · {dateBasisLabel}). Histórico completo desde 2023 preservado no Firebase.
-        </span>
-      </div>
-    );
+    return null;
   }
 
   const baseCardClass =
@@ -446,22 +439,16 @@ export function HistoryWindowBanner({
         </div>
       )}
 
-      {!isBlockedOlderRequest && (
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-          <span>
-            Janela rápida: últimos 6 meses (<strong>{formatIsoDateBR(windowMinDate)}</strong> a{' '}
-            <strong>{formatIsoDateBR(windowMaxDate)}</strong> · {dateBasisLabel}). Histórico desde 2023 preservado na nuvem.
-          </span>
-          {showQueueButton && (
-            <button
-              type="button"
-              onClick={() => setQueueOpen((prev) => !prev)}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100"
-            >
-              <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
-              Solicitações de histórico ({pendingRequests.length} pendente(s))
-            </button>
-          )}
+      {!isBlockedOlderRequest && showQueueButton && (
+        <div className="flex flex-wrap items-center justify-end gap-2 text-[11px]">
+          <button
+            type="button"
+            onClick={() => setQueueOpen((prev) => !prev)}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200 dark:hover:bg-amber-500/25"
+          >
+            <AlertTriangle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-300" />
+            Solicitações de histórico ({pendingRequests.length} pendente(s))
+          </button>
         </div>
       )}
 

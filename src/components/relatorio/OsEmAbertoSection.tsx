@@ -142,25 +142,25 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
 
   return (
     <section className="space-y-6">
-      <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5">
-        <h2 className="text-xl font-black text-slate-900">O.S. em Aberto</h2>
-        <p className="mt-1 text-sm text-slate-700">
+      <div className="rounded-2xl border border-amber-300 bg-amber-50 p-5 dark:border-amber-500/40 dark:bg-amber-500/10">
+        <h2 className="text-xl font-black text-zinc-900 dark:text-white">O.S. em Aberto</h2>
+        <p className="mt-1 text-sm text-zinc-700 dark:text-zinc-200">
           ⚠️ <b>Atenção: faturar quanto antes.</b> O.S. em aberto ainda não entrou no faturamento do
           período; ao faturar, ela aumenta a venda atual e pode aumentar a comissão atual (inclusive
           mudando a faixa da meta).
         </p>
-        <p className="mt-2 text-sm text-slate-700">
+        <p className="mt-2 text-sm text-zinc-700 dark:text-zinc-300">
           {orders.length > 0 && info === 'Nenhum relatório de O.S. em Aberto importado ainda.'
             ? `Relatório O.S. em Aberto carregado (${orders.length} registro(s)).`
             : info}
         </p>
-        <p className="mt-3 text-lg text-slate-900">
+        <p className="mt-3 text-lg text-zinc-900 dark:text-white">
           Falta faturar: <b>{fmtBRL(totalFalta)}</b> em <b>{abertasComValor.length}</b> O.S. com valor em aberto{abertasSemValor > 0 && <span className="block text-xs font-normal opacity-80">+ {abertasSemValor} O.S. de R$ 0,00 (revisões de entrega) em aberto — só informativo, continuam na lista abaixo.</span>}
-          {restricted ? ' (somente as suas)' : ''}.</p><p className="mt-1 text-sm text-amber-900"><strong>Resumo geral do que falta faturar:</strong> {resumoGeral.qtd} O.S. com valor · {fmtBRL(resumoGeral.total)} · <strong>Período: {resumoGeral.periodo}</strong>{resumoGeral.revisoes > 0 ? <> · + {resumoGeral.revisoes} revisões de entrega R$ 0 (separadas)</> : null}.
+          {restricted ? ' (somente as suas)' : ''}.</p><p className="mt-1 text-sm text-amber-900 dark:text-amber-200"><strong>Resumo geral do que falta faturar:</strong> {resumoGeral.qtd} O.S. com valor · {fmtBRL(resumoGeral.total)} · <strong>Período: {resumoGeral.periodo}</strong>{resumoGeral.revisoes > 0 ? <> · + {resumoGeral.revisoes} revisões de entrega R$ 0 (separadas)</> : null}.
         </p>
       </div>
 
-      {alertaAbertas && alertaAbertas.idadeMaisAntiga > 7 && (<div role="alert" className="rounded-2xl border border-amber-400 bg-amber-100 p-4 text-sm text-amber-950 shadow-sm"><p className="font-bold">⚠️ Você tem {alertaAbertas.total} O.S. com valor a faturar em aberto desde {fmtDateBR(alertaAbertas.maisAntigaData)} ({alertaAbertas.idadeMaisAntiga} dias) — puxe um novo relatório a partir dessa data pra conferir se já faturaram.</p><p className="mt-1 opacity-90">Mais de 7 dias: {alertaAbertas.mais7} · Mais de 14 dias: {alertaAbertas.mais14} · Mais de 30 dias: {alertaAbertas.mais30}</p>{abertasSemValor > 0 && (<p className="mt-1 text-xs opacity-80">Além disso, {abertasSemValor} O.S. de R$ 0,00 (revisões de entrega) em aberto — só informativo.</p>)}{alertaAbertas.jaNoRelatorio.length > 0 && (<p className="mt-1 font-semibold">✅ {alertaAbertas.jaNoRelatorio.length} dessas O.S. já aparecem em Relatórios (possível faturamento): {alertaAbertas.jaNoRelatorio.slice(0,10).map((o:any)=>String(o.numero||o.os||o.id)).join(', ')}{alertaAbertas.jaNoRelatorio.length > 10 ? '…' : ''}</p>)}<div className="mt-3 flex flex-wrap items-center gap-2"><span>Período sugerido pra exportar no Microwork: <strong>{alertaAbertas.periodo}</strong></span><button type="button" className="rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-black" onClick={async()=>{try{await navigator.clipboard.writeText(alertaAbertas.periodo);setPeriodoCopiado(true);}catch{setPeriodoCopiado(false);}}}>{periodoCopiado ? 'Período copiado ✓' : 'Copiar período'}</button></div></div>)} <LocalExcelImportSection
+      {alertaAbertas && alertaAbertas.idadeMaisAntiga > 7 && (<div role="alert" className="rounded-2xl border border-amber-400 dark:border-amber-500/40 bg-amber-100 dark:bg-amber-500/15 p-4 text-sm text-amber-950 dark:text-amber-100 shadow-sm"><p className="font-bold">⚠️ Você tem {alertaAbertas.total} O.S. com valor a faturar em aberto desde {fmtDateBR(alertaAbertas.maisAntigaData)} ({alertaAbertas.idadeMaisAntiga} dias) — puxe um novo relatório a partir dessa data pra conferir se já faturaram.</p><p className="mt-1 opacity-90">Mais de 7 dias: {alertaAbertas.mais7} · Mais de 14 dias: {alertaAbertas.mais14} · Mais de 30 dias: {alertaAbertas.mais30}</p>{abertasSemValor > 0 && (<p className="mt-1 text-xs opacity-80">Além disso, {abertasSemValor} O.S. de R$ 0,00 (revisões de entrega) em aberto — só informativo.</p>)}{alertaAbertas.jaNoRelatorio.length > 0 && (<p className="mt-1 font-semibold">✅ {alertaAbertas.jaNoRelatorio.length} dessas O.S. já aparecem em Relatórios (possível faturamento): {alertaAbertas.jaNoRelatorio.slice(0,10).map((o:any)=>String(o.numero||o.os||o.id)).join(', ')}{alertaAbertas.jaNoRelatorio.length > 10 ? '…' : ''}</p>)}<div className="mt-3 flex flex-wrap items-center gap-2"><span>Período sugerido pra exportar no Microwork: <strong>{alertaAbertas.periodo}</strong></span><button type="button" className="rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-black" onClick={async()=>{try{await navigator.clipboard.writeText(alertaAbertas.periodo);setPeriodoCopiado(true);}catch{setPeriodoCopiado(false);}}}>{periodoCopiado ? 'Período copiado ✓' : 'Copiar período'}</button></div></div>)} <LocalExcelImportSection
         tabKey="osAberto"
         canImport={canManage}
         canManageImport={canManage}
@@ -170,17 +170,17 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
       >
         <div className="mb-3">
           <h3 className="font-bold">Importar relatório de O.S. em Aberto</h3>
-          <p className="text-sm text-slate-500">
+          <p className="text-sm text-zinc-500 dark:text-zinc-400">
             Importe a planilha de O.S. em Aberto para acompanhamento das ordens pendentes e potencial de comissão.
           </p>
         </div>
       </LocalExcelImportSection>
 
-      <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-5">
-        <h3 className="mb-3 font-bold text-slate-900">Falta faturar por consultor</h3>
+      <div className="overflow-x-auto rounded-2xl border border-zinc-200 bg-white p-5 dark:border-white/10 dark:bg-zinc-900">
+        <h3 className="mb-3 font-bold text-zinc-900 dark:text-white">Falta faturar por consultor</h3>
         <table className="w-full min-w-[760px] text-sm">
           <thead>
-            <tr className="text-left text-slate-500">
+            <tr className="text-left text-zinc-500 dark:text-zinc-400">
               <th className="py-2 pr-3">Consultor</th>
               <th className="py-2 pr-3">O.S.</th>
               <th className="py-2 pr-3">Peças</th>
@@ -193,8 +193,8 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
             {porConsultor.map((c) => {
               const pot = potencial(c);
               return (
-                <tr key={c.consultor} className="border-t border-slate-100">
-                  <td className="py-2 pr-3 font-bold text-slate-900">
+                <tr key={c.consultor} className="border-t border-zinc-100 dark:border-white/10 text-zinc-800 dark:text-zinc-200">
+                  <td className="py-2 pr-3 font-bold text-zinc-900 dark:text-white">
                     <span className="inline-flex items-center gap-2">
                       <StaffAvatar name={c.consultor} size="sm" />
                       <span>{c.consultor}</span>
@@ -203,13 +203,13 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
                   <td className="py-2 pr-3 tabular-nums">{c.qtd}</td>
                   <td className="py-2 pr-3 tabular-nums">{fmtBRL(c.pecas)}</td>
                   <td className="py-2 pr-3 tabular-nums">{fmtBRL(c.maoObra)}</td>
-                  <td className="py-2 pr-3 font-black tabular-nums text-amber-700">
+                  <td className="py-2 pr-3 font-black tabular-nums text-amber-700 dark:text-amber-300">
                     {fmtBRL(c.falta)}
                   </td>
                   <td className="py-2 tabular-nums">
-                    {pot ? (<span className="block text-slate-700"><span className="block">Atual (já faturado): <strong>{fmtBRL(pot.atual)}</strong></span><span className="block">Se faturar tudo que falta: <strong className="text-emerald-700">+ {fmtBRL(pot.aumento)}</strong></span><span className="block">Ficaria no total: <strong className="text-emerald-800">{fmtBRL(pot.total)}</strong></span><span className="block text-[11px] text-slate-500">comissão + DSR</span></span>) : fmtBRL(null)}
+                    {pot ? (<span className="block text-zinc-700 dark:text-zinc-300"><span className="block">Atual (já faturado): <strong>{fmtBRL(pot.atual)}</strong></span><span className="block">Se faturar tudo que falta: <strong className="text-emerald-700 dark:text-emerald-400">+ {fmtBRL(pot.aumento)}</strong></span><span className="block">Ficaria no total: <strong className="text-emerald-800 dark:text-emerald-300">{fmtBRL(pot.total)}</strong></span><span className="block text-[11px] text-zinc-500 dark:text-zinc-400">comissão + DSR</span></span>) : fmtBRL(null)}
                     {pot == null && (
-                      <span className="text-xs text-slate-500">
+                      <span className="text-xs text-zinc-500 dark:text-zinc-400">
                         {' '}
                         (configurar metas/percentuais em Comissões, Bonificações e Metas no Gestor)
                       </span>
@@ -221,17 +221,17 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
           </tbody>
         </table>
         {!porConsultor.length && (
-          <p className="text-sm text-slate-500">Nenhuma O.S. em aberto no relatório importado.</p>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400">Nenhuma O.S. em aberto no relatório importado.</p>
         )}
       </div>
 
-      <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-5">
-        <h3 className="mb-3 font-bold text-slate-900">
-          O.S. em aberto ({abertas.length}) — agrupado por Consultor <span className="ml-3 inline-flex gap-2 align-middle"><button type="button" className="rounded-full border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-700" onClick={() => setExpandidos(Object.fromEntries(groupedByConsultor.map(([nome]) => [nome, true])))}>Expandir todos</button><button type="button" className="rounded-full border border-slate-300 bg-white px-3 py-1 text-xs font-semibold text-slate-700" onClick={() => setExpandidos({})}>Recolher todos</button></span>
+      <div className="overflow-x-auto rounded-2xl border border-zinc-200 bg-white p-5 dark:border-white/10 dark:bg-zinc-900">
+        <h3 className="mb-3 font-bold text-zinc-900 dark:text-white">
+          O.S. em aberto ({abertas.length}) — agrupado por Consultor <span className="ml-3 inline-flex gap-2 align-middle"><button type="button" className="rounded-full border border-zinc-300 dark:border-white/15 bg-white dark:bg-zinc-800 px-3 py-1 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-700" onClick={() => setExpandidos(Object.fromEntries(groupedByConsultor.map(([nome]) => [nome, true])))}>Expandir todos</button><button type="button" className="rounded-full border border-zinc-300 dark:border-white/15 bg-white dark:bg-zinc-800 px-3 py-1 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-700" onClick={() => setExpandidos({})}>Recolher todos</button></span>
         </h3>
         <table className="min-w-full text-sm">
           <thead>
-            <tr className="border-b border-slate-200 text-left text-xs uppercase tracking-wider text-slate-500">
+            <tr className="border-b border-zinc-200 dark:border-white/10 text-left text-xs uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
               {[
                 'Situação',
                 'Emissão',
@@ -266,16 +266,16 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
               );
 
               return [
-                <tr key={`g-${nome}`} className="bg-slate-100 font-black text-slate-900">
+                <tr key={`g-${nome}`} className="bg-zinc-100 dark:bg-zinc-800 font-black text-zinc-900 dark:text-white">
                   <td colSpan={15} className="px-3 py-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-2">
                         <StaffAvatar name={nome} size="xs" />
                         <span>
-                          <button type="button" onClick={() => toggleExpandido(nome)} aria-expanded={!!expandidos[nome]} className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 text-left"><span aria-hidden="true">{expandidos[nome] ? '▼' : '▶'}</span><span>Consultor: {nome}</span><span className="font-normal text-slate-600">— {resumoDe(items).qtd} O.S. com valor · Falta faturar {fmtBRL(resumoDe(items).total)} · Período: {resumoDe(items).periodo}{resumoDe(items).revisoes > 0 ? ` · + ${resumoDe(items).revisoes} revisões de entrega R$ 0` : ''}</span><span className="ml-auto rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-slate-600">{expandidos[nome] ? 'Recolher' : 'Expandir'}</span></button>
+                          <button type="button" onClick={() => toggleExpandido(nome)} aria-expanded={!!expandidos[nome]} className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 text-left"><span aria-hidden="true">{expandidos[nome] ? '▼' : '▶'}</span><span>Consultor: {nome}</span><span className="font-normal text-zinc-600 dark:text-zinc-300">— {resumoDe(items).qtd} O.S. com valor · Falta faturar {fmtBRL(resumoDe(items).total)} · Período: {resumoDe(items).periodo}{resumoDe(items).revisoes > 0 ? ` · + ${resumoDe(items).revisoes} revisões de entrega R$ 0` : ''}</span><span className="ml-auto rounded-full bg-white dark:bg-zinc-700 px-2 py-0.5 text-xs font-semibold text-zinc-600 dark:text-zinc-200">{expandidos[nome] ? 'Recolher' : 'Expandir'}</span></button>
                         </span>
                       </span>
-                      <span className="text-xs font-bold tabular-nums text-slate-700">
+                      <span className="text-xs font-bold tabular-nums text-zinc-700 dark:text-zinc-200">
                         Serviço {fmtBRL(sumServico)} · Mercadoria {fmtBRL(sumMercadoria)} · Valor{' '}
                         {fmtBRL(sumValor)}
                       </span>
@@ -299,7 +299,7 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
                   const valor = Number(o.valorTotal ?? totalServico + totalMercadoria);
 
                   return (
-                    <tr key={`${String(o.id || numeroOs)}-${idx}`} className="border-t border-slate-100">
+                    <tr key={`${String(o.id || numeroOs)}-${idx}`} className="border-t border-zinc-100 dark:border-white/5 text-zinc-700 dark:text-zinc-200">
                       <td className="whitespace-nowrap px-3 py-2">{o.situacaoApontamento || o.statusBox || '—'}</td>
                       <td className="whitespace-nowrap px-3 py-2 tabular-nums">{emissao}</td>
                       <td className="whitespace-nowrap px-3 py-2 tabular-nums">{entrega}</td>
@@ -335,7 +335,7 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
                     </tr>
                   );
                 }),
-                <tr key={`sub-${nome}`} className={expandidos[nome] ? 'border-t border-slate-200 bg-slate-50/80 text-xs font-bold text-slate-700' : 'hidden'}>
+                <tr key={`sub-${nome}`} className={expandidos[nome] ? 'border-t border-zinc-200 dark:border-white/10 bg-zinc-50/80 dark:bg-zinc-800/60 text-xs font-bold text-zinc-700 dark:text-zinc-200' : 'hidden'}>
                   <td colSpan={12} className="px-3 py-2 text-right">
                     Subtotal ({nome} · {items.length} O.S.):
                   </td>
@@ -345,7 +345,7 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
                   <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
                     {fmtBRL(sumMercadoria)}
                   </td>
-                  <td className="whitespace-nowrap px-3 py-2 text-right font-black tabular-nums text-slate-900">
+                  <td className="whitespace-nowrap px-3 py-2 text-right font-black tabular-nums text-zinc-900 dark:text-white">
                     {fmtBRL(sumValor)}
                   </td>
                 </tr>,
@@ -354,7 +354,7 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
           </tbody>
         </table>
         {!groupedByConsultor.length && (
-          <p className="py-4 text-sm text-slate-500">Nenhuma O.S. em aberto encontrada.</p>
+          <p className="py-4 text-sm text-zinc-500 dark:text-zinc-400">Nenhuma O.S. em aberto encontrada.</p>
         )}
       </div>
     </section>

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"; import PremiumDashboardSummary from "../dashboard/PremiumDashboardSummary";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"; import PremiumDashboardSummary from "../dashboard/PremiumDashboardSummary"; import InternalThemeToggle from "../internal/InternalThemeToggle";
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronDown, Filter, X } from "lucide-react";
 import {
   BoxConsultorItem,
@@ -1469,6 +1469,11 @@ export function BoxPage({
       semTecnico: ordensFiltradas.filter(
         (o) => !o.tecnico || o.tecnico === "—" || o.tecnico === "SEM TÉCNICO"
       ).length,
+      semPrevisao: ordensFiltradas.filter((o) => {
+        const hora = String(o.previsao || "").trim();
+        const entrega = String(o.previsaoEntrega || "").trim();
+        return (!hora || hora === "—" || hora === "--:--") && !entrega;
+      }).length,
     };
   }, [ordensFiltradas]);
 
@@ -1812,9 +1817,9 @@ export function BoxPage({
       : [];
 
   return (
-    <div className="box-shell min-h-screen w-full max-w-full overflow-x-clip bg-[#f8f9fa] text-slate-800 flex flex-col font-sans antialiased">
+    <div className="box-shell min-h-screen w-full max-w-full overflow-x-clip bg-[#f4f5f7] text-zinc-900 dark:bg-zinc-950 dark:text-white flex flex-col font-sans antialiased">
       {/* Cabeçalho Superior */}
-      <header className="bg-white border-b border-slate-200 w-full px-2.5 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      <header className="bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-white/10 w-full px-2.5 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-4 min-w-0">
           <a
             href="/"
@@ -1836,10 +1841,10 @@ export function BoxPage({
               <RodaleveLogoFallback />
             )}
           </a>
-          <div className="h-8 w-px bg-slate-200 shrink-0" />
+          <div className="h-8 w-px bg-zinc-200 dark:bg-white/15 shrink-0" />
           <div className="min-w-0">
-            <h1 className="text-lg font-bold tracking-tight text-slate-900 leading-tight">BOX</h1>
-            <p className="text-xs text-slate-500">Previsão e acompanhamento da oficina</p>
+            <h1 className="text-lg font-bold tracking-tight text-zinc-900 dark:text-white leading-tight">BOX</h1>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">Previsão e acompanhamento da oficina</p>
           </div>
         </div>
 
@@ -1851,7 +1856,7 @@ export function BoxPage({
               e.preventDefault();
               onNavigate("/");
             }}
-            className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
+            className="hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
           >
             Voltar para o Site (Tabela de Revisões)
           </a>
@@ -1862,7 +1867,7 @@ export function BoxPage({
               e.preventDefault();
               onNavigate("/box");
             }}
-            className="text-slate-900 font-semibold whitespace-nowrap shrink-0 py-1 border-b-2 border-[#C8102E]"
+            className="text-zinc-900 dark:text-white font-semibold whitespace-nowrap shrink-0 py-1 border-b-2 border-[#C8102E]"
           >
             BOX
           </a>
@@ -1873,7 +1878,7 @@ export function BoxPage({
               e.preventDefault();
               onNavigate("/relatorio");
             }}
-            className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
+            className="hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
           >
             Relatório
           </a>
@@ -1884,7 +1889,7 @@ export function BoxPage({
               e.preventDefault();
               onNavigate("/seguradoras");
             }}
-            className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
+            className="hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
           >
             Seguradoras
           </a>
@@ -1896,7 +1901,7 @@ export function BoxPage({
                 e.preventDefault();
                 onNavigate("/gestor");
               }}
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
+              className="hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
             >
               Ir para o Gestor
             </a>
@@ -1908,7 +1913,7 @@ export function BoxPage({
             <div className="text-[11px] text-slate-400">
               {dataSource === "import" ? "Última atualização na nuvem" : "Última atualização"}
             </div>
-            <div className="text-xs font-bold text-slate-700 tabular-nums">
+            <div className="text-xs font-bold text-zinc-700 dark:text-zinc-200 tabular-nums">
               {ultimaAtualizacao}
               {dataSource === "import" && importState.importedByName && importState.lastImportedAt
                 ? ` · ${importState.importedByName}`
@@ -1916,26 +1921,27 @@ export function BoxPage({
             </div>
           </div>
           <div className="text-right leading-tight">
-            <div className="text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+            <div className="text-2xl font-bold tracking-tight text-zinc-900 dark:text-white tabular-nums">
               {relogio.hora}
             </div>
-            <div className="text-[11px] text-slate-400 tabular-nums">{relogio.data}</div>
+            <div className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">{relogio.data}</div>
           </div>
+          <InternalThemeToggle />
           <button
             type="button"
             onClick={handleTelaCheia}
             title="Alternar tela cheia"
-            className="h-8 w-8 rounded-md border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center text-slate-600 text-xs cursor-pointer transition"
+            className="h-9 w-9 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-50 flex items-center justify-center text-zinc-600 text-xs cursor-pointer transition dark:border-white/15 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
           >
             ⤢
           </button>
           {effectiveAuthUser?.name && (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 py-1 pl-1.5 pr-2.5 text-xs font-semibold text-slate-700 whitespace-nowrap">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 dark:border-white/15 dark:bg-zinc-800 py-1 pl-1.5 pr-2.5 text-xs font-semibold text-zinc-700 dark:text-zinc-100 whitespace-nowrap">
               {effectiveAuthUser.avatar_url && (
                 <img
                   src={effectiveAuthUser.avatar_url}
                   alt={effectiveAuthUser.name}
-                  className="h-5 w-5 rounded-full object-cover border border-slate-200"
+                  className="h-5 w-5 rounded-full object-cover border border-zinc-200 dark:border-white/20"
                 />
               )}
               <span>{effectiveAuthUser.name}</span>
@@ -1946,7 +1952,7 @@ export function BoxPage({
               type="button"
               onClick={onLogoutPanel}
               title="Encerrar sessão do painel BOX"
-              className="h-8 px-3 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 hover:text-slate-900 text-xs font-semibold cursor-pointer transition"
+              className="h-9 px-3 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 hover:text-zinc-900 dark:border-white/15 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800 dark:hover:text-white text-xs font-semibold cursor-pointer transition"
             >
               Sair
             </button>
@@ -2049,50 +2055,26 @@ export function BoxPage({
           />
         )}
 
-        <PremiumDashboardSummary eyebrow="Box · Oficina" title="Resumo do Box" subtitle="O.S. em acompanhamento, pendências e valor aberto no período selecionado." periodLabel={activePeriodLabel} cards={[{ label: 'O.S. em acompanhamento', value: kpis.total, detail: 'ordens no período', tone: 'sky' }, { label: 'Atrasadas', value: kpis.atrasadas, detail: 'precisam de atenção', tone: 'red' }, { label: 'Prontas', value: kpis.prontas, detail: 'liberadas para entrega', tone: 'emerald' }, { label: 'Valor total aberto', value: formatMoneyBRL(tableFinancialTotals.valorTotal), detail: 'total exibido na tabela', tone: 'amber' }]} chartTitle="O.S. por situação" bars={[{ label: 'Em andamento', value: kpis.emAndamento, tone: 'sky' }, { label: 'Prontas', value: kpis.prontas, tone: 'emerald' }, { label: 'Atrasadas', value: kpis.atrasadas, tone: 'red' }, { label: 'Entrega próxima', value: kpis.entregaProxima, tone: 'amber' }, { label: 'Sem técnico', value: kpis.semTecnico, tone: 'violet' }]} emptyText="Nenhuma O.S. neste período. Ajuste o período ou os filtros para ver os dados." /> {/* Barra de 6 Indicadores (KPIs) calculados sobre as O.S. filtradas */}
-        <section className="bg-white border border-slate-200 rounded-lg px-5 py-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
-          <div className="px-2">
-            <div className="border-l-2 border-slate-800 pl-2.5 text-2xl font-bold text-slate-800 tabular-nums">
-              {String(kpis.total).padStart(2, "0")}
-            </div>
-            <div className="text-xs text-slate-500 mt-1 pl-2.5">O.S. em acompanhamento</div>
-          </div>
-
-          <div className="px-2 pt-3 sm:pt-0 sm:pl-5">
-            <div className="border-l-2 border-red-600 pl-2.5 text-2xl font-bold text-red-600 tabular-nums">
-              {String(kpis.atrasadas).padStart(2, "0")}
-            </div>
-            <div className="text-xs text-slate-500 mt-1 pl-2.5">Atrasadas</div>
-          </div>
-
-          <div className="px-2 pt-3 sm:pt-0 sm:pl-5">
-            <div className="border-l-2 border-amber-500 pl-2.5 text-2xl font-bold text-amber-600 tabular-nums">
-              {String(kpis.entregaProxima).padStart(2, "0")}
-            </div>
-            <div className="text-xs text-slate-500 mt-1 pl-2.5">Entrega próxima</div>
-          </div>
-
-          <div className="px-2 pt-3 sm:pt-0 sm:pl-5">
-            <div className="border-l-2 border-blue-600 pl-2.5 text-2xl font-bold text-blue-600 tabular-nums">
-              {String(kpis.emAndamento).padStart(2, "0")}
-            </div>
-            <div className="text-xs text-slate-500 mt-1 pl-2.5">Em andamento</div>
-          </div>
-
-          <div className="px-2 pt-3 sm:pt-0 sm:pl-5">
-            <div className="border-l-2 border-emerald-600 pl-2.5 text-2xl font-bold text-emerald-600 tabular-nums">
-              {String(kpis.prontas).padStart(2, "0")}
-            </div>
-            <div className="text-xs text-slate-500 mt-1 pl-2.5">Prontas</div>
-          </div>
-
-          <div className="px-2 pt-3 sm:pt-0 sm:pl-5">
-            <div className="border-l-2 border-slate-500 pl-2.5 text-2xl font-bold text-slate-700 tabular-nums">
-              {String(kpis.semTecnico).padStart(2, "0")}
-            </div>
-            <div className="text-xs text-slate-500 mt-1 pl-2.5">Sem técnico</div>
-          </div>
-        </section>
+        <PremiumDashboardSummary
+          eyebrow="Box · Oficina"
+          title="Resumo do Box"
+          subtitle="O.S. em acompanhamento, pendências e valor aberto no período selecionado."
+          periodLabel={activePeriodLabel}
+          cards={[
+            { label: "O.S. em acompanhamento", value: kpis.total, detail: "ordens no período", tone: "sky" },
+            { label: "Atrasadas", value: kpis.atrasadas, detail: "precisam de atenção", tone: "red" },
+            { label: "Prontas", value: kpis.prontas, detail: "liberadas para entrega", tone: "emerald" },
+            { label: "Sem previsão de entrega", value: kpis.semPrevisao, detail: "aguardando definição", tone: "violet" },
+            { label: "Valor total aberto", value: formatMoneyBRL(tableFinancialTotals.valorTotal), detail: "total exibido na tabela", tone: "amber" },
+          ]}
+          chartTitle="O.S. por situação"
+          bars={[
+            { label: "Em andamento", value: kpis.emAndamento, tone: "sky" },
+            { label: "Entrega próxima", value: kpis.entregaProxima, tone: "amber" },
+            { label: "Sem técnico", value: kpis.semTecnico, tone: "violet" },
+          ]}
+          emptyText="Nenhuma O.S. neste período. Ajuste o período ou os filtros para ver os dados."
+        />
 
         {/* Barra de Filtros, Seletor de Coluna e Data */}
         <section className="flex flex-wrap items-center gap-2.5">
@@ -2154,7 +2136,7 @@ export function BoxPage({
             aria-label="Filtrar por status"
             value={filtroStatus}
             onChange={(e) => setFiltroStatus(e.target.value)}
-            className="h-9 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 focus:outline-none focus:border-slate-400"
+            className="h-9 rounded-md border border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-900 px-3 text-xs font-medium text-zinc-700 dark:text-zinc-100 focus:outline-none focus:border-zinc-400 dark:focus:border-white/30"
           >
             <option value="TODOS">Status: Todos</option>
             <option value="ATRASADA">Atrasada</option>
@@ -2171,10 +2153,10 @@ export function BoxPage({
             onChange={(e) => setFiltroTipo(e.target.value)}
             className={`h-9 rounded-md border px-3 text-xs font-medium focus:outline-none max-w-[230px] ${
               filtroTipo === "GARANTIA"
-                ? "border-violet-300 bg-violet-50 text-violet-800"
+                ? "border-violet-300 dark:border-violet-500/40 bg-violet-50 dark:bg-violet-500/15 text-violet-800 dark:text-violet-200"
                 : filtroTipo !== "TODOS"
-                  ? "border-slate-400 bg-slate-50 text-slate-900"
-                  : "border-slate-200 bg-white text-slate-700 focus:border-slate-400"
+                  ? "border-zinc-400 dark:border-white/30 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white"
+                  : "border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-100 focus:border-zinc-400 dark:focus:border-white/30"
             }`}
           >
             <option value="TODOS">Tipo de O.S.: Todos</option>
@@ -2189,8 +2171,8 @@ export function BoxPage({
             htmlFor="box-show-special-types"
             className={`inline-flex items-center gap-2 h-9 px-3 rounded-md border text-xs font-medium cursor-pointer select-none transition-colors ${
               showSpecialOrderTypes
-                ? "border-slate-400 bg-slate-100 text-slate-900"
-                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                ? "border-zinc-400 dark:border-white/30 bg-zinc-100 dark:bg-zinc-800 text-zinc-900 dark:text-white"
+                : "border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-800"
             }`}
           >
             <input
@@ -2204,13 +2186,13 @@ export function BoxPage({
                   setSelectedOrderId(null);
                 }
               }}
-              className="h-3.5 w-3.5 rounded border-slate-300 accent-[#C8102E] cursor-pointer"
+              className="h-3.5 w-3.5 rounded border-zinc-300 dark:border-white/20 accent-[#C8102E] cursor-pointer"
             />
             <span className="leading-tight">
               Mostrar revisões de garantia, internas e manutenção de seminovos
             </span>
             {!showSpecialOrderTypes && hiddenSpecialInPeriodCount > 0 && (
-              <span className="text-[10px] font-semibold text-slate-500 tabular-nums whitespace-nowrap">
+              <span className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400 tabular-nums whitespace-nowrap">
                 ({hiddenSpecialInPeriodCount} oculta{hiddenSpecialInPeriodCount === 1 ? "" : "s"})
               </span>
             )}
@@ -2222,7 +2204,7 @@ export function BoxPage({
               disabled
               aria-label="Consultor vinculado"
               title="Exibindo somente as O.S. do seu próprio usuário"
-              className="h-9 rounded-md border border-slate-200 bg-slate-100 px-3 text-xs font-semibold text-slate-700 flex items-center gap-2 max-w-[240px] cursor-not-allowed opacity-90"
+              className="h-9 rounded-md border border-zinc-200 dark:border-white/15 bg-zinc-100 dark:bg-zinc-800/60 px-3 text-xs font-semibold text-zinc-700 dark:text-zinc-200 flex items-center gap-2 max-w-[240px] cursor-not-allowed opacity-90"
             >
               <span className="truncate">
                 {resolveLockedConsultantLabel(
@@ -2242,13 +2224,13 @@ export function BoxPage({
                 onClick={() => setConsultorMenuOpen((prev) => !prev)}
                 className={`h-9 rounded-md border px-3 text-xs font-medium flex items-center justify-between gap-2 max-w-[240px] cursor-pointer transition focus:outline-none ${
                   filtroConsultores.length > 0
-                    ? "border-slate-400 bg-slate-50 text-slate-900"
-                    : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"
+                    ? "border-zinc-400 dark:border-white/30 bg-zinc-50 dark:bg-zinc-800 text-zinc-900 dark:text-white"
+                    : "border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-100 hover:border-zinc-300 dark:hover:border-white/25"
                 }`}
               >
                 <span className="truncate">{consultorFilterButtonLabel}</span>
                 <ChevronDown
-                  className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${
+                  className={`h-3.5 w-3.5 shrink-0 text-zinc-400 transition-transform ${
                     consultorMenuOpen ? "rotate-180" : ""
                   }`}
                 />
@@ -2259,17 +2241,17 @@ export function BoxPage({
                 role="listbox"
                 aria-multiselectable="true"
                 aria-label="Selecionar um ou mais consultores"
-                className="absolute left-0 top-full mt-1.5 z-40 w-72 rounded-lg border border-slate-200 bg-white shadow-xl p-2 space-y-2"
+                className="absolute left-0 top-full mt-1.5 z-40 w-72 rounded-lg border border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-900 shadow-xl p-2 space-y-2"
               >
                 <div className="flex items-center justify-between px-1">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
                     Consultores ({consultoresComContagem.length})
                   </span>
                   {filtroConsultores.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setFiltroConsultores([])}
-                      className="text-[11px] font-semibold text-red-600 hover:text-red-700 cursor-pointer"
+                      className="text-[11px] font-semibold text-red-600 dark:text-red-400 hover:text-red-700 cursor-pointer"
                     >
                       Todos ({filtroConsultores.length})
                     </button>
@@ -2281,21 +2263,21 @@ export function BoxPage({
                   value={consultorMenuBusca}
                   onChange={(e) => setConsultorMenuBusca(e.target.value)}
                   placeholder="Buscar consultor..."
-                  className="w-full h-8 rounded border border-slate-200 bg-slate-50 px-2.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-400"
+                  className="w-full h-8 rounded border border-zinc-200 dark:border-white/15 bg-zinc-50 dark:bg-zinc-800 px-2.5 text-xs text-zinc-800 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-zinc-400"
                 />
 
-                <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
+                <div className="max-h-56 overflow-y-auto divide-y divide-zinc-100 dark:divide-white/5">
                   <button
                     type="button"
                     onClick={() => setFiltroConsultores([])}
-                    className="w-full flex items-center justify-between gap-2 px-2 py-1.5 text-xs hover:bg-slate-50 rounded cursor-pointer text-left"
+                    className="w-full flex items-center justify-between gap-2 px-2 py-1.5 text-xs hover:bg-zinc-50 dark:hover:bg-zinc-800 rounded cursor-pointer text-left"
                   >
-                    <span className="flex items-center gap-2 font-medium text-slate-700">
+                    <span className="flex items-center gap-2 font-medium text-zinc-700 dark:text-zinc-200">
                       <span
                         className={`h-3.5 w-3.5 rounded border flex items-center justify-center ${
                           filtroConsultores.length === 0
-                            ? "border-slate-800 bg-slate-800 text-white"
-                            : "border-slate-300 bg-white"
+                            ? "border-zinc-800 dark:border-white bg-zinc-800 dark:bg-white text-white dark:text-zinc-900"
+                            : "border-zinc-300 dark:border-white/25 bg-white dark:bg-zinc-800"
                         }`}
                       >
                         {filtroConsultores.length === 0 && <Check className="h-2.5 w-2.5" />}
@@ -2305,7 +2287,7 @@ export function BoxPage({
                   </button>
 
                   {consultorOptionsFiltered.length === 0 ? (
-                    <div className="px-2 py-3 text-[11px] text-slate-400 text-center">
+                    <div className="px-2 py-3 text-[11px] text-zinc-400 text-center">
                       Nenhum consultor encontrado.
                     </div>
                   ) : (
@@ -2318,27 +2300,27 @@ export function BoxPage({
                           role="option"
                           aria-selected={isChecked}
                           onClick={() => toggleConsultorSelection(c.nome)}
-                          className="w-full flex items-center justify-between gap-2 px-2 py-1.5 text-xs hover:bg-slate-50 rounded cursor-pointer text-left"
+                          className="w-full flex items-center justify-between gap-2 px-2 py-1.5 text-xs hover:bg-zinc-50 dark:hover:bg-zinc-800 rounded cursor-pointer text-left"
                         >
                           <span className="flex items-center gap-2 min-w-0">
                             <span
                               className={`h-3.5 w-3.5 rounded border shrink-0 flex items-center justify-center ${
                                 isChecked
                                   ? "border-red-600 bg-red-600 text-white"
-                                  : "border-slate-300 bg-white"
+                                  : "border-zinc-300 dark:border-white/25 bg-white dark:bg-zinc-800"
                               }`}
                             >
                               {isChecked && <Check className="h-2.5 w-2.5" />}
                             </span>
                             <span
                               className={`truncate ${
-                                isChecked ? "font-semibold text-slate-900" : "text-slate-700"
+                                isChecked ? "font-semibold text-zinc-900 dark:text-white" : "text-zinc-700 dark:text-zinc-200"
                               }`}
                             >
                               {c.nome}
                             </span>
                           </span>
-                          <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
+                          <span className="text-[11px] text-zinc-400 tabular-nums shrink-0">
                             ({c.count})
                           </span>
                         </button>
@@ -2355,7 +2337,7 @@ export function BoxPage({
             aria-label="Filtrar por técnico"
             value={filtroTecnico}
             onChange={(e) => setFiltroTecnico(e.target.value)}
-            className="h-9 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 focus:outline-none focus:border-slate-400 max-w-[230px]"
+            className="h-9 rounded-md border border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-900 px-3 text-xs font-medium text-zinc-700 dark:text-zinc-100 focus:outline-none focus:border-zinc-400 dark:focus:border-white/30 max-w-[230px]"
           >
             <option value="TODOS">Técnico: Todos</option>
             {tecnicosComContagem.map((t) => (
@@ -2369,7 +2351,7 @@ export function BoxPage({
           <div className="flex flex-wrap items-center gap-1.5">
             <label
               htmlFor="box-date-filter"
-              className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 whitespace-nowrap"
+              className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400 whitespace-nowrap"
             >
               Data
             </label>
@@ -2389,7 +2371,7 @@ export function BoxPage({
                 }
                 handleDateChange(e.target.value);
               }}
-              className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 tabular-nums focus:outline-none focus:border-slate-400"
+              className="h-9 rounded-md border border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-900 px-2.5 text-xs font-medium text-zinc-700 dark:text-zinc-100 tabular-nums focus:outline-none focus:border-zinc-400 dark:focus:border-white/30"
             />
             <div
               className="inline-flex items-center gap-1"
@@ -2402,8 +2384,8 @@ export function BoxPage({
                 onClick={handleResetToToday}
                 className={`h-9 px-3 rounded-md border text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                   isTodaySelected
-                    ? "border-slate-800 bg-slate-800 text-white"
-                    : "border-slate-300 bg-white hover:bg-slate-50 text-slate-700"
+                    ? "border-[#C8102E] bg-[#C8102E] text-white"
+                    : "border-zinc-300 dark:border-white/15 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200"
                 }`}
               >
                 Hoje
@@ -2411,14 +2393,14 @@ export function BoxPage({
               <button
                 type="button"
                 aria-pressed={dateFilterMode === "single" && selectedDate !== getTodayBahiaIsoDate()}
-                onClick={handleSelectYesterday} title="Ontem" className="h-9 px-3 rounded-md border text-xs font-semibold transition cursor-pointer whitespace-nowrap border-slate-300 bg-white hover:bg-slate-50 text-slate-700">Ontem</button><button type="button" aria-pressed={dateFilterMode === "week"} onClick={handleSelectCurrentWeek}
+                onClick={handleSelectYesterday} title="Ontem" className="h-9 px-3 rounded-md border text-xs font-semibold transition cursor-pointer whitespace-nowrap border-zinc-300 dark:border-white/15 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200">Ontem</button><button type="button" aria-pressed={dateFilterMode === "week"} onClick={handleSelectCurrentWeek}
                 title={`Semana corrente: ${formatIsoDateToBR(
                   currentWeekRange.start
                 )} a ${formatIsoDateToBR(currentWeekRange.end)}`}
                 className={`h-9 px-3 rounded-md border text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                   dateFilterMode === "week"
-                    ? "border-slate-800 bg-slate-800 text-white"
-                    : "border-slate-300 bg-white hover:bg-slate-50 text-slate-700"
+                    ? "border-[#C8102E] bg-[#C8102E] text-white"
+                    : "border-zinc-300 dark:border-white/15 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200"
                 }`}
               >
                 Semana
@@ -2432,8 +2414,8 @@ export function BoxPage({
                 )} a ${formatIsoDateToBR(currentMonthRange.end)}`}
                 className={`h-9 px-3 rounded-md border text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                   dateFilterMode === "month"
-                    ? "border-slate-800 bg-slate-800 text-white"
-                    : "border-slate-300 bg-white hover:bg-slate-50 text-slate-700"
+                    ? "border-[#C8102E] bg-[#C8102E] text-white"
+                    : "border-zinc-300 dark:border-white/15 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200"
                 }`}
               >
                 Mês
@@ -2446,8 +2428,8 @@ export function BoxPage({
                 onClick={handleShowAllDates}
                 className={`h-9 px-3 rounded-md border text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                   dateFilterMode === "all"
-                    ? "border-slate-800 bg-slate-800 text-white"
-                    : "border-slate-300 bg-white hover:bg-slate-50 text-slate-700"
+                    ? "border-[#C8102E] bg-[#C8102E] text-white"
+                    : "border-zinc-300 dark:border-white/15 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200"
                 }`}
               >
                 Últimos 6 meses
@@ -2459,7 +2441,7 @@ export function BoxPage({
             <button
               type="button"
               onClick={handleClearFilters}
-              className="h-9 px-3 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 text-xs font-medium cursor-pointer transition"
+              className="h-9 px-3 rounded-md border border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-200 text-xs font-medium cursor-pointer transition"
             >
               Limpar filtros
             </button>
@@ -2469,7 +2451,7 @@ export function BoxPage({
             <button
               type="button"
               onClick={handleUseImportSource}
-              className="h-9 px-3 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer transition"
+              className="h-9 px-3 rounded-md border border-zinc-300 dark:border-white/15 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200 text-xs font-semibold cursor-pointer transition"
             >
               Voltar p/ Importação
             </button>
@@ -2483,7 +2465,7 @@ export function BoxPage({
             title="Ação manual opcional: busca dados diretamente da API do MicroWork"
             className={`h-9 px-3.5 rounded-md disabled:opacity-60 disabled:cursor-not-allowed text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition ${
               dataSource === "import"
-                ? "border border-slate-200 bg-white hover:bg-slate-50 text-slate-600"
+                ? "border border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-200"
                 : "bg-red-600 hover:bg-red-700 text-white"
             }`}
           >
@@ -2536,25 +2518,20 @@ export function BoxPage({
         <section className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2.5">
-              <h2 className="text-sm font-bold text-slate-900">Ordens de serviço</h2>
-              <span className="text-[11px] font-medium text-slate-500 bg-slate-100 border border-slate-200 rounded px-2 py-0.5 tabular-nums">
+              <h2 className="text-sm font-bold text-zinc-900 dark:text-white">Ordens de serviço</h2>
+              <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 tabular-nums">
                 {activePeriodLabel}
               </span>
-              {dataSource === "import" && (
-                <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-2 py-0.5">
-                  Fonte: Importação local Excel/CSV
-                </span>
-              )}
             </div>
-            <span className="text-xs text-slate-400 tabular-nums">
+            <span className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
               {ordensFiltradas.length} de {ordensBaseVisiveis.length} O.S.
             </span>
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-lg overflow-x-auto shadow-2xs">
+          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-white/10 rounded-2xl overflow-x-auto shadow-xs">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500 bg-slate-50/70">
+                <tr className="border-b border-zinc-200 dark:border-white/10 text-[10px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 bg-zinc-50/70 dark:bg-zinc-800/60">
                   {TABLE_COLUMNS.map((col) => {
                     const isSorted = sortConfig.key === col.key;
                     const colState = columnFilters[col.key];
@@ -2575,7 +2552,7 @@ export function BoxPage({
                             onClick={() => handleToggleSort(col.key)}
                             title={`Ordenar por ${col.label}`}
                             className={`inline-flex items-center gap-1 uppercase tracking-wider cursor-pointer transition select-none ${
-                              isSorted ? "text-slate-900" : "text-slate-500 hover:text-slate-800"
+                              isSorted ? "text-zinc-900 dark:text-white" : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-zinc-100"
                             }`}
                           >
                             <span>{col.label}</span>
@@ -2597,8 +2574,8 @@ export function BoxPage({
                             aria-label={`Filtrar coluna ${col.label}`}
                             className={`p-1 rounded border transition cursor-pointer ${
                               isColFiltered || isPopoverOpen
-                                ? "border-red-200 bg-red-50 text-red-600"
-                                : "border-transparent text-slate-400 hover:text-slate-700 hover:bg-slate-200/60"
+                                ? "border-red-200 dark:border-red-500/40 bg-red-50 dark:bg-red-500/15 text-red-600 dark:text-red-300"
+                                : "border-transparent text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-200/60 dark:hover:bg-zinc-700/60"
                             }`}
                           >
                             <Filter className="h-3 w-3" />
@@ -2609,7 +2586,7 @@ export function BoxPage({
                   })}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
+              <tbody className="divide-y divide-zinc-100 dark:divide-white/5 text-xs">
                 {ordensFiltradas.map((item) => {
                   const isSelected = selectedOrderId === item.id;
                   return (
@@ -2617,41 +2594,41 @@ export function BoxPage({
                       key={item.id}
                       onClick={() => setSelectedOrderId(item.id)}
                       className={`cursor-pointer transition ${
-                        isSelected ? "bg-red-50/50 hover:bg-red-50/70" : "hover:bg-slate-50/90"
+                        isSelected ? "bg-red-50/50 dark:bg-[#C8102E]/15 hover:bg-red-50/70 dark:hover:bg-[#C8102E]/20" : "hover:bg-zinc-50/90 dark:hover:bg-zinc-800/40"
                       }`}
                     >
                       <td className="py-3.5 px-4 align-top whitespace-nowrap">
                         {renderStatus(item)}
                       </td>
-                      <td className="py-3.5 px-3 align-top font-bold text-slate-900 tabular-nums whitespace-nowrap">
+                      <td className="py-3.5 px-3 align-top font-bold text-zinc-900 dark:text-white tabular-nums whitespace-nowrap">
                         {item.previsao}
                       </td>
                       <td className="py-3.5 px-3 align-top whitespace-nowrap">
-                        <div className="font-bold text-slate-900 tabular-nums">{item.os}</div>
+                        <div className="font-bold text-zinc-900 dark:text-white tabular-nums">{item.os}</div>
                         {item.itensQtd && (
-                          <div className="text-[11px] text-slate-400 mt-0.5">{item.itensQtd}</div>
+                          <div className="text-[11px] text-zinc-400 dark:text-zinc-500 mt-0.5">{item.itensQtd}</div>
                         )}
                       </td>
-                      <td className="py-3.5 px-3 align-top font-medium text-slate-700 max-w-[160px] break-words">
+                      <td className="py-3.5 px-3 align-top font-medium text-zinc-700 dark:text-zinc-300 max-w-[160px] break-words">
                         {isGarantiaOrder(item) ? (
                           <div className="space-y-1">
-                            <span className="inline-flex items-center rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[11px] font-semibold text-violet-800 whitespace-nowrap">
+                            <span className="inline-flex items-center rounded border border-violet-200 dark:border-violet-500/40 bg-violet-50 dark:bg-violet-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-violet-800 dark:text-violet-200 whitespace-nowrap">
                               Garantia
                             </span>
                             {item.tipo &&
                               item.tipo !== "—" &&
                               normalizeForSearch(item.tipo) !== "garantia" && (
-                                <div className="text-[11px] text-slate-600">{item.tipo}</div>
+                                <div className="text-[11px] text-zinc-600 dark:text-zinc-400">{item.tipo}</div>
                               )}
                           </div>
                         ) : (
                           item.tipo || "—"
                         )}
                       </td>
-                      <td className="py-3.5 px-3 align-top font-medium text-slate-800 max-w-[180px] break-words">
+                      <td className="py-3.5 px-3 align-top font-medium text-zinc-800 dark:text-zinc-100 max-w-[180px] break-words">
                         {item.cliente || "—"}
                       </td>
-                      <td className="py-3.5 px-3 align-top font-medium text-slate-700 max-w-[190px] break-words">
+                      <td className="py-3.5 px-3 align-top font-medium text-zinc-700 dark:text-zinc-200 max-w-[190px] break-words">
                         {(() => {
                           const matchedModel = matchCatalogModelForVehicle(
                             item.veiculo,
@@ -2672,7 +2649,7 @@ export function BoxPage({
                                 <img
                                   src={modelImgUrl}
                                   alt={matchedModel?.name || item.veiculo || "Modelo"}
-                                  className="h-7 w-10 shrink-0 rounded border border-slate-200 bg-white object-contain p-0.5 drop-shadow-[0_3px_4px_rgba(15,23,42,0.16)]"
+                                  className="h-7 w-10 shrink-0 rounded border border-zinc-200 dark:border-white/15 bg-white object-contain p-0.5 drop-shadow-[0_3px_4px_rgba(15,23,42,0.16)]"
                                   loading="lazy"
                                   decoding="async"
                                   referrerPolicy="no-referrer"
@@ -2691,10 +2668,10 @@ export function BoxPage({
                           );
                         })()}
                       </td>
-                      <td className="py-3.5 px-3 align-top font-medium text-slate-700 tabular-nums whitespace-nowrap">
+                      <td className="py-3.5 px-3 align-top font-medium text-zinc-700 dark:text-zinc-200 tabular-nums whitespace-nowrap">
                         {item.placa || "—"}
                       </td>
-                      <td className="py-3.5 px-3 align-top text-slate-700 max-w-[170px] break-words">
+                      <td className="py-3.5 px-3 align-top text-zinc-700 dark:text-zinc-200 max-w-[170px] break-words">
                         {item.consultor && item.consultor !== "—" ? (
                           <div className="flex min-w-0 items-center gap-1.5">
                             <StaffAvatar
@@ -2709,7 +2686,7 @@ export function BoxPage({
                           "—"
                         )}
                       </td>
-                      <td className="py-3.5 px-3 align-top text-slate-600 min-w-[260px] max-w-[480px] whitespace-pre-line break-words leading-relaxed">
+                      <td className="py-3.5 px-3 align-top text-zinc-600 dark:text-zinc-300 min-w-[260px] max-w-[480px] whitespace-pre-line break-words leading-relaxed">
                         {item.solicitacao || "—"}
                       </td>
                       <td className="py-3.5 px-3 align-top max-w-[190px] break-words">
@@ -2720,17 +2697,17 @@ export function BoxPage({
                               roleLabel="Técnico"
                               size="xs"
                             />
-                            <span className="min-w-0 break-words font-medium text-slate-700">
+                            <span className="min-w-0 break-words font-medium text-zinc-700 dark:text-zinc-200">
                               {item.tecnico}
                             </span>
                           </div>
                         ) : (
-                          <span className="inline-flex items-center rounded bg-amber-50 border border-amber-200/80 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 whitespace-nowrap">
+                          <span className="inline-flex items-center rounded bg-amber-50 dark:bg-amber-500/15 border border-amber-200/80 dark:border-amber-500/35 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300 whitespace-nowrap">
                             SEM TÉCNICO
                           </span>
                         )}
                       </td>
-                      <td className="py-3.5 px-4 align-top text-right font-medium text-slate-700 tabular-nums whitespace-nowrap">
+                      <td className="py-3.5 px-4 align-top text-right font-medium text-zinc-700 dark:text-zinc-200 tabular-nums whitespace-nowrap">
                         {item.tmo || "—"}
                       </td>
                     </tr>
@@ -2739,7 +2716,7 @@ export function BoxPage({
 
                 {ordensFiltradas.length === 0 && (
                   <tr>
-                    <td colSpan={11} className="py-10 text-center text-slate-500 text-xs">
+                    <td colSpan={11} className="py-10 text-center text-zinc-500 dark:text-zinc-400 text-xs">
                       {!importHydrated && dataSource === "import"
                         ? "Carregando dados importados localmente..."
                         : dataSource === "import" && importState.rows.length === 0
@@ -2755,30 +2732,24 @@ export function BoxPage({
               </tbody>
               {ordensFiltradas.length > 0 && (
                 <tfoot>
-                  <tr className="border-t-2 border-slate-200 bg-slate-50 text-xs font-bold text-slate-800">
+                  <tr className="border-t-2 border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-800/60 text-xs font-bold text-zinc-800 dark:text-zinc-100">
                     <td colSpan={11} className="px-4 py-3">
                       <div className="flex flex-wrap items-center justify-between gap-3">
-                        <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 tabular-nums">
+                        <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400 tabular-nums">
                           Totais ({ordensFiltradas.length} O.S. exibida(s))
                         </span>
                         <div className="flex flex-wrap items-center gap-5 tabular-nums">
                           <span>
-                            <span className="text-[10px] font-semibold uppercase text-slate-500 mr-1.5">
+                            <span className="text-[10px] font-semibold uppercase text-zinc-500 dark:text-zinc-400 mr-1.5">
                               Serviço
                             </span>
                             {formatMoneyBRL(tableFinancialTotals.totalServico)}
                           </span>
                           <span>
-                            <span className="text-[10px] font-semibold uppercase text-slate-500 mr-1.5">
+                            <span className="text-[10px] font-semibold uppercase text-zinc-500 dark:text-zinc-400 mr-1.5">
                               Mercadoria
                             </span>
                             {formatMoneyBRL(tableFinancialTotals.totalMercadoria)}
-                          </span>
-                          <span className="text-[#C8102E]">
-                            <span className="text-[10px] font-semibold uppercase text-slate-500 mr-1.5">
-                              Valor Total
-                            </span>
-                            {formatMoneyBRL(tableFinancialTotals.valorTotal)}
                           </span>
                         </div>
                       </div>
@@ -2796,10 +2767,10 @@ export function BoxPage({
         <div
           ref={filterPopoverRef}
           style={{ top: `${filterPopover.top}px`, left: `${filterPopover.left}px` }}
-          className="fixed z-40 w-[264px] rounded-lg border border-slate-200 bg-white shadow-xl p-3 text-xs"
+          className="fixed z-40 w-[264px] rounded-lg border border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-900 shadow-xl p-3 text-xs"
         >
-          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
-            <span className="font-bold text-slate-800 uppercase tracking-wide text-[10px]">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-zinc-100 dark:border-white/10">
+            <span className="font-bold text-zinc-800 dark:text-zinc-100 uppercase tracking-wide text-[10px]">
               Filtrar: {activePopoverColDef.label}
             </span>
             <div className="flex items-center gap-2">
@@ -2807,7 +2778,7 @@ export function BoxPage({
                 <button
                   type="button"
                   onClick={() => clearSingleColumnFilter(filterPopover.column)}
-                  className="text-[11px] font-semibold text-red-600 hover:text-red-700 cursor-pointer"
+                  className="text-[11px] font-semibold text-red-600 dark:text-red-400 hover:text-red-700 cursor-pointer"
                 >
                   Limpar
                 </button>
@@ -2816,7 +2787,7 @@ export function BoxPage({
                 type="button"
                 onClick={() => setFilterPopover(null)}
                 aria-label="Fechar filtro da coluna"
-                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -2835,13 +2806,13 @@ export function BoxPage({
                 }))
               }
               placeholder={`Buscar em ${activePopoverColDef.label}...`}
-              className="w-full h-8 rounded-md border border-slate-200 px-2.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-slate-400"
+              className="w-full h-8 rounded-md border border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-800 px-2.5 text-xs text-zinc-800 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none focus:border-zinc-400"
             />
           </div>
 
-          <div className="mt-2 max-h-48 overflow-y-auto divide-y divide-slate-50 border border-slate-100 rounded-md">
+          <div className="mt-2 max-h-48 overflow-y-auto divide-y divide-zinc-100 dark:divide-white/5 border border-zinc-100 dark:border-white/10 rounded-md">
             {filteredPopoverOptions.length === 0 ? (
-              <div className="py-3 px-2 text-center text-slate-400 text-[11px]">
+              <div className="py-3 px-2 text-center text-zinc-400 text-[11px]">
                 Nenhum valor encontrado.
               </div>
             ) : (
@@ -2850,8 +2821,8 @@ export function BoxPage({
                 return (
                   <label
                     key={opt.value}
-                    className={`flex items-center justify-between gap-2 px-2.5 py-1.5 cursor-pointer hover:bg-slate-50 ${
-                      checked ? "bg-red-50/40" : ""
+                    className={`flex items-center justify-between gap-2 px-2.5 py-1.5 cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800 ${
+                      checked ? "bg-red-50/40 dark:bg-[#C8102E]/15" : ""
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
@@ -2869,11 +2840,11 @@ export function BoxPage({
                             };
                           })
                         }
-                        className="rounded border-slate-300 text-red-600 focus:ring-red-500 shrink-0"
+                        className="rounded border-zinc-300 dark:border-white/25 text-red-600 focus:ring-red-500 shrink-0"
                       />
-                      <span className="truncate text-slate-700 font-medium">{opt.value}</span>
+                      <span className="truncate text-zinc-700 dark:text-zinc-200 font-medium">{opt.value}</span>
                     </span>
-                    <span className="text-[10px] font-semibold text-slate-400 tabular-nums shrink-0">
+                    <span className="text-[10px] font-semibold text-zinc-400 tabular-nums shrink-0">
                       {opt.count}
                     </span>
                   </label>
@@ -2895,15 +2866,15 @@ export function BoxPage({
         >
           <aside
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[480px] h-full bg-white shadow-2xl border-l border-slate-200 flex flex-col overflow-hidden"
+            className="w-full max-w-[480px] h-full bg-white dark:bg-zinc-900 shadow-2xl border-l border-zinc-200 dark:border-white/10 flex flex-col overflow-hidden"
           >
             {/* Cabeçalho da Gaveta */}
-            <div className="px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-4 bg-white">
+            <div className="px-6 py-4 border-b border-zinc-200 dark:border-white/10 flex items-start justify-between gap-4 bg-white dark:bg-zinc-900">
               <div className="min-w-0">
-                <h3 className="text-lg font-bold text-slate-900 tabular-nums leading-tight">
+                <h3 className="text-lg font-bold text-zinc-900 dark:text-white tabular-nums leading-tight">
                   O.S. {selectedOrder.os}
                 </h3>
-                <p className="text-xs text-slate-500 mt-1">
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
                   {selectedOrder.status} · Previsão {selectedOrder.previsao}
                 </p>
               </div>
@@ -2911,7 +2882,7 @@ export function BoxPage({
                 type="button"
                 onClick={() => setSelectedOrderId(null)}
                 aria-label="Fechar detalhes da O.S."
-                className="h-8 w-8 rounded-full border border-slate-200 bg-white hover:bg-slate-100 text-slate-500 hover:text-slate-800 flex items-center justify-center shrink-0 cursor-pointer transition"
+                className="h-8 w-8 rounded-full border border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-zinc-500 dark:text-zinc-300 hover:text-zinc-800 dark:hover:text-white flex items-center justify-center shrink-0 cursor-pointer transition"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -2921,37 +2892,37 @@ export function BoxPage({
             <div className="flex-1 overflow-y-auto p-6 space-y-6">
               <div className="grid grid-cols-2 gap-x-5 gap-y-4">
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                     Previsão
                   </div>
-                  <div className="text-xs font-semibold text-slate-800 mt-1 tabular-nums">
+                  <div className="text-xs font-semibold text-zinc-800 dark:text-zinc-100 mt-1 tabular-nums">
                     {formatPrevisaoDrawerDateTime(selectedOrder, selectedDate)}
                   </div>
                 </div>
 
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                     Status BOX
                   </div>
                   <div className="mt-1">{renderStatus(selectedOrder)}</div>
                 </div>
 
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                     Situação Apontamento
                   </div>
-                  <div className="text-xs font-medium text-slate-700 mt-1">
+                  <div className="text-xs font-medium text-zinc-700 dark:text-zinc-200 mt-1">
                     {selectedOrder.situacaoApontamento || "Não informada"}
                   </div>
                 </div>
 
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                     Tipo O.S.
                   </div>
-                  <div className="text-xs font-semibold text-slate-800 mt-1 break-words flex flex-wrap items-center gap-1.5">
+                  <div className="text-xs font-semibold text-zinc-800 dark:text-zinc-100 mt-1 break-words flex flex-wrap items-center gap-1.5">
                     {isGarantiaOrder(selectedOrder) && (
-                      <span className="inline-flex items-center rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[11px] font-semibold text-violet-800">
+                      <span className="inline-flex items-center rounded border border-violet-200 dark:border-violet-500/40 bg-violet-50 dark:bg-violet-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-violet-800 dark:text-violet-200">
                         Garantia
                       </span>
                     )}
@@ -2965,10 +2936,10 @@ export function BoxPage({
                 </div>
 
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                     Consultor
                   </div>
-                  <div className="mt-1 flex min-w-0 items-center gap-2 text-xs font-medium text-slate-800 break-words">
+                  <div className="mt-1 flex min-w-0 items-center gap-2 text-xs font-medium text-zinc-800 dark:text-zinc-100 break-words">
                     {selectedOrder.consultor && selectedOrder.consultor !== "—" && (
                       <StaffAvatar
                         name={selectedOrder.consultor}
@@ -2982,16 +2953,16 @@ export function BoxPage({
                 </div>
 
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                     Cliente
                   </div>
-                  <div className="text-xs font-semibold text-slate-800 mt-1 break-words">
+                  <div className="text-xs font-semibold text-zinc-800 dark:text-zinc-100 mt-1 break-words">
                     {selectedOrder.cliente || "—"}
                   </div>
                 </div>
 
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                     Modelo
                   </div>
                   {(() => {
@@ -3014,7 +2985,7 @@ export function BoxPage({
                           <img
                             src={modelImgUrl}
                             alt={matchedModel?.name || selectedOrder.veiculo || "Modelo"}
-                            className="h-14 w-20 shrink-0 rounded-lg border border-slate-200 bg-white object-contain p-1 drop-shadow-[0_6px_8px_rgba(15,23,42,0.18)]"
+                            className="h-14 w-20 shrink-0 rounded-lg border border-zinc-200 dark:border-white/15 bg-white object-contain p-1 drop-shadow-[0_6px_8px_rgba(15,23,42,0.18)]"
                             loading="lazy"
                             decoding="async"
                             referrerPolicy="no-referrer"
@@ -3028,7 +2999,7 @@ export function BoxPage({
                             }}
                           />
                         )}
-                        <div className="text-xs font-medium text-slate-800 break-words">
+                        <div className="text-xs font-medium text-zinc-800 dark:text-zinc-100 break-words">
                           {selectedOrder.veiculo || "—"}
                         </div>
                       </div>
@@ -3037,34 +3008,34 @@ export function BoxPage({
                 </div>
 
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                     Placa
                   </div>
-                  <div className="text-xs font-semibold text-slate-800 mt-1 tabular-nums">
+                  <div className="text-xs font-semibold text-zinc-800 dark:text-zinc-100 mt-1 tabular-nums">
                     {selectedOrder.placa || "—"}
                   </div>
                 </div>
 
                 {selectedOrder.chassi && (
                   <div className="col-span-2">
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                       Chassi
                     </div>
-                    <div className="text-xs font-medium text-slate-700 mt-1 tabular-nums">
+                    <div className="text-xs font-medium text-zinc-700 dark:text-zinc-200 mt-1 tabular-nums">
                       {selectedOrder.chassi}
                     </div>
                   </div>
                 )}
 
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                     Técnico
                   </div>
                   <div
                     className={`mt-1 flex min-w-0 items-center gap-2 text-xs font-semibold break-words ${
                       selectedOrder.tecnico && selectedOrder.tecnico !== "—"
-                        ? "text-slate-800"
-                        : "text-amber-600"
+                        ? "text-zinc-800 dark:text-zinc-100"
+                        : "text-amber-600 dark:text-amber-400"
                     }`}
                   >
                     {selectedOrder.tecnico && selectedOrder.tecnico !== "—" && (
@@ -3083,10 +3054,10 @@ export function BoxPage({
                 </div>
 
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                     TMO
                   </div>
-                  <div className="text-xs font-semibold text-slate-800 mt-1 tabular-nums">
+                  <div className="text-xs font-semibold text-zinc-800 dark:text-zinc-100 mt-1 tabular-nums">
                     {selectedOrder.tmo || "—"}
                   </div>
                 </div>
@@ -3094,10 +3065,10 @@ export function BoxPage({
 
               {/* Bloco Largura Total: Solicitação Cliente */}
               <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                   Solicitação Cliente
                 </div>
-                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 text-xs text-slate-700 whitespace-pre-line break-words leading-relaxed">
+                <div className="rounded-lg border border-zinc-200 dark:border-white/10 bg-zinc-50/70 dark:bg-zinc-800/50 p-3.5 text-xs text-zinc-700 dark:text-zinc-200 whitespace-pre-line break-words leading-relaxed">
                   {selectedOrder.solicitacao || "—"}
                 </div>
               </div>
@@ -3106,28 +3077,28 @@ export function BoxPage({
               {selectedOrder.apontamentosDetalhes &&
                 selectedOrder.apontamentosDetalhes.length > 0 && (
                   <div>
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400 mb-1.5">
                       Serviços e Apontamentos ({selectedOrder.apontamentosDetalhes.length})
                     </div>
                     <div className="space-y-2.5">
                       {selectedOrder.apontamentosDetalhes.map((ap, idx) => (
                         <div
                           key={ap.idOSItem || `${ap.servico}-${idx}`}
-                          className="rounded-lg border border-slate-200 bg-white p-3 text-xs space-y-2"
+                          className="rounded-lg border border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-800/40 p-3 text-xs space-y-2"
                         >
                           <div className="flex items-start justify-between gap-3">
-                            <div className="font-semibold text-slate-800 break-words leading-snug">
+                            <div className="font-semibold text-zinc-800 dark:text-zinc-100 break-words leading-snug">
                               {ap.servico || "—"}
                             </div>
                             {ap.tmo && (
-                              <span className="text-[11px] font-semibold text-slate-700 bg-slate-100 border border-slate-200 rounded px-1.5 py-0.5 tabular-nums shrink-0">
+                              <span className="text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 bg-zinc-100 dark:bg-zinc-700 border border-zinc-200 dark:border-white/10 rounded px-1.5 py-0.5 tabular-nums shrink-0">
                                 TMO {ap.tmo}
                               </span>
                             )}
                           </div>
 
                           {(ap.tempoGasto || ap.programacao) && (
-                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-zinc-500 dark:text-zinc-400">
                               {ap.tempoGasto && (
                                 <span className="tabular-nums">Tempo gasto: {ap.tempoGasto}</span>
                               )}
@@ -3140,7 +3111,7 @@ export function BoxPage({
                           )}
 
                           {ap.tecnicos && ap.tecnicos.length > 0 && (
-                            <div className="pt-1.5 border-t border-slate-100 space-y-1.5">
+                            <div className="pt-1.5 border-t border-zinc-100 dark:border-white/10 space-y-1.5">
                               {ap.tecnicos.map((tec, tIdx) => {
                                 const sitNorm = normalizeForSearch(tec.situacao || "");
                                 const isActive =
@@ -3159,8 +3130,8 @@ export function BoxPage({
                                     <span
                                       className={`font-medium ${
                                         tec.nome === "SEM TÉCNICO"
-                                          ? "text-amber-700"
-                                          : "text-slate-700"
+                                          ? "text-amber-700 dark:text-amber-300"
+                                          : "text-zinc-700 dark:text-zinc-200"
                                       }`}
                                     >
                                       {tec.nome}
@@ -3170,22 +3141,22 @@ export function BoxPage({
                                         <span
                                           className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
                                             isActive
-                                              ? "bg-blue-50 text-blue-700 border-blue-200"
+                                              ? "bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-500/35"
                                               : isPaused
-                                                ? "bg-amber-50 text-amber-700 border-amber-200"
-                                                : "bg-slate-100 text-slate-600 border-slate-200"
+                                                ? "bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/35"
+                                                : "bg-zinc-100 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-white/10"
                                           }`}
                                         >
                                           {tec.situacao}
                                         </span>
                                       )}
                                       {tec.inicio && (
-                                        <span className="text-[10px] text-slate-500 tabular-nums">
+                                        <span className="text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums">
                                           Início {formatApontamentoDateTime(tec.inicio)}
                                         </span>
                                       )}
                                       {tec.tipoPausa && (
-                                        <span className="text-[10px] text-amber-700">
+                                        <span className="text-[10px] text-amber-700 dark:text-amber-300">
                                           · {tec.tipoPausa}
                                         </span>
                                       )}
@@ -3203,31 +3174,31 @@ export function BoxPage({
             </div>
 
             {/* Rodapé Financeiro da Gaveta */}
-            <div className="border-t border-slate-200 bg-slate-50/70 px-6 py-4 space-y-3">
+            <div className="border-t border-zinc-200 dark:border-white/10 bg-zinc-50/70 dark:bg-zinc-800/60 px-6 py-4 space-y-3">
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                     Total Serviço
                   </div>
-                  <div className="text-sm font-semibold text-slate-800 tabular-nums mt-0.5">
+                  <div className="text-sm font-semibold text-zinc-800 dark:text-zinc-100 tabular-nums mt-0.5">
                     {formatMoneyBRL(selectedOrder.totalServico)}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">
                     Total Mercadoria
                   </div>
-                  <div className="text-sm font-semibold text-slate-800 tabular-nums mt-0.5">
+                  <div className="text-sm font-semibold text-zinc-800 dark:text-zinc-100 tabular-nums mt-0.5">
                     {formatMoneyBRL(selectedOrder.totalMercadoria)}
                   </div>
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-slate-200 flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+              <div className="pt-3 border-t border-zinc-200 dark:border-white/10 flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
                   Valor Total
                 </span>
-                <span className="text-base font-bold text-slate-900 tabular-nums">
+                <span className="text-base font-bold text-zinc-900 dark:text-white tabular-nums">
                   {formatMoneyBRL(
                     selectedOrder.valorTotal ??
                       (selectedOrder.totalServico || 0) + (selectedOrder.totalMercadoria || 0)
@@ -3240,7 +3211,7 @@ export function BoxPage({
       )}
 
       {/* Rodapé */}
-      <footer className="border-t border-slate-200 bg-white w-full px-4 sm:px-6 py-2.5 text-[11px] text-slate-600 flex flex-wrap items-center justify-between gap-2">
+      <footer className="border-t border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-900 w-full px-4 sm:px-6 py-2.5 text-[11px] text-zinc-600 dark:text-zinc-400 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <span className="text-emerald-600 font-bold">✓</span>
           <span>

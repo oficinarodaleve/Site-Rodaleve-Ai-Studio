@@ -119,12 +119,12 @@ import { TabLabor } from './TabLabor';
 import { TabModelsPhotos } from './TabModelsPhotos';
 import { TabPricesParts } from './TabPricesParts';
 import { TabAppearance } from './TabAppearance'; import CustomLayoutSection from './CustomLayoutSection'; import { GESTOR_LAYOUT_EVENT, loadGestorLayout, orderGestorTabs } from '../../utils/gestorLayoutPreferences';
-import { TabComissoes } from './TabComissoes';import TabGeral from './TabGeral';
+import { TabComissoes } from './TabComissoes';
 import { TabRevisions } from './TabRevisions';
 import { TabSeoIdentity } from './TabSeoIdentity';
 
 type GestorTab =
-  | 'geral' | 'revisoes'
+  | 'revisoes'
   | 'calculadora'
   | 'mao_de_obra'
   | 'precos'
@@ -200,7 +200,7 @@ function clearAdminBootstrapCache(): void {
 }
 
 const TABS: Array<{ id: GestorTab; label: string; icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }> }> = [
-  { id: 'geral', label: 'Geral', icon: BarChart3 }, { id: 'revisoes', label: 'Revisões', icon: Wrench },
+  { id: 'revisoes', label: 'Revisões', icon: Wrench },
   { id: 'calculadora', label: 'Calculadora', icon: Calculator },
   { id: 'mao_de_obra', label: 'Mão de Obra, TMO e Óleo', icon: Clock },
   { id: 'precos', label: 'Preços e Peças', icon: Tags },
@@ -327,14 +327,14 @@ export function AdminPanel({
   const [activeTab, setActiveTab] = useState<GestorTab>(() => {
     if (typeof window !== 'undefined') {
       const tabParam = new URLSearchParams(window.location.search).get('tab');
-      if (tabParam === 'geral') return 'geral'; if (tabParam === 'dominio') return 'dominio';
+      if (tabParam === 'dominio') return 'dominio';
       if (tabParam === 'box_relatorio') return 'box_relatorio';
       if (tabParam === 'comissoes') return 'comissoes';
       if (tabParam === 'editor_html') return 'editor_html';
       if (tabParam === 'cliques_origem') return 'cliques_origem';
       if (tabParam === 'aparencia') return 'aparencia';
     }
-    return 'geral';
+    return 'revisoes';
   });
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1173,11 +1173,11 @@ export function AdminPanel({
   }
 
   const isConsultant = user.role === 'consultant';
-  const visibleTabs = isConsultant ? TABS.filter((t) => t.id === 'geral' || t.id === 'precos') : TABS; const orderedTabs = orderGestorTabs(visibleTabs, layoutPrefs); const normalizedSidebarSearch = sidebarSearch.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); const filteredSidebarTabs = normalizedSidebarSearch ? orderedTabs.filter((tab) => tab.label.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(normalizedSidebarSearch)) : orderedTabs;
+  const visibleTabs = isConsultant ? TABS.filter((t) => t.id === 'precos') : TABS; const orderedTabs = orderGestorTabs(visibleTabs, layoutPrefs); const normalizedSidebarSearch = sidebarSearch.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); const filteredSidebarTabs = normalizedSidebarSearch ? orderedTabs.filter((tab) => tab.label.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(normalizedSidebarSearch)) : orderedTabs;
   const effectiveTab: GestorTab =
-    isConsultant && activeTab !== 'precos' && activeTab !== 'geral' ? 'geral' : activeTab;
+    isConsultant && activeTab !== 'precos' ? 'precos' : activeTab;
   const isWideTab =
-    effectiveTab === 'geral' || effectiveTab === 'editor_html' || effectiveTab === 'box_relatorio';
+    effectiveTab === 'editor_html' || effectiveTab === 'box_relatorio';
   const activeTabMeta = visibleTabs.find((t) => t.id === effectiveTab) || visibleTabs[0] || TABS[0];
 
   return (
@@ -1649,7 +1649,7 @@ export function AdminPanel({
               onReset={() => void loadBootstrapForUser(user)}
             >
             <React.Fragment key={restoreVersion}>
-              {effectiveTab === 'geral' && (<TabGeral user={user} onNavigate={(t: GestorTab) => setActiveTab(t)} />)} {!isConsultant && effectiveTab === 'revisoes' && (
+              {!isConsultant && effectiveTab === 'revisoes' && (
                 <TabRevisions
                   models={adminData.models}
                   revisionTabs={adminData.revision_tabs}

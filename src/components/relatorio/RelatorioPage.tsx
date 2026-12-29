@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"; import PremiumDashboardSummary from "../dashboard/PremiumDashboardSummary";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"; import PremiumDashboardSummary from "../dashboard/PremiumDashboardSummary"; import InternalThemeToggle from "../internal/InternalThemeToggle";
 import { RefreshCw, Upload, X } from "lucide-react";
 import type {
   DailyMetricPoint,
@@ -199,28 +199,28 @@ function DailyBarChart({ title, subtitle, data, mode, accentColor }: DailyBarCha
   const barWidth = data.length > 0 ? Math.max(8, Math.min(24, (chartWidth - 24) / data.length - 6)) : 16;
 
   return (
-    <div className="bg-white border border-slate-200 rounded-lg p-5 flex flex-col">
+    <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-white/10 rounded-2xl p-5 flex flex-col">
       <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
         <div>
-          <h3 className="text-sm font-bold text-slate-900">{title}</h3>
-          <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>
+          <h3 className="text-sm font-bold text-zinc-900 dark:text-white">{title}</h3>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">{subtitle}</p>
         </div>
         {hoveredPoint ? (
-          <div className="text-xs font-semibold text-slate-800 tabular-nums">
+          <div className="text-xs font-semibold text-zinc-800 dark:text-zinc-100 tabular-nums">
             {hoveredPoint.label} ·{" "}
             {mode === "currency"
               ? formatCurrencyBRL(hoveredPoint.faturamento)
               : `${hoveredPoint.passagens} ${hoveredPoint.passagens === 1 ? "passagem" : "passagens"}`}
           </div>
         ) : (
-          <div className="text-xs text-slate-400 tabular-nums">
+          <div className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
             {data.length > 0 ? `${data.length} dia(s)` : "Sem período"}
           </div>
         )}
       </div>
 
       {!hasNonZero ? (
-        <div className="h-[220px] flex items-center justify-center rounded-md border border-dashed border-slate-200 bg-slate-50/50 text-xs text-slate-400">
+        <div className="h-[220px] flex items-center justify-center rounded-md border border-dashed border-zinc-200 dark:border-white/10 bg-zinc-50/50 dark:bg-zinc-800/40 text-xs text-zinc-400 dark:text-zinc-500">
           Nenhum dado diário registrado para o período e filtros selecionados.
         </div>
       ) : (
@@ -1200,10 +1200,60 @@ export function RelatorioPage({
     [tecnicoRankings]
   );
 
+  const passagensHeatmap = useMemo(() => {
+    const bands: Array<[number, number, string]> = [
+      [7, 10, "7–10h"],
+      [10, 13, "10–13h"],
+      [13, 16, "13–16h"],
+      [16, 19, "16–19h"],
+    ];
+    const grid = Array.from({ length: 7 }, () => bands.map(() => 0));
+    let timed = 0;
+    const rows = importState.rows || [];
+    for (const row of rows as unknown as Array<Record<string, unknown>>) {
+      const raw = String(row?.emissao ?? row?.conclusao ?? row?.dataAbertura ?? "").trim();
+      if (!raw) continue;
+      const isoWithTime = /^(\d{4})-(\d{2})-(\d{2})[T\s](\d{1,2}):(\d{2})/.exec(raw);
+      const brWithTime = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})[T\s](\d{1,2}):(\d{2})/.exec(raw);
+      let dateObj: Date | null = null;
+      let dateIso = "";
+      let hour = -1;
+      if (isoWithTime) {
+        const y = Number(isoWithTime[1]);
+        const mo = Number(isoWithTime[2]);
+        const da = Number(isoWithTime[3]);
+        hour = Number(isoWithTime[4]);
+        dateIso = `${isoWithTime[1]}-${isoWithTime[2]}-${isoWithTime[3]}`;
+        dateObj = new Date(y, mo - 1, da, hour, Number(isoWithTime[5]));
+      } else if (brWithTime) {
+        const da = Number(brWithTime[1]);
+        const mo = Number(brWithTime[2]);
+        const yRaw = Number(brWithTime[3]);
+        const y = brWithTime[3].length === 2 ? 2000 + yRaw : yRaw;
+        hour = Number(brWithTime[4]);
+        dateIso = `${y}-${String(mo).padStart(2, "0")}-${String(da).padStart(2, "0")}`;
+        dateObj = new Date(y, mo - 1, da, hour, Number(brWithTime[5]));
+      }
+      if (!dateObj || Number.isNaN(dateObj.getTime()) || hour < 0) continue;
+      if (filters.dataInicial && dateIso < filters.dataInicial) continue;
+      if (filters.dataFinal && dateIso > filters.dataFinal) continue;
+      const bandIdx = bands.findIndex(([start, end]) => hour >= start && hour < end);
+      if (bandIdx < 0) continue;
+      grid[(dateObj.getDay() + 6) % 7][bandIdx] += 1;
+      timed += 1;
+    }
+    return {
+      grid,
+      timed,
+      bands,
+      max: Math.max(1, ...grid.flat()),
+    };
+  }, [importState.rows, filters.dataInicial, filters.dataFinal]);
+
   return (
-    <div className="relatorio-shell min-h-screen w-full max-w-full overflow-x-clip bg-[#f8f9fa] text-slate-800 flex flex-col font-sans antialiased">
+    <div className="relatorio-shell min-h-screen w-full max-w-full overflow-x-clip bg-[#f4f5f7] text-zinc-900 dark:bg-zinc-950 dark:text-white flex flex-col font-sans antialiased">
       {/* Cabeçalho Top Bar */}
-      <header className="bg-white border-b border-slate-200 w-full px-2.5 sm:px-6 py-3">
+      <header className="bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-white/10 w-full px-2.5 sm:px-6 py-3">
         <div className="w-full max-w-none lg:max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-3 sm:gap-6">
           {/* Zona 1: Marca Rodaleve + Título Oficina */}
           <div className="flex items-center gap-4 min-w-0">
@@ -1227,12 +1277,12 @@ export function RelatorioPage({
                 <RodaleveLogoFallback />
               )}
             </a>
-            <div className="h-8 w-px bg-slate-200 shrink-0" />
+            <div className="h-8 w-px bg-zinc-200 dark:bg-white/15 shrink-0" />
             <div className="min-w-0">
-              <h1 className="text-lg font-bold tracking-tight text-slate-900 leading-tight whitespace-nowrap">
+              <h1 className="text-lg font-bold tracking-tight text-zinc-900 dark:text-white leading-tight whitespace-nowrap">
                 Oficina
               </h1>
-              <p className="text-xs text-slate-500 truncate">
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
                 Performance da oficina, serviços e mercadorias
               </p>
             </div>
@@ -1246,7 +1296,7 @@ export function RelatorioPage({
                 e.preventDefault();
                 onNavigate("/");
               }}
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
+              className="hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
             >
               Voltar para o Site (Tabela de Revisões)
             </a>
@@ -1256,7 +1306,7 @@ export function RelatorioPage({
                 e.preventDefault();
                 onNavigate("/box");
               }}
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
+              className="hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
             >
               BOX
             </a>
@@ -1266,7 +1316,7 @@ export function RelatorioPage({
                 e.preventDefault();
                 onNavigate("/relatorio");
               }}
-              className="text-slate-900 font-semibold whitespace-nowrap shrink-0 py-1 border-b-2 border-[#C8102E]"
+              className="text-zinc-900 dark:text-white font-semibold whitespace-nowrap shrink-0 py-1 border-b-2 border-[#C8102E]"
             >
               Relatório
             </a>
@@ -1276,7 +1326,7 @@ export function RelatorioPage({
                 e.preventDefault();
                 onNavigate("/seguradoras");
               }}
-              className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
+              className="hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
             >
               Seguradoras
             </a>
@@ -1287,7 +1337,7 @@ export function RelatorioPage({
                   e.preventDefault();
                   onNavigate("/gestor");
                 }}
-                className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
+                className="hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
               >
                 Ir para o Gestor
               </a>
@@ -1300,7 +1350,7 @@ export function RelatorioPage({
               <div className="text-[11px] text-slate-400">
                 {dataSource === "import" ? "Última atualização na nuvem" : "Última atualização"}
               </div>
-              <div className="text-xs font-semibold text-slate-700 tabular-nums">
+              <div className="text-xs font-semibold text-zinc-700 dark:text-zinc-200 tabular-nums">
                 {dataSource === "import" && !importState.lastImportedAt
                   ? "Nenhuma importação"
                   : `${formatRelatorioLastUpdated(reportData.lastUpdatedAt)}${
@@ -1323,7 +1373,7 @@ export function RelatorioPage({
               onClick={() => snapshotImportRef.current?.click()}
               disabled={uploadingSnapshot}
               title="Importar JSON real de ObterDados ({ Data: [...] }) para atualizar o snapshot de /api/mw/relatorio"
-              className="h-9 px-3 rounded-md border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              className="h-9 px-3 rounded-md border border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-60 text-zinc-700 dark:text-zinc-200 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
             >
               <Upload className="h-3.5 w-3.5" />
               {uploadingSnapshot ? "Importando..." : "Importar JSON"}
@@ -1333,7 +1383,7 @@ export function RelatorioPage({
               <button
                 type="button"
                 onClick={handleUseImportSource}
-                className="h-9 px-3 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                className="h-9 px-3 rounded-md border border-zinc-300 dark:border-white/15 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               >
                 Voltar p/ Importação
               </button>
@@ -1347,7 +1397,7 @@ export function RelatorioPage({
               title="Ação manual opcional: consulta diretamente a API do MicroWork"
               className={`h-9 px-3.5 rounded-md disabled:opacity-60 disabled:cursor-not-allowed text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                 dataSource === "import"
-                  ? "border border-slate-200 bg-white hover:bg-slate-50 text-slate-600"
+                  ? "border border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-200"
                   : "bg-[#C8102E] hover:bg-[#A50D25] text-white"
               }`}
             >
@@ -1358,13 +1408,14 @@ export function RelatorioPage({
                   ? "Buscar via API MicroWork"
                   : "Atualizar Dados"}
             </button>
+            <InternalThemeToggle />
             {effectiveAuthUser?.name && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 py-1 pl-1.5 pr-2.5 text-xs font-semibold text-slate-700 whitespace-nowrap">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 dark:border-white/15 dark:bg-zinc-800 py-1 pl-1.5 pr-2.5 text-xs font-semibold text-zinc-700 dark:text-zinc-100 whitespace-nowrap">
                 {effectiveAuthUser.avatar_url && (
                   <img
                     src={effectiveAuthUser.avatar_url}
                     alt={effectiveAuthUser.name}
-                    className="h-5 w-5 rounded-full object-cover border border-slate-200"
+                    className="h-5 w-5 rounded-full object-cover border border-zinc-200 dark:border-white/20"
                   />
                 )}
                 <span>{effectiveAuthUser.name}</span>
@@ -1375,7 +1426,7 @@ export function RelatorioPage({
                 type="button"
                 onClick={onLogoutPanel}
                 title="Encerrar sessão do painel Relatório"
-                className="h-9 px-3 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 hover:text-slate-900 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                className="h-9 px-3 rounded-xl border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700 hover:text-zinc-900 dark:border-white/15 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800 dark:hover:text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               >
                 Sair
               </button>
@@ -1386,9 +1437,9 @@ export function RelatorioPage({
 
       {/* Conteúdo Principal */}
       <main className="flex-1 w-full max-w-none lg:max-w-[1440px] mx-auto px-2 sm:px-6 py-3 sm:py-6 space-y-4 sm:space-y-6 min-w-0">
-        <nav aria-label="Relatórios" className="flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white p-2">
+        <nav aria-label="Relatórios" className="flex flex-wrap gap-2 rounded-2xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-900 p-2">
           {([['relatorios', 'Relatórios'], ['comissoes', 'Comissões, Bonificações e Metas'], ['os-aberto', 'O.S. em Aberto']] as const).map(([key, label]) => (
-            <button key={key} type="button" onClick={() => setActiveRelatorioTab(key)} aria-pressed={activeRelatorioTab === key} className={activeRelatorioTab === key ? 'rounded-xl bg-slate-900 px-4 py-2.5 font-bold text-white' : 'rounded-xl px-4 py-2.5 font-bold text-slate-700 hover:bg-slate-100'}>{label}</button>
+            <button key={key} type="button" onClick={() => setActiveRelatorioTab(key)} aria-pressed={activeRelatorioTab === key} className={activeRelatorioTab === key ? 'rounded-xl bg-[#C8102E] px-4 py-2.5 font-bold text-white' : 'rounded-xl px-4 py-2.5 font-bold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'}>{label}</button>
           ))}
         </nav>
         <StaffFirebaseAuthCard
@@ -1468,17 +1519,17 @@ export function RelatorioPage({
         </LocalExcelImportSection>
 
         {/* Barra de Filtros (aplicação automática, sem botão Filtrar) */}
-        <section className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
+        <section className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-white/10 rounded-2xl p-4 space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 items-end">
             <div className="flex flex-col gap-1">
-              <label htmlFor="relatorio-mes" className="text-[11px] font-semibold text-slate-500">
+              <label htmlFor="relatorio-mes" className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
                 MÊS
               </label>
               <select
                 id="relatorio-mes"
                 value={draftFilters.mes}
                 onChange={(e) => handleMonthChange(e.target.value)}
-                className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:outline-none focus:border-slate-400"
+                className="h-9 rounded-md border border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-800 px-2.5 text-xs font-medium text-zinc-700 dark:text-zinc-100 focus:outline-none focus:border-zinc-400 dark:focus:border-white/30"
               >
                 {monthOptions.map((opt) => (
                   <option key={opt.value} value={opt.value}>{Array.from(new Set([...(importState.rows || []).map((o: any) => String(o.fechamento || o.dataFechamento || o.emissao || o.dateIso || '').slice(0, 7)), ...(allProductRecords || []).map((p: any) => String(p.dateIso || '').slice(0, 7))])).includes(opt.value) ? '' : '(sem dado) '}
@@ -1489,7 +1540,7 @@ export function RelatorioPage({
             </div>
 
             <div className="flex flex-col gap-1">
-              <label htmlFor="relatorio-inicio" className="text-[11px] font-semibold text-slate-500">
+              <label htmlFor="relatorio-inicio" className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
                 DATA INICIAL
               </label>
               <input
@@ -1497,12 +1548,12 @@ export function RelatorioPage({
                 type="date"
                 value={draftFilters.dataInicial}
                 onChange={(e) => handleDataInicialChange(e.target.value)}
-                className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 tabular-nums focus:outline-none focus:border-slate-400"
+                className="h-9 rounded-md border border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-800 px-2.5 text-xs font-medium text-zinc-700 dark:text-zinc-100 tabular-nums focus:outline-none focus:border-zinc-400 dark:focus:border-white/30"
               />
             </div>
 
             <div className="flex flex-col gap-1">
-              <label htmlFor="relatorio-fim" className="text-[11px] font-semibold text-slate-500">
+              <label htmlFor="relatorio-fim" className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
                 DATA FINAL
               </label>
               <input
@@ -1510,12 +1561,12 @@ export function RelatorioPage({
                 type="date"
                 value={draftFilters.dataFinal}
                 onChange={(e) => handleDataFinalChange(e.target.value)}
-                className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 tabular-nums focus:outline-none focus:border-slate-400"
+                className="h-9 rounded-md border border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-800 px-2.5 text-xs font-medium text-zinc-700 dark:text-zinc-100 tabular-nums focus:outline-none focus:border-zinc-400 dark:focus:border-white/30"
               />
             </div>
 
             <div className="flex flex-col gap-1">
-              <label htmlFor="relatorio-consultor" className="text-[11px] font-semibold text-slate-500">
+              <label htmlFor="relatorio-consultor" className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
                 CONSULTOR
               </label>
               {consultantScope.isRestricted ? (
@@ -1524,7 +1575,7 @@ export function RelatorioPage({
                   value="LOCKED"
                   disabled
                   title="Consultor travado no seu próprio usuário"
-                  className="h-9 rounded-md border border-slate-200 bg-slate-100 px-2.5 text-xs font-semibold text-slate-700 cursor-not-allowed opacity-90 focus:outline-none"
+                  className="h-9 rounded-md border border-zinc-200 dark:border-white/15 bg-zinc-100 dark:bg-zinc-800/60 px-2.5 text-xs font-semibold text-zinc-700 dark:text-zinc-300 cursor-not-allowed opacity-90 focus:outline-none"
                 >
                   <option value="LOCKED">
                     {resolveLockedConsultantLabel(
@@ -1544,7 +1595,7 @@ export function RelatorioPage({
                       consultor: e.target.value,
                     })
                   }
-                  className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:outline-none focus:border-slate-400"
+                  className="h-9 rounded-md border border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-800 px-2.5 text-xs font-medium text-zinc-700 dark:text-zinc-100 focus:outline-none focus:border-zinc-400 dark:focus:border-white/30"
                 >
                   <option value="TODOS">Todos</option>
                   {mergedConsultorOptions.map((c) => (
@@ -1557,7 +1608,7 @@ export function RelatorioPage({
             </div>
 
             <div className="flex flex-col gap-1">
-              <label htmlFor="relatorio-tecnico" className="text-[11px] font-semibold text-slate-500">
+              <label htmlFor="relatorio-tecnico" className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
                 TÉCNICO
               </label>
               <select
@@ -1569,7 +1620,7 @@ export function RelatorioPage({
                     tecnico: e.target.value,
                   })
                 }
-                className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:outline-none focus:border-slate-400"
+                className="h-9 rounded-md border border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-800 px-2.5 text-xs font-medium text-zinc-700 dark:text-zinc-100 focus:outline-none focus:border-zinc-400 dark:focus:border-white/30"
               >
                 <option value="TODOS">Todos</option>
                 {filterOptions.tecnicos
@@ -1584,7 +1635,7 @@ export function RelatorioPage({
 
             <div className="flex flex-col gap-1">
               <div className="flex items-center justify-between">
-                <label htmlFor="relatorio-tipo-os" className="text-[11px] font-semibold text-slate-500">
+                <label htmlFor="relatorio-tipo-os" className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
                   TIPO DE O.S.
                 </label>
                 {hasCustomFilters && (
@@ -1606,7 +1657,7 @@ export function RelatorioPage({
                     tipoOs: e.target.value,
                   })
                 }
-                className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:outline-none focus:border-slate-400"
+                className="h-9 rounded-md border border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-800 px-2.5 text-xs font-medium text-zinc-700 dark:text-zinc-100 focus:outline-none focus:border-zinc-400 dark:focus:border-white/30"
               >
                 <option value="TODOS">Todos</option>
                 {filterOptions.tiposOs.map((tp) => (
@@ -1684,86 +1735,40 @@ export function RelatorioPage({
           </section>
         )}
 
-        <PremiumDashboardSummary eyebrow="Relatórios · Oficina" title="Resumo do período" subtitle="Vendas, passagens, ticket e revisões do período selecionado, sem misturar com os detalhes abaixo." cards={[{ label: 'Vendas gerais', value: formatCurrencyBRL(summary.vendasGerais), detail: 'total faturado no período', tone: 'emerald' }, { label: 'Passagens', value: summary.passagens.toLocaleString('pt-BR'), detail: 'O.S. no período', tone: 'sky' }, { label: 'Ticket por passagem', value: formatCurrencyBRL(summary.ticketPorPassagem), detail: 'vendas gerais ÷ passagens', tone: 'amber' }, { label: 'Revisões', value: formatCurrencyBRL(summary.revisoes), detail: 'receita de revisão', tone: 'violet' }]} chartTitle="De onde veio a receita" bars={[{ label: 'Mão de obra', value: summary.vendasMaoDeObra, display: formatCurrencyBRL(summary.vendasMaoDeObra), tone: 'sky' }, { label: 'Mercadorias', value: summary.vendasMercadorias, display: formatCurrencyBRL(summary.vendasMercadorias), tone: 'emerald' }, { label: 'Revisões', value: summary.revisoes, display: formatCurrencyBRL(summary.revisoes), tone: 'violet' }]} emptyText="Sem vendas registradas neste período. Confira o período ou importe os dados para atualizar o resumo." /> {/* 6 Cards Principais */}
-        <section aria-label="Resumo financeiro da oficina">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
-            <div className="bg-white border border-slate-200 rounded-lg p-4">
-              <div className="text-[11px] font-semibold tracking-wide text-slate-500">
-                VENDAS GERAIS
-              </div>
-              <div className="text-xl font-bold text-slate-900 tabular-nums mt-2">
-                {formatCurrencyBRL(summary.vendasGerais)}
-              </div>
-              <div className="text-[11px] text-slate-400 mt-1">Total faturado no período</div>
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-lg p-4">
-              <div className="text-[11px] font-semibold tracking-wide text-slate-500">
-                VENDAS DE MÃO DE OBRA
-              </div>
-              <div className="text-xl font-bold text-slate-900 tabular-nums mt-2">
-                {formatCurrencyBRL(summary.vendasMaoDeObra)}
-              </div>
-              <div className="text-[11px] text-slate-400 mt-1">Serviços + revisões</div>
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-lg p-4">
-              <div className="text-[11px] font-semibold tracking-wide text-slate-500">
-                VENDAS DE MERCADORIAS
-              </div>
-              <div className="text-xl font-bold text-slate-900 tabular-nums mt-2">
-                {formatCurrencyBRL(summary.vendasMercadorias)}
-              </div>
-              <div className="text-[11px] text-slate-400 mt-1">Peças e itens vendidos</div>
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-lg p-4">
-              <div className="text-[11px] font-semibold tracking-wide text-slate-500">
-                PASSAGENS
-              </div>
-              <div className="text-xl font-bold text-slate-900 tabular-nums mt-2">
-                {summary.passagens.toLocaleString("pt-BR")}
-              </div>
-              <div className="text-[11px] text-slate-400 mt-1">
-                {dataSource === "import"
-                  ? "O.S. distintas importadas"
-                  : "Quantidade informada pelo MicroWork"}
-              </div>
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-lg p-4">
-              <div className="text-[11px] font-semibold tracking-wide text-slate-500">
-                TICKET POR PASSAGEM
-              </div>
-              <div className="text-xl font-bold text-slate-900 tabular-nums mt-2">
-                {formatCurrencyBRL(summary.ticketPorPassagem)}
-              </div>
-              <div className="text-[11px] text-slate-400 mt-1">Vendas gerais ÷ passagens</div>
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-lg p-4">
-              <div className="text-[11px] font-semibold tracking-wide text-slate-500">
-                REVISÕES
-              </div>
-              <div className="text-xl font-bold text-slate-900 tabular-nums mt-2">
-                {formatCurrencyBRL(summary.revisoes)}
-              </div>
-              <div className="text-[11px] text-slate-400 mt-1">Receita de revisão</div>
-            </div>
-          </div>
-        </section>
+        <PremiumDashboardSummary
+          eyebrow="Relatórios · Oficina"
+          title="Resumo do período"
+          subtitle="Vendas, passagens, ticket e revisões do período selecionado."
+          cards={[
+            { label: "Vendas gerais", value: formatCurrencyBRL(summary.vendasGerais), detail: "total faturado no período", tone: "emerald" },
+            { label: "Passagens", value: summary.passagens.toLocaleString("pt-BR"), detail: "O.S. no período", tone: "sky" },
+            { label: "Ticket por passagem", value: formatCurrencyBRL(summary.ticketPorPassagem), detail: "vendas gerais ÷ passagens", tone: "amber" },
+            { label: "Revisões", value: formatCurrencyBRL(summary.revisoes), detail: "receita de revisão", tone: "violet" },
+          ]}
+          chartTitle="De onde veio a venda"
+          bars={[
+            { label: "Mão de obra", value: summary.vendasMaoDeObra, display: formatCurrencyBRL(summary.vendasMaoDeObra), tone: "sky" },
+            { label: "Mercadorias", value: summary.vendasMercadorias, display: formatCurrencyBRL(summary.vendasMercadorias), tone: "emerald" },
+          ]}
+          extraMetric={{
+            label: "Ticket médio por O.S.",
+            value: formatCurrencyBRL(summary.ticketPorPassagem),
+            detail: "vendas gerais ÷ passagens",
+          }}
+          emptyText="Sem vendas registradas neste período. Confira o período ou importe os dados para atualizar o resumo."
+        />
 
         {/* Vendas de Produtos (sem O.S.) — Categorias Separadas */}
         <section
           aria-label="Vendas de produtos sem O.S. por categoria"
-          className="bg-white border border-slate-200 rounded-lg p-5 space-y-4"
+          className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-white/10 rounded-2xl p-5 space-y-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-bold text-slate-900">
+              <h2 className="text-sm font-bold text-zinc-900 dark:text-white">
                 Vendas de Produtos (sem O.S.) por Categoria
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
                 Totais independentes das O.S. — não contam como passagens e não duplicam o card
                 Vendas Gerais acima.
               </p>
@@ -1774,8 +1779,8 @@ export function RelatorioPage({
                 onClick={() => setProductCategoryFilter("TODAS")}
                 className={`h-8 px-3 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
                   productCategoryFilter === "TODAS"
-                    ? "bg-slate-900 text-white border-slate-900"
-                    : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                    ? "bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 border-zinc-900 dark:border-white"
+                    : "bg-white dark:bg-zinc-800 text-zinc-600 dark:text-zinc-200 border-zinc-200 dark:border-white/15 hover:bg-zinc-50 dark:hover:bg-zinc-700"
                 }`}
               >
                 Todas
@@ -1790,7 +1795,7 @@ export function RelatorioPage({
                     className={`h-8 px-3 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
                       active
                         ? "bg-[#C8102E] text-white border-[#C8102E]"
-                        : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                        : "bg-white dark:bg-zinc-800 text-zinc-600 dark:text-zinc-200 border-zinc-200 dark:border-white/15 hover:bg-zinc-50 dark:hover:bg-zinc-700"
                     }`}
                   >
                     {PRODUCT_CATEGORY_META[key].label}
@@ -1812,21 +1817,21 @@ export function RelatorioPage({
                       prev === card.category ? "TODAS" : card.category
                     )
                   }
-                  className={`text-left rounded-lg border p-3.5 transition-colors cursor-pointer ${
+                  className={`text-left rounded-xl border p-3.5 transition-colors cursor-pointer ${
                     isFocused
-                      ? "border-[#C8102E] bg-red-50/40"
+                      ? "border-[#C8102E] bg-red-50/40 dark:bg-[#C8102E]/15"
                       : productCategoryFilter !== "TODAS"
-                        ? "border-slate-200 bg-slate-50/60 opacity-65 hover:opacity-100"
-                        : "border-slate-200 bg-white hover:border-slate-300"
+                        ? "border-zinc-200 dark:border-white/10 bg-zinc-50/60 dark:bg-zinc-800/40 opacity-65 hover:opacity-100"
+                        : "border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-800/50 hover:border-zinc-300 dark:hover:border-white/20"
                   }`}
                 >
-                  <div className="text-[11px] font-semibold tracking-wide text-slate-500">
+                  <div className="text-[11px] font-semibold tracking-wide text-zinc-500 dark:text-zinc-400">
                     {card.label.toUpperCase()}
                   </div>
-                  <div className="text-lg font-bold text-slate-900 tabular-nums mt-1.5">
+                  <div className="text-lg font-bold text-zinc-900 dark:text-white tabular-nums mt-1.5">
                     {formatCurrencyBRL(card.totalValue)}
                   </div>
-                  <div className="text-[11px] text-slate-400 tabular-nums mt-1">
+                  <div className="text-[11px] text-zinc-400 dark:text-zinc-500 tabular-nums mt-1">
                     {card.totalUnits.toLocaleString("pt-BR")} un. · {card.rowCount}{" "}
                     {card.rowCount === 1 ? "item" : "itens"}
                   </div>
@@ -1834,62 +1839,48 @@ export function RelatorioPage({
               );
             })}
 
-            <div className="rounded-lg border border-slate-300 bg-slate-50 p-3.5">
-              <div className="text-[11px] font-semibold tracking-wide text-slate-600">
+            <div className="rounded-xl border border-zinc-300 dark:border-white/15 bg-zinc-50 dark:bg-zinc-800 p-3.5">
+              <div className="text-[11px] font-semibold tracking-wide text-zinc-600 dark:text-zinc-300">
                 {productCategoryFilter === "TODAS"
                   ? "TOTAL PRODUTOS (SEM O.S.)"
                   : `TOTAL ${getMixCategoryDisplayLabel(productCategoryFilter).toUpperCase()}`}
               </div>
-              <div className="text-lg font-bold text-slate-900 tabular-nums mt-1.5">
+              <div className="text-lg font-bold text-zinc-900 dark:text-white tabular-nums mt-1.5">
                 {formatCurrencyBRL(productTotals.totalValue)}
               </div>
-              <div className="text-[11px] text-slate-500 tabular-nums mt-1">
+              <div className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums mt-1">
                 {productTotals.totalUnits.toLocaleString("pt-BR")} un. · {productTotals.rowCount}{" "}
                 {productTotals.rowCount === 1 ? "registro" : "registros"}
               </div>
             </div>
           </div>
 
-          <div aria-label="Top 3 por categoria" className="rounded-lg border border-slate-200 bg-slate-50/70 p-4">
-            <h3 className="text-sm font-bold text-slate-900">Top 3 por categoria</h3>
-            <p className="text-[11px] text-slate-500 mt-0.5">Os 3 produtos mais vendidos de cada categoria no período e consultor selecionados.</p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-3">
-              {PRODUCT_SALE_CATEGORY_KEYS.filter((key) => productCategoryFilter === "TODAS" || key === productCategoryFilter).map((key) => { const detail = buildProductCategoryDetailItems(allProductRecords, { category: key, dataInicial: filters.dataInicial, dataFinal: filters.dataFinal, consultor: effectiveProductConsultorFilter, consultantScope }); return (
-                <div key={key} className="rounded-lg border border-slate-200 bg-white p-3">
-                  <div className="text-[11px] font-bold tracking-wide text-slate-600 uppercase">{detail.label}</div>
-                  <ol className="mt-2 space-y-2">
-                    {detail.items.slice(0, 3).map((item, idx) => (
-                      <li key={item.key} className="text-xs">
-                        <span className="font-black text-[#C8102E]">{idx + 1}º</span> <span className="font-medium text-slate-800">{item.description}</span>
-                        <div className="text-[11px] text-slate-500 tabular-nums">{item.quantity.toLocaleString("pt-BR")} un. · {formatCurrencyBRL(item.totalValue)}</div>
-                      </li>
-                    ))}
-                    {detail.items.length === 0 && <li className="text-xs text-slate-400">Sem vendas no período.</li>}
-                  </ol>
-                </div>
-              ); })}
-            </div>
-          </div>
+          <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+            Regra de deduplicação: quando há relatório de produtos importado para a categoria no
+            período/consultor selecionado, os totais usam exclusivamente esse relatório (sem somar
+            valores da O.S.). Caso não exista importação da categoria, exibe fallback da O.S. (em{" "}
+            <strong>Acessórios</strong>, soma originais + não originais).
+          </p>
           {activeCategoryDetail && (
             <div
               id="vendas-produtos-detalhe"
               aria-label={`Itens vendidos da categoria ${activeCategoryDetail.label}`}
-              className="rounded-lg border border-slate-300 bg-slate-50/70 overflow-hidden"
+              className="rounded-xl border border-zinc-300 dark:border-white/15 bg-zinc-50/70 dark:bg-zinc-800/40 overflow-hidden"
             >
-              <div className="px-4 py-3 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-3">
+              <div className="px-4 py-3 border-b border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-900 flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="text-sm font-bold text-slate-900">
+                    <h3 className="text-sm font-bold text-zinc-900 dark:text-white">
                       Itens vendidos — {activeCategoryDetail.label}
                     </h3>
-                    <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 tabular-nums">
+                    <span className="rounded border border-zinc-200 dark:border-white/15 bg-zinc-50 dark:bg-zinc-800 px-2 py-0.5 text-[11px] font-medium text-zinc-600 dark:text-zinc-300 tabular-nums">
                       {filters.dataInicial && filters.dataFinal
                         ? `${formatProductIsoDateBR(filters.dataInicial)} a ${formatProductIsoDateBR(
                             filters.dataFinal
                           )}`
                         : "Todo o período"}
                     </span>
-                    <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                    <span className="rounded border border-zinc-200 dark:border-white/15 bg-zinc-50 dark:bg-zinc-800 px-2 py-0.5 text-[11px] font-medium text-zinc-600 dark:text-zinc-300">
                       {consultantScope.isRestricted
                         ? `Consultor: ${resolveLockedConsultantLabel(
                             consultantScope,
@@ -1901,7 +1892,7 @@ export function RelatorioPage({
                           : `Consultor: ${filters.consultor}`}
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 tabular-nums">
                     Agrupado por código + descrição · {activeCategoryDetail.items.length}{" "}
                     {activeCategoryDetail.items.length === 1 ? "item único" : "itens únicos"} (
                     {activeCategoryDetail.totalRows}{" "}
@@ -1919,8 +1910,8 @@ export function RelatorioPage({
                         onClick={() => setProductCategoryFilter(key)}
                         className={`h-8 px-2.5 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
                           isCurrent
-                            ? "border-[#C8102E] bg-red-50 text-[#C8102E]"
-                            : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                            ? "border-[#C8102E] bg-red-50 dark:bg-[#C8102E]/20 text-[#C8102E] dark:text-red-300"
+                            : "border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-800 text-zinc-600 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-700"
                         }`}
                       >
                         {PRODUCT_CATEGORY_META[key].shortLabel}
@@ -1930,7 +1921,7 @@ export function RelatorioPage({
                   <button
                     type="button"
                     onClick={() => setProductCategoryFilter("TODAS")}
-                    className="h-8 px-3 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    className="h-8 px-3 rounded-md border border-zinc-300 dark:border-white/15 bg-white dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-xs font-semibold text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                   >
                     <X className="h-3.5 w-3.5" />
                     Fechar detalhe
@@ -1938,36 +1929,36 @@ export function RelatorioPage({
                 </div>
               </div>
 
-              <div className="overflow-x-auto bg-white">
+              <div className="overflow-x-auto bg-white dark:bg-zinc-900">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold text-slate-500">
+                    <tr className="border-b border-zinc-200 dark:border-white/10 bg-zinc-50/80 dark:bg-zinc-800/60 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
                       <th className="py-2.5 px-4 w-36">Código</th>
                       <th className="py-2.5 px-4">Descrição</th>
                       <th className="py-2.5 px-4 text-right w-32">Quantidade</th>
                       <th className="py-2.5 px-4 text-right w-36">Valor</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-zinc-100 dark:divide-white/5">
                     {activeCategoryDetail.items.map((item) => (
-                      <tr key={item.key} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-2.5 px-4 font-mono text-[11px] text-slate-600 tabular-nums whitespace-nowrap">
+                      <tr key={item.key} className="hover:bg-zinc-50/80 dark:hover:bg-zinc-800/40 transition-colors">
+                        <td className="py-2.5 px-4 font-mono text-[11px] text-zinc-600 dark:text-zinc-400 tabular-nums whitespace-nowrap">
                           {item.productCode || "—"}
                         </td>
-                        <td className="py-2.5 px-4 font-medium text-slate-800">
+                        <td className="py-2.5 px-4 font-medium text-zinc-800 dark:text-zinc-100">
                           {item.description}
                         </td>
-                        <td className="py-2.5 px-4 text-right tabular-nums text-slate-700">
+                        <td className="py-2.5 px-4 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
                           {item.quantity.toLocaleString("pt-BR")}
                         </td>
-                        <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-slate-900">
+                        <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-zinc-900 dark:text-white">
                           {formatCurrencyBRL(item.totalValue)}
                         </td>
                       </tr>
                     ))}
                     {activeCategoryDetail.items.length === 0 && (
                       <tr>
-                        <td colSpan={4} className="py-8 px-4 text-center text-xs text-slate-500">
+                        <td colSpan={4} className="py-8 px-4 text-center text-xs text-zinc-500 dark:text-zinc-400">
                           {consultantScope.isRestricted && !consultantScope.hasLink
                             ? "Vínculo de consultor não encontrado para exibir itens desta categoria."
                             : `Nenhum item vendido em ${activeCategoryDetail.label} para o período e consultor selecionados.`}
@@ -1977,14 +1968,14 @@ export function RelatorioPage({
                   </tbody>
                   {activeCategoryDetail.items.length > 0 && (
                     <tfoot>
-                      <tr className="border-t-2 border-slate-200 bg-slate-50 text-xs font-bold text-slate-900">
+                      <tr className="border-t-2 border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-800/60 text-xs font-bold text-zinc-900 dark:text-white">
                         <td colSpan={2} className="py-2.5 px-4">
                           Total {activeCategoryDetail.label}
                         </td>
                         <td className="py-2.5 px-4 text-right tabular-nums">
                           {activeCategoryDetail.totalQuantity.toLocaleString("pt-BR")}
                         </td>
-                        <td className="py-2.5 px-4 text-right tabular-nums text-[#C8102E]">
+                        <td className="py-2.5 px-4 text-right tabular-nums text-[#C8102E] dark:text-red-400">
                           {formatCurrencyBRL(activeCategoryDetail.totalValue)}
                         </td>
                       </tr>
@@ -1996,71 +1987,15 @@ export function RelatorioPage({
           )}
 
           {hasAnyProductData && summary.vendasGerais > 0 && (
-            <div className="text-[11px] text-slate-500 border-t border-slate-100 pt-2.5 flex flex-wrap items-center justify-between gap-2 tabular-nums">
-              <span>
-                Composição separada (sem dupla contagem): O.S.{" "}
-                <strong>{formatCurrencyBRL(summary.vendasGerais)}</strong> + Produtos sem O.S.{" "}
-                <strong>{formatCurrencyBRL(productTotals.totalValue)}</strong>
-              </span>
-              <span className="font-semibold text-slate-800">
+            <div className="text-[11px] text-zinc-500 dark:text-zinc-400 border-t border-zinc-100 dark:border-white/10 pt-2.5 flex flex-wrap items-center justify-end gap-2 tabular-nums">
+              <span className="font-semibold text-zinc-900 dark:text-white">
                 Soma combinada: {formatCurrencyBRL(summary.vendasGerais + productTotals.totalValue)}
               </span>
             </div>
           )}
         </section>
 
-        {/* Mix de Mercadorias (somente as 4 categorias: Acessórios, Staff, Pro Honda, Pneus) */}
-        <section className="space-y-3">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="text-sm font-bold text-slate-900">Mix de Mercadorias</h2>
-            <span className="text-xs text-slate-400">
-              {productCategoryFilter === "TODAS"
-                ? "4 categorias: Acessórios, Staff, Pro Honda e Pneus · sem dupla contagem com O.S."
-                : `Filtrado por categoria: ${getMixCategoryDisplayLabel(productCategoryFilter)}`}
-            </span>
-          </div>
-          <div
-            className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${
-              displayedMixMercadorias.length === 1 ? "lg:grid-cols-2" : "lg:grid-cols-4"
-            }`}
-          >
-            {displayedMixMercadorias.map((cat) => (
-              <div
-                key={cat.category}
-                className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col justify-between"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold tracking-wide text-slate-600">
-                    {cat.label}
-                  </span>
-                  <span className="text-[10px] text-slate-400">
-                    {cat.source === "produtos_importados"
-                      ? "Relatório"
-                      : cat.source === "os_fallback"
-                        ? "O.S. (fallback)"
-                        : "Sem dados"}
-                  </span>
-                </div>
-                <div className="mt-2 flex items-baseline justify-between gap-2">
-                  <span className="text-lg font-bold text-slate-900 tabular-nums">
-                    {formatCurrencyBRL(cat.valor)}
-                  </span>
-                  <span className="text-xs font-medium text-slate-500 tabular-nums">
-                    {cat.unidades.toLocaleString("pt-BR")} un.
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-          <p className="text-[11px] text-slate-500">
-            Regra de deduplicação: quando há relatório de produtos importado para a categoria no
-            período/consultor selecionado, o Mix usa exclusivamente esse relatório (sem somar valores
-            da O.S.). Caso ainda não exista importação da categoria, exibe fallback da O.S. (em{" "}
-            <strong>Acessórios</strong>, soma originais + não originais).
-          </p>
-        </section>
-
-        {/* Gráficos Diários */}
+        {/* Gráficos Diários + Mapa de calor (dia × hora quando houver horário real na planilha) */}
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <DailyBarChart
             title="Faturamento por dia"
@@ -2074,24 +2009,80 @@ export function RelatorioPage({
             subtitle="Contagem diária de passagens na oficina"
             data={serieDiaria}
             mode="integer"
-            accentColor="#0f172a"
+            accentColor="#0284c7"
           />
+        </section>
+
+        <section className="rounded-2xl border border-zinc-200 bg-white p-5 dark:border-white/10 dark:bg-zinc-900">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-zinc-900 dark:text-white">
+                Mapa de calor de passagens (dia × hora)
+              </h2>
+              <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+                Baseado apenas em horários reais de emissão/abertura presentes na planilha importada.
+              </p>
+            </div>
+            {passagensHeatmap.timed > 0 && (
+              <span className="text-xs font-semibold tabular-nums text-zinc-500 dark:text-zinc-400">
+                {passagensHeatmap.timed} registros com horário
+              </span>
+            )}
+          </div>
+          {passagensHeatmap.timed > 0 ? (
+            <div className="mt-4 grid grid-cols-[40px_repeat(4,1fr)] gap-1.5 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+              <span />
+              {passagensHeatmap.bands.map(([, , label]) => (
+                <span key={label} className="text-center">
+                  {label}
+                </span>
+              ))}
+              {["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"].map((dayLabel, di) => (
+                <React.Fragment key={dayLabel}>
+                  <span className="flex items-center">{dayLabel}</span>
+                  {passagensHeatmap.grid[di].map((val, bi) => {
+                    const intensity = val / passagensHeatmap.max;
+                    return (
+                      <span
+                        key={`${dayLabel}-${bi}`}
+                        title={`${dayLabel} ${passagensHeatmap.bands[bi][2]}: ${val}`}
+                        className="flex h-8 items-center justify-center rounded-lg text-[11px] font-bold tabular-nums"
+                        style={{
+                          background:
+                            val > 0
+                              ? `rgba(200, 16, 46, ${(0.18 + intensity * 0.82).toFixed(2)})`
+                              : "rgba(120, 120, 130, 0.12)",
+                          color: intensity > 0.45 ? "#ffffff" : undefined,
+                        }}
+                      >
+                        {val > 0 ? val : "·"}
+                      </span>
+                    );
+                  })}
+                </React.Fragment>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
+              Sem dado de hora nas passagens importadas neste período — nenhuma estimativa exibida.
+            </p>
+          )}
         </section>
 
         {/* Rankings de Consultor e Técnico (antes de Top Produtos) */}
         <section className="space-y-5">
           {/* Ranking por Consultor — exclusivo Gestor e Administrador */}
           {!consultantScope.isRestricted && (
-            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-white/10 rounded-2xl overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-zinc-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-sm font-bold text-slate-900">Ranking de Consultores</h2>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
+                  <h2 className="text-sm font-bold text-zinc-900 dark:text-white">Ranking de Consultores</h2>
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
                     Mais passagens O.S., mão de obra, mercadoria, Staff, Pneus, Acessórios e Pro Honda · fotos da Equipe/Microwork
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] font-medium text-slate-400 mr-1">Ordenar por:</span>
+                  <span className="text-[11px] font-medium text-zinc-400 dark:text-zinc-500 mr-1">Ordenar por:</span>
                   {(
                     [
                       ['passagens', 'Passagens O.S.'],
@@ -2110,13 +2101,13 @@ export function RelatorioPage({
                       className={`rounded-md px-2 py-1 text-[11px] font-semibold cursor-pointer transition-colors ${
                         consultorRankSort === metric
                           ? 'bg-[#C8102E] text-white'
-                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                          : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700'
                       }`}
                     >
                       {label}
                     </button>
                   ))}
-                  <span className="ml-1 text-xs text-slate-400 tabular-nums">
+                  <span className="ml-1 text-xs text-zinc-400 dark:text-zinc-500 tabular-nums">
                     {consultorRankings.length} registro(s)
                   </span>
                 </div>
@@ -2124,7 +2115,7 @@ export function RelatorioPage({
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[960px] text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-semibold text-slate-500">
+                    <tr className="border-b border-zinc-200 dark:border-white/10 bg-zinc-50/70 dark:bg-zinc-800/60 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
                       <th className="py-2.5 px-3 w-12 text-center">#</th>
                       <th className="py-2.5 px-3">Consultor</th>
                       <th className="py-2.5 px-3 text-right">Passagens O.S.</th>
@@ -2137,47 +2128,47 @@ export function RelatorioPage({
                       <th className="py-2.5 px-4 text-right">Vendas O.S.</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 text-xs">
+                  <tbody className="divide-y divide-zinc-100 dark:divide-white/5 text-xs">
                     {consultorRankings.map((row, idx) => (
-                      <tr key={row.nome} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-2.5 px-3 text-center tabular-nums font-bold text-slate-500">
+                      <tr key={row.nome} className="hover:bg-zinc-50/80 dark:hover:bg-zinc-800/40 transition-colors">
+                        <td className="py-2.5 px-3 text-center tabular-nums font-bold text-zinc-500 dark:text-zinc-400">
                           {idx + 1}º
                         </td>
-                        <td className="py-2.5 px-3 font-medium text-slate-800">
+                        <td className="py-2.5 px-3 font-medium text-zinc-800 dark:text-zinc-100">
                           <div className="flex min-w-0 items-center gap-2">
                             <StaffAvatar name={row.nome} roleLabel="Consultor" size="xs" />
                             <span className="min-w-0 truncate">{row.nome}</span>
                           </div>
                         </td>
-                        <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-slate-900">
+                        <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-zinc-900 dark:text-white">
                           {row.passagens.toLocaleString("pt-BR")}
                         </td>
-                        <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                        <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
                           {formatCurrencyBRL(row.maoDeObra)}
                         </td>
-                        <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                        <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
                           {formatCurrencyBRL(row.mercadorias)}
                         </td>
-                        <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                        <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
                           {formatCurrencyBRL(row.staff)}
                         </td>
-                        <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                        <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
                           {formatCurrencyBRL(row.pneus)}
                         </td>
-                        <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                        <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
                           {formatCurrencyBRL(row.acessorios)}
                         </td>
-                        <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                        <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
                           {formatCurrencyBRL(row.proHonda)}
                         </td>
-                        <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-slate-900">
+                        <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-zinc-900 dark:text-white">
                           {formatCurrencyBRL(row.vendas)}
                         </td>
                       </tr>
                     ))}
                     {consultorRankings.length === 0 && (
                       <tr>
-                        <td colSpan={10} className="py-8 text-center text-slate-400 text-xs">
+                        <td colSpan={10} className="py-8 text-center text-zinc-400 dark:text-zinc-500 text-xs">
                           {!importHydrated && dataSource === "import"
                             ? "Carregando dados importados localmente..."
                             : dataSource === "import" && importState.rows.length === 0
@@ -2191,7 +2182,7 @@ export function RelatorioPage({
                   </tbody>
                   {consultorRankings.length > 0 && (
                     <tfoot>
-                      <tr className="border-t-2 border-slate-200 bg-slate-50 text-xs font-bold text-slate-900">
+                      <tr className="border-t-2 border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-800/60 text-xs font-bold text-zinc-900 dark:text-white">
                         <td className="py-2.5 px-3" />
                         <td className="py-2.5 px-3">Total</td>
                         <td className="py-2.5 px-3 text-right tabular-nums">
@@ -2227,16 +2218,16 @@ export function RelatorioPage({
           )}
 
           {/* Ranking por Técnico */}
-          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-white/10 rounded-2xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-zinc-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="text-sm font-bold text-slate-900">Ranking de Técnicos</h2>
-                <p className="text-[11px] text-slate-500 mt-0.5">
+                <h2 className="text-sm font-bold text-zinc-900 dark:text-white">Ranking de Técnicos</h2>
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
                   Mais passagens O.S., mão de obra, mercadoria, Staff, Pneus, Acessórios e Pro Honda · fotos da Equipe/Microwork
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-medium text-slate-400 mr-1">Ordenar por:</span>
+                <span className="text-[11px] font-medium text-zinc-400 dark:text-zinc-500 mr-1">Ordenar por:</span>
                 {(
                   [
                     ['passagens', 'Passagens O.S.'],
@@ -2255,13 +2246,13 @@ export function RelatorioPage({
                     className={`rounded-md px-2 py-1 text-[11px] font-semibold cursor-pointer transition-colors ${
                       tecnicoRankSort === metric
                         ? 'bg-[#C8102E] text-white'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                        : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700'
                     }`}
                   >
                     {label}
                   </button>
                 ))}
-                <span className="ml-1 text-xs text-slate-400 tabular-nums">
+                <span className="ml-1 text-xs text-zinc-400 dark:text-zinc-500 tabular-nums">
                   {tecnicoRankings.length} registro(s)
                 </span>
               </div>
@@ -2269,7 +2260,7 @@ export function RelatorioPage({
             <div className="overflow-x-auto">
               <table className="w-full min-w-[960px] text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-semibold text-slate-500">
+                  <tr className="border-b border-zinc-200 dark:border-white/10 bg-zinc-50/70 dark:bg-zinc-800/60 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
                     <th className="py-2.5 px-3 w-12 text-center">#</th>
                     <th className="py-2.5 px-3">Técnico</th>
                     <th className="py-2.5 px-3 text-right">Passagens O.S.</th>
@@ -2282,47 +2273,47 @@ export function RelatorioPage({
                     <th className="py-2.5 px-4 text-right">Vendas O.S.</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 text-xs">
+                <tbody className="divide-y divide-zinc-100 dark:divide-white/5 text-xs">
                   {tecnicoRankings.map((row, idx) => (
-                    <tr key={row.nome} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-2.5 px-3 text-center tabular-nums font-bold text-slate-500">
+                    <tr key={row.nome} className="hover:bg-zinc-50/80 dark:hover:bg-zinc-800/40 transition-colors">
+                      <td className="py-2.5 px-3 text-center tabular-nums font-bold text-zinc-500 dark:text-zinc-400">
                         {idx + 1}º
                       </td>
-                      <td className="py-2.5 px-3 font-medium text-slate-800">
+                      <td className="py-2.5 px-3 font-medium text-zinc-800 dark:text-zinc-100">
                         <div className="flex min-w-0 items-center gap-2">
                           <StaffAvatar name={row.nome} roleLabel="Técnico" size="xs" />
                           <span className="min-w-0 truncate">{row.nome}</span>
                         </div>
                       </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-slate-900">
+                      <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-zinc-900 dark:text-white">
                         {row.passagens.toLocaleString("pt-BR")}
                       </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                      <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
                         {formatCurrencyBRL(row.maoDeObra)}
                       </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                      <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
                         {formatCurrencyBRL(row.mercadorias)}
                       </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                      <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
                         {formatCurrencyBRL(row.staff)}
                       </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                      <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
                         {formatCurrencyBRL(row.pneus)}
                       </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                      <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
                         {formatCurrencyBRL(row.acessorios)}
                       </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                      <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
                         {formatCurrencyBRL(row.proHonda)}
                       </td>
-                      <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-slate-900">
+                      <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-zinc-900 dark:text-white">
                         {formatCurrencyBRL(row.vendas)}
                       </td>
                     </tr>
                   ))}
                   {tecnicoRankings.length === 0 && (
                     <tr>
-                      <td colSpan={10} className="py-8 text-center text-slate-400 text-xs">
+                      <td colSpan={10} className="py-8 text-center text-zinc-400 dark:text-zinc-500 text-xs">
                         {!importHydrated && dataSource === "import"
                           ? "Carregando dados importados localmente..."
                           : dataSource === "import" && importState.rows.length === 0
@@ -2336,7 +2327,7 @@ export function RelatorioPage({
                 </tbody>
                 {tecnicoRankings.length > 0 && (
                   <tfoot>
-                    <tr className="border-t-2 border-slate-200 bg-slate-50 text-xs font-bold text-slate-900">
+                    <tr className="border-t-2 border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-800/60 text-xs font-bold text-zinc-900 dark:text-white">
                       <td className="py-2.5 px-3" />
                       <td className="py-2.5 px-3">Total</td>
                       <td className="py-2.5 px-3 text-right tabular-nums">
@@ -2372,11 +2363,11 @@ export function RelatorioPage({
         </section>
 
         {/* Top Produtos (4 categorias: Acessórios, Staff, Pro Honda, Pneus) */}
-        <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+        <section className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-white/10 rounded-2xl overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-zinc-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-bold text-slate-900">Top Produtos</h2>
-              <p className="text-[11px] text-slate-400 mt-0.5">
+              <h2 className="text-sm font-bold text-zinc-900 dark:text-white">Top Produtos</h2>
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
                 {productCategoryFilter !== "TODAS"
                   ? `Categoria selecionada: ${getMixCategoryDisplayLabel(productCategoryFilter)} · período e consultor aplicados`
                   : consolidatedTopResult.source === "produtos_importados"
@@ -2386,39 +2377,39 @@ export function RelatorioPage({
                       : "Categorias permitidas: Acessórios, Staff, Pro Honda e Pneus · sem dados de clientes"}
               </p>
             </div>
-            <span className="text-xs text-slate-400 tabular-nums">
+            <span className="text-xs text-zinc-400 dark:text-zinc-500 tabular-nums">
               {displayedTopProdutos.length} produto(s)
             </span>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/70 text-[11px] font-semibold text-slate-500">
+                <tr className="border-b border-zinc-200 dark:border-white/10 bg-zinc-50/70 dark:bg-zinc-800/60 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
                   <th className="py-2.5 px-4">Produto</th>
                   <th className="py-2.5 px-3">Categoria</th>
                   <th className="py-2.5 px-3 text-right">Quantidade</th>
                   <th className="py-2.5 px-4 text-right">Faturamento</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
+              <tbody className="divide-y divide-zinc-100 dark:divide-white/5 text-xs">
                 {displayedTopProdutos.map((prod, idx) => (
                   <tr
                     key={`${prod.produto}-${prod.categoria}-${idx}`}
-                    className="hover:bg-slate-50/80 transition-colors"
+                    className="hover:bg-zinc-50/80 dark:hover:bg-zinc-800/40 transition-colors"
                   >
-                    <td className="py-2.5 px-4 font-medium text-slate-800">{prod.produto}</td>
-                    <td className="py-2.5 px-3 text-slate-600">{prod.categoria}</td>
-                    <td className="py-2.5 px-3 text-right tabular-nums text-slate-700">
+                    <td className="py-2.5 px-4 font-medium text-zinc-800 dark:text-zinc-100">{prod.produto}</td>
+                    <td className="py-2.5 px-3 text-zinc-600 dark:text-zinc-400">{prod.categoria}</td>
+                    <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
                       {prod.quantidade.toLocaleString("pt-BR")}
                     </td>
-                    <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-slate-900">
+                    <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-zinc-900 dark:text-white">
                       {formatCurrencyBRL(prod.faturamento)}
                     </td>
                   </tr>
                 ))}
                 {displayedTopProdutos.length === 0 && (
                   <tr>
-                    <td colSpan={4} className="py-8 text-center text-slate-400 text-xs">
+                    <td colSpan={4} className="py-8 text-center text-zinc-400 dark:text-zinc-500 text-xs">
                       {isSyncing
                         ? "Carregando Top Produtos..."
                         : productCategoryFilter !== "TODAS"
@@ -2448,15 +2439,9 @@ export function RelatorioPage({
       </main>
 
       {/* Rodapé discreto */}
-      <footer className="border-t border-slate-200 bg-white w-full px-2.5 sm:px-6 py-3 text-[11px] text-slate-600">
+      <footer className="border-t border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-900 w-full px-2.5 sm:px-6 py-3 text-[11px] text-zinc-500 dark:text-zinc-400">
         <div className="w-full max-w-none lg:max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
-          <span>
-            {dataSource === "import"
-              ? `Rodaleve Honda · Fonte: Importação local Excel/CSV${
-                  importState.lastFileName ? ` (${importState.lastFileName})` : ""
-                }`
-              : "Rodaleve Honda · Relatório de Performance da Oficina"}
-          </span>
+          <span>Rodaleve Honda · Relatório de Performance da Oficina</span>
           <span className="tabular-nums">
             Período: {filters.dataInicial} a {filters.dataFinal}
           </span>

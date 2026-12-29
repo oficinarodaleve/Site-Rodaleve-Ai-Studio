@@ -23,6 +23,7 @@ import {
 import { TabSeguradoras } from '../admin/TabSeguradoras';
 import { StaffProfileModal } from './StaffProfileModal';
 import { useBrandLogo } from '../../utils/brandLogo';
+import InternalThemeToggle from '../internal/InternalThemeToggle';
 
 export interface SeguradorasPageProps {
   user: AdminUser;
@@ -158,7 +159,7 @@ export function SeguradorasPage({
   }, []);
 
   return (
-    <div className="seguradoras-shell relative min-h-screen w-full max-w-full overflow-x-clip bg-surface text-ink">
+    <div className="seguradoras-shell relative min-h-screen w-full max-w-full overflow-x-clip bg-[#f4f5f7] text-zinc-900 dark:bg-zinc-950 dark:text-white">
       {/* Halos atmosféricos Glass Board */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden">
         <div
@@ -308,6 +309,8 @@ export function SeguradorasPage({
                 <span>{user.name}</span>
               </span>
             )}
+
+            <InternalThemeToggle />
 
             <button
               type="button"
