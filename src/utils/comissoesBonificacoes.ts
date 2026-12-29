@@ -71,7 +71,34 @@ export const PRIMARY_COMISSOES_CONSULTANTS: ReadonlyArray<{
   },
 ];
 
-export const CODIGOS_BONIFICACAO_PRE_CADASTRO = ['06155LUB015', '31500KRMB26'];
+export const BATERIA_HONDA_CODIGOS = [
+  '31500KRMB26',
+  'R315AKRMM10',
+  '31500GFP906',
+] as const;
+
+export const CODIGOS_BONIFICACAO_PRE_CADASTRO = [
+  '06155LUB015',
+  ...BATERIA_HONDA_CODIGOS,
+];
+
+export const BONIFICACOES_PADRAO_CONSULTOR: ReadonlyArray<BonificacaoProduto> = [
+  { codigo: '1000040100', descricao: 'Redutor Atrito Moto 10ML', valor: 4 },
+  { codigo: '1000034100', descricao: 'Limpa Bico Moto 100ML', valor: 4 },
+  { codigo: '1000019824', descricao: 'Kit Revisao N824', valor: 3.5 },
+  { codigo: '1000019131', descricao: 'Kit Cristalizador Viseira', valor: 5 },
+  { codigo: '1000029101', descricao: 'Neutralizador Odores 100ML', valor: 5 },
+  { codigo: '1000107110', descricao: 'Repara Pneu Moto 110ML', valor: 3 },
+  { codigo: '06155LUB015', descricao: 'Kit Limpeza e Lubrificação', valor: 3 },
+  { codigo: '', descricao: 'Limpeza Capacete', valor: 2 },
+];
+
+export const BONIFICACOES_PADRAO_TECNICO: ReadonlyArray<BonificacaoProduto> = [
+  { codigo: '1000040100', descricao: 'Redutor Atrito Moto 10ML', valor: 2 },
+  { codigo: '1000034100', descricao: 'Limpa Bico Moto 100ML', valor: 2 },
+  { codigo: '1000019824', descricao: 'Kit Revisao N824', valor: 1.5 },
+];
+
 export const COMISSOES_CONFIG_DOC_ID = 'comissoes_bonificacoes';
 export const SALARIO_PADRAO_DEFAULT = 1621;
 
@@ -149,6 +176,40 @@ export const normalizeCode = (v: unknown) =>
   String(v ?? '')
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '');
+
+const BATERIA_HONDA_CODIGOS_SET = new Set(BATERIA_HONDA_CODIGOS.map((c) => normalizeCode(c)));
+
+export const isBateriaHondaCode = (codigo: unknown): boolean => {
+  const norm = normalizeCode(codigo);
+  return norm.length > 0 && BATERIA_HONDA_CODIGOS_SET.has(norm);
+};
+
+export const calcularTaxaBateriaHonda = (qtd: number): number => {
+  if (!Number.isFinite(qtd) || qtd < 10) return 0;
+  if (qtd <= 15) return 3;
+  return 5;
+};
+
+export const calcularBonificacaoBateriaHonda = (qtd: number) => {
+  const safeQtd = Number.isFinite(qtd) && qtd > 0 ? qtd : 0;
+  const taxa = calcularTaxaBateriaHonda(safeQtd);
+  return { qtd: safeQtd, taxa, total: safeQtd * taxa };
+};
+
+export const isLimpezaCapaceteText = (texto: unknown): boolean => {
+  const norm = normalizeKey(texto);
+  return norm.includes('LIMPEZA') && norm.includes('CAPACETE');
+};
+
+export const getBonificacaoRowKey = (
+  b: Pick<BonificacaoProduto, 'codigo' | 'descricao'>
+): string => {
+  const code = normalizeCode(b.codigo);
+  if (code) return `code:${code}`;
+  const desc = normalizeKey(b.descricao);
+  if (desc) return `desc:${desc}`;
+  return '';
+};
 
 export const sanitizeMetasPorConsultor = (raw: unknown): Record<string, MetaConsultor> => {
   if (!raw || typeof raw !== 'object') return {};
@@ -618,109 +679,296 @@ export interface ProdutoMinimo {
   dateIso?: string;
 }
 
-/** Pré-cadastra a linha Staff já existente nos produtos importados + códigos pedidos.
- * Descrição só vem do relatório (nunca inventada) e valor fica em branco (null). */
+/** Pré-cadastra as linhas Staff existentes nos relatórios + padrões da reunião (consultor)
+ * + códigos de Bateria Honda + Limpeza Capacete (sem código).
+ * Nunca sobrescreve valores já salvos na nuvem e preserva linhas sem código que tenham descrição. */
 export const seedBonificacoes = (
   saved: BonificacaoProduto[],
   produtos: ProdutoMinimo[]
 ): BonificacaoProduto[] => {
-  const byCode = new Map<string, BonificacaoProduto>();
+  const byKey = new Map<string, BonificacaoProduto>();
+
+  const putSaved = (item: BonificacaoProduto) => {
+    const key = getBonificacaoRowKey(item);
+    if (!key) return;
+    byKey.set(key, {
+      codigo: String(item.codigo ?? '').trim(),
+      descricao: String(item.descricao ?? '').trim(),
+      valor: toNullableNonNegNumber(item.valor),
+    });
+  };
+
   for (const b of saved || []) {
-    if (normalizeCode(b.codigo)) {
-      byCode.set(normalizeCode(b.codigo), {
-        codigo: b.codigo,
-        descricao: b.descricao || '',
-        valor: b.valor ?? null,
-      });
-    }
+    putSaved(b);
   }
+
+  const hasEquivalentRow = (def: BonificacaoProduto): boolean => {
+    const key = getBonificacaoRowKey(def);
+    if (key && byKey.has(key)) return true;
+    if (!normalizeCode(def.codigo) && isLimpezaCapaceteText(def.descricao)) {
+      for (const existing of byKey.values()) {
+        if (!normalizeCode(existing.codigo) && isLimpezaCapaceteText(existing.descricao)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  // Mescla padrões da reunião somente quando a linha ainda NÃO existe em saved.
+  for (const def of BONIFICACOES_PADRAO_CONSULTOR) {
+    const key = getBonificacaoRowKey(def);
+    if (!key) continue;
+    if (hasEquivalentRow(def)) {
+      const existing = byKey.get(key);
+      if (existing && !existing.descricao) {
+        const found = (produtos || []).find(
+          (p) => normalizeCode(p.productCode) === normalizeCode(def.codigo) && p.description
+        );
+        existing.descricao = found?.description || def.descricao;
+      }
+      continue;
+    }
+    const defCode = normalizeCode(def.codigo);
+    const found = defCode
+      ? (produtos || []).find((p) => normalizeCode(p.productCode) === defCode && p.description)
+      : undefined;
+    byKey.set(key, {
+      codigo: found?.productCode || def.codigo,
+      descricao: found?.description || def.descricao,
+      valor: def.valor,
+    });
+  }
+
   const staffCodes = new Set<string>();
-  for (const p of produtos) {
+  for (const p of produtos || []) {
     if (String(p.category || '').toLowerCase() === 'staff' && normalizeCode(p.productCode)) {
       staffCodes.add(normalizeCode(p.productCode));
     }
   }
-  for (const code of [...staffCodes, ...CODIGOS_BONIFICACAO_PRE_CADASTRO]) {
-    if (byCode.has(code)) {
-      if (!byCode.get(code)!.descricao) {
-        const found = produtos.find((p) => normalizeCode(p.productCode) === code && p.description);
-        if (found) byCode.get(code)!.descricao = found.description || '';
+  for (const rawCode of [...staffCodes, ...CODIGOS_BONIFICACAO_PRE_CADASTRO]) {
+    const code = normalizeCode(rawCode);
+    if (!code) continue;
+    const key = `code:${code}`;
+    if (byKey.has(key)) {
+      if (!byKey.get(key)!.descricao) {
+        const found = (produtos || []).find(
+          (p) => normalizeCode(p.productCode) === code && p.description
+        );
+        if (found) byKey.get(key)!.descricao = found.description || '';
       }
       continue;
     }
-    const found = produtos.find((p) => normalizeCode(p.productCode) === code && p.description);
-    const original = produtos.find((p) => normalizeCode(p.productCode) === code)?.productCode || code;
-    byCode.set(code, { codigo: original, descricao: found?.description || '', valor: null });
+    const found = (produtos || []).find(
+      (p) => normalizeCode(p.productCode) === code && p.description
+    );
+    const original =
+      (produtos || []).find((p) => normalizeCode(p.productCode) === code)?.productCode || rawCode;
+    byKey.set(key, { codigo: original, descricao: found?.description || '', valor: null });
   }
-  return [...byCode.values()];
+  return [...byKey.values()];
 };
 
 /** Espelha os produtos Staff da tabela do consultor (e relatórios) na tabela do técnico,
- * mantendo os valores próprios salvos do técnico e SEMPRE começando em branco (null) sem copiar valores do consultor. */
+ * aplicando apenas os padrões de técnico quando ausentes e preservando linhas sem código com descrição.
+ * Nunca copia valores do consultor e exclui Bateria Honda e Limpeza Capacete (somente consultor). */
 export const seedBonificacoesTecnico = (
   savedTecnico: BonificacaoProduto[],
   produtos: ProdutoMinimo[],
   consultorBonificacoes: BonificacaoProduto[] = []
 ): BonificacaoProduto[] => {
-  const byCode = new Map<string, BonificacaoProduto>();
+  const byKey = new Map<string, BonificacaoProduto>();
+
   for (const b of savedTecnico || []) {
-    const code = normalizeCode(b.codigo);
-    if (code) {
-      byCode.set(code, {
-        codigo: b.codigo,
-        descricao: b.descricao || '',
-        valor: toNullableNonNegNumber(b.valor),
-      });
-    }
+    const key = getBonificacaoRowKey(b);
+    if (!key) continue;
+    byKey.set(key, {
+      codigo: String(b.codigo ?? '').trim(),
+      descricao: String(b.descricao ?? '').trim(),
+      valor: toNullableNonNegNumber(b.valor),
+    });
   }
 
-  const candidateCodes = new Map<string, { codigo: string; descricao: string }>();
+  // Mescla padrões próprios do técnico somente quando a linha ainda NÃO existe em savedTecnico.
+  for (const def of BONIFICACOES_PADRAO_TECNICO) {
+    const key = getBonificacaoRowKey(def);
+    if (!key) continue;
+    if (byKey.has(key)) {
+      const existing = byKey.get(key)!;
+      if (!existing.descricao) {
+        const found = (produtos || []).find(
+          (p) => normalizeCode(p.productCode) === normalizeCode(def.codigo) && p.description
+        );
+        existing.descricao = found?.description || def.descricao;
+      }
+      continue;
+    }
+    const defCode = normalizeCode(def.codigo);
+    const found = defCode
+      ? (produtos || []).find((p) => normalizeCode(p.productCode) === defCode && p.description)
+      : undefined;
+    byKey.set(key, {
+      codigo: found?.productCode || def.codigo,
+      descricao: found?.description || def.descricao,
+      valor: def.valor,
+    });
+  }
+
+  const candidateByKey = new Map<string, { codigo: string; descricao: string }>();
   for (const b of consultorBonificacoes || []) {
-    const code = normalizeCode(b.codigo);
-    if (!code) continue;
-    candidateCodes.set(code, { codigo: b.codigo, descricao: b.descricao || '' });
+    const key = getBonificacaoRowKey(b);
+    if (!key) continue;
+    // Técnico não recebe Bateria Honda nem Limpeza Capacete (exclusivos do consultor).
+    if (isBateriaHondaCode(b.codigo)) continue;
+    if (!normalizeCode(b.codigo) && isLimpezaCapaceteText(b.descricao)) continue;
+    candidateByKey.set(key, {
+      codigo: String(b.codigo ?? '').trim(),
+      descricao: String(b.descricao ?? '').trim(),
+    });
   }
   for (const p of produtos || []) {
     if (String(p.category || '').toLowerCase() !== 'staff') continue;
     const code = normalizeCode(p.productCode);
-    if (!code) continue;
-    if (!candidateCodes.has(code)) {
-      candidateCodes.set(code, {
+    if (!code || isBateriaHondaCode(code)) continue;
+    const key = `code:${code}`;
+    if (!candidateByKey.has(key)) {
+      candidateByKey.set(key, {
         codigo: p.productCode || code,
         descricao: p.description || '',
       });
-    } else if (!candidateCodes.get(code)!.descricao && p.description) {
-      candidateCodes.get(code)!.descricao = p.description;
+    } else if (!candidateByKey.get(key)!.descricao && p.description) {
+      candidateByKey.get(key)!.descricao = p.description;
     }
   }
   for (const rawCode of CODIGOS_BONIFICACAO_PRE_CADASTRO) {
     const code = normalizeCode(rawCode);
-    if (!candidateCodes.has(code)) {
+    if (!code || isBateriaHondaCode(code)) continue;
+    const key = `code:${code}`;
+    if (!candidateByKey.has(key)) {
       const found = (produtos || []).find(
         (p) => normalizeCode(p.productCode) === code && p.description
       );
-      candidateCodes.set(code, {
+      candidateByKey.set(key, {
         codigo: found?.productCode || rawCode,
         descricao: found?.description || '',
       });
     }
   }
 
-  for (const [code, info] of candidateCodes.entries()) {
-    const existing = byCode.get(code);
+  for (const [key, info] of candidateByKey.entries()) {
+    const existing = byKey.get(key);
     if (existing) {
       if (!existing.descricao && info.descricao) existing.descricao = info.descricao;
       continue;
     }
     // Nunca copia o valor do consultor: inicia sempre em branco (null).
-    byCode.set(code, {
+    byKey.set(key, {
       codigo: info.codigo,
       descricao: info.descricao,
       valor: null,
     });
   }
 
-  return [...byCode.values()];
+  return [...byKey.values()];
+};
+
+export interface BonificacaoProdutoResultado extends BonificacaoProduto {
+  qtd: number;
+  total: number;
+  isFaixaBateria?: boolean;
+}
+
+const matchesBonificacaoProduto = (b: BonificacaoProduto, p: ProdutoMinimo): boolean => {
+  const bCode = normalizeCode(b.codigo);
+  if (bCode) {
+    return normalizeCode(p.productCode) === bCode;
+  }
+  const bDesc = normalizeKey(b.descricao);
+  if (!bDesc) return false;
+  if (isLimpezaCapaceteText(b.descricao)) {
+    return isLimpezaCapaceteText(p.description);
+  }
+  return normalizeKey(p.description) === bDesc;
+};
+
+/** Calcula bonificações por produto para um consultor, aplicando:
+ * - Bateria Honda (31500KRMB26, R315AKRMM10, 31500GFP906) somadas em faixa mensal única (sem dupla contagem).
+ * - Limpeza Capacete (sem código) por descrição normalizada contendo LIMPEZA e CAPACETE. */
+export const calcularBonificacoesProdutosConsultor = <T extends ProdutoMinimo>(
+  bonificacoes: BonificacaoProduto[],
+  produtosPeriodo: T[],
+  matchesConsultor: (p: T) => boolean
+): BonificacaoProdutoResultado[] => {
+  const produtosDoConsultor = (produtosPeriodo || []).filter(matchesConsultor);
+  const resultados: BonificacaoProdutoResultado[] = [];
+
+  // 1) Linhas fixas (excluindo os 3 códigos de Bateria Honda para evitar dupla contagem).
+  const matchedLimpezaCapaceteIndices = new Set<number>();
+  for (const b of bonificacoes || []) {
+    if (isBateriaHondaCode(b.codigo)) continue;
+    const isCodeLessLimpeza = !normalizeCode(b.codigo) && isLimpezaCapaceteText(b.descricao);
+    let qtd = 0;
+    produtosDoConsultor.forEach((p, idx) => {
+      if (isBateriaHondaCode(p.productCode)) return;
+      if (!matchesBonificacaoProduto(b, p)) return;
+      if (isCodeLessLimpeza) {
+        if (matchedLimpezaCapaceteIndices.has(idx)) return;
+        matchedLimpezaCapaceteIndices.add(idx);
+      }
+      qtd += Number(p.quantity || 0);
+    });
+    resultados.push({
+      ...b,
+      qtd,
+      total: b.valor == null ? 0 : qtd * b.valor,
+    });
+  }
+
+  // 2) Bateria Honda — faixa mensal única somando os 3 códigos juntos.
+  const qtdBateria = produtosDoConsultor
+    .filter((p) => isBateriaHondaCode(p.productCode))
+    .reduce((sum, p) => sum + Number(p.quantity || 0), 0);
+  const batCalc = calcularBonificacaoBateriaHonda(qtdBateria);
+  resultados.push({
+    codigo: BATERIA_HONDA_CODIGOS.join(' / '),
+    descricao: 'Bateria Honda (faixa mensal)',
+    valor: batCalc.taxa,
+    qtd: batCalc.qtd,
+    total: batCalc.total,
+    isFaixaBateria: true,
+  });
+
+  return resultados;
+};
+
+/** Calcula bonificações por produto para um técnico.
+ * Nunca atribui Bateria Honda nem Limpeza Capacete ao técnico. */
+export const calcularBonificacoesProdutosTecnico = <T extends ProdutoMinimo>(
+  bonificacoesTecnico: BonificacaoProduto[],
+  produtosPeriodo: T[],
+  getShareForProduct: (p: T) => number
+): BonificacaoProdutoResultado[] => {
+  const resultados: BonificacaoProdutoResultado[] = [];
+  for (const b of bonificacoesTecnico || []) {
+    if (isBateriaHondaCode(b.codigo)) continue;
+    if (!normalizeCode(b.codigo) && isLimpezaCapaceteText(b.descricao)) continue;
+    let qtd = 0;
+    for (const p of produtosPeriodo || []) {
+      if (isBateriaHondaCode(p.productCode)) continue;
+      if (!matchesBonificacaoProduto(b, p)) continue;
+      const pQtd = Number(p.quantity || 0);
+      if (!Number.isFinite(pQtd) || pQtd <= 0) continue;
+      const share = getShareForProduct(p);
+      if (share > 0) qtd += pQtd * share;
+    }
+    const roundedQtd = Math.round(qtd * 100) / 100;
+    resultados.push({
+      ...b,
+      qtd: roundedQtd,
+      total: b.valor == null ? 0 : roundedQtd * b.valor,
+    });
+  }
+  return resultados;
 };
 
 export interface RankingExtra {

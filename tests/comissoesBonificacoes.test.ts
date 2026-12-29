@@ -3,15 +3,22 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  BATERIA_HONDA_CODIGOS,
   buildCanonicalConsultants,
   buildCanonicalTecnicos,
+  calcularBonificacaoBateriaHonda,
+  calcularBonificacoesProdutosConsultor,
+  calcularBonificacoesProdutosTecnico,
   calcularLinha,
   calcularLinhaTecnico,
+  calcularTaxaBateriaHonda,
   defaultComissoesConfig,
   deriveTecnicoPhotoId,
   faixaDaMeta,
+  getBonificacaoRowKey,
   getMetasDoConsultor,
   getMetasDoTecnico,
+  isLimpezaCapaceteText,
   isPersonExcluded,
   mergeComissoesConfig,
   metaTotalConsultor,
@@ -345,33 +352,181 @@ test('extra só maior apto; abaixo da meta não ganha; empate não atribui', () 
   assert.equal(e.empate, true);
 });
 
-test('seed Staff existente + códigos e seedBonificacoesTecnico não copia valores do consultor', () => {
+test('seed Staff + padrões da reunião (consultor e técnico) sem sobrescrever valores salvos', () => {
   const produtos = [
     { category: 'staff', productCode: 'STAFF1', description: 'Linha Staff' },
     { category: 'pneus', productCode: '06155LUB015', description: 'Desc existente' },
+    { category: 'staff', productCode: '10000050051', description: 'Graxa Silicone Sache 5G' },
   ];
   const s = seedBonificacoes([], produtos);
-  assert.deepEqual(
-    s.map((x) => x.codigo).sort(),
-    ['06155LUB015', '31500KRMB26', 'STAFF1']
-  );
-  assert.equal(s.find((x) => x.codigo === '31500KRMB26')?.descricao, '');
-  assert.equal(s.find((x) => x.codigo === '06155LUB015')?.descricao, 'Desc existente');
-  assert.ok(s.every((x) => x.valor === null));
+  const byCode = (code: string) => s.find((x) => x.codigo === code);
 
-  // Tabela do técnico espelha os produtos Staff do consultor, mas SEM copiar valores.
+  // Padrões da reunião — consultor
+  assert.equal(byCode('1000040100')?.valor, 4); // Redutor de Atrito
+  assert.equal(byCode('1000034100')?.valor, 4); // Limpa Bico
+  assert.equal(byCode('1000019824')?.valor, 3.5); // Kit Revisão
+  assert.equal(byCode('1000019131')?.valor, 5); // Kit Cristalizador
+  assert.equal(byCode('1000029101')?.valor, 5); // Neutralizador
+  assert.equal(byCode('1000107110')?.valor, 3); // Repara Pneu (era 5)
+  assert.equal(byCode('06155LUB015')?.valor, 3); // Kit Limpeza e Lubrificação
+  assert.equal(byCode('06155LUB015')?.descricao, 'Desc existente');
+
+  // Limpeza Capacete (sem código) — R$ 2 só para consultor
+  const limpeza = s.find((x) => !x.codigo && isLimpezaCapaceteText(x.descricao));
+  assert.ok(limpeza, 'Limpeza Capacete sem código deve existir nos padrões do consultor');
+  assert.equal(limpeza?.valor, 2);
+
+  // 3 códigos de Bateria Honda presentes com valor null (sem dupla contagem)
+  for (const batCode of BATERIA_HONDA_CODIGOS) {
+    assert.equal(byCode(batCode)?.valor, null);
+  }
+
+  // Produtos sem padrão da reunião (STAFF1 e Graxa de Silicone) ficam em branco (null)
+  assert.equal(byCode('STAFF1')?.valor, null);
+  assert.equal(byCode('10000050051')?.valor, null);
+
+  // Mesclar sem sobrescrever valores já salvos na nuvem
+  const sSalvo = seedBonificacoes(
+    [
+      { codigo: '1000107110', descricao: 'Repara Pneu Moto 110ML', valor: 5 },
+      { codigo: '10000050051', descricao: 'Graxa Silicone Sache 5G', valor: 7 },
+      { codigo: '', descricao: 'Limpeza de Capacete', valor: 4 },
+    ],
+    produtos
+  );
+  assert.equal(sSalvo.find((x) => x.codigo === '1000107110')?.valor, 5);
+  assert.equal(sSalvo.find((x) => x.codigo === '10000050051')?.valor, 7);
+  const limpezasSalvas = sSalvo.filter((x) => !x.codigo && isLimpezaCapaceteText(x.descricao));
+  assert.equal(limpezasSalvas.length, 1, 'Não deve duplicar Limpeza Capacete sem código');
+  assert.equal(limpezasSalvas[0]?.valor, 4);
+
+  // Tabela do técnico: padrões próprios (Redutor 2, Limpa Bico 2, Kit Revisão 1,50); demais em branco
+  // Sem copiar valores do consultor, sem Bateria Honda e sem Limpeza Capacete.
   const consultorComValores = [
     { codigo: 'STAFF1', descricao: 'Linha Staff', valor: 25 },
     { codigo: '06155LUB015', descricao: 'Desc existente', valor: 10 },
+    { codigo: '1000019131', descricao: 'Kit Cristalizador Viseira', valor: 5 },
+    { codigo: '', descricao: 'Limpeza Capacete', valor: 2 },
   ];
   const tecSeed = seedBonificacoesTecnico(
-    [{ codigo: 'STAFF1', descricao: 'Linha Staff', valor: 8 }],
+    [
+      { codigo: 'STAFF1', descricao: 'Linha Staff', valor: 8 },
+      { codigo: '1000040100', descricao: 'Redutor Atrito Moto 10ML', valor: 9 },
+    ],
     produtos,
     consultorComValores
   );
   assert.equal(tecSeed.find((x) => x.codigo === 'STAFF1')?.valor, 8);
-  assert.equal(tecSeed.find((x) => x.codigo === '06155LUB015')?.valor, null);
-  assert.equal(tecSeed.find((x) => x.codigo === '31500KRMB26')?.valor, null);
+  assert.equal(tecSeed.find((x) => x.codigo === '1000040100')?.valor, 9); // salvo não sobrescrito
+  assert.equal(tecSeed.find((x) => x.codigo === '1000034100')?.valor, 2); // padrão técnico
+  assert.equal(tecSeed.find((x) => x.codigo === '1000019824')?.valor, 1.5); // padrão técnico
+  assert.equal(tecSeed.find((x) => x.codigo === '06155LUB015')?.valor, null); // não copia consultor
+  assert.equal(tecSeed.find((x) => x.codigo === '1000019131')?.valor, null); // não copia consultor
+  for (const batCode of BATERIA_HONDA_CODIGOS) {
+    assert.equal(tecSeed.find((x) => x.codigo === batCode), undefined);
+  }
+  assert.equal(
+    tecSeed.find((x) => !x.codigo && isLimpezaCapaceteText(x.descricao)),
+    undefined
+  );
+});
+
+test('Bateria Honda — faixa mensal (9→0, 10→30, 15→45, 16→80) sem dupla contagem e técnico não recebe', () => {
+  assert.equal(calcularTaxaBateriaHonda(0), 0);
+  assert.equal(calcularTaxaBateriaHonda(9), 0);
+  assert.equal(calcularTaxaBateriaHonda(10), 3);
+  assert.equal(calcularTaxaBateriaHonda(15), 3);
+  assert.equal(calcularTaxaBateriaHonda(16), 5);
+
+  assert.equal(calcularBonificacaoBateriaHonda(9).total, 0);
+  assert.equal(calcularBonificacaoBateriaHonda(10).total, 30);
+  assert.equal(calcularBonificacaoBateriaHonda(15).total, 45);
+  assert.equal(calcularBonificacaoBateriaHonda(16).total, 80);
+
+  // Soma os 3 códigos juntos no mês, mesmo se houver valor fixo na tabela (sem dupla contagem).
+  const tabelaComValorFixoIncorreto = [
+    { codigo: '31500KRMB26', descricao: 'Bateria 1', valor: 10 },
+    { codigo: 'R315AKRMM10', descricao: 'Bateria 2', valor: 10 },
+    { codigo: '31500GFP906', descricao: 'Bateria 3', valor: 10 },
+  ];
+  const vendas15 = [
+    { consultant: 'Rafael', productCode: '31500KRMB26', quantity: 5 },
+    { consultant: 'Rafael', productCode: 'R315AKRMM10', quantity: 6 },
+    { consultant: 'Rafael', productCode: '31500GFP906', quantity: 4 },
+  ];
+  const res15 = calcularBonificacoesProdutosConsultor(
+    tabelaComValorFixoIncorreto,
+    vendas15,
+    () => true
+  );
+  assert.equal(res15.reduce((s, x) => s + x.total, 0), 45);
+  const linhaBat15 = res15.find((x) => x.isFaixaBateria);
+  assert.equal(linhaBat15?.qtd, 15);
+  assert.equal(linhaBat15?.valor, 3);
+  assert.equal(linhaBat15?.total, 45);
+
+  const vendas16 = [...vendas15, { consultant: 'Rafael', productCode: '31500GFP906', quantity: 1 }];
+  const res16 = calcularBonificacoesProdutosConsultor(
+    tabelaComValorFixoIncorreto,
+    vendas16,
+    () => true
+  );
+  assert.equal(res16.reduce((s, x) => s + x.total, 0), 80);
+
+  // Técnico nunca recebe bonificação de bateria mesmo se a linha existir com valor.
+  const resTec = calcularBonificacoesProdutosTecnico(
+    tabelaComValorFixoIncorreto,
+    vendas16,
+    () => 1
+  );
+  assert.equal(resTec.reduce((s, x) => s + x.total, 0), 0);
+});
+
+test('Limpeza Capacete sem código persiste, deduplica por descrição e casa ignorando acentos/caixa', () => {
+  const merged = mergeComissoesConfig({
+    bonificacoesProdutos: [
+      { codigo: '', descricao: '  Limpeza Capacete  ', valor: 2 },
+    ],
+  });
+  assert.equal(merged.bonificacoesProdutos.length, 1);
+  assert.equal(merged.bonificacoesProdutos[0].codigo, '');
+  assert.equal(merged.bonificacoesProdutos[0].descricao, 'Limpeza Capacete');
+  assert.equal(merged.bonificacoesProdutos[0].valor, 2);
+
+  assert.equal(
+    getBonificacaoRowKey({ codigo: '', descricao: 'Limpeza de Capacéte' }),
+    getBonificacaoRowKey({ codigo: '', descricao: 'LIMPEZA DE CAPACETE' })
+  );
+
+  const seeded = seedBonificacoes(
+    [
+      { codigo: '', descricao: 'Limpeza Capacete', valor: 2 },
+      { codigo: '', descricao: 'LIMPEZA CAPACETE', valor: 2 },
+    ],
+    []
+  );
+  assert.equal(
+    seeded.filter((x) => !x.codigo && isLimpezaCapaceteText(x.descricao)).length,
+    1
+  );
+
+  const vendas = [
+    { consultant: 'Ana', productCode: '9999', description: 'Limpeza de Capacéte Premium', quantity: 3 },
+    { consultant: 'Ana', productCode: '8888', description: 'LIMPEZA CAPACETE', quantity: 2 },
+    { consultant: 'Ana', productCode: '7777', description: 'Limpeza de Motor', quantity: 4 },
+  ];
+  const resCons = calcularBonificacoesProdutosConsultor(seeded, vendas, () => true);
+  const itemLimpeza = resCons.find((x) => !x.codigo && isLimpezaCapaceteText(x.descricao));
+  assert.equal(itemLimpeza?.qtd, 5);
+  assert.equal(itemLimpeza?.total, 10);
+
+  // Técnico não recebe Limpeza Capacete
+  const resTec = calcularBonificacoesProdutosTecnico(
+    [{ codigo: '', descricao: 'Limpeza Capacete', valor: 2 }],
+    vendas,
+    () => 1
+  );
+  assert.equal(resTec.reduce((s, x) => s + x.total, 0), 0);
 });
 
 test('firestore.rules permite todos os campos atuais de comissoes_bonificacoes apenas para gestor/admin', () => {

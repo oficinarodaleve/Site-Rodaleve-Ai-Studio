@@ -3,15 +3,19 @@ import { BadgeDollarSign, Camera, Plus, RotateCcw, Save, Trash2, UserPlus, X } f
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { auth, firestore as db } from '../../lib/firebase';
 import {
+  BATERIA_HONDA_CODIGOS,
   buildCanonicalConsultants,
   buildCanonicalTecnicos,
   COMISSOES_CONFIG_DOC_ID,
   defaultComissoesConfig,
   getMetasDoConsultor,
   getMetasDoTecnico,
+  isBateriaHondaCode,
+  isLimpezaCapaceteText,
   isPersonExcluded,
   mergeComissoesConfig,
   metaTotalConsultor,
+  normalizeCode,
   normalizeKey,
   SALARIO_PADRAO_DEFAULT,
   sanitizeExcludedKeyList,
@@ -366,11 +370,13 @@ function BonificacoesTable({
   labelPrefix,
   onChangeRow,
   onRemoveRow,
+  showBatteryTierNote = false,
 }: {
   items: BonificacaoProduto[];
   labelPrefix: string;
   onChangeRow: (idx: number, patch: Partial<BonificacaoProduto>) => void;
   onRemoveRow: (idx: number) => void;
+  showBatteryTierNote?: boolean;
 }) {
   return (
     <div className="mt-3 overflow-x-auto">
@@ -384,50 +390,67 @@ function BonificacoesTable({
           </tr>
         </thead>
         <tbody className="divide-y divide-border/60">
-          {items.map((b, idx) => (
-            <tr key={`${labelPrefix}-${b.codigo}-${idx}`}>
-              <td className="py-2 pr-3">
-                <input
-                  type="text"
-                  value={b.codigo}
-                  onChange={(e) => onChangeRow(idx, { codigo: e.target.value })}
-                  className="w-36 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-mono text-ink focus:border-brand focus:outline-none"
-                />
-              </td>
-              <td className="py-2 pr-3">
-                <input
-                  type="text"
-                  value={b.descricao}
-                  placeholder="—"
-                  onChange={(e) => onChangeRow(idx, { descricao: e.target.value })}
-                  className="w-full min-w-[200px] rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs text-ink focus:border-brand focus:outline-none"
-                />
-              </td>
-              <td className="py-2 pr-3">
-                <input
-                  type="number"
-                  step="any"
-                  min="0"
-                  aria-label={`Valor ${labelPrefix} ${b.codigo || idx + 1}`}
-                  value={b.valor ?? ''}
-                  placeholder="em branco"
-                  onChange={(e) => onChangeRow(idx, { valor: parseNullableNonNeg(e.target.value) })}
-                  className="w-32 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs text-ink tabular-nums placeholder:text-ink-muted/60 focus:border-brand focus:outline-none"
-                />
-              </td>
-              <td className="py-2 text-right">
-                <button
-                  type="button"
-                  onClick={() => onRemoveRow(idx)}
-                  aria-label={`Remover produto ${labelPrefix} ${b.codigo || idx + 1}`}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-brand-text hover:bg-brand-soft"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Remover
-                </button>
-              </td>
-            </tr>
-          ))}
+          {items.map((b, idx) => {
+            const isBatteryRow = showBatteryTierNote && isBateriaHondaCode(b.codigo);
+            const isCodeLessLimpeza =
+              showBatteryTierNote && !normalizeCode(b.codigo) && isLimpezaCapaceteText(b.descricao);
+            return (
+              <tr key={`${labelPrefix}-${b.codigo || normalizeKey(b.descricao) || 'novo'}-${idx}`}>
+                <td className="py-2 pr-3">
+                  <input
+                    type="text"
+                    value={b.codigo}
+                    placeholder="sem código"
+                    onChange={(e) => onChangeRow(idx, { codigo: e.target.value })}
+                    className="w-36 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-mono text-ink placeholder:font-sans placeholder:text-ink-muted/60 focus:border-brand focus:outline-none"
+                  />
+                </td>
+                <td className="py-2 pr-3">
+                  <input
+                    type="text"
+                    value={b.descricao}
+                    placeholder="—"
+                    onChange={(e) => onChangeRow(idx, { descricao: e.target.value })}
+                    className="w-full min-w-[200px] rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs text-ink focus:border-brand focus:outline-none"
+                  />
+                  {isCodeLessLimpeza && (
+                    <span className="mt-0.5 block text-[10px] text-ink-muted">
+                      Sem código — vincula pela descrição contendo “limpeza” e “capacete” (só consultor).
+                    </span>
+                  )}
+                </td>
+                <td className="py-2 pr-3">
+                  {isBatteryRow ? (
+                    <div className="w-40 rounded-lg border border-border/80 bg-surface px-2.5 py-1.5 text-[11px] font-semibold text-ink-muted">
+                      Faixa mensal (ver acima)
+                    </div>
+                  ) : (
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      aria-label={`Valor ${labelPrefix} ${b.codigo || b.descricao || idx + 1}`}
+                      value={b.valor ?? ''}
+                      placeholder="em branco"
+                      onChange={(e) => onChangeRow(idx, { valor: parseNullableNonNeg(e.target.value) })}
+                      className="w-32 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs text-ink tabular-nums placeholder:text-ink-muted/60 focus:border-brand focus:outline-none"
+                    />
+                  )}
+                </td>
+                <td className="py-2 text-right">
+                  <button
+                    type="button"
+                    onClick={() => onRemoveRow(idx)}
+                    aria-label={`Remover produto ${labelPrefix} ${b.codigo || b.descricao || idx + 1}`}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-brand-text hover:bg-brand-soft"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Remover
+                  </button>
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -1519,7 +1542,7 @@ export function TabComissoes({
               Bonificações por produto — Consultor (fora do DSR)
             </h3>
             <p className="text-xs text-ink-muted">
-              Pré-cadastrados: códigos Staff existentes nos relatórios + 06155LUB015 e 31500KRMB26. Valor em branco não soma.
+              Pré-cadastrados: códigos Staff dos relatórios, padrões da reunião, {BATERIA_HONDA_CODIGOS.join(', ')} e Limpeza Capacete (sem código). Valor em branco não soma.
             </p>
           </div>
           <button
@@ -1540,9 +1563,18 @@ export function TabComissoes({
           </button>
         </div>
 
+        <div className="mt-3 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs text-ink-muted">
+          <strong className="text-ink">Bateria Honda — faixa mensal (somente consultor):</strong>{' '}
+          soma as unidades vendidas no mês dos 3 códigos juntos ({BATERIA_HONDA_CODIGOS.join(', ')}).{' '}
+          Abaixo de 10 un. = <strong className="text-ink">R$ 0</strong> · 10 a 15 un. ={' '}
+          <strong className="text-ink">R$ 3</strong> por todas as unidades · Acima de 15 un. ={' '}
+          <strong className="text-ink">R$ 5</strong> por todas as unidades. Não soma também pelo valor fixo da tabela (sem dupla contagem). Técnico não recebe bateria.
+        </div>
+
         <BonificacoesTable
           items={cfg.bonificacoesProdutos}
           labelPrefix="Consultor"
+          showBatteryTierNote
           onChangeRow={(idx, patch) =>
             updateCfg((p) => ({
               ...p,
