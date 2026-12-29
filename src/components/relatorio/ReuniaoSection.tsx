@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Award, CalendarDays, Crown, GraduationCap, Medal, Sparkles, Target, Trophy, Upload } from 'lucide-react';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { db } from '../../lib/firebase';
+import { firestore } from '../../lib/firebase';
 import { StaffAvatar } from '../internal/StaffAvatar';
 import { formatCurrencyBRL } from '../../utils/relatorioSync';
 import { loadComissoesConfig } from './ComissoesBonificacoesSection';
-import { DEFAULT_COMISSOES_CONFIG, getMetasDoConsultor, getMetasDoTecnico, type ComissoesConfig } from '../../utils/comissoesBonificacoes';
+import { getMetasDoConsultor, getMetasDoTecnico, type ComissoesConfig } from '../../utils/comissoesBonificacoes';
 type AnyRow = Record<string, any>;
 type RankItem = { nome: string; qtd: number; valor: number; bonus: number; detalhe?: string };
 export interface ReuniaoSectionProps { rows: AnyRow[]; tecnicoRows: AnyRow[]; osRows: AnyRow[]; productRecords: AnyRow[]; filters: { mes?: string; dataInicial?: string; dataFinal?: string }; canManage: boolean; onMonthChange: (mes: string) => void; }
@@ -42,13 +42,13 @@ export function ReuniaoSection({ rows, tecnicoRows, osRows, productRecords, filt
  const mesAtual = filters.mes || mesDe(filters.dataInicial) || meses[meses.length - 1] || new Date().toISOString().slice(0, 7);
  const [mes, setMes] = useState(mesAtual);
  useEffect(() => { setMes(mesAtual); }, [mesAtual]);
- const [config, setConfig] = useState<ComissoesConfig>(DEFAULT_COMISSOES_CONFIG);
+ const [config, setConfig] = useState<ComissoesConfig | null>(null);
  const [lms, setLms] = useState<Record<string, Record<string, number>>>({});
  const [lmsMsg, setLmsMsg] = useState('');
  const fileRef = useRef<HTMLInputElement>(null);
  useEffect(() => { loadComissoesConfig().then(setConfig).catch(() => {}); }, []);
- useEffect(() => { getDoc(doc(db, 'relatorioConfig', 'reuniaoLms')).then((s) => { if (s.exists()) setLms((s.data() as any).porMes || {}); }).catch(() => { try { setLms(JSON.parse(localStorage.getItem('reuniaoLms') || '{}')); } catch {} }); }, []);
- const salvarLms = async (next: Record<string, Record<string, number>>) => { setLms(next); localStorage.setItem('reuniaoLms', JSON.stringify(next)); try { await setDoc(doc(db, 'relatorioConfig', 'reuniaoLms'), { porMes: next, atualizadoEm: new Date().toISOString() }, { merge: true }); setLmsMsg('LMS salvo na nuvem.'); } catch { setLmsMsg('LMS salvo neste navegador; nuvem indisponivel agora.'); } };
+ useEffect(() => { getDoc(doc(firestore, 'relatorioConfig', 'reuniaoLms')).then((s) => { if (s.exists()) setLms((s.data() as any).porMes || {}); }).catch(() => { try { setLms(JSON.parse(localStorage.getItem('reuniaoLms') || '{}')); } catch {} }); }, []);
+ const salvarLms = async (next: Record<string, Record<string, number>>) => { setLms(next); localStorage.setItem('reuniaoLms', JSON.stringify(next)); try { await setDoc(doc(firestore, 'relatorioConfig', 'reuniaoLms'), { porMes: next, atualizadoEm: new Date().toISOString() }, { merge: true }); setLmsMsg('LMS salvo na nuvem.'); } catch { setLmsMsg('LMS salvo neste navegador; nuvem indisponivel agora.'); } };
  const ano = mes.slice(0, 4); const mesAnterior = `${Number(ano) - 1}-${mes.slice(5)}`;
  const somaOs = (lista: AnyRow[]) => lista.reduce((a, r) => ({ pecas: a.pecas + num(r.mercadoria ?? r.totalPecas), mo: a.mo + num(r.servico ?? r.totalServicos), total: a.total + num(r.total ?? (num(r.mercadoria) + num(r.servico))), os: a.os + 1 }), { pecas: 0, mo: 0, total: 0, os: 0 });
  const osMes = useMemo(() => osRows.filter((r) => mesDe(r.date || r.data) === mes), [osRows, mes]);
@@ -56,7 +56,7 @@ export function ReuniaoSection({ rows, tecnicoRows, osRows, productRecords, filt
  const osAcumulado = useMemo(() => osRows.filter((r) => { const m = mesDe(r.date || r.data); return m.startsWith(ano) && m <= mes; }), [osRows, ano, mes]);
  const atual = somaOs(osMes); const anterior = somaOs(osAnoAnterior); const acumulado = somaOs(osAcumulado);
  const produtosMes = useMemo(() => productRecords.filter((r) => mesDe(r.date) === mes), [productRecords, mes]);
- const bonusProduto = (r: AnyRow) => { const q = num(r.quantity); const cfg: any = config; if (r.category === 'kit-limpeza') return q * num(cfg.bonificacaoKitLimpeza ?? cfg.kitLimpezaBonificacao ?? cfg.bonificacoes?.kitLimpeza); if (r.category === 'repara-pneu') return q * num(cfg.bonificacaoReparaPneu ?? cfg.reparaPneuBonificacao ?? cfg.bonificacoes?.reparaPneu); return 0; };
+ const bonusProduto = (r: AnyRow) => { const q = num(r.quantity); const cfg: any = config || {}; if (r.category === 'kit-limpeza') return q * num(cfg.bonificacaoKitLimpeza ?? cfg.kitLimpezaBonificacao ?? cfg.bonificacoes?.kitLimpeza); if (r.category === 'repara-pneu') return q * num(cfg.bonificacaoReparaPneu ?? cfg.reparaPneuBonificacao ?? cfg.bonificacoes?.reparaPneu); return 0; };
  const rankingProdutos = (cats: string[]) => { const map = new Map<string, RankItem>(); produtosMes.filter((r) => cats.includes(r.category)).forEach((r) => { const nome = String(r.consultant || 'Sem consultor'); const it = map.get(nome) || { nome, qtd: 0, valor: 0, bonus: 0 }; it.qtd += num(r.quantity); it.valor += num(r.totalValue); it.bonus += bonusProduto(r); map.set(nome, it); }); return Array.from(map.values()).sort((a, b) => b.qtd - a.qtd || b.valor - a.valor); };
  const kitRepara = rankingProdutos(['kit-limpeza', 'repara-pneu']);
  const staffConsultores = rankingProdutos(['staff']);
@@ -66,11 +66,11 @@ export function ReuniaoSection({ rows, tecnicoRows, osRows, productRecords, filt
  const tecnicos = useMemo(() => Array.from(new Set([...tecnicoRows.map((r) => String(r.nome || '')), ...osMes.map((r) => String(r.technician || r.tecnico || ''))].filter((n) => n && !norm(n).includes('SEM TECNICO')))).sort(), [tecnicoRows, osMes]);
  const pessoasLms = Array.from(new Set([...consultores, ...tecnicos])).sort();
  const mesSeguinte = proximoMes(mes);
- const metasMesSeguinte: any = (config as any).metasPorMes?.[mesSeguinte];
- const configProximo: ComissoesConfig = metasMesSeguinte ? { ...config, metas: { ...config.metas, ...metasMesSeguinte } } : config;
+ const metasMesSeguinte: any = (config as any)?.metasPorMes?.[mesSeguinte];
+ const configProximo: ComissoesConfig = metasMesSeguinte ? { ...(config as any), metas: { ...(config as any)?.metas, ...metasMesSeguinte } } : (config || ({} as ComissoesConfig));
  const importarLms = async (file: File) => { try { const XLSX = await import('xlsx'); const wb = XLSX.read(await file.arrayBuffer()); const sheet = wb.Sheets[wb.SheetNames[0]]; const linhas: AnyRow[] = XLSX.utils.sheet_to_json(sheet, { defval: '' }); const porPessoa = { ...(lms[mes] || {}) }; let n = 0; linhas.forEach((linha) => { const entries = Object.entries(linha); const nome = String(entries.find(([k]) => /nome|pessoa|consultor|tecnico|colaborador/i.test(norm(k)))?.[1] || entries[0]?.[1] || '').trim(); const bruto = entries.find(([k]) => /lms|percent|conclus|treinamento/i.test(norm(k)))?.[1] ?? entries[1]?.[1]; let valor = Number(String(bruto ?? '').replace('%', '').replace(',', '.')); if (!nome || !Number.isFinite(valor)) return; if (valor > 0 && valor <= 1) valor *= 100; porPessoa[nome] = Math.max(0, Math.min(100, valor)); n += 1; }); await salvarLms({ ...lms, [mes]: porPessoa }); setLmsMsg(`${n} pessoa(s) importada(s) no LMS de ${labelMes(mes)}.`); } catch { setLmsMsg('Nao foi possivel ler o arquivo LMS. Use Excel/CSV com colunas Nome e LMS %.'); } };
  const cards = [{ label: 'Pecas oficina', atual: atual.pecas, anterior: anterior.pecas, acumulado: acumulado.pecas }, { label: 'Mao de obra', atual: atual.mo, anterior: anterior.mo, acumulado: acumulado.mo }, { label: 'Total oficina', atual: atual.total, anterior: anterior.total, acumulado: acumulado.total }];
- const extras: any[] = Array.isArray((config as any).bonificacoesExtras) ? (config as any).bonificacoesExtras : Array.isArray((config as any).extras) ? (config as any).extras : [];
+ const extras: any[] = Array.isArray((config as any)?.bonificacoesExtras) ? (config as any)?.bonificacoesExtras : Array.isArray((config as any)?.extras) ? (config as any)?.extras : [];
  return <div className="space-y-5">
   <section className={`${glass} relative overflow-hidden p-6 sm:p-8`}>
    <div className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-[#C8102E]/15 blur-3xl" />
