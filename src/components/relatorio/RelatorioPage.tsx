@@ -25,7 +25,7 @@ import { LocalExcelImportSection } from "../internal/LocalExcelImportSection";
 import { ProductSalesSection } from "./ProductSalesSection";
 import { StaffFirebaseAuthCard } from "../internal/StaffFirebaseAuthCard";
 import ComissoesBonificacoesSection from "./ComissoesBonificacoesSection";
-import OsEmAbertoSection from "./OsEmAbertoSection";
+import OsEmAbertoSection from "./OsEmAbertoSection";import { ReuniaoSection } from "./ReuniaoSection";
 import { isDefaultConsultantName } from "../../utils/consultantScope"; import { StaffAvatar } from "../internal/StaffAvatar";
 import { useBrandLogo } from "../../utils/brandLogo";
 import {
@@ -106,7 +106,7 @@ export interface RelatorioPageProps {
   seoConfig?: PanelPageSeoConfig | null;
   onNavigate: (path: string) => void;
   onPanelAuthExpired?: () => void;
-  onLogoutPanel?: () => void; boxContent?: any; seguradorasContent?: any; initialTab?: 'relatorios' | 'comissoes' | 'os-aberto' | 'box' | 'seguradoras';
+  onLogoutPanel?: () => void; boxContent?: any; seguradorasContent?: any; initialTab?: 'relatorios' | 'reuniao' | 'comissoes' | 'os-aberto' | 'box' | 'seguradoras';
   
 }
 
@@ -360,7 +360,7 @@ export function RelatorioPage({
     title: string;
     message: string;
   } | null>(null);
-  const [activeRelatorioTab, setActiveRelatorioTab] = useState<'relatorios' | 'comissoes' | 'os-aberto' | 'box' | 'seguradoras'>(initialTab && ((initialTab !== 'box' || boxContent) && (initialTab !== 'seguradoras' || seguradorasContent)) ? initialTab : 'relatorios');
+  const [activeRelatorioTab, setActiveRelatorioTab] = useState<'relatorios' | 'reuniao' | 'comissoes' | 'os-aberto' | 'box' | 'seguradoras'>(initialTab && ((initialTab !== 'box' || boxContent) && (initialTab !== 'seguradoras' || seguradorasContent)) ? initialTab : 'relatorios');
   const [consultorRankSort, setConsultorRankSort] = useState<RankingSortMetric>('passagens'); const [showAllConsultantsRanking, setShowAllConsultantsRanking] = useState(false);
   const [tecnicoRankSort, setTecnicoRankSort] = useState<RankingSortMetric>('passagens');
   const [topProdutosExpanded, setTopProdutosExpanded] = useState(false);
@@ -2415,8 +2415,8 @@ export function RelatorioPage({
         </section>
 
       </>)}
-        {activeRelatorioTab === 'comissoes' && (
-          <ComissoesBonificacoesSection
+        {activeRelatorioTab === 'reuniao' && (<ReuniaoSection rows={reportData.performanceConsultor} tecnicoRows={reportData.performanceTecnico} osRows={importState.rows} productRecords={allProductRecords} filters={filters} canManage={canManageImport} onMonthChange={handleMonthChange} />)}         {activeRelatorioTab === 'comissoes' && (
+          {activeRelatorioTab === 'comissoes' && (<ComissoesBonificacoesSection
             rows={reportData.performanceConsultor}
             tecnicoRows={reportData.performanceTecnico}
             osRows={importState.rows}
