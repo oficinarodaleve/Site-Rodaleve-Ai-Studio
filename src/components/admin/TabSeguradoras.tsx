@@ -3188,7 +3188,7 @@ export function TabSeguradoras({
         />
       )}
 
-      {/* 5 Cards de Resumo KPI (tabular-nums) */}
+      <PremiumDashboardSummary eyebrow="Seguradoras · Sinistros" title="Resumo das seguradoras" subtitle="OS abertas, pendências e vistorias do painel. Concluídas continuam ocultas por padrão." cards={[{ label: 'OS em aberto', value: kpis.openCount, detail: 'em atendimento ou aguardando etapas', tone: 'amber' }, { label: 'OS pendentes', value: kpis.pendingCount, detail: 'aguardando aprovação ou resposta', tone: 'red' }, { label: 'Vistoria solicitada', value: kpis.vistoriaSolicitadaCount, detail: 'complementar solicitada', tone: 'violet' }, { label: 'Vistoria autorizada', value: kpis.vistoriaAutorizadaCount, detail: 'complementar autorizada', tone: 'emerald' }]} chartTitle="OS por situação" bars={[{ label: 'Em aberto', value: kpis.openCount, tone: 'amber' }, { label: 'Pendentes', value: kpis.pendingCount, tone: 'red' }, { label: 'Vistoria solicitada', value: kpis.vistoriaSolicitadaCount, tone: 'violet' }, { label: 'Vistoria autorizada', value: kpis.vistoriaAutorizadaCount, tone: 'emerald' }, { label: 'Fechadas', value: kpis.closedCount, tone: 'sky' }]} emptyText="Sem OS de seguradora neste período." /> {/* 5 Cards de Resumo KPI (tabular-nums) */}
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-5">
         <div className="glass-card rounded-2xl border p-4">
           <div className="flex items-center justify-between">
