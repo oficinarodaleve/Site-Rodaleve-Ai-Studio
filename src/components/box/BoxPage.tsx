@@ -1823,11 +1823,11 @@ export function BoxPage({
       <header className="bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-white/10 w-full px-2.5 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-4 min-w-0">
           <a
-            href="/"
+            href="https://oficina.rodaleve.com.br/"
             onClick={(e) => {
               if (!onNavigate) return;
               e.preventDefault();
-              onNavigate("/");
+              window.location.assign('https://oficina.rodaleve.com.br/');
             }}
             className="flex items-center shrink-0"
           >
@@ -1851,11 +1851,11 @@ export function BoxPage({
 
         <nav className="flex w-full sm:w-auto items-center gap-4 sm:gap-5 text-sm font-medium text-slate-600 overflow-x-auto no-scrollbar">
           <a
-            href="/"
+            href="https://oficina.rodaleve.com.br/"
             onClick={(e) => {
               if (!onNavigate) return;
               e.preventDefault();
-              onNavigate("/");
+              window.location.assign('https://oficina.rodaleve.com.br/');
             }}
             className="hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
           >
