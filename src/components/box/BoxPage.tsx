@@ -1859,18 +1859,7 @@ export function BoxPage({
             }}
             className="hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
           >
-            Voltar para o Site (Tabela de Revisões)
-          </a>
-          <a
-            href="/box"
-            onClick={(e) => {
-              if (!onNavigate) return;
-              e.preventDefault();
-              onNavigate("/box");
-            }}
-            className="text-zinc-900 dark:text-white font-semibold whitespace-nowrap shrink-0 py-1 border-b-2 border-[#C8102E]"
-          >
-            BOX
+            Voltar para o Site
           </a>
           <a
             href="/relatorio"
@@ -1882,17 +1871,6 @@ export function BoxPage({
             className="hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
           >
             Relatório
-          </a>
-          <a
-            href="/seguradoras"
-            onClick={(e) => {
-              if (!onNavigate) return;
-              e.preventDefault();
-              onNavigate("/seguradoras");
-            }}
-            className="hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
-          >
-            Seguradoras
           </a>
           {!hideGestorNav && (
             <a

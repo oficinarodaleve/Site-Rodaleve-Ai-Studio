@@ -1300,17 +1300,7 @@ export function RelatorioPage({
               }}
               className="hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
             >
-              Voltar para o Site (Tabela de Revisões)
-            </a>
-            <a
-              href="/relatorio?aba=box" style={{ display: 'none' }}
-              onClick={(e) => {
-                e.preventDefault();
-                onNavigate("/box");
-              }}
-              className="hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
-            >
-              BOX
+              Voltar para o Site
             </a>
             <a
               href="/relatorio"
@@ -1321,16 +1311,6 @@ export function RelatorioPage({
               className="text-zinc-900 dark:text-white font-semibold whitespace-nowrap shrink-0 py-1 border-b-2 border-[#C8102E]"
             >
               Relatório
-            </a>
-            <a
-              href="/relatorio?aba=seguradoras" style={{ display: 'none' }}
-              onClick={(e) => {
-                e.preventDefault();
-                onNavigate("/seguradoras");
-              }}
-              className="hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent"
-            >
-              Seguradoras
             </a>
             {!hideGestorNav && (
               <a

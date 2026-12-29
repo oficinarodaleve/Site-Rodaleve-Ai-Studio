@@ -5842,17 +5842,6 @@ export function PublicPage({
                     {isStaffLoggedIn && (
                       <>
                         <a
-                          href="/box"
-                          onClick={(e) => {
-                            e.preventDefault();
-                            if (isEditMode) return;
-                            onNavigate('/box');
-                          }}
-                          className="whitespace-nowrap border-b-2 border-transparent py-5 text-sm font-semibold text-ink-muted transition-colors hover:text-ink"
-                        >
-                          BOX
-                        </a>
-                        <a
                           href="/relatorio"
                           onClick={(e) => {
                             e.preventDefault();
@@ -5862,17 +5851,6 @@ export function PublicPage({
                           className="whitespace-nowrap border-b-2 border-transparent py-5 text-sm font-semibold text-ink-muted transition-colors hover:text-ink"
                         >
                           Relatório
-                        </a>
-                        <a
-                          href="/seguradoras"
-                          onClick={(e) => {
-                            e.preventDefault();
-                            if (isEditMode) return;
-                            onNavigate('/seguradoras');
-                          }}
-                          className="whitespace-nowrap border-b-2 border-transparent py-5 text-sm font-semibold text-ink-muted transition-colors hover:text-ink"
-                        >
-                          Seguradoras
                         </a>
                       </>
                     )}
@@ -6043,17 +6021,6 @@ export function PublicPage({
             {isStaffLoggedIn && (
               <>
                 <a
-                  href="/box"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    if (isEditMode) return;
-                    onNavigate('/box');
-                  }}
-                  className="whitespace-nowrap border-b-2 border-transparent px-1.5 py-2 text-xs font-semibold text-ink-muted transition-colors hover:text-ink"
-                >
-                  BOX
-                </a>
-                <a
                   href="/relatorio"
                   onClick={(e) => {
                     e.preventDefault();
@@ -6063,17 +6030,6 @@ export function PublicPage({
                   className="whitespace-nowrap border-b-2 border-transparent px-1.5 py-2 text-xs font-semibold text-ink-muted transition-colors hover:text-ink"
                 >
                   Relatório
-                </a>
-                <a
-                  href="/seguradoras"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    if (isEditMode) return;
-                    onNavigate('/seguradoras');
-                  }}
-                  className="whitespace-nowrap border-b-2 border-transparent px-1.5 py-2 text-xs font-semibold text-ink-muted transition-colors hover:text-ink"
-                >
-                  Seguradoras
                 </a>
               </>
             )}

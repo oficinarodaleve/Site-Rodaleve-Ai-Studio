@@ -230,17 +230,7 @@ export function SeguradorasPage({
               }}
               className="whitespace-nowrap shrink-0 border-b-2 border-transparent py-1 transition-colors hover:text-ink"
             >
-              Voltar para o Site (Tabela de Revisões)
-            </a>
-            <a
-              href="/box"
-              onClick={(e) => {
-                e.preventDefault();
-                onNavigate('/box');
-              }}
-              className="whitespace-nowrap shrink-0 border-b-2 border-transparent py-1 transition-colors hover:text-ink"
-            >
-              BOX
+              Voltar para o Site
             </a>
             <a
               href="/relatorio"
@@ -251,16 +241,6 @@ export function SeguradorasPage({
               className="whitespace-nowrap shrink-0 border-b-2 border-transparent py-1 transition-colors hover:text-ink"
             >
               Relatório
-            </a>
-            <a
-              href="/seguradoras"
-              onClick={(e) => {
-                e.preventDefault();
-                onNavigate('/seguradoras');
-              }}
-              className="whitespace-nowrap shrink-0 border-b-2 border-[#C8102E] py-1 font-semibold text-ink"
-            >
-              Seguradoras
             </a>
             {!isConsultant && !isGestor && (
               <a
