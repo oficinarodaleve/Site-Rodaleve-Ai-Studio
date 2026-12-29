@@ -26,7 +26,7 @@ import { ProductSalesSection } from "./ProductSalesSection";
 import { StaffFirebaseAuthCard } from "../internal/StaffFirebaseAuthCard";
 import ComissoesBonificacoesSection from "./ComissoesBonificacoesSection";
 import OsEmAbertoSection from "./OsEmAbertoSection";
-import { StaffAvatar } from "../internal/StaffAvatar";
+import { isDefaultConsultantName } from "../../utils/consultantScope"; import { StaffAvatar } from "../internal/StaffAvatar";
 import { useBrandLogo } from "../../utils/brandLogo";
 import {
   buildConsultorAndTecnicoRankings,
