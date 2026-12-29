@@ -6081,7 +6081,7 @@ export function PublicPage({
         </header>
 
         {/* Render Dynamic Section Blocks */}
-        {vbConfig.sections.map((block, index) => {
+        {/* Avisos (notice_box) sempre abaixo do card de escolher moto e revisao (filters_catalog), sem duplicar */ (() => { const secs = [...vbConfig.sections]; const ni = secs.findIndex((b) => b.type === 'notice_box'); const fi = secs.findIndex((b) => b.type === 'filters_catalog'); if (ni >= 0 && fi >= 0 && ni < fi) { const [notice] = secs.splice(ni, 1); secs.splice(secs.findIndex((b) => b.type === 'filters_catalog') + 1, 0, notice); } return secs; })().map((block, index) => {
           const content = renderSectionContent(block);
           if (!content && !isEditMode) return null;
           const isDropTarget =

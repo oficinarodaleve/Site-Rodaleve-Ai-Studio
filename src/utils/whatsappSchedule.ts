@@ -231,34 +231,9 @@ export function openExternalLink(url: string): void {
 }
 
 export function preloadHtml2Canvas(): void {
-  void import('html2canvas').catch(() => {});
+  void import('html-to-image').catch(() => {});
 }
 
-function normalizeColorForHtml2Canvas(
-  ctx: CanvasRenderingContext2D | null,
-  value: string,
-  fallback: string
-): string {
-  if (!value) return value;
-  const lower = value.toLowerCase();
-  if (!lower.includes('oklab') && !lower.includes('oklch') && !lower.includes('color-mix') && !lower.includes('lab(') && !lower.includes('lch(')) {
-    return value;
-  }
-  if (ctx) {
-    try {
-      ctx.clearRect(0, 0, 1, 1);
-      ctx.fillStyle = '#000000';
-      ctx.fillStyle = value;
-      ctx.fillRect(0, 0, 1, 1);
-      const data = ctx.getImageData(0, 0, 1, 1).data;
-      const alpha = Number((data[3] / 255).toFixed(3));
-      return `rgba(${data[0]}, ${data[1]}, ${data[2]}, ${alpha})`;
-    } catch {
-      return fallback;
-    }
-  }
-  return fallback;
-}
 
 async function waitForImagesInElement(element: HTMLElement): Promise<void> {
   const imgs = Array.from(element.querySelectorAll('img'));
@@ -310,138 +285,72 @@ export async function downloadElementAsPng(
   darkMode: boolean,
   filename = 'revisao-rodaleve.png'
 ): Promise<boolean> {
+  // html-to-image renderiza no proprio navegador (SVG/foreignObject), que
+  // entende oklab/oklch/color-mix do Tailwind v4. O html2canvas quebrava com
+  // Attempting to parse an unsupported color function oklab.
   try {
     await waitForImagesInElement(element);
-    const { default: html2canvas } = await import('html2canvas');
-
-    const tmpCanvas = document.createElement('canvas');
-    tmpCanvas.width = 1;
-    tmpCanvas.height = 1;
-    const colorCtx = tmpCanvas.getContext('2d');
-
+    const { toCanvas } = await import('html-to-image');
+    const clone = element.cloneNode(true) as HTMLElement;
+    const origControls = Array.from(element.querySelectorAll('select, input, textarea'));
+    const cloneControls = Array.from(clone.querySelectorAll('select, input, textarea'));
+    origControls.forEach((orig, idx) => {
+      const target = cloneControls[idx] as HTMLSelectElement | HTMLInputElement | HTMLTextAreaElement | undefined;
+      if (!target) return;
+      if (orig instanceof HTMLSelectElement && target instanceof HTMLSelectElement) target.selectedIndex = orig.selectedIndex;
+      else if (orig instanceof HTMLInputElement && target instanceof HTMLInputElement) { target.value = orig.value; target.checked = orig.checked; }
+      else target.value = (orig as HTMLTextAreaElement).value;
+    });
     const origImgs = Array.from(element.querySelectorAll('img'));
-
-    const renderPromise = html2canvas(element, {
-      useCORS: true,
-      scale: element.clientWidth > 900 ? 1.5 : 2,
-      backgroundColor: darkMode ? '#171A21' : '#FFFFFF',
-      logging: false,
-      ignoreElements: (el) => el.getAttribute('data-html2canvas-ignore') === 'true',
-      onclone: (clonedDoc, clonedEl) => { clonedEl.querySelectorAll('canvas').forEach((cv) => cv.remove()); clonedEl.querySelectorAll('img').forEach((im) => { const src = im.getAttribute('src') || ''; if (src.includes('/images/motos/')) { im.style.mixBlendMode = 'normal'; im.style.opacity = '1'; im.style.filter = 'none'; im.style.transform = 'none'; im.style.objectFit = 'contain'; im.style.display = 'block'; im.style.visibility = 'visible'; } });
-        clonedEl.style.position = 'static';
-        clonedEl.style.left = 'auto';
-        clonedEl.style.top = 'auto';
-        clonedEl.style.transform = 'none';
-        clonedEl.style.transition = 'none';
-        clonedEl.style.boxShadow = '0 4px 16px rgba(17, 24, 39, 0.08)';
-        clonedEl.style.opacity = '1';
-        clonedEl.style.filter = 'none';
-        clonedEl.style.maxHeight = 'none';
-        clonedEl.style.height = 'auto';
-        clonedEl.style.overflow = 'visible';
-
-        /* Card público: PNG só da moto/revisão selecionadas, com foto e texto sem distorção */ if (clonedEl.querySelector('button[aria-label="Moto anterior"]')) { clonedEl.querySelectorAll('button[aria-label="Moto anterior"], button[aria-label="Próxima moto"]').forEach((b) => b.parentElement?.remove()); clonedEl.querySelectorAll('select').forEach((sel) => { const opt = sel.options[sel.selectedIndex]; const div = clonedDoc.createElement('div'); div.className = sel.className; div.textContent = opt ? opt.text : sel.value; div.style.display = 'flex'; div.style.alignItems = 'center'; div.style.whiteSpace = 'normal'; div.style.lineHeight = '1.25'; div.style.paddingRight = '1rem'; sel.parentElement?.querySelectorAll('svg').forEach((s) => s.remove()); sel.replaceWith(div); }); clonedEl.querySelectorAll('label').forEach((l) => { const t = (l.textContent || '').trim(); if (t.includes('ESCOLHA A MOTO')) l.textContent = 'MOTO'; if (t.includes('ESCOLHA A REVISÃO')) l.textContent = 'REVISÃO'; }); clonedEl.querySelectorAll('picture source').forEach((s) => s.remove()); clonedEl.querySelectorAll('img').forEach((img, i) => { const orig = origImgs[i]; img.removeAttribute('srcset'); img.removeAttribute('sizes'); img.removeAttribute('loading'); if (orig && (orig.currentSrc || orig.src)) img.src = orig.currentSrc || orig.src; img.crossOrigin = 'anonymous'; img.style.opacity = '1'; img.style.visibility = 'visible'; img.style.transform = 'none'; }); const origCanvases = Array.from(element.querySelectorAll('canvas')); clonedEl.querySelectorAll('canvas').forEach((cv, i) => { try { const orig = origCanvases[i]; if (orig) { const im = clonedDoc.createElement('img'); im.src = orig.toDataURL('image/png'); im.className = cv.className; im.style.cssText = cv.style.cssText; cv.replaceWith(im); } } catch { /* mantém canvas */ } }); clonedEl.querySelectorAll('[data-html2canvas-ignore="true"]').forEach((n) => { if (n.querySelector('img, canvas')) n.removeAttribute('data-html2canvas-ignore'); }); } // Remove action buttons and close button from captured quote
-        clonedEl.querySelectorAll('[data-html2canvas-ignore="true"]').forEach((node) => {
-          node.remove();
-        });
-
-        // Expand scrollable items list so all items are visible in the image
-        clonedEl
-          .querySelectorAll<HTMLElement>('[data-capture-scroll-list="true"]')
-          .forEach((listEl) => {
-            listEl.style.height = 'auto';
-            listEl.style.maxHeight = 'none';
-            listEl.style.overflow = 'visible';
-            listEl.style.flex = 'none';
-          });
-
-        // Standard RGB linear gradient if footer uses Tailwind v4 `in oklab`
-        clonedEl
-          .querySelectorAll<HTMLElement>('[data-capture-footer-gradient="true"]')
-          .forEach((footerEl) => {
-            footerEl.style.backgroundImage = 'linear-gradient(to right, #C8102E, #A50D25)';
-            footerEl.style.backgroundColor = '#C8102E';
-          });
-
-        const clonedImgs = Array.from(clonedEl.querySelectorAll('img'));
-        clonedImgs.forEach((clonedImg, idx) => {
-          const origImg = origImgs[idx];
-          const resolvedSrc = origImg?.currentSrc || origImg?.src;
-          if (resolvedSrc) {
-            clonedImg.src = resolvedSrc;
-          }
-          clonedImg.loading = 'eager';
-        });
-
-        const defaultView = clonedDoc.defaultView || window;
-        clonedDoc.querySelectorAll('style').forEach((s) => { s.textContent = (s.textContent || '').replace(/(?:lab|lch|oklch|oklab)\([^)]*\)/gi, (m) => normalizeColorForHtml2Canvas(colorCtx, m, '#111827')); }); const pseudoStyle = clonedDoc.createElement('style'); pseudoStyle.textContent = '*::before,*::after{color:inherit!important;background-color:transparent!important;border-color:transparent!important;box-shadow:none!important;outline-color:transparent!important}'; clonedDoc.head.appendChild(pseudoStyle); const allNodes = [clonedEl, ...Array.from(clonedEl.querySelectorAll<HTMLElement>('*'))]; for (const el of allNodes) {
-          if (el.style.cssText && /lab\(|lch\(|oklch|oklab/i.test(el.style.cssText)) el.style.cssText = el.style.cssText.replace(/(?:lab|lch|oklch|oklab)\([^)]*\)/gi, (m) => normalizeColorForHtml2Canvas(colorCtx, m, '#111827')); const cs = defaultView.getComputedStyle(el);
-          const colorProps: Array<
-            [
-              | 'color'
-              | 'backgroundColor'
-              | 'borderTopColor'
-              | 'borderRightColor'
-              | 'borderBottomColor'
-              | 'borderLeftColor',
-              string,
-            ]
-          > = [
-            ['color', darkMode ? '#F3F4F6' : '#111827'],
-            ['backgroundColor', 'transparent'],
-            ['borderTopColor', darkMode ? '#2A2F3A' : '#E5E7EB'],
-            ['borderRightColor', darkMode ? '#2A2F3A' : '#E5E7EB'],
-            ['borderBottomColor', darkMode ? '#2A2F3A' : '#E5E7EB'],
-            ['borderLeftColor', darkMode ? '#2A2F3A' : '#E5E7EB'],
-          ];
-          for (const [prop, fallback] of colorProps) {
-            const val = cs[prop];
-            if (val && /oklab|oklch|color-mix|lab\(|lch\(/i.test(val)) {
-              el.style[prop] = normalizeColorForHtml2Canvas(colorCtx, val, fallback);
-            }
-          }
-          for (const prop of Array.from(cs)) { const v = cs.getPropertyValue(prop); if (v && /lab\(|lch\(|oklch|oklab|color-mix/i.test(v)) { try { el.style.setProperty(prop, v.replace(/(?:lab|lch|oklch|oklab)\([^)]*\)/gi, (m) => normalizeColorForHtml2Canvas(colorCtx, m, '#111827'))); } catch { /* ignora */ } } } if (cs.backgroundImage && /oklab|oklch|color-mix|lab\(|lch\(/i.test(cs.backgroundImage)) {
-            if (!el.hasAttribute('data-capture-footer-gradient')) {
-              el.style.backgroundImage = 'none';
-            }
-          }
-          if (cs.boxShadow && /oklab|oklch|color-mix|lab\(|lch\(/i.test(cs.boxShadow)) {
-            el.style.boxShadow = 'none';
-          }
+    Array.from(clone.querySelectorAll('img')).forEach((img, idx) => {
+      const resolved = origImgs[idx]?.currentSrc || origImgs[idx]?.src;
+      if (resolved) { img.src = resolved; img.removeAttribute('srcset'); }
+      img.loading = 'eager';
+    });
+    clone.querySelectorAll('[data-html2canvas-ignore=true], canvas').forEach((node) => node.remove());
+    clone.querySelectorAll<HTMLElement>('[data-capture-scroll-list=true]').forEach((listEl) => {
+      listEl.style.height = 'auto'; listEl.style.maxHeight = 'none';
+      listEl.style.overflow = 'visible'; listEl.style.flex = 'none';
+    });
+    clone.style.position = 'static'; clone.style.left = 'auto'; clone.style.top = 'auto';
+    clone.style.transform = 'none'; clone.style.transition = 'none'; clone.style.opacity = '1';
+    clone.style.filter = 'none'; clone.style.margin = '0';
+    clone.style.width = element.clientWidth + 'px'; clone.style.maxWidth = 'none';
+    clone.style.height = 'auto'; clone.style.maxHeight = 'none'; clone.style.overflow = 'visible';
+    const wrapper = document.createElement('div');
+    wrapper.style.cssText = 'position:fixed;left:-100000px;top:0;pointer-events:none;z-index:-1;';
+    wrapper.appendChild(clone); document.body.appendChild(wrapper);
+    try {
+      await waitForImagesInElement(clone);
+      const width = Math.ceil(clone.scrollWidth || clone.clientWidth || element.clientWidth);
+      const height = Math.ceil(clone.scrollHeight || clone.clientHeight);
+      const canvas = await Promise.race([
+        toCanvas(clone, { cacheBust: true, pixelRatio: element.clientWidth > 900 ? 1.5 : 2,
+          backgroundColor: darkMode ? '#171A21' : '#FFFFFF', width, height,
+          style: { margin: '0', transform: 'none' },
+          filter: (node) => !(node instanceof HTMLElement && node.getAttribute('data-html2canvas-ignore') === 'true'), }),
+        new Promise<never>((_, reject) => { window.setTimeout(() => reject(new Error('Tempo limite na captura da imagem.')), 25000); }),
+      ]);
+      const blob = await new Promise<Blob | null>((resolve) => { try { canvas.toBlob((b) => resolve(b), 'image/png'); } catch { resolve(null); } });
+      if (blob) {
+        const objectUrl = URL.createObjectURL(blob);
+        const file = new File([blob], filename, { type: 'image/png' });
+        const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean; share?: (d: ShareData) => Promise<void> };
+        const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+        if (isMobile && nav.canShare && nav.share && nav.canShare({ files: [file] })) {
+          try { await nav.share({ files: [file], title: filename }); URL.revokeObjectURL(objectUrl); return true; }
+          catch (shareError) { if ((shareError as Error)?.name === 'AbortError') { URL.revokeObjectURL(objectUrl); return false; } }
         }
-      },
-    });
-
-    const canvas = await Promise.race([
-      renderPromise,
-      new Promise<never>((_, reject) => {
-        window.setTimeout(() => reject(new Error('Tempo limite na captura da imagem.')), 25000);
-      }),
-    ]);
-
-    const blob = await new Promise<Blob | null>((resolve) => {
-      try {
-        canvas.toBlob((b) => resolve(b), 'image/png');
-      } catch {
-        resolve(null);
+        triggerFileDownload(objectUrl, filename, 4000); return true;
       }
-    });
-
-    if (blob) {
-      const objectUrl = URL.createObjectURL(blob);
-      const file = new File([blob], filename, { type: 'image/png' }); const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean; share?: (d: ShareData) => Promise<void> }; if (/Android|iPhone|iPad/i.test(navigator.userAgent) && nav.canShare?.({ files: [file] })) { try { await nav.share?.({ files: [file], title: filename }); return true; } catch { /* cai para download */ } } triggerFileDownload(objectUrl, filename, 2500);
-      return true;
-    }
-
-    const dataUrl = canvas.toDataURL('image/png');
-    if (dataUrl.startsWith('data:image/png')) {
-      triggerFileDownload(dataUrl, filename);
-      return true;
-    }
-  } catch (error) { alert('Erro ao gerar imagem: ' + ((error as Error)?.message || String(error)));
+      const dataUrl = canvas.toDataURL('image/png');
+      if (dataUrl.startsWith('data:image/png')) { triggerFileDownload(dataUrl, filename); return true; }
+      return false;
+    } finally { wrapper.remove(); }
+  } catch (error) {
+    alert('Erro ao gerar imagem: ' + ((error as Error)?.message || String(error)));
+    return false;
   }
-
-  return false;
 }
 
 export async function downloadAndOpenWhatsApp(
