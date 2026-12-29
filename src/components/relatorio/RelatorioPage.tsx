@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"; import PremiumDashboardSummary from "../dashboard/PremiumDashboardSummary";
 import { RefreshCw, Upload, X } from "lucide-react";
 import type {
   DailyMetricPoint,
@@ -1684,7 +1684,7 @@ export function RelatorioPage({
           </section>
         )}
 
-        {/* 6 Cards Principais */}
+        <PremiumDashboardSummary eyebrow="Relatórios · Oficina" title="Resumo do período" subtitle="Vendas, passagens, ticket e revisões do período selecionado, sem misturar com os detalhes abaixo." cards={[{ label: 'Vendas gerais', value: formatCurrencyBRL(summary.vendasGerais), detail: 'total faturado no período', tone: 'emerald' }, { label: 'Passagens', value: summary.passagens.toLocaleString('pt-BR'), detail: 'O.S. no período', tone: 'sky' }, { label: 'Ticket por passagem', value: formatCurrencyBRL(summary.ticketPorPassagem), detail: 'vendas gerais ÷ passagens', tone: 'amber' }, { label: 'Revisões', value: formatCurrencyBRL(summary.revisoes), detail: 'receita de revisão', tone: 'violet' }]} chartTitle="De onde veio a receita" bars={[{ label: 'Mão de obra', value: summary.vendasMaoDeObra, display: formatCurrencyBRL(summary.vendasMaoDeObra), tone: 'sky' }, { label: 'Mercadorias', value: summary.vendasMercadorias, display: formatCurrencyBRL(summary.vendasMercadorias), tone: 'emerald' }, { label: 'Revisões', value: summary.revisoes, display: formatCurrencyBRL(summary.revisoes), tone: 'violet' }]} emptyText="Sem vendas registradas neste período. Confira o período ou importe os dados para atualizar o resumo." /> {/* 6 Cards Principais */}
         <section aria-label="Resumo financeiro da oficina">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
             <div className="bg-white border border-slate-200 rounded-lg p-4">
