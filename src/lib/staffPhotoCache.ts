@@ -535,7 +535,7 @@ export function findCachedStaffPhoto(
           return candTokens.some((t) => t.length >= 4 && (t === nameNorm || t.startsWith(nameNorm)));
         });
       });
-      if (partialMatches.length === 1) return partialMatches[0];
+      if (partialMatches.length >= 1) return [...partialMatches].sort((a, b) => { const score = (e: CachedStaffPhotoEntry) => Math.max(...[e.name || '', ...(e.microworkAliases || [])].map((n) => { const p = normalizePersonKey(n).split(' ').filter((t) => t.length >= 3); return (p.length && p.every((t, i) => targetTokens[i] === t) ? 100 : 0) + p.length; })); return score(b) - score(a); })[0];
     }
   }
 
