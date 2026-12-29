@@ -1,7 +1,7 @@
 // @ts-nocheck
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowUpRight, BarChart3, Car, ClipboardList, Clock3, Flame, LayoutDashboard, ShieldCheck, TrendingUp, Wallet, Wrench } from 'lucide-react';
-import { fetchCachedBoxSnapshot } from '../../utils/boxSync';
+import { fetchCachedBoxSnapshot, syncBoxFromMicroWork, getTodayBahiaIsoDate } from '../../utils/boxSync';
 import { loadAllLocalProductStates, loadAllSharedProductStates } from '../../utils/relatorioProductSalesStore';
 import { buildConsultantScope, doesValueMatchConsultantAliases } from '../../utils/consultantScope';
 import { subscribeFirestoreOrders } from '../../lib/firestoreSync';
@@ -44,7 +44,7 @@ export default function TabGeral({ user, onNavigate }) {
     let alive = true;
     (async () => {
       const errs = [];
-      try { const box = await fetchCachedBoxSnapshot(); if (alive) setOrders(Array.isArray(box) ? box : box?.orders || []); } catch { errs.push('Box/O.S.'); }
+      try { let box = await fetchCachedBoxSnapshot(); let rows = Array.isArray(box) ? box : box?.orders || []; if (!rows.length) { box = await syncBoxFromMicroWork({ triggerType: 'automatic', targetDate: getTodayBahiaIsoDate(), userId: user?.id || 'dashboard-geral', userName: user?.name || user?.email || 'Dashboard geral' }); rows = Array.isArray(box) ? box : box?.orders || []; } if (alive) setOrders(rows); } catch { errs.push('Box/O.S.'); }
       try {
         const [shared, local] = await Promise.allSettled([loadAllSharedProductStates(), loadAllLocalProductStates()]);
         const seen = new Set(); const rows = [];
@@ -63,7 +63,7 @@ export default function TabGeral({ user, onNavigate }) {
   const openOs = os.filter((o) => !isClosed(o.status));
   const openSeg = seg.filter((o) => !isClosed(o.status));
   const receitaOs = os.reduce((a, o) => a + num(o.valorTotal ?? o.total ?? o.valor), 0);
-  const receitaVendas = vendas.reduce((a, r) => a + num(r.totalPrice ?? r.valorTotal), 0);
+  const receitaVendas = vendas.reduce((a, r) => a + num(r.totalValue ?? r.valorTotal), 0);
   const comissao = vendas.reduce((a, r) => a + num(r.commissionValue), 0);
   const lucro = vendas.reduce((a, r) => a + num(r.profitValue), 0);
   const servicos = os.reduce((a, o) => a + num(o.totalServico), 0);
@@ -72,7 +72,7 @@ export default function TabGeral({ user, onNavigate }) {
     const map = new Map();
     const add = (date, field, value) => { const d = parseDate(date); if (!d) return; const k = monthKey(d); if (!map.has(k)) map.set(k, { key: k, os: 0, vendas: 0, lucro: 0 }); map.get(k)[field] += num(value); };
     os.forEach((o) => add(o.emissao || o.dataAbertura || o.dataEntrega, 'os', o.valorTotal ?? o.total));
-    vendas.forEach((r) => { add(r.date, 'vendas', r.totalPrice); add(r.date, 'lucro', r.profitValue); });
+    vendas.forEach((r) => { add(r.date, 'vendas', r.totalValue); add(r.date, 'lucro', r.profitValue); });
     return [...map.values()].sort((a, b) => a.key.localeCompare(b.key)).slice(-6);
   }, [os, vendas]);
   const maxMonth = Math.max(1, ...months.map((m) => Math.max(m.os, m.vendas)));
