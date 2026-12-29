@@ -76,7 +76,7 @@ export function normalizeCalculatorSettings(raw: unknown): CalculatorSettings {
     ),
     eyebrow_text: toNonEmpty(r.eyebrow_text, DEFAULT_CALCULATOR_SETTINGS.eyebrow_text),
     title_text: toNonEmpty(r.title_text, DEFAULT_CALCULATOR_SETTINGS.title_text),
-    subtitle_text: toNonEmpty(r.subtitle_text, DEFAULT_CALCULATOR_SETTINGS.subtitle_text),
+    subtitle_text: typeof r.subtitle_text === 'string' && r.subtitle_text.trim().startsWith('Descubra qual é a sua próxima revisão') ? DEFAULT_CALCULATOR_SETTINGS.subtitle_text : toNonEmpty(r.subtitle_text, DEFAULT_CALCULATOR_SETTINGS.subtitle_text),
     rule_badge_text: toNonEmpty(r.rule_badge_text, DEFAULT_CALCULATOR_SETTINGS.rule_badge_text),
     sale_date_help_text: toNonEmpty(
       r.sale_date_help_text,

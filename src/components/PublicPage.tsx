@@ -4447,7 +4447,7 @@ export function PublicPage({
               return {
                 ...faq,
                 answer:
-                  'Na 1ª e na 2ª revisão, a mão de obra é gratuita na maioria dos modelos. sendo cobrado apenas o valor das peças e insumos substituídos. Exceção: nos modelos CRF 250F, CRF 300F, CRF 450 e TRX 420, a mão de obra é cobrada desde a 1ª revisão. A partir da 3ª revisão aplicam-se peças e mão de obra conforme tabela vigente.',
+                  'Na 1ª e na 2ª revisão, a mão de obra é gratuita na maioria dos modelos. Você paga só as peças e o óleo trocados. Exceção: nos modelos CRF 250F, CRF 300F, CRF 450 e TRX 420, a mão de obra é cobrada desde a 1ª revisão. A partir da 3ª revisão aplicam-se peças e mão de obra conforme tabela vigente.',
               };
             }
           }
