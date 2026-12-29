@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"; import PremiumDashboardSummary from "../dashboard/PremiumDashboardSummary"; import InternalThemeToggle from "../internal/InternalThemeToggle";
-import { RefreshCw, Upload, X } from "lucide-react";
+import { ChevronDown, RefreshCw, Upload, X } from "lucide-react";
 import type {
   DailyMetricPoint,
   ProductCategoryFilter,
@@ -362,6 +362,7 @@ export function RelatorioPage({
   const [activeRelatorioTab, setActiveRelatorioTab] = useState<'relatorios' | 'comissoes' | 'os-aberto'>('relatorios');
   const [consultorRankSort, setConsultorRankSort] = useState<RankingSortMetric>('passagens');
   const [tecnicoRankSort, setTecnicoRankSort] = useState<RankingSortMetric>('passagens');
+  const [topProdutosExpanded, setTopProdutosExpanded] = useState(false);
   const [logoImgFailed, setLogoImgFailed] = useState(false);
 
   const mountedRef = useRef(true);
@@ -2367,11 +2368,11 @@ export function RelatorioPage({
               </p>
             </div>
             <span className="text-xs text-zinc-400 dark:text-zinc-500 tabular-nums">
-              {displayedTopProdutos.length} produto(s)
+              {displayedTopProdutos.length} produto(s) <button type="button" onClick={() => setTopProdutosExpanded((value) => !value)} aria-expanded={topProdutosExpanded} aria-controls="top-produtos-conteudo" className="ml-3 inline-flex items-center gap-1.5 rounded-full border border-zinc-200 dark:border-white/10 px-3 py-1.5 text-xs font-bold text-zinc-600 dark:text-zinc-300 transition hover:border-zinc-300 hover:text-zinc-900 dark:hover:text-white cursor-pointer"><ChevronDown className={topProdutosExpanded ? "h-4 w-4 transition-transform rotate-180" : "h-4 w-4 transition-transform"} />{topProdutosExpanded ? "Recolher" : "Expandir"}</button>
             </span>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
+            <table id="top-produtos-conteudo" className="w-full text-left border-collapse" style={topProdutosExpanded ? undefined : { display: "none" }}>
               <thead>
                 <tr className="border-b border-zinc-200 dark:border-white/10 bg-zinc-50/70 dark:bg-zinc-800/60 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
                   <th className="py-2.5 px-4">Produto</th>
