@@ -22,7 +22,7 @@ import {
   PanelLeftOpen,
   Pencil,
   Plug,
-  RotateCcw,
+  RotateCcw, Search, Star,
   Save,
   ShieldCheck,
   Tags,
@@ -356,7 +356,7 @@ export function AdminPanel({
     setActiveAppearanceUser(appearanceUserKey || null);
   }, [appearanceUserKey]);
 
-  const [layoutPrefs, setLayoutPrefs] = useState(() => loadGestorLayout(appearanceUserKey)); useEffect(() => { const syncLayout = () => setLayoutPrefs(loadGestorLayout(appearanceUserKey)); syncLayout(); window.addEventListener(GESTOR_LAYOUT_EVENT, syncLayout); return () => window.removeEventListener(GESTOR_LAYOUT_EVENT, syncLayout); }, [appearanceUserKey]); const [autoSaveEnabled, setAutoSaveEnabled] = useState<boolean>(() => getAutoSavePreference());
+  const [sidebarSearch, setSidebarSearch] = useState(''); const [layoutPrefs, setLayoutPrefs] = useState(() => loadGestorLayout(appearanceUserKey)); useEffect(() => { const syncLayout = () => setLayoutPrefs(loadGestorLayout(appearanceUserKey)); syncLayout(); window.addEventListener(GESTOR_LAYOUT_EVENT, syncLayout); return () => window.removeEventListener(GESTOR_LAYOUT_EVENT, syncLayout); }, [appearanceUserKey]); const [autoSaveEnabled, setAutoSaveEnabled] = useState<boolean>(() => getAutoSavePreference());
   const [tabDirty, setTabDirty] = useState(false);
   const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [autoSaveErrorMsg, setAutoSaveErrorMsg] = useState<string | null>(null);
@@ -1173,7 +1173,7 @@ export function AdminPanel({
   }
 
   const isConsultant = user.role === 'consultant' || user.role === 'gestor';
-  const visibleTabs = isConsultant ? TABS.filter((t) => t.id === 'precos') : TABS; const orderedTabs = orderGestorTabs(visibleTabs, layoutPrefs);
+  const visibleTabs = isConsultant ? TABS.filter((t) => t.id === 'precos') : TABS; const orderedTabs = orderGestorTabs(visibleTabs, layoutPrefs); const normalizedSidebarSearch = sidebarSearch.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); const filteredSidebarTabs = normalizedSidebarSearch ? orderedTabs.filter((tab) => tab.label.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(normalizedSidebarSearch)) : orderedTabs;
   const effectiveTab: GestorTab =
     isConsultant && activeTab !== 'precos' ? 'precos' : activeTab;
   const isWideTab =
@@ -1504,8 +1504,8 @@ export function AdminPanel({
                 <X className="h-4.5 w-4.5" />
               </button>
             </div>
-            <nav aria-label="Navegação do Gestor" className="mt-3 flex-1 space-y-1.5 overflow-y-auto px-1 py-1">
-              {orderedTabs.map((t) => {
+            <label className="relative mt-3 block px-1"><Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" /><input value={sidebarSearch} onChange={(e) => setSidebarSearch(e.target.value)} placeholder="Buscar aba..." aria-label="Buscar aba do Gestor" className="w-full rounded-full border border-slate-900/10 bg-white/70 py-2.5 pl-10 pr-4 text-base font-medium text-ink outline-none placeholder:text-ink-muted focus:border-[#C8102E] dark:border-white/15 dark:bg-white/10" /></label> <nav aria-label="Navegação do Gestor" className="mt-3 flex-1 space-y-1.5 overflow-y-auto px-1 py-1"> {filteredSidebarTabs.length === 0 && <p className="px-3 py-4 text-sm text-ink-muted">Nenhuma aba encontrada.</p>}
+              {filteredSidebarTabs.map((t) => {
                 const Icon = t.icon;
                 const active = effectiveTab === t.id;
                 return (
@@ -1524,7 +1524,7 @@ export function AdminPanel({
                       }`}
                     />
                     <span className="min-w-0 flex-1 truncate">{t.label}</span>
-                    {active && <span aria-hidden="true" className="gestor-tab-dot h-2 w-2 shrink-0" />}
+                    {layoutPrefs.favoriteTabIds.includes(t.id) && <Star aria-hidden="true" className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-500" />} {active && <span aria-hidden="true" className="gestor-tab-dot h-2 w-2 shrink-0" />}
                   </button>
                 );
               })}
@@ -1571,11 +1571,10 @@ export function AdminPanel({
             </button>
           </div>
 
-          <nav
-            aria-label="Módulos do Gestor Rodaleve"
+          {!sidebarCollapsed && (<label className="relative mb-2 block px-1"><Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" /><input value={sidebarSearch} onChange={(e) => setSidebarSearch(e.target.value)} placeholder="Buscar aba..." aria-label="Buscar aba do Gestor" className="w-full rounded-full border border-slate-900/10 bg-white/70 py-2.5 pl-10 pr-4 text-sm font-medium text-ink outline-none placeholder:text-ink-muted focus:border-[#C8102E] dark:border-white/15 dark:bg-white/10" /></label>)} <nav aria-label="Módulos do Gestor Rodaleve"
             className="no-scrollbar flex-1 space-y-1.5 overflow-y-auto p-1"
           >
-            {orderedTabs.map((t) => {
+            {filteredSidebarTabs.map((t) => {
               const Icon = t.icon;
               const active = effectiveTab === t.id;
               return (
