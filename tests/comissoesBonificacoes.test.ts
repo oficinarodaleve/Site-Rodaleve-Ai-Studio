@@ -431,16 +431,16 @@ test('seed Staff + padrões da reunião (consultor e técnico) sem sobrescrever 
   );
 });
 
-test('Bateria Honda — faixa mensal (9→0, 10→30, 15→45, 16→80) sem dupla contagem e técnico não recebe', () => {
+test('Bateria Honda — R$ 5,00 fixo (9→45, 10→50, 15→75, 16→80) sem dupla contagem e técnico não recebe', () => {
   assert.equal(calcularTaxaBateriaHonda(0), 0);
-  assert.equal(calcularTaxaBateriaHonda(9), 0);
-  assert.equal(calcularTaxaBateriaHonda(10), 3);
-  assert.equal(calcularTaxaBateriaHonda(15), 3);
+  assert.equal(calcularTaxaBateriaHonda(9), 5);
+  assert.equal(calcularTaxaBateriaHonda(10), 5);
+  assert.equal(calcularTaxaBateriaHonda(15), 5);
   assert.equal(calcularTaxaBateriaHonda(16), 5);
 
-  assert.equal(calcularBonificacaoBateriaHonda(9).total, 0);
-  assert.equal(calcularBonificacaoBateriaHonda(10).total, 30);
-  assert.equal(calcularBonificacaoBateriaHonda(15).total, 45);
+  assert.equal(calcularBonificacaoBateriaHonda(9).total, 45);
+  assert.equal(calcularBonificacaoBateriaHonda(10).total, 50);
+  assert.equal(calcularBonificacaoBateriaHonda(15).total, 75);
   assert.equal(calcularBonificacaoBateriaHonda(16).total, 80);
 
   // Soma os 3 códigos juntos no mês, mesmo se houver valor fixo na tabela (sem dupla contagem).
@@ -459,11 +459,11 @@ test('Bateria Honda — faixa mensal (9→0, 10→30, 15→45, 16→80) sem dupl
     vendas15,
     () => true
   );
-  assert.equal(res15.reduce((s, x) => s + x.total, 0), 45);
+  assert.equal(res15.reduce((s, x) => s + x.total, 0), 75);
   const linhaBat15 = res15.find((x) => x.isFaixaBateria);
   assert.equal(linhaBat15?.qtd, 15);
-  assert.equal(linhaBat15?.valor, 3);
-  assert.equal(linhaBat15?.total, 45);
+  assert.equal(linhaBat15?.valor, 5);
+  assert.equal(linhaBat15?.total, 75);
 
   const vendas16 = [...vendas15, { consultant: 'Rafael', productCode: '31500GFP906', quantity: 1 }];
   const res16 = calcularBonificacoesProdutosConsultor(
