@@ -92,7 +92,7 @@ export const BONIFICACOES_PADRAO_CONSULTOR: ReadonlyArray<BonificacaoProduto> = 
   { codigo: '1000019131', descricao: 'Kit Cristalizador Viseira', valor: 5 },
   { codigo: '1000029101', descricao: 'Neutralizador Odores 100ML', valor: 5 },
   { codigo: '1000107110', descricao: 'Repara Pneu Moto 110ML', valor: 3 },
-  { codigo: '06155LUB015', descricao: 'Kit Limpeza e Lubrificação', valor: 3 },
+  { codigo: '06155LUB015', descricao: 'Kit Limpeza e Lubrificação', valor: 3 },   { codigo: '31500KRMB26', descricao: 'BATERIA CHUMBO 5AH D', valor: 5 },   { codigo: 'R315AKRMM10', descricao: 'BATERIA RECOMENDADA', valor: 5 },   { codigo: '31500GFP906', descricao: 'BATERIA CHUMBO 4AH D', valor: 5 },
   { codigo: '', descricao: 'Limpeza Capacete', valor: 2 },
 ];
 
@@ -188,8 +188,8 @@ export const isBateriaHondaCode = (codigo: unknown): boolean => {
 };
 
 export const calcularTaxaBateriaHonda = (qtd: number): number => {
-  if (!Number.isFinite(qtd) || qtd < 10) return 0;
-  if (qtd <= 15) return 3;
+  if (!Number.isFinite(qtd) || qtd <= 0) return 0;
+  // Valor fixo de R$ 5,00 por bateria (sem faixa mensal).
   return 5;
 };
 
@@ -939,7 +939,7 @@ export const calcularBonificacoesProdutosConsultor = <T extends ProdutoMinimo>(
   const batCalc = calcularBonificacaoBateriaHonda(qtdBateria);
   resultados.push({
     codigo: BATERIA_HONDA_CODIGOS.join(' / '),
-    descricao: 'Bateria Honda (faixa mensal)',
+    descricao: 'Bateria Honda (R$ 5,00 fixo)',
     valor: batCalc.taxa,
     qtd: batCalc.qtd,
     total: batCalc.total,
