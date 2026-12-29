@@ -44,7 +44,7 @@ export default function TabGeral({ user, onNavigate }) {
     let alive = true;
     (async () => {
       const errs = [];
-      try { let box = await fetchCachedBoxSnapshot(); let rows = Array.isArray(box) ? box : box?.orders || []; if (!rows.length) { box = await syncBoxFromMicroWork({ triggerType: 'automatic', targetDate: getTodayBahiaIsoDate(), userId: user?.id || 'dashboard-geral', userName: user?.name || user?.email || 'Dashboard geral' }); rows = Array.isArray(box) ? box : box?.orders || []; } if (alive) setOrders(rows); } catch { errs.push('Box/O.S.'); }
+      try { let box = await fetchCachedBoxSnapshot(); let rows = Array.isArray(box) ? box : box?.orders || []; if (!rows.length) { box = await syncBoxFromMicroWork('automatic', getTodayBahiaIsoDate()); rows = Array.isArray(box) ? box : box?.orders || []; } if (alive) setOrders(rows); } catch { errs.push('Box/O.S.'); }
       try {
         const [shared, local] = await Promise.allSettled([loadAllSharedProductStates(), loadAllLocalProductStates()]);
         const seen = new Set(); const rows = [];
@@ -72,7 +72,7 @@ export default function TabGeral({ user, onNavigate }) {
     const map = new Map();
     const add = (date, field, value) => { const d = parseDate(date); if (!d) return; const k = monthKey(d); if (!map.has(k)) map.set(k, { key: k, os: 0, vendas: 0, lucro: 0 }); map.get(k)[field] += num(value); };
     os.forEach((o) => add(o.emissao || o.dataAbertura || o.dataEntrega, 'os', o.valorTotal ?? o.total));
-    vendas.forEach((r) => { add(r.date, 'vendas', r.totalValue); add(r.date, 'lucro', r.profitValue); });
+    vendas.forEach((r) => { add(r.emissao, 'vendas', r.totalValue); add(r.emissao, 'lucro', r.profitValue); });
     return [...map.values()].sort((a, b) => a.key.localeCompare(b.key)).slice(-6);
   }, [os, vendas]);
   const maxMonth = Math.max(1, ...months.map((m) => Math.max(m.os, m.vendas)));
