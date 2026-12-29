@@ -208,10 +208,10 @@ const RESPONSIVE_MOTO_SLUGS = new Set([
 ]);
 
 export const OFF_ROAD_LOCAL_MODEL_IMAGES: Record<string, string> = {
-  crf250f: '/api/model-image/crf-250f',
-  crf300f: '/api/model-image/crf-300f',
-  trx420: '/api/model-image/trx-420',
-  crf450: '/api/model-image/crf-450',
+  crf250f: '/images/motos/crf-250f.webp',
+  crf300f: '/images/motos/crf-300f.webp',
+  trx420: '/images/motos/trx-420.webp',
+  crf450: '/images/motos/crf-450.webp',
 };
 
 export function isBrokenHondaHotlink(url?: string | null): boolean {
@@ -246,21 +246,24 @@ export function resolveOffRoadModelLocalImage(
 // Foto oficial Honda (proxy /api/model-image) por modelo do Gestor, chave = nome compacto.
 // CB 500X: foto oficial Honda BR transparente, mesmo container/tamanho das demais.
 Object.assign(OFF_ROAD_LOCAL_MODEL_IMAGES, {
-  pop110i: '/api/model-image/pop-110i', biz125: '/api/model-image/biz-125',
-  elite125: '/api/model-image/elite-125', adv160: '/api/model-image/adv-160',
-  cg160: '/api/model-image/cg-160', nxrbros160: '/api/model-image/bros-160',
-  pcx160: '/api/model-image/pcx-160', xre190: '/api/model-image/xre-190',
-  cb300ftwister: '/api/model-image/cb-300f', sahara300: '/api/model-image/sahara-300',
-  xr300ltornado: '/api/model-image/tornado-300', trx420fourtrax: '/api/model-image/trx-420',
-  crf450r: '/api/model-image/crf-450', cbhornet500: '/api/model-image/hornet-500',
-  nx500: '/api/model-image/nx-500', cb500x: '/api/model-image/cb-500x', cb650r: '/api/model-image/cb-650r',
-  cbhornet750: '/api/model-image/hornet-750', nc750x: '/api/model-image/nc-750x',
-  nc750xdct: '/api/model-image/nc-750x', xadv750: '/api/model-image/x-adv-750',
-  xl750transalp: '/api/model-image/transalp-750', cbhornet1000: '/api/model-image/hornet-1000',
-  cbr1000rrrfirebladesp: '/api/model-image/fireblade',
-  crf1100africatwin: '/api/model-image/africa-twin',
-  crf1100africatwindct: '/api/model-image/africa-twin',
-  gl1800goldwing: '/api/model-image/gold-wing',
+  pop110i: '/images/motos/pop-110i.webp', biz125: '/images/motos/biz-125.webp',
+  elite125: '/images/motos/elite-125.webp', adv160: '/images/motos/adv-160.webp',
+  cg160: '/images/motos/cg-160.webp', nxrbros160: '/images/motos/bros-160.webp',
+  pcx160: '/images/motos/pcx-160.webp', xre190: '/images/motos/xre-190.webp',
+  cb300ftwister: '/images/motos/cb-300f.webp', sahara300: '/images/motos/sahara-300.webp',
+  xr300ltornado: '/images/motos/tornado-300.webp', trx420fourtrax: '/images/motos/trx-420.webp',
+  crf450r: '/images/motos/crf-450.webp', cbhornet500: '/images/motos/hornet-500.webp',
+  nx500: '/images/motos/nx-500.webp', cb500x: '/images/motos/cb-500x.webp', cb650r: '/images/motos/cb-650r.webp',
+  cbhornet750: '/images/motos/hornet-750.webp', nc750x: '/images/motos/nc-750x.webp',
+  nc750xdct: '/images/motos/nc-750x.webp', xadv750: '/images/motos/x-adv-750.webp',
+  xl750transalp: '/images/motos/transalp-750.webp', cbhornet1000: '/images/motos/hornet-1000.webp',
+  cbr1000rrrfirebladesp: '/images/motos/fireblade.webp',
+  crf1100africatwin: '/images/motos/africa-twin.webp',
+  crf1100africatwindct: '/images/motos/africa-twin.webp',
+  gl1800goldwing: '/images/motos/gold-wing.webp',
+  cb1000r: '/images/motos/cb-1000r.webp',
+  cbr650r: '/images/motos/cbr-650r.webp',
+  forza350: '/images/motos/forza-350.webp',
 });
 
 // Cloudflare Pages/GitHub Pages nao tem /api: proxy de fotos sempre na origem ai.studio.
