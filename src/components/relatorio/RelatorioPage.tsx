@@ -1481,7 +1481,7 @@ export function RelatorioPage({
                 className="h-9 rounded-md border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 focus:outline-none focus:border-slate-400"
               >
                 {monthOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
+                  <option key={opt.value} value={opt.value}>{Array.from(new Set([...(importState.rows || []).map((o: any) => String(o.fechamento || o.dataFechamento || o.emissao || o.dateIso || '').slice(0, 7)), ...(allProductRecords || []).map((p: any) => String(p.dateIso || '').slice(0, 7))])).includes(opt.value) ? '' : '(sem dado) '}
                     {opt.label}
                   </option>
                 ))}
@@ -2441,10 +2441,10 @@ export function RelatorioPage({
             productRecords={allProductRecords}
             filters={filters}
             consultantScope={consultantScope}
-            canManage={canManageImport}
+            canManage={canManageImport} onMonthChange={handleMonthChange} monthOptions={monthOptions} mesesComDado={Array.from(new Set([...(importState.rows || []).map((o: any) => String(o.fechamento || o.dataFechamento || o.emissao || o.dateIso || '').slice(0, 7)), ...(allProductRecords || []).map((p: any) => String(p.dateIso || '').slice(0, 7))].filter((m: string) => /^\d{4}-\d{2}$/.test(m))))}
           />
         )}
-        {activeRelatorioTab === 'os-aberto' && <OsEmAbertoSection rows={reportData.performanceConsultor} consultantScope={consultantScope} canManage={canManageImport} currentUser={effectiveAuthUser} firebaseAuthenticated={firebaseSignedIn} />}
+        {activeRelatorioTab === 'os-aberto' && <OsEmAbertoSection rows={reportData.performanceConsultor} consultantScope={consultantScope} canManage={canManageImport} onMonthChange={handleMonthChange} monthOptions={monthOptions} mesesComDado={Array.from(new Set([...(importState.rows || []).map((o: any) => String(o.fechamento || o.dataFechamento || o.emissao || o.dateIso || '').slice(0, 7)), ...(allProductRecords || []).map((p: any) => String(p.dateIso || '').slice(0, 7))].filter((m: string) => /^\d{4}-\d{2}$/.test(m))))} currentUser={effectiveAuthUser} firebaseAuthenticated={firebaseSignedIn} />}
       </main>
 
       {/* Rodapé discreto */}
