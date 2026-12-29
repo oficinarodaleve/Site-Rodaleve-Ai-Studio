@@ -1,4 +1,4 @@
-name: Patch moto photo paths to local files
+name: Unificar fotos das motos card calculadora Box
 on:
   workflow_dispatch:
   push:
@@ -15,53 +15,70 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: Reprocess photos with transparent background
+      - name: Unificar fonte das fotos das motos
         run: |
-          set -euo pipefail
-          sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick webp >/dev/null
-          mkdir -p /tmp/motos
-          slugs="crf-250f crf-300f trx-420 pop-110i biz-125 elite-125 adv-160 cg-160 bros-160 pcx-160 xre-190 cb-300f sahara-300 tornado-300 crf-450 hornet-500 nx-500 cb-500x cb-650r hornet-750 nc-750x x-adv-750 transalp-750 hornet-1000 fireblade africa-twin gold-wing"
-          for slug in $slugs; do
-            curl -fsSL --retry 3 "https://oficinarodaleve.ai.studio/api/model-image/$slug" -o "/tmp/motos/$slug.src"
-          done
-          git show HEAD:public/images/motos/forza-350.webp > /tmp/motos/forza-350.src
-          git show HEAD:public/images/motos/cbr-650r.webp > /tmp/motos/cbr-650r.src
-          git show HEAD:public/images/motos/cb-1000r-black-edition.webp > /tmp/motos/cb-1000r.src
-          for src in /tmp/motos/*.src; do
-            slug=$(basename "$src" .src)
-            convert "$src" -auto-orient -resize '860x550' -background white -gravity center -extent 860x550 -alpha on -channel RGBA -fuzz 32% -fill none -draw 'color 0,0 floodfill' -draw 'color 859,0 floodfill' -draw 'color 0,549 floodfill' -draw 'color 859,549 floodfill' -strip -quality 92 "public/images/motos/$slug.webp"
-            echo "$slug $(identify -format '%wx%h opaque=%[opaque]' "public/images/motos/$slug.webp")"
-            test "$(identify -format '%[opaque]' "public/images/motos/$slug.webp")" = "False"
-          done
-      - name: Point code at local photos
-        run: |
-          set -euo pipefail
-          rm -rf .github/workflows/bundle-moto-photos.yml
-          grep -rl '/api/model-image/' src server.ts index.html 2>/dev/null | while read f; do perl -i -pe 's{/api/model-image/([a-z0-9-]+)}{/images/motos/$1.webp}g' "$f"; echo "patched $f"; done
           python3 - <<'PY'
-          import pathlib, re
-          p = pathlib.Path('src/utils/mediaUrl.ts')
-          s = p.read_text()
-          if 'legacyModel' not in s:
-              s, n = re.subn(r"(const trimmed = url\.trim\(\);\n)", r"\1  const legacyModel = trimmed.match(/\\/api\\/model-image\\/([a-z0-9-]+)/);\n  if (legacyModel) return withBasePath(`/images/motos/${legacyModel[1]}.webp`);\n", s)
-              print('legacy inserts', n)
-          for key, slug in [('forza350','forza-350'),('cbr650r','cbr-650r'),('cb1000r','cb-1000r')]:
-              if not re.search(rf"^\s*{key}:", s, re.M):
-                  s, n = re.subn(r"(goldwing: '[^']+',\n)", rf"\1  {key}: '/images/motos/{slug}.webp',\n", s, count=1)
-                  print('added', key, n)
-          p.write_text(s)
+          import pathlib, re, sys
+          def read(p): return pathlib.Path(p).read_text()
+          def write(p,s): pathlib.Path(p).write_text(s)
+          def sub(p, pat, repl, count=1, flags=0, required=True):
+              s=read(p); s2,n=re.subn(pat,repl,s,count=count,flags=flags)
+              print(p, pat[:60], n)
+              if required and n==0: sys.exit('NAO ENCONTRADO: '+p+' '+pat)
+              write(p,s2); return n
+          def plain(p, old, new, count=1, required=True):
+              return sub(p, re.escape(old), new.replace('\\','\\\\'), count=count, required=required)
+          # --- mediaUrl: fonte unica local para todos os modelos ---
+          m='src/utils/mediaUrl.ts'
+          plain(m, "return OFF_ROAD_LOCAL_MODEL_IMAGES[compact] || null;", "const hit = Object.entries(OFF_ROAD_LOCAL_MODEL_IMAGES).sort((a, b) => b[0].length - a[0].length).find(([key]) => compact === key || compact.includes(key)); return hit ? hit[1] : null;")
+          sub(m, r"if \(!isOffRoadModelName\(name\)\) return null;", "", required=False)
+          sub(m, r"const isOffRoadModelName =.*?;\n", "", flags=re.S, required=False)
+          plain(m, "Object.assign(OFF_ROAD_LOCAL_MODEL_IMAGES, {", "export const resolveLocalMotoImageByName = resolveOffRoadModelLocalImage;\nObject.assign(OFF_ROAD_LOCAL_MODEL_IMAGES, {")
+          plain(m, "forza350: '/images/motos/forza-350.webp',", "forza350: '/images/motos/forza-350.webp', bros160: '/images/motos/bros-160.webp', nxr160bros: '/images/motos/bros-160.webp', hornet500: '/images/motos/hornet-500.webp', hornet750: '/images/motos/hornet-750.webp', hornet1000: '/images/motos/hornet-1000.webp', transalp: '/images/motos/transalp-750.webp', xadv: '/images/motos/x-adv-750.webp', africatwin: '/images/motos/africa-twin.webp', goldwing: '/images/motos/gold-wing.webp', fireblade: '/images/motos/fireblade.webp', sahara: '/images/motos/sahara-300.webp', tornado: '/images/motos/tornado-300.webp', xre300: '/images/motos/sahara-300.webp', xr300l: '/images/motos/tornado-300.webp', cb300f: '/images/motos/cb-300f.webp', pop110: '/images/motos/pop-110i.webp',")
+          sub(m, r"if \(RESPONSIVE_MOTO_SLUGS\.has\(slug\)\) \{.*?\n\s*\}", "if (RESPONSIVE_MOTO_SLUGS.has(slug)) { return { src: withBasePath('images/motos/' + slug + '.webp') }; }", flags=re.S, required=False)
+          # --- Card de revisao (PublicPage) ---
+          p='src/components/PublicPage.tsx'
+          sub(p, r"^import ", "import { resolveLocalMotoImageByName } from '../utils/mediaUrl';\nimport ", flags=re.M)
+          sub(p, r"const effectiveImage =.*?model\.image_url;", "const effectiveImage = resolveLocalMotoImageByName(model.name) || '';", flags=re.S)
+          sub(p, r"image_url: pendingModelImageById\[m\.id\][^}]*?m\.image_url", "image_url: resolveLocalMotoImageByName(m.name) || ''", required=False)
+          sub(p, r"const frames360 =[^;]*;", "const frames360: string[] = [];")
+          sub(p, r"const mount3dViewer =[^;]*;", "const mount3dViewer = false;")
+          plain(p, "mix-blend-multiply", "", count=0, required=False)
+          # --- Calculadora ---
+          c='src/components/RevisionCalculatorSection.tsx'
+          sub(c, r"^import ", "import { resolveLocalMotoImageByName } from '../utils/mediaUrl';\nimport ", flags=re.M)
+          sub(c, r"const selectedModelImg =.*?;\n", "const selectedModelImg = !modelImgFailed ? resolveLocalMotoImageByName(selectedModel?.name) : null;\n", flags=re.S)
+          plain(c, "mix-blend-multiply", "", count=0, required=False)
+          # --- Box ---
+          b='src/components/box/BoxPage.tsx'
+          sub(b, r"^import ", "import { resolveLocalMotoImageByName } from '../../utils/mediaUrl';\nimport ", flags=re.M)
+          sub(b, r"resolveOffRoadModelLocalImage\(\s*matchedModel\.name,\s*matchedModel\.image_url\s*\) \|\|\s*matchedModel\.image_url\?\.trim\(\) \|\|", "resolveLocalMotoImageByName(matchedModel.name) ||", count=0)
+          plain(b, "mix-blend-multiply", "", count=0, required=False)
+          # --- Viewer do card: sem blend, foto sempre visivel ---
+          v='src/components/Viewer360Moto.tsx'
+          plain(v, "mix-blend-multiply", "", count=0, required=False)
+          # --- PNG Baixar informacoes: forcar foto da moto no clone ---
+          w='src/utils/whatsappSchedule.ts'
+          plain(w, "onclone: (clonedDoc, clonedEl) => {", "onclone: (clonedDoc, clonedEl) => { clonedEl.querySelectorAll('canvas').forEach((cv) => cv.remove()); clonedEl.querySelectorAll('img').forEach((im) => { const src = im.getAttribute('src') || ''; if (src.includes('/images/motos/')) { im.style.mixBlendMode = 'normal'; im.style.opacity = '1'; im.style.filter = 'none'; im.style.transform = 'none'; im.style.objectFit = 'contain'; im.style.display = 'block'; im.style.visibility = 'visible'; } });")
+          # --- limpar imports que ficaram sem uso nos 3 lugares ---
+          for path, names in [(c,['getFallbackSegmentPhoto','resolvePublicMediaUrl']),(b,['resolveOffRoadModelLocalImage'])]:
+              s=read(path)
+              for name in names:
+                  if s.count(name)==1:
+                      s=s.replace(name+', ','').replace(', '+name,'').replace(name,'')
+                      print('import removido',path,name)
+              write(path,s)
+          print('patch ok')
           PY
-          grep -rn 'api/model-image' src server.ts || true
-          grep -rn 'object-cover' src/components | head -50 || true
-      - name: Build check
+      - name: Build
         run: |
-          npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund || npm install --legacy-peer-deps --ignore-scripts --no-audit --no-fund
+          npm ci --no-audit --no-fund
           npm run build
       - name: Commit
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add -A public/images/motos src server.ts index.html .github/workflows
-          git diff --cached --quiet || git commit -m "Use local transparent catalog photos for all 32 models on every host"
-          git pull --rebase origin main
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src
+          git diff --cached --stat
+          git commit -m "Unificar fotos das motos: card, calculadora e Box na mesma imagem local" || echo "sem mudancas"
           git push
