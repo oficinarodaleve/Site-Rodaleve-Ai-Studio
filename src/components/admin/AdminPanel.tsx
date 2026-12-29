@@ -1167,7 +1167,7 @@ export function AdminPanel({
           }
           await loadBootstrapForUser(loggedUser);
         }}
-        onBackToSite={() => onNavigate('/')}
+        onBackToSite={() => window.location.assign('https://oficina.rodaleve.com.br/')}
       />
     );
   }
@@ -1426,10 +1426,10 @@ export function AdminPanel({
             className="mx-auto flex w-full max-w-none items-center gap-4 overflow-x-auto no-scrollbar px-2.5 py-1.5 text-xs font-medium text-ink-muted sm:gap-5 sm:px-6 sm:text-sm lg:max-w-[1680px]"
           >
             <a
-              href="/"
+              href="https://oficina.rodaleve.com.br/"
               onClick={(e) => {
                 e.preventDefault();
-                onNavigate('/');
+                window.location.assign('https://oficina.rodaleve.com.br/');
               }}
               className="whitespace-nowrap shrink-0 border-b-2 border-transparent py-1 transition-colors hover:text-ink"
             >
