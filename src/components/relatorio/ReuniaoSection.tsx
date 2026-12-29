@@ -121,11 +121,26 @@ const labelMes = (mes: string) => {
   return s.charAt(0).toUpperCase() + s.slice(1);
 };
 
-const proximoMes = (mes: string) => {
-  const [y, m] = mes.split('-').map(Number);
-  const d = new Date(Date.UTC(y, m, 15));
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
-};
+export function resolveReuniaoMetasMes(
+  cfg: Pick<
+    ComissoesConfig,
+    'metasPorConsultor' | 'metasPorTecnico' | 'metasPorMes' | 'extraPneus' | 'extraAcessorios'
+  >,
+  mesSelecionado: string
+) {
+  const resolvido = resolverMetasDoMes(cfg, mesSelecionado);
+  const subtitle = resolvido.propria
+    ? null
+    : resolvido.mesOrigem
+      ? `Usando as metas vigentes de ${labelMes(resolvido.mesOrigem)} (Gestor > Comissões, Bonificações e Metas).`
+      : 'Usando as metas vigentes cadastradas em Comissões, Bonificações e Metas.';
+  return {
+    ...resolvido,
+    eyebrow: 'MÊS VIGENTE' as const,
+    heading: `Metas de ${labelMes(resolvido.mes)}`,
+    subtitle,
+  };
+}
 
 const pct = (a: number, b: number) =>
   b > 0
@@ -463,20 +478,15 @@ export function ReuniaoSection({
   const interna = useMemo(() => rankingProdutivos(false), [osMes]);
 
   const cfgSafe = config || defaultComissoesConfig();
-  const mesSeguinte = proximoMes(mes);
   const metasMesAtual = useMemo(
-    () => resolverMetasDoMes(cfgSafe, mes),
+    () => resolveReuniaoMetasMes(cfgSafe, mes),
     [cfgSafe, mes]
-  );
-  const metasResolvidas = useMemo(
-    () => resolverMetasDoMes(cfgSafe, mesSeguinte),
-    [cfgSafe, mesSeguinte]
   );
 
   // Regra 1 e 6: Consultores = somente os 4 padrão.
   const consultoresPadrao = PRIMARY_COMISSOES_CONSULTANTS;
 
-  // Consultores com meta para os pódios (mês atual) e para a lista de metas (próximo mês).
+  // Consultores com meta cadastrada para o mês selecionado (pódios e lista de metas).
   const consultoresComMetaMes = useMemo(
     () =>
       new Set(
@@ -491,14 +501,9 @@ export function ReuniaoSection({
     [consultoresPadrao, cfgSafe, mes]
   );
 
-  const consultoresMetasProximo = useMemo(
-    () =>
-      consultoresPadrao.filter((def) =>
-        hasMetaCadastrada(
-          getMetasDoConsultor(cfgSafe, def.label, [...def.knownAliases], mesSeguinte)
-        )
-      ),
-    [consultoresPadrao, cfgSafe, mesSeguinte]
+  const consultoresMetasMes = useMemo(
+    () => consultoresPadrao.filter((def) => consultoresComMetaMes.has(def.key)),
+    [consultoresPadrao, consultoresComMetaMes]
   );
 
   const kitReparaExibido = useMemo(
@@ -514,9 +519,6 @@ export function ReuniaoSection({
   const tecnicosMetas = useMemo(() => {
     const rawNames: string[] = [];
     for (const k of Object.keys(metasMesAtual.metasPorTecnico || {})) {
-      if (k && !norm(k).includes('SEM TECNICO')) rawNames.push(k);
-    }
-    for (const k of Object.keys(metasResolvidas.metasPorTecnico || {})) {
       if (k && !norm(k).includes('SEM TECNICO')) rawNames.push(k);
     }
     for (const r of tecnicoRows || []) {
@@ -535,7 +537,6 @@ export function ReuniaoSection({
     );
   }, [
     metasMesAtual.metasPorTecnico,
-    metasResolvidas.metasPorTecnico,
     tecnicoRows,
     osMes,
     cfgSafe.tecnicosExcluidos,
@@ -576,9 +577,9 @@ export function ReuniaoSection({
       showTechWithoutMeta
         ? tecnicosMetas
         : tecnicosMetas.filter((tec) =>
-            hasMetaCadastrada(getMetasDoTecnico(cfgSafe, tec.label, tec.aliases, mesSeguinte))
+            hasMetaCadastrada(getMetasDoTecnico(cfgSafe, tec.label, tec.aliases, mes))
           ),
-    [tecnicosMetas, showTechWithoutMeta, cfgSafe, mesSeguinte]
+    [tecnicosMetas, showTechWithoutMeta, cfgSafe, mes]
   );
 
   const pessoasLms = useMemo(
@@ -767,18 +768,16 @@ export function ReuniaoSection({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="text-[11px] font-black uppercase tracking-[.22em] text-[#C8102E]">
-              Próximo mês
+              {metasMesAtual.eyebrow}
             </p>
             <h3 className="mt-1 flex items-center gap-2 text-xl font-black text-zinc-950 dark:text-white">
-              <Target className="h-5 w-5 text-[#C8102E]" /> Metas de {labelMes(mesSeguinte)}
+              <Target className="h-5 w-5 text-[#C8102E]" /> {metasMesAtual.heading}
             </h3>
-            <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-              {metasResolvidas.propria
-                ? `Metas específicas cadastradas para ${labelMes(mesSeguinte)}.`
-                : metasResolvidas.mesOrigem
-                  ? `Usando as metas vigentes de ${labelMes(metasResolvidas.mesOrigem)} (Gestor > Comissões, Bonificações e Metas).`
-                  : 'Usando as metas vigentes cadastradas em Comissões, Bonificações e Metas.'}
-            </p>
+            {metasMesAtual.subtitle && (
+              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+                {metasMesAtual.subtitle}
+              </p>
+            )}
           </div>
           <Sparkles className="h-6 w-6 text-amber-500" />
         </div>
@@ -788,14 +787,14 @@ export function ReuniaoSection({
             <h4 className="text-sm font-black text-zinc-900 dark:text-white">
               Consultores
             </h4>
-            {consultoresMetasProximo.length === 0 ? (
+            {consultoresMetasMes.length === 0 ? (
               <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
-                Nenhum consultor com meta cadastrada para {labelMes(mesSeguinte)}.
+                Nenhum consultor com meta cadastrada para {labelMes(mes)}.
               </p>
             ) : (
               <ul className="mt-3 divide-y divide-zinc-100 dark:divide-white/5">
-                {consultoresMetasProximo.map((def) => {
-                  const m = getMetasDoConsultor(cfgSafe, def.label, [...def.knownAliases], mesSeguinte);
+                {consultoresMetasMes.map((def) => {
+                  const m = getMetasDoConsultor(cfgSafe, def.label, [...def.knownAliases], mes);
                   return (
                     <li key={def.key} className="flex items-center gap-3 py-2.5 text-xs">
                       <StaffAvatar name={def.label} roleLabel="Consultor" size="xs" />
@@ -824,12 +823,12 @@ export function ReuniaoSection({
             </h4>
             {tecnicosMetasExibidos.length === 0 ? (
               <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
-                Nenhum técnico com meta cadastrada para {labelMes(mesSeguinte)}.
+                Nenhum técnico com meta cadastrada para {labelMes(mes)}.
               </p>
             ) : (
               <ul className="mt-3 divide-y divide-zinc-100 dark:divide-white/5">
                 {tecnicosMetasExibidos.map((tec) => {
-                  const m = getMetasDoTecnico(cfgSafe, tec.label, tec.aliases, mesSeguinte);
+                  const m = getMetasDoTecnico(cfgSafe, tec.label, tec.aliases, mes);
                   const displayName =
                     tec.label === normalizeKey(tec.label)
                       ? tec.label
@@ -915,7 +914,7 @@ export function ReuniaoSection({
               • {PODIUM_TITLES.staffConsultores}: somente Redutor de Atrito, Limpa Bico e Kit Revisão na quantidade; bonificação inclui Limpeza Capacete detalhada à parte pelo valor do Gestor.
             </li>
             <li>
-              • Metas do próximo mês vêm do Gestor (Peças e M.O. para consultores e técnicos).
+              • Metas do mês selecionado vêm do Gestor (Peças e M.O. para consultores e técnicos).
             </li>
             <li>• LMS é o único lançamento manual do gestor, por pessoa/mês, com meta de 90%.</li>
           </ul>
