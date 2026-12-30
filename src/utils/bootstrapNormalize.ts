@@ -24,9 +24,9 @@ import {
 } from './mediaUrl.ts';
 
 export const DEFAULT_SEO_FALLBACK: SeoSettings = {
-  meta_title: 'Rodaleve Honda – Tabela de Manutenção e Revisões',
+  meta_title: 'Oficina Rodaleve | Agende a Revisão da Sua Honda',
   meta_description:
-    'Consulte peças genuínas e valores estimados por modelo de cada revisão programada Honda na concessionária autorizada Rodaleve.',
+    'Consulte o preço antes, escolha a unidade mais perto e agende pelo site em poucos minutos.',
   meta_keywords: 'revisão honda, tabela revisão honda, rodaleve',
   canonical_url: '',
   domain_config: {
