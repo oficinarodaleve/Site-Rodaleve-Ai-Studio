@@ -91,26 +91,45 @@ export function StaffFirebaseAuthCard({
 
   const firebaseConnected = hasFirebaseStaffSession(fbUser);
 
+  const lastAutoResolvedUidRef = React.useRef<string>('');
+
   useEffect(() => {
     if (!auth) return;
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setFbUser(nextUser);
       const connected = hasFirebaseStaffSession(nextUser);
       onFirebaseStateChange?.(connected);
-      if (connected) {
+      if (connected && nextUser) {
         void resolveCurrentFirebaseStaffProfile()
           .then((profile) => {
             setResolvedProfile(profile);
+            if (profile && lastAutoResolvedUidRef.current !== nextUser.uid) {
+              lastAutoResolvedUidRef.current = nextUser.uid;
+              onAuthResolved?.({
+                id: currentUser?.id || 0,
+                email: profile.email || currentUser?.email || '',
+                professionalEmail: profile.professionalEmail || currentUser?.professionalEmail || '',
+                secondaryEmail: profile.secondaryEmail || currentUser?.secondaryEmail || '',
+                username: profile.username || currentUser?.username || '',
+                name: profile.name || nextUser.displayName || currentUser?.name || profile.email,
+                role: profile.role,
+                unidade: profile.unidade,
+                unidades: profile.unidades,
+                microworkAliases: profile.microworkAliases,
+                avatar_url: nextUser.photoURL || currentUser?.avatar_url || '',
+              });
+            }
           })
           .catch(() => {
             setResolvedProfile(null);
           });
       } else {
+        lastAutoResolvedUidRef.current = '';
         setResolvedProfile(null);
       }
     });
     return () => unsub();
-  }, [onFirebaseStateChange]);
+  }, [currentUser, onAuthResolved, onFirebaseStateChange]);
 
   const applyResolvedUser = async (
     staffProfile: StaffProfileDoc,
@@ -348,7 +367,7 @@ export function StaffFirebaseAuthCard({
             className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 dark:border-border dark:bg-card dark:text-ink"
           >
             <Mail className="h-3.5 w-3.5 text-[#C8102E]" />
-            E-mail e Senha
+            Usuário / E-mail e Senha
             {emailFormOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
           </button>
         </div>
@@ -373,7 +392,7 @@ export function StaffFirebaseAuthCard({
                     : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-surface-neutral dark:text-ink-muted'
                 }`}
               >
-                Entrar com E-mail
+                Entrar com Usuário ou E-mail
               </button>
               <button
                 type="button"
@@ -410,13 +429,33 @@ export function StaffFirebaseAuthCard({
             </span>
           </div>
 
+          <div className="space-y-1">
+            <label htmlFor="staff-auth-card-identifier" className="block text-[11px] font-semibold text-slate-700 dark:text-ink">
+              {emailMode === 'reset'
+                ? 'E-mail cadastrado (profissional ou pessoal)'
+                : 'Usuário, e-mail profissional ou e-mail pessoal'}
+            </label>
+            <p className="text-[10px] text-slate-500 dark:text-ink-muted">
+              {emailMode === 'reset'
+                ? 'Informe o e-mail profissional ou pessoal vinculado ao seu cadastro.'
+                : 'Entre com seu nome de usuário cadastrado, e-mail profissional ou e-mail pessoal.'}
+            </p>
+          </div>
+
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
             <input
-              type="email"
+              id="staff-auth-card-identifier"
+              type={emailMode === 'reset' ? 'email' : 'text'}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="seu.email@empresa.com.br"
-              autoComplete="email"
+              placeholder={
+                emailMode === 'reset'
+                  ? 'seu.email@empresa.com.br ou pessoal'
+                  : 'Usuário, e-mail profissional ou pessoal'
+              }
+              autoComplete={emailMode === 'reset' ? 'email' : 'username'}
+              autoCapitalize="none"
+              spellCheck={false}
               required
               disabled={busyEmail}
               className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:border-[#C8102E] focus:outline-none dark:border-border dark:bg-surface dark:text-ink"

@@ -328,6 +328,18 @@ export function StaffAccessPanel({
       setPendingSyncIds(collectPendingTeamIds());
       onProfilesUpdated?.(merged.combinedProfiles);
 
+      if (isGestorOrAdminRole(resolvedRole)) {
+        const { repairMissingDualEmailInviteMirrors, syncStaffLoginIndexFromTeam } = await import('../../lib/staffProfiles');
+        void repairMissingDualEmailInviteMirrors(invList, resolvedRole)
+          .then(({ repaired }) => {
+            if (repaired > 0) {
+              void syncStaffLoginIndexFromTeam(loadCachedStaffInvites(), merged.profiles, resolvedRole).catch(() => {});
+            }
+          })
+          .catch(() => {});
+        void syncStaffLoginIndexFromTeam(merged.invites, merged.profiles, resolvedRole).catch(() => {});
+      }
+
       if (
         !seededCloudOnceRef.current &&
         merged.missingInvitesToSeed.length > 0 &&

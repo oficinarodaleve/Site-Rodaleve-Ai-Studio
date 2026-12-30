@@ -300,7 +300,7 @@ test('Ajuste final 2: Login garante padding >= 3.5rem com !important, isola prem
   assert.match(indexSrc, /\.login-glass-card input\.login-glass-input--with-icon\s*\{[\s\S]*padding-left:\s*3\.625rem\s*!important;[\s\S]*padding-right:\s*3\.625rem\s*!important;/);
   assert.match(loginSrc, /login-glass-form/);
   assert.match(loginSrc, /login-glass-input--with-icon/);
-  assert.match(loginSrc, /placeholder="E-mail de acesso"/);
+  assert.match(loginSrc, /placeholder=\{\s*emailAuthMode === 'reset'\s*\?\s*'Seu e-mail profissional ou pessoal'\s*:\s*'Usuário, e-mail profissional ou pessoal'\s*\}/);
   assert.match(loginSrc, /'Senha de acesso'/);
   assert.match(loginSrc, /src:\s*resolveBrandLogoSrc\(darkTheme\),\s*isDarkBrandLogo:\s*darkTheme/);
   assert.match(logoSrc, /isDark\s*\?\s*DARK_BRAND_LOGO_PATH\s*:\s*LIGHT_BRAND_LOGO_PATH/);

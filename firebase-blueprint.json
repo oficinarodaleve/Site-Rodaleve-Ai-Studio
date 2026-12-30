@@ -367,7 +367,7 @@
       "properties": {
         "tabKey": {
           "type": "string",
-          "enum": ["box", "relatorio", "seguradoras"]
+          "enum": ["box", "relatorio", "seguradoras", "osAberto"]
         },
         "chunkIndex": {
           "type": "number"
@@ -539,6 +539,21 @@
       },
       "required": ["email", "name", "role", "active", "createdByUid", "createdAt", "updatedAt"]
     },
+    "StaffLoginIndexDoc": {
+      "title": "StaffLoginIndexDoc",
+      "description": "Minimal pre-sign-in lookup index mapping normalized username/email identifiers (user:<username> or email:<email>) to canonical login email without exposing PII, roles, units, or collection listing.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 4, "maxLength": 186 },
+        "kind": { "type": "string", "enum": ["username", "email"] },
+        "loginEmail": { "type": "string", "maxLength": 180, "description": "Canonical Firebase Auth email, or empty string when ambiguous." },
+        "alternateEmail": { "type": "string", "maxLength": 180, "description": "Optional linked second email belonging to the exact same single member, or empty string when ambiguous." },
+        "ambiguous": { "type": "boolean", "description": "True when more than one distinct staff record shares this identifier; prevents guessing." },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "kind", "loginEmail", "ambiguous", "active", "updatedAt"]
+    },
     "SeguradoraChecklistDoc": {
       "title": "SeguradoraChecklistDoc",
       "description": "Persistent 8-stage workflow checklist and vistoria complementar state per Seguradoras O.S., preserved across spreadsheet re-imports.",
@@ -673,13 +688,13 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "tabKey": { "type": "string", "enum": ["box", "relatorio", "seguradoras"] },
+        "tabKey": { "type": "string", "enum": ["box", "relatorio", "seguradoras", "osAberto"] },
         "periodStart": { "type": "string", "maxLength": 20 },
         "periodEnd": { "type": "string", "maxLength": 20 },
         "requesterUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "requesterName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "requesterEmail": { "type": "string", "format": "email", "maxLength": 180 },
-        "requesterRole": { "type": "string", "enum": ["superadmin", "admin", "gestor", "consultant"] },
+        "requesterRole": { "type": "string", "enum": ["superadmin", "admin", "gestor", "consultant", "mecanico"] },
         "reason": { "type": "string", "maxLength": 400 },
         "status": { "type": "string", "enum": ["pending", "approved", "denied"] },
         "reviewedByUid": { "type": "string", "maxLength": 128 },
@@ -816,6 +831,16 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["categoryKey", "chunkIndex", "rows", "rowCount", "updatedAt"]
+    },
+    "RelatorioConfigDoc": {
+      "title": "RelatorioConfigDoc",
+      "description": "Report configuration documents such as reuniaoLms monthly LMS metrics.",
+      "type": "object",
+      "properties": {
+        "porMes": { "type": "object" },
+        "atualizadoEm": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
     }
   },
   "firestore": {
@@ -830,6 +855,10 @@
     "/staff_invites/{emailId}": {
       "schema": { "$ref": "#/entities/StaffInviteDoc" },
       "description": "Admin-managed email allowlist for staff Google login."
+    },
+    "/staff_login_index/{indexKey}": {
+      "schema": { "$ref": "#/entities/StaffLoginIndexDoc" },
+      "description": "Exact-key pre-sign-in identifier lookup index (no unauthenticated list, no PII, no roles or units)."
     },
     "/seguradoras_orders/{orderId}": {
       "schema": { "$ref": "#/entities/SeguradoraOrderDoc" },
@@ -886,6 +915,10 @@
     "/relatorio_product_imports/{categoryKey}/chunks/{chunkId}": {
       "schema": { "$ref": "#/entities/RelatorioProductImportChunkDoc" },
       "description": "Chunked compact tuple storage for product sales without O.S. per category."
+    },
+    "/relatorioConfig/{configId}": {
+      "schema": { "$ref": "#/entities/RelatorioConfigDoc" },
+      "description": "Shared report configuration (e.g. reuniaoLms) readable by report viewers and editable by Gestor/Admin."
     },
     "/test/connection": {
       "schema": { "$ref": "#/entities/ConnectionCheckDoc" },

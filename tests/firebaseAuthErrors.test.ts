@@ -94,18 +94,22 @@ test('Guardas defensivas rejeitam e-mail e senha vazios, undefined, null ou não
     () => signInWithStaffEmailPassword(undefined, undefined),
     (err: unknown) => {
       assert.ok(err instanceof StaffAuthValidationError);
-      assert.match(err.message, /Informe seu e-mail/i);
+      assert.match(err.message, /nome de usuário|e-mail/i);
       assert.doesNotMatch(err.message, RAW_LEAK_RE);
       return true;
     }
   );
   await assert.rejects(
     () => signInWithStaffEmailPassword('   ', '123456'),
-    (err: unknown) => err instanceof StaffAuthValidationError && /e-mail/i.test(err.message)
+    (err: unknown) => err instanceof StaffAuthValidationError && /nome de usuário|e-mail/i.test(err.message)
   );
   await assert.rejects(
-    () => signInWithStaffEmailPassword('invalido', '123456'),
+    () => signInWithStaffEmailPassword('invalido@', '123456'),
     (err: unknown) => err instanceof StaffAuthValidationError && /e-mail válido/i.test(err.message)
+  );
+  await assert.rejects(
+    () => signInWithStaffEmailPassword('usuario_inexistente', '123456'),
+    (err: unknown) => err instanceof StaffAuthValidationError && /Nome de usuário não encontrado/i.test(err.message)
   );
   await assert.rejects(
     () => signInWithStaffEmailPassword('teste@rodaleve.com.br', undefined),
@@ -145,7 +149,7 @@ test('Guardas defensivas rejeitam e-mail e senha vazios, undefined, null ou não
   );
   await assert.rejects(
     () => sendStaffPasswordReset('sem-arroba'),
-    (err: unknown) => err instanceof StaffAuthValidationError && /e-mail válido/i.test(err.message)
+    (err: unknown) => err instanceof StaffAuthValidationError && /e-mail profissional ou pessoal|e-mail válido/i.test(err.message)
   );
 });
 

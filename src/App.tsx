@@ -48,6 +48,7 @@ import {
   isStaticHostMode,
   markStaticHostMode,
   readCachedOrEmbeddedPublicBootstrap,
+  setStaticSessionUser,
 } from './utils/staticFallback';
 import {
   extractSupabaseOriginFromUrl,
@@ -451,7 +452,51 @@ export default function App() {
         await waitForAuthReadySafe(2500);
         if (!active) return;
 
-        // Restaura usuário a partir do Firebase Auth persistido localmente caso a sessão estática não exista
+        // Restaura usuário a partir do Firebase Auth persistido e provisiona/sincroniza /staff_profiles/{uid}
+        const hydrateFromFirebaseProfile = async (fbUser: { uid: string; email?: string | null; displayName?: string | null; photoURL?: string | null }) => {
+          try {
+            const { resolveCurrentFirebaseStaffProfile, isAdminRole } = await import('./lib/staffProfiles');
+            const staffProfile = await resolveCurrentFirebaseStaffProfile();
+            if (!active || !staffProfile) return;
+            const role: 'consultant' | 'gestor' | 'mecanico' | 'admin' =
+              isAdminRole(staffProfile.role)
+                ? 'admin'
+                : staffProfile.role === 'gestor'
+                  ? 'gestor'
+                  : staffProfile.role === 'mecanico'
+                    ? 'mecanico'
+                    : 'consultant';
+            const hydratedUser: AdminUser = {
+              id: 0,
+              email: staffProfile.email || fbUser.email || '',
+              professionalEmail: staffProfile.professionalEmail || '',
+              secondaryEmail: staffProfile.secondaryEmail || '',
+              username: staffProfile.username || '',
+              name: staffProfile.name || fbUser.displayName || staffProfile.email || 'Equipe Rodaleve',
+              role,
+              unidade: staffProfile.unidade,
+              unidades: staffProfile.unidades,
+              microworkAliases: staffProfile.microworkAliases,
+              avatar_url: fbUser.photoURL || '',
+            };
+            writeStaffRoleHint(role);
+            setStaticSessionUser(hydratedUser);
+            setAuthUser((prev) => ({
+              ...(prev || {}),
+              ...hydratedUser,
+              id: prev?.id ?? hydratedUser.id,
+              avatar_url: hydratedUser.avatar_url || prev?.avatar_url || '',
+            }));
+            setIsAdminLoggedIn(role === 'admin');
+            if (role !== 'admin') {
+              setIsEditMode(false);
+              setIsHtmlEditMode(false);
+            }
+          } catch {
+            // Falha transitória de rede/cota não bloqueia sessão local existente
+          }
+        };
+
         if (auth.currentUser) {
           try {
             const freshToken = await auth.currentUser.getIdToken();
@@ -474,12 +519,17 @@ export default function App() {
               setIsAdminLoggedIn(restoredRole === 'admin');
             }
           }
+          if (active) {
+            await hydrateFromFirebaseProfile(auth.currentUser);
+          }
         }
 
         let hadFirebaseUser = Boolean(auth.currentUser);
+        let lastHydratedUid = auth.currentUser?.uid || '';
         unsubscribeIdToken = onIdTokenChanged(auth, async (fbUser) => {
           if (!active) return;
           if (!fbUser) {
+            lastHydratedUid = '';
             if (hadFirebaseUser) {
               hadFirebaseUser = false;
               const staticStillValid = getStaticSessionUser();
@@ -500,6 +550,10 @@ export default function App() {
             if (active) setAdminToken(freshToken);
           } catch {
             // Mantém token atual em caso de falha transitória de rede
+          }
+          if (fbUser.uid && fbUser.uid !== lastHydratedUid) {
+            lastHydratedUid = fbUser.uid;
+            await hydrateFromFirebaseProfile(fbUser);
           }
         });
 

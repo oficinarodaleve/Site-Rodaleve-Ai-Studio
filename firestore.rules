@@ -68,8 +68,30 @@ service cloud.firestore {
       return /databases/$(database)/documents/staff_profiles/$(request.auth.uid);
     }
 
-    function staffInvitePath() {
+    function loginIndexEmailPath() {
+      return /databases/$(database)/documents/staff_login_index/$('email:' + normalizedAuthEmail());
+    }
+
+    function directStaffInvitePath() {
       return /databases/$(database)/documents/staff_invites/$(normalizedAuthEmail());
+    }
+
+    function resolvedStaffInviteEmail() {
+      return exists(directStaffInvitePath())
+        ? normalizedAuthEmail()
+        : (
+            exists(loginIndexEmailPath())
+            && get(loginIndexEmailPath()).data.active == true
+            && get(loginIndexEmailPath()).data.ambiguous == false
+            && get(loginIndexEmailPath()).data.loginEmail is string
+            && get(loginIndexEmailPath()).data.loginEmail != ''
+              ? get(loginIndexEmailPath()).data.loginEmail.lower()
+              : normalizedAuthEmail()
+          );
+    }
+
+    function staffInvitePath() {
+      return /databases/$(database)/documents/staff_invites/$(resolvedStaffInviteEmail());
     }
 
     function hasDisabledStaffProfile() {
@@ -595,9 +617,17 @@ service cloud.firestore {
         && (data.updatedAt is timestamp || data.updatedAt is string);
     }
 
+    function isValidRelatorioConfig(data, configId) {
+      return configId == 'reuniaoLms'
+        && data.keys().hasOnly(['porMes', 'atualizadoEm', 'updatedAt'])
+        && (!('porMes' in data) || data.porMes is map)
+        && (!('atualizadoEm' in data) || (data.atualizadoEm is string && data.atualizadoEm.size() <= 40))
+        && (!('updatedAt' in data) || data.updatedAt is timestamp || data.updatedAt is string);
+    }
+
     function isValidStaffProfile(data, uid) {
       return data.keys().hasAll(['uid', 'email', 'name', 'role', 'active', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'professionalEmail', 'secondaryEmail', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'unidades', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'professionalEmail', 'secondaryEmail', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'unidades', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail', 'isAliasInvite', 'mustChangePassword', 'passwordResetRequired', 'createdAt', 'updatedAt'])
         && data.uid is string && data.uid == uid && isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
         && (!('professionalEmail' in data) || isValidOptionalEmail(data.professionalEmail))
@@ -621,7 +651,7 @@ service cloud.firestore {
 
     function isValidStaffInvite(data, emailId) {
       return data.keys().hasAll(['email', 'name', 'role', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['email', 'professionalEmail', 'secondaryEmail', 'primaryEmail', 'isAliasInvite', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'unidades', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'professionalEmail', 'secondaryEmail', 'primaryEmail', 'isAliasInvite', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'unidades', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'mustChangePassword', 'passwordResetRequired', 'createdByUid', 'createdAt', 'updatedAt'])
         && data.email is string && data.email == emailId && isValidEmailDocId(data.email)
         && (!('professionalEmail' in data) || isValidOptionalEmail(data.professionalEmail))
         && (!('secondaryEmail' in data) || isValidOptionalEmail(data.secondaryEmail))
@@ -643,6 +673,39 @@ service cloud.firestore {
         && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
         && (data.createdAt is timestamp || data.createdAt is string)
         && (data.updatedAt is timestamp || data.updatedAt is string);
+    }
+
+    function isValidLoginIndexKey(indexKey) {
+      return indexKey is string
+        && (
+          (indexKey.size() >= 6 && indexKey.size() <= 85 && indexKey.matches('^user:[a-z0-9._\\-]+$'))
+          || (indexKey.size() >= 9 && indexKey.size() <= 186 && indexKey.matches('^email:[^/\\s@]+@[^/\\s@]+\\.[^/\\s@]+$'))
+        );
+    }
+
+    function isValidStaffLoginIndex(data, indexKey) {
+      return data.keys().hasAll(['key', 'kind', 'loginEmail', 'ambiguous', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['key', 'kind', 'loginEmail', 'alternateEmail', 'ambiguous', 'active', 'updatedAt'])
+        && data.key is string && data.key == indexKey && isValidLoginIndexKey(data.key)
+        && data.kind in ['username', 'email']
+        && ((data.kind == 'username' && data.key.matches('^user:.+')) || (data.kind == 'email' && data.key.matches('^email:.+')))
+        && isValidOptionalEmail(data.loginEmail)
+        && (!('alternateEmail' in data) || isValidOptionalEmail(data.alternateEmail))
+        && data.ambiguous is bool
+        && data.active is bool
+        && (!data.ambiguous || (data.loginEmail == '' && (!('alternateEmail' in data) || data.alternateEmail == '')))
+        && (data.updatedAt is timestamp || data.updatedAt is string);
+    }
+
+    function isAdminProtectedLoginEmail(emailVal) {
+      return emailVal is string && emailVal != '' && (
+        emailVal.lower() == 'lazarovictor.rodaleve@gmail.com' ||
+        emailVal.lower() == 'admin@rodaleve.com.br' ||
+        (
+          exists(/databases/$(database)/documents/staff_invites/$(emailVal.lower()))
+          && get(/databases/$(database)/documents/staff_invites/$(emailVal.lower())).data.role in ['admin', 'superadmin']
+        )
+      );
     }
 
     // 4. Collection Rules
@@ -765,7 +828,7 @@ service cloud.firestore {
           ) ||
           (
             isOwner(uid)
-            && incoming().email.lower() == normalizedAuthEmail()
+            && incoming().email.lower() in [normalizedAuthEmail(), resolvedStaffInviteEmail()]
             && incoming().active == true
             && exists(staffInvitePath())
             && get(staffInvitePath()).data.active == true
@@ -783,7 +846,8 @@ service cloud.firestore {
               || (
                 ('unidades' in get(staffInvitePath()).data)
                 && isValidUnitList(get(staffInvitePath()).data.unidades)
-                && incoming().unidades == get(staffInvitePath()).data.unidades
+                && incoming().unidades.size() == get(staffInvitePath()).data.unidades.size()
+                && incoming().unidades.hasAll(get(staffInvitePath()).data.unidades)
               )
               || (
                 !('unidades' in get(staffInvitePath()).data)
@@ -805,13 +869,13 @@ service cloud.firestore {
         && (
           (
             isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'professionalEmail', 'secondaryEmail', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'unidades', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'professionalEmail', 'secondaryEmail', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'unidades', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail', 'isAliasInvite', 'mustChangePassword', 'passwordResetRequired', 'updatedAt'])
           ) ||
           (
             isGestorOrAdmin()
             && !(existing().role in ['admin', 'superadmin'])
             && incoming().role in ['gestor', 'consultant', 'mecanico']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'professionalEmail', 'secondaryEmail', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'unidades', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'professionalEmail', 'secondaryEmail', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'unidades', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail', 'isAliasInvite', 'mustChangePassword', 'passwordResetRequired', 'updatedAt'])
           ) ||
           (
             isOwner(uid)
@@ -822,7 +886,7 @@ service cloud.firestore {
           ) ||
           (
             isOwner(uid)
-            && incoming().email.lower() == existing().email.lower()
+            && incoming().email.lower() in [existing().email.lower(), normalizedAuthEmail(), resolvedStaffInviteEmail()]
             && exists(staffInvitePath())
             && get(staffInvitePath()).data.active == true
             && incoming().role == get(staffInvitePath()).data.role
@@ -846,7 +910,8 @@ service cloud.firestore {
                   (
                     ('unidades' in get(staffInvitePath()).data)
                     && isValidUnitList(get(staffInvitePath()).data.unidades)
-                    && incoming().unidades == get(staffInvitePath()).data.unidades
+                    && incoming().unidades.size() == get(staffInvitePath()).data.unidades.size()
+                    && incoming().unidades.hasAll(get(staffInvitePath()).data.unidades)
                   ) ||
                   (
                     !('unidades' in get(staffInvitePath()).data)
@@ -859,7 +924,7 @@ service cloud.firestore {
                 )
               )
             )
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'unidades', 'active', 'linkedUids', 'authProviders', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'professionalEmail', 'secondaryEmail', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'microworkAliases', 'role', 'unidade', 'unidades', 'active', 'linkedUids', 'authProviders', 'updatedAt'])
           )
         );
       allow delete: if isValidId(uid)
@@ -870,7 +935,7 @@ service cloud.firestore {
 
     match /staff_invites/{emailId} {
       allow get: if isValidEmailDocId(emailId)
-        && (isGestorOrAdmin() || (isAuthenticatedUser() && normalizedAuthEmail() == emailId));
+        && (isGestorOrAdmin() || (isAuthenticatedUser() && (normalizedAuthEmail() == emailId || resolvedStaffInviteEmail() == emailId)));
       allow list: if isGestorOrAdmin();
       allow create: if isValidEmailDocId(emailId)
         && isValidStaffInvite(incoming(), emailId)
@@ -890,17 +955,17 @@ service cloud.firestore {
         && (
           (
             isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['professionalEmail', 'secondaryEmail', 'primaryEmail', 'isAliasInvite', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'unidades', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['professionalEmail', 'secondaryEmail', 'primaryEmail', 'isAliasInvite', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'unidades', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'mustChangePassword', 'passwordResetRequired', 'updatedAt'])
           ) ||
           (
             isGestorOrAdmin()
             && !(existing().role in ['admin', 'superadmin'])
             && incoming().role in ['gestor', 'consultant', 'mecanico']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['professionalEmail', 'secondaryEmail', 'primaryEmail', 'isAliasInvite', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'unidades', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['professionalEmail', 'secondaryEmail', 'primaryEmail', 'isAliasInvite', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'unidades', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'mustChangePassword', 'passwordResetRequired', 'updatedAt'])
           ) ||
           (
             isAuthenticatedUser()
-            && normalizedAuthEmail() == emailId
+            && (normalizedAuthEmail() == emailId || resolvedStaffInviteEmail() == emailId)
             && existing().active == true
             && incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'linkedUids', 'authProviders', 'updatedAt'])
           )
@@ -909,6 +974,44 @@ service cloud.firestore {
         && isAuthenticatedUser()
         && normalizedAuthEmail() != emailId
         && (isAdmin() || (isGestorOrAdmin() && existing().role in ['consultant', 'mecanico']));
+    }
+
+    match /staff_login_index/{indexKey} {
+      allow get: if isValidLoginIndexKey(indexKey);
+      allow list: if isGestorOrAdmin();
+      allow create: if isValidLoginIndexKey(indexKey)
+        && isValidStaffLoginIndex(incoming(), indexKey)
+        && (
+          isAdmin() || (
+            isGestorOrAdmin()
+            && !isAdminProtectedLoginEmail(incoming().loginEmail)
+            && (!('alternateEmail' in incoming()) || !isAdminProtectedLoginEmail(incoming().alternateEmail))
+          )
+        );
+      allow update: if isValidLoginIndexKey(indexKey)
+        && isValidStaffLoginIndex(incoming(), indexKey)
+        && incoming().key == existing().key
+        && incoming().kind == existing().kind
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'loginEmail', 'alternateEmail', 'ambiguous', 'active', 'updatedAt'
+        ])
+        && (
+          isAdmin() || (
+            isGestorOrAdmin()
+            && !isAdminProtectedLoginEmail(existing().loginEmail)
+            && (!('alternateEmail' in existing()) || !isAdminProtectedLoginEmail(existing().alternateEmail))
+            && !isAdminProtectedLoginEmail(incoming().loginEmail)
+            && (!('alternateEmail' in incoming()) || !isAdminProtectedLoginEmail(incoming().alternateEmail))
+          )
+        );
+      allow delete: if isValidLoginIndexKey(indexKey)
+        && (
+          isAdmin() || (
+            isGestorOrAdmin()
+            && !isAdminProtectedLoginEmail(existing().loginEmail)
+            && (!('alternateEmail' in existing()) || !isAdminProtectedLoginEmail(existing().alternateEmail))
+          )
+        );
     }
 
     match /internal_imports/{docId} {
@@ -1077,10 +1180,10 @@ service cloud.firestore {
 
     match /history_access_requests/{requestId} {
       allow get: if isValidId(requestId)
-        && isAuthorizedStaff()
+        && isReportViewer()
         && (isGestorOrAdmin() || existing().requesterUid == request.auth.uid);
       allow list: if isGestorOrAdmin()
-        || (isAuthorizedStaff() && resource.data.requesterUid == request.auth.uid);
+        || (isReportViewer() && resource.data.requesterUid == request.auth.uid);
       allow create: if isValidId(requestId)
         && isAuthorizedStaff()
         && isValidHistoryAccessRequest(incoming(), requestId)
@@ -1129,6 +1232,15 @@ service cloud.firestore {
           'tradeNames', 'cnpjs', 'source', 'updatedByUid', 'updatedByName', 'updatedAt'
         ]);
       allow delete: if isValidId(bindingId) && isGestorOrAdmin();
+    }
+
+    match /relatorioConfig/{configId} {
+      allow get: if isValidId(configId) && isReportViewer();
+      allow list: if isReportViewer();
+      allow create, update: if isValidId(configId)
+        && isGestorOrAdmin()
+        && isValidRelatorioConfig(incoming(), configId);
+      allow delete: if isValidId(configId) && isAdmin();
     }
 
     match /test/connection {

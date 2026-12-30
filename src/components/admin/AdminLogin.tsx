@@ -376,7 +376,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
             </div>
           )}
           <p className="mt-4 max-w-[340px] text-[13px] leading-relaxed text-slate-300/90">
-            Acesso restrito — Gestor, BOX, Relatórios e Seguradoras (Consultores, Gestores e Administradores)
+            Acesso restrito — Gestor, BOX, Relatórios e Seguradoras (Consultores, Mecânicos/Técnicos, Gestores e Administradores)
           </p>
         </div>
 
@@ -407,7 +407,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
               </span>
               <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-300/85">
                 <ShieldCheck className="h-3.5 w-3.5 text-[#FF6B81]" />
-                Consultor · Gestor · Admin
+                Consultor · Mecânico/Técnico · Gestor · Admin
               </span>
             </div>
 
@@ -431,7 +431,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
             <div className="relative flex items-center py-0.5">
               <div className="grow border-t border-white/12" />
               <span className="mx-3 shrink-0 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                ou entre com e-mail e senha
+                ou entre com usuário, e-mail e senha
               </span>
               <div className="grow border-t border-white/12" />
             </div>
@@ -488,18 +488,37 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
             </div>
 
             <form onSubmit={(e) => void handleFirebaseEmailSubmit(e)} className="login-glass-form space-y-3">
-              <div className="relative">
-                <Mail className="pointer-events-none absolute left-4 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="email"
-                  value={fbEmail}
-                  onChange={(e) => setFbEmail(e.target.value)}
-                  autoComplete="email"
-                  required
-                  disabled={busy}
-                  placeholder="E-mail de acesso"
-                  className="login-glass-input login-glass-input--with-icon w-full rounded-xl py-2.5 text-xs disabled:opacity-60"
-                />
+              <div className="space-y-1">
+                <label htmlFor="admin-login-identifier" className="block text-[11px] font-semibold text-slate-200/90">
+                  {emailAuthMode === 'reset'
+                    ? 'E-mail cadastrado'
+                    : 'Usuário, e-mail profissional ou e-mail pessoal'}
+                </label>
+                <div className="relative">
+                  <Mail className="pointer-events-none absolute left-4 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="admin-login-identifier"
+                    type={emailAuthMode === 'reset' ? 'email' : 'text'}
+                    value={fbEmail}
+                    onChange={(e) => setFbEmail(e.target.value)}
+                    autoComplete={emailAuthMode === 'reset' ? 'email' : 'username'}
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    required
+                    disabled={busy}
+                    placeholder={
+                      emailAuthMode === 'reset'
+                        ? 'Seu e-mail profissional ou pessoal'
+                        : 'Usuário, e-mail profissional ou pessoal'
+                    }
+                    className="login-glass-input login-glass-input--with-icon w-full rounded-xl py-2.5 text-xs disabled:opacity-60"
+                  />
+                </div>
+                <p className="text-[10px] leading-snug text-slate-300/75">
+                  {emailAuthMode === 'reset'
+                    ? 'Informe o e-mail profissional ou pessoal cadastrado para receber o link.'
+                    : 'Aceita seu nome de usuário cadastrado, e-mail profissional ou e-mail pessoal.'}
+                </p>
               </div>
 
               {emailAuthMode === 'first_access' && (
@@ -566,7 +585,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
                     ? 'Criar senha e entrar'
                     : emailAuthMode === 'reset'
                       ? 'Enviar link para criar/redefinir senha'
-                      : 'Entrar com E-mail e Senha'}
+                      : 'Entrar com Usuário/E-mail e Senha'}
               </button>
             <div className="mt-5 flex items-center justify-center gap-2" aria-label="Personalizar aparência"><span className="text-xs font-semibold">Tema:</span>{(['light', 'dark', 'system'] as VisitorThemeMode[]).map((theme) => (<button key={theme} type="button" aria-pressed={visitorTheme === theme} onClick={() => applyLoginTheme(theme)} className={`rounded-full border px-3 py-1.5 text-xs font-bold transition ${visitorTheme === theme ? 'border-red-600 bg-red-600 text-white' : 'border-slate-400/50 bg-transparent'}`}>{theme === 'light' ? 'Claro' : theme === 'dark' ? 'Escuro' : 'Sistema'}</button>))}</div></form>
           </div>

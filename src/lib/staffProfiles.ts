@@ -454,9 +454,703 @@ const MAX_PROFILE_PHOTO_DATA_URL_BYTES = 180_000;
 export function sanitizeStaffUsername(raw?: string | null): string {
   return String(raw || '')
     .trim()
+    .replace(/^@+/, '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9._-]/g, '')
     .slice(0, 80);
+}
+
+export interface StaffLoginIndexEntry {
+  key: string;
+  kind: 'username' | 'email';
+  loginEmail: string;
+  alternateEmail: string;
+  ambiguous: boolean;
+  active: boolean;
+}
+
+export type StaffIdentifierResolution =
+  | {
+      status: 'resolved';
+      kind: 'email' | 'username';
+      normalized: string;
+      indexKey: string;
+      canonicalEmail: string;
+      alternateEmail: string;
+      candidateEmails: string[];
+      active: boolean;
+      matchedProfile?: StaffProfileDoc;
+    }
+  | {
+      status: 'ambiguous';
+      kind: 'email' | 'username';
+      normalized: string;
+      indexKey: string;
+    }
+  | {
+      status: 'inactive';
+      kind: 'email' | 'username';
+      normalized: string;
+      indexKey: string;
+    }
+  | {
+      status: 'not_found';
+      kind: 'email' | 'username';
+      normalized: string;
+      indexKey: string;
+    };
+
+export function buildStaffLoginIndexKey(kind: 'username' | 'email', value: string): string {
+  return kind === 'username' ? `user:${value}` : `email:${value}`;
+}
+
+export function isValidStaffLoginIndexKey(indexKey: string): boolean {
+  if (typeof indexKey !== 'string') return false;
+  if (indexKey.length >= 6 && indexKey.length <= 85 && /^user:[a-z0-9._-]+$/.test(indexKey)) {
+    return true;
+  }
+  if (
+    indexKey.length >= 9 &&
+    indexKey.length <= 186 &&
+    /^email:[^/\s@]+@[^/\s@]+\.[^/\s@]+$/.test(indexKey)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function normalizeStaffLoginIdentifier(raw?: unknown): {
+  raw: string;
+  kind: 'empty' | 'email' | 'username';
+  value: string;
+  indexKey: string;
+} {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed) {
+    return { raw: '', kind: 'empty', value: '', indexKey: '' };
+  }
+  if (trimmed.includes('@') && !trimmed.startsWith('@')) {
+    const email = normalizeStaffEmail(trimmed);
+    return {
+      raw: trimmed,
+      kind: 'email',
+      value: email,
+      indexKey: isValidStaffEmail(email) ? buildStaffLoginIndexKey('email', email) : '',
+    };
+  }
+  const username = sanitizeStaffUsername(trimmed);
+  if (!username) {
+    return { raw: trimmed, kind: 'empty', value: '', indexKey: '' };
+  }
+  return {
+    raw: trimmed,
+    kind: 'username',
+    value: username,
+    indexKey: buildStaffLoginIndexKey('username', username),
+  };
+}
+
+interface StaffIdentityBucket {
+  emails: Set<string>;
+  linkedUids: Set<string>;
+  usernames: Set<string>;
+  canonicalEmail: string;
+  professionalEmail: string;
+  secondaryEmail: string;
+  role: StaffRole;
+  unidade: UnitId;
+  unidades: UnitId[];
+  active: boolean;
+  name: string;
+  firstName: string;
+  lastName: string;
+  whatsapp: string;
+  username: string;
+  photoDataUrl: string;
+  microworkAliases: string[];
+  uid: string;
+  authProviders: string[];
+  hasProfile: boolean;
+  isPreAuthorizedOnly: boolean;
+  hasActiveSource: boolean;
+  hasInactiveSource: boolean;
+}
+
+function groupDistinctStaffIdentities(
+  profiles: StaffProfileDoc[],
+  invites: StaffInviteDoc[]
+): StaffIdentityBucket[] {
+  const buckets: StaffIdentityBucket[] = [];
+
+  const findBucketForRecord = (params: {
+    emails: string[];
+    linkedUids: string[];
+    uid?: string;
+    primaryEmail?: string;
+  }): StaffIdentityBucket | null => {
+    const emailSet = new Set(params.emails.map(normalizeStaffEmail).filter(Boolean));
+    if (params.primaryEmail) {
+      const p = normalizeStaffEmail(params.primaryEmail);
+      if (p) emailSet.add(p);
+    }
+    const uidSet = new Set(params.linkedUids.filter(Boolean));
+    if (params.uid) uidSet.add(params.uid);
+
+    // Agrupa SOMENTE por e-mail exato, primaryEmail (alias) ou UID vinculado.
+    // NUNCA mescla dois cadastros distintos só porque compartilham o mesmo username (ex.: Lázaro duplicado).
+    const matches = buckets.filter((b) => {
+      for (const em of emailSet) {
+        if (b.emails.has(em)) return true;
+      }
+      for (const id of uidSet) {
+        if (b.linkedUids.has(id)) return true;
+      }
+      return false;
+    });
+
+    if (matches.length === 0) return null;
+    if (matches.length === 1) return matches[0];
+
+    // Se um novo registro une dois buckets que compartilhavam o mesmo e-mail real, mescla se e somente se não houver conflito de role/unidades
+    const base = matches[0];
+    const hasConflict = matches.slice(1).some((other) => {
+      if (base.role !== other.role) return true;
+      const a = [...base.unidades].sort().join('|');
+      const b = [...other.unidades].sort().join('|');
+      return a !== b;
+    });
+    if (hasConflict) {
+      return null;
+    }
+    for (const other of matches.slice(1)) {
+      for (const em of other.emails) base.emails.add(em);
+      for (const id of other.linkedUids) base.linkedUids.add(id);
+      for (const u of other.usernames) base.usernames.add(u);
+      base.hasProfile = base.hasProfile || other.hasProfile;
+      base.isPreAuthorizedOnly = base.isPreAuthorizedOnly && other.isPreAuthorizedOnly;
+      base.hasActiveSource = base.hasActiveSource || other.hasActiveSource;
+      base.hasInactiveSource = base.hasInactiveSource || other.hasInactiveSource;
+      base.active = base.hasActiveSource && !base.hasInactiveSource;
+      const idx = buckets.indexOf(other);
+      if (idx >= 0) buckets.splice(idx, 1);
+    }
+    return base;
+  };
+
+  // Processa convites canônicos primeiro (define email canônico e status pré-autorizado)
+  const canonicalInvites = invites.filter((i) => !isAliasStaffInvite(i));
+  const aliasInvites = invites.filter((i) => isAliasStaffInvite(i));
+
+  for (const inv of canonicalInvites) {
+    const dual = normalizeDualStaffEmails({
+      email: inv.email,
+      professionalEmail: inv.professionalEmail,
+      secondaryEmail: inv.secondaryEmail,
+    });
+    const emails = getAllStaffEmails({
+      email: inv.email,
+      professionalEmail: dual.professionalEmail,
+      secondaryEmail: dual.secondaryEmail,
+    });
+    if (emails.length === 0) continue;
+    const uname = sanitizeStaffUsername(inv.username);
+    const linkedUids = toStringArray(inv.linkedUids);
+    const units = deriveStaffUnits({
+      unidades: inv.unidades,
+      unidade: inv.unidade,
+      preserveEmpty: Array.isArray(inv.unidades),
+    });
+    const bucket = findBucketForRecord({ emails, linkedUids });
+    if (!bucket) {
+      buckets.push({
+        emails: new Set(emails),
+        linkedUids: new Set(linkedUids),
+        usernames: new Set(uname ? [uname] : []),
+        canonicalEmail: dual.email || emails[0],
+        professionalEmail: dual.professionalEmail,
+        secondaryEmail: dual.secondaryEmail,
+        role: sanitizeRole(inv.role),
+        unidade: normalizeUnitId(inv.unidade),
+        unidades: units,
+        active: inv.active === true,
+        name: inv.name || emails[0],
+        firstName: inv.firstName || '',
+        lastName: inv.lastName || '',
+        whatsapp: inv.whatsapp || '',
+        username: uname,
+        photoDataUrl: sanitizeSafePhotoDataUrl(inv.photoDataUrl),
+        microworkAliases: inv.microworkAliases || [],
+        uid: `invite:${uname || dual.email || emails[0]}`,
+        authProviders: toStringArray(inv.authProviders),
+        hasProfile: false,
+        isPreAuthorizedOnly: true,
+        hasActiveSource: inv.active === true,
+        hasInactiveSource: inv.active === false,
+      });
+    } else {
+      for (const em of emails) bucket.emails.add(em);
+      for (const id of linkedUids) bucket.linkedUids.add(id);
+      if (uname) bucket.usernames.add(uname);
+      if (!bucket.professionalEmail && dual.professionalEmail) bucket.professionalEmail = dual.professionalEmail;
+      if (!bucket.secondaryEmail && dual.secondaryEmail) bucket.secondaryEmail = dual.secondaryEmail;
+      if (inv.active === true) bucket.hasActiveSource = true;
+      if (inv.active === false) bucket.hasInactiveSource = true;
+      bucket.active = bucket.hasActiveSource && !bucket.hasInactiveSource;
+    }
+  }
+
+  // Processa aliases espelho vinculando ao mesmo bucket do primaryEmail
+  for (const alias of aliasInvites) {
+    const primary = normalizeStaffEmail(alias.primaryEmail);
+    const dual = normalizeDualStaffEmails({
+      email: primary || alias.email,
+      professionalEmail: alias.professionalEmail,
+      secondaryEmail: alias.secondaryEmail,
+    });
+    const emails = getAllStaffEmails({
+      email: alias.email,
+      professionalEmail: dual.professionalEmail,
+      secondaryEmail: dual.secondaryEmail,
+    });
+    if (primary && !emails.includes(primary)) emails.unshift(primary);
+    const uname = sanitizeStaffUsername(alias.username);
+    const linkedUids = toStringArray(alias.linkedUids);
+    const bucket = findBucketForRecord({ emails, linkedUids, primaryEmail: primary });
+    if (bucket) {
+      for (const em of emails) bucket.emails.add(em);
+      for (const id of linkedUids) bucket.linkedUids.add(id);
+      if (uname) bucket.usernames.add(uname);
+      if (!bucket.professionalEmail && dual.professionalEmail) bucket.professionalEmail = dual.professionalEmail;
+      if (!bucket.secondaryEmail && dual.secondaryEmail) bucket.secondaryEmail = dual.secondaryEmail;
+      if (alias.active === true) bucket.hasActiveSource = true;
+      if (alias.active === false) bucket.hasInactiveSource = true;
+      bucket.active = bucket.hasActiveSource && !bucket.hasInactiveSource;
+    } else if (emails.length > 0) {
+      const units = deriveStaffUnits({
+        unidades: alias.unidades,
+        unidade: alias.unidade,
+        preserveEmpty: Array.isArray(alias.unidades),
+      });
+      buckets.push({
+        emails: new Set(emails),
+        linkedUids: new Set(linkedUids),
+        usernames: new Set(uname ? [uname] : []),
+        canonicalEmail: primary || dual.email || emails[0],
+        professionalEmail: dual.professionalEmail,
+        secondaryEmail: dual.secondaryEmail,
+        role: sanitizeRole(alias.role),
+        unidade: normalizeUnitId(alias.unidade),
+        unidades: units,
+        active: alias.active === true,
+        name: alias.name || emails[0],
+        firstName: alias.firstName || '',
+        lastName: alias.lastName || '',
+        whatsapp: alias.whatsapp || '',
+        username: uname,
+        photoDataUrl: sanitizeSafePhotoDataUrl(alias.photoDataUrl),
+        microworkAliases: alias.microworkAliases || [],
+        uid: `invite:${uname || primary || emails[0]}`,
+        authProviders: toStringArray(alias.authProviders),
+        hasProfile: false,
+        isPreAuthorizedOnly: true,
+        hasActiveSource: alias.active === true,
+        hasInactiveSource: alias.active === false,
+      });
+    }
+  }
+
+  // Processa perfis ativos (/staff_profiles)
+  for (const prof of profiles) {
+    const dual = normalizeDualStaffEmails({
+      email: prof.email,
+      professionalEmail: prof.professionalEmail,
+      secondaryEmail: prof.secondaryEmail,
+    });
+    const emails = getAllStaffEmails({
+      email: prof.email,
+      professionalEmail: dual.professionalEmail,
+      secondaryEmail: dual.secondaryEmail,
+    });
+    if (emails.length === 0) continue;
+    const uname = sanitizeStaffUsername(prof.username);
+    const linkedUids = mergeLimitedUnique(toStringArray(prof.linkedUids), prof.uid ? [prof.uid] : []);
+    const units = deriveStaffUnits({
+      unidades: prof.unidades,
+      unidade: prof.unidade,
+      preserveEmpty: Array.isArray(prof.unidades),
+    });
+    const bucket = findBucketForRecord({ emails, linkedUids, uid: prof.uid });
+    if (!bucket) {
+      buckets.push({
+        emails: new Set(emails),
+        linkedUids: new Set(linkedUids),
+        usernames: new Set(uname ? [uname] : []),
+        canonicalEmail: dual.email || emails[0],
+        professionalEmail: dual.professionalEmail,
+        secondaryEmail: dual.secondaryEmail,
+        role: sanitizeRole(prof.role),
+        unidade: normalizeUnitId(prof.unidade),
+        unidades: units,
+        active: prof.active === true,
+        name: prof.name || emails[0],
+        firstName: prof.firstName || '',
+        lastName: prof.lastName || '',
+        whatsapp: prof.whatsapp || '',
+        username: uname,
+        photoDataUrl: sanitizeSafePhotoDataUrl(prof.photoDataUrl),
+        microworkAliases: prof.microworkAliases || [],
+        uid: prof.uid,
+        authProviders: toStringArray(prof.authProviders),
+        hasProfile: true,
+        isPreAuthorizedOnly: false,
+        hasActiveSource: prof.active === true,
+        hasInactiveSource: prof.active === false,
+      });
+    } else {
+      for (const em of emails) bucket.emails.add(em);
+      for (const id of linkedUids) bucket.linkedUids.add(id);
+      if (uname) bucket.usernames.add(uname);
+      if (!bucket.professionalEmail && dual.professionalEmail) bucket.professionalEmail = dual.professionalEmail;
+      if (!bucket.secondaryEmail && dual.secondaryEmail) bucket.secondaryEmail = dual.secondaryEmail;
+      if (!bucket.hasProfile) {
+        bucket.uid = prof.uid || bucket.uid;
+        bucket.hasProfile = true;
+        bucket.isPreAuthorizedOnly = false;
+      }
+      if (!bucket.username && uname) bucket.username = uname;
+      if (!bucket.photoDataUrl && prof.photoDataUrl) bucket.photoDataUrl = sanitizeSafePhotoDataUrl(prof.photoDataUrl);
+      if (bucket.microworkAliases.length === 0 && (prof.microworkAliases || []).length > 0) {
+        bucket.microworkAliases = prof.microworkAliases || [];
+      }
+      if (prof.active === true) bucket.hasActiveSource = true;
+      if (prof.active === false) bucket.hasInactiveSource = true;
+      bucket.active = bucket.hasActiveSource && !bucket.hasInactiveSource;
+    }
+  }
+
+  return buckets;
+}
+
+function bucketToStaffProfile(b: StaffIdentityBucket): StaffProfileDoc {
+  return {
+    uid: b.uid,
+    email: b.canonicalEmail,
+    professionalEmail: b.professionalEmail,
+    secondaryEmail: b.secondaryEmail,
+    name: b.name,
+    firstName: b.firstName,
+    lastName: b.lastName,
+    whatsapp: b.whatsapp,
+    username: b.username,
+    photoDataUrl: b.photoDataUrl,
+    role: b.role,
+    unidade: derivePrimaryUnit(b.unidades, b.unidade),
+    unidades: b.unidades,
+    active: b.active,
+    linkedUids: Array.from(b.linkedUids).slice(0, 10),
+    authProviders: b.authProviders,
+    microworkAliases: b.microworkAliases,
+  };
+}
+
+/**
+ * Constrói o mapa mínimo e seguro de `staff_login_index` (user:<username> e email:<email>).
+ * Não modifica nenhum perfil/convite existente e marca qualquer colisão entre 2+ pessoas distintas
+ * (como os cadastros duplicados do Lázaro) como `ambiguous: true` com e-mails vazios.
+ */
+export function buildStaffLoginIndexEntries(
+  profiles: StaffProfileDoc[],
+  invites: StaffInviteDoc[]
+): StaffLoginIndexEntry[] {
+  const buckets = groupDistinctStaffIdentities(profiles, invites);
+  const claims = new Map<string, { kind: 'username' | 'email'; buckets: Set<StaffIdentityBucket> }>();
+
+  const registerClaim = (kind: 'username' | 'email', value: string, bucket: StaffIdentityBucket) => {
+    const key = buildStaffLoginIndexKey(kind, value);
+    if (!isValidStaffLoginIndexKey(key)) return;
+    let entry = claims.get(key);
+    if (!entry) {
+      entry = { kind, buckets: new Set() };
+      claims.set(key, entry);
+    }
+    entry.buckets.add(bucket);
+  };
+
+  for (const bucket of buckets) {
+    for (const em of bucket.emails) {
+      if (isValidStaffEmail(em)) {
+        registerClaim('email', em, bucket);
+      }
+    }
+    for (const uname of bucket.usernames) {
+      if (uname) {
+        registerClaim('username', uname, bucket);
+      }
+    }
+  }
+
+  const results: StaffLoginIndexEntry[] = [];
+  for (const [key, claim] of claims.entries()) {
+    const list = Array.from(claim.buckets);
+    if (list.length !== 1) {
+      results.push({
+        key,
+        kind: claim.kind,
+        loginEmail: '',
+        alternateEmail: '',
+        ambiguous: true,
+        active: list.some((b) => b.active),
+      });
+      continue;
+    }
+    const only = list[0];
+    const allEmails = Array.from(only.emails).filter(isValidStaffEmail);
+    const loginEmail = isValidStaffEmail(only.canonicalEmail)
+      ? only.canonicalEmail
+      : allEmails[0] || '';
+    const alternateEmail = allEmails.find((em) => em !== loginEmail) || '';
+    results.push({
+      key,
+      kind: claim.kind,
+      loginEmail,
+      alternateEmail,
+      ambiguous: false,
+      active: only.active,
+    });
+  }
+
+  return results.sort((a, b) => a.key.localeCompare(b.key));
+}
+
+export function resolveStaffIdentifierFromRecords(
+  rawIdentifier: unknown,
+  profiles: StaffProfileDoc[],
+  invites: StaffInviteDoc[]
+): StaffIdentifierResolution {
+  const norm = normalizeStaffLoginIdentifier(rawIdentifier);
+  if (norm.kind === 'empty' || !norm.indexKey) {
+    return {
+      status: 'not_found',
+      kind: norm.kind === 'email' ? 'email' : 'username',
+      normalized: norm.value,
+      indexKey: '',
+    };
+  }
+
+  const buckets = groupDistinctStaffIdentities(profiles, invites);
+  const matching = buckets.filter((b) =>
+    norm.kind === 'email' ? b.emails.has(norm.value) : b.usernames.has(norm.value)
+  );
+
+  if (matching.length === 0) {
+    return {
+      status: 'not_found',
+      kind: norm.kind,
+      normalized: norm.value,
+      indexKey: norm.indexKey,
+    };
+  }
+
+  if (matching.length > 1) {
+    return {
+      status: 'ambiguous',
+      kind: norm.kind,
+      normalized: norm.value,
+      indexKey: norm.indexKey,
+    };
+  }
+
+  const only = matching[0];
+  if (!only.active) {
+    return {
+      status: 'inactive',
+      kind: norm.kind,
+      normalized: norm.value,
+      indexKey: norm.indexKey,
+    };
+  }
+
+  const allEmails = Array.from(only.emails).filter(isValidStaffEmail);
+  const canonicalEmail = isValidStaffEmail(only.canonicalEmail)
+    ? only.canonicalEmail
+    : allEmails[0] || '';
+  const alternateEmail = allEmails.find((em) => em !== canonicalEmail) || '';
+  const candidateEmails =
+    norm.kind === 'email'
+      ? Array.from(new Set([norm.value, canonicalEmail, alternateEmail].filter(isValidStaffEmail)))
+      : Array.from(new Set([canonicalEmail, alternateEmail].filter(isValidStaffEmail)));
+
+  return {
+    status: 'resolved',
+    kind: norm.kind,
+    normalized: norm.value,
+    indexKey: norm.indexKey,
+    canonicalEmail,
+    alternateEmail,
+    candidateEmails,
+    active: only.active,
+    matchedProfile: bucketToStaffProfile(only),
+  };
+}
+
+export async function resolveStaffLoginIdentifier(
+  rawIdentifier: unknown
+): Promise<StaffIdentifierResolution> {
+  const norm = normalizeStaffLoginIdentifier(rawIdentifier);
+  if (norm.kind === 'empty' || !norm.indexKey) {
+    return {
+      status: 'not_found',
+      kind: norm.kind === 'email' ? 'email' : 'username',
+      normalized: norm.value,
+      indexKey: '',
+    };
+  }
+
+  // 1. Consulta exata (1 documento) no índice mínimo `staff_login_index` (sem list/enumeração/PII)
+  if (firestore && isValidStaffLoginIndexKey(norm.indexKey)) {
+    try {
+      const snap = await getDoc(doc(firestore, 'staff_login_index', norm.indexKey));
+      if (snap.exists()) {
+        const data = snap.data() as Record<string, unknown>;
+        if (data.ambiguous === true) {
+          return {
+            status: 'ambiguous',
+            kind: norm.kind,
+            normalized: norm.value,
+            indexKey: norm.indexKey,
+          };
+        }
+        if (data.active === false) {
+          return {
+            status: 'inactive',
+            kind: norm.kind,
+            normalized: norm.value,
+            indexKey: norm.indexKey,
+          };
+        }
+        const loginEmail = normalizeStaffEmail(
+          typeof data.loginEmail === 'string' ? data.loginEmail : ''
+        );
+        const alternateEmail = normalizeStaffEmail(
+          typeof data.alternateEmail === 'string' ? data.alternateEmail : ''
+        );
+        const candidateEmails =
+          norm.kind === 'email'
+            ? Array.from(new Set([norm.value, loginEmail, alternateEmail].filter(isValidStaffEmail)))
+            : Array.from(new Set([loginEmail, alternateEmail].filter(isValidStaffEmail)));
+        if (candidateEmails.length > 0) {
+          return {
+            status: 'resolved',
+            kind: norm.kind,
+            normalized: norm.value,
+            indexKey: norm.indexKey,
+            canonicalEmail: loginEmail || candidateEmails[0],
+            alternateEmail: alternateEmail && alternateEmail !== loginEmail ? alternateEmail : '',
+            candidateEmails,
+            active: true,
+          };
+        }
+      }
+    } catch {
+      // Fallback seguro para cache local (nunca concede permissão sem validar no Firebase Auth + Firestore)
+    }
+  }
+
+  // 2. Fallback para cache local (ex.: mesmo navegador antes da primeira sincronização do índice)
+  return resolveStaffIdentifierFromRecords(
+    norm.raw,
+    loadCachedStaffProfiles(),
+    loadCachedStaffInvites()
+  );
+}
+
+/**
+ * Sincroniza de forma idempotente e não destrutiva apenas a coleção `staff_login_index`.
+ * NUNCA altera, mescla, exclui ou ativa registros de `staff_invites` ou `staff_profiles`.
+ */
+export async function syncStaffLoginIndexFromTeam(
+  invites: StaffInviteDoc[],
+  profiles: StaffProfileDoc[],
+  callerRole?: StaffRole | UserRole | null,
+  options?: { restrictToKeys?: string[] }
+): Promise<{ written: number; skipped: number }> {
+  const fbUser = auth.currentUser;
+  if (!hasFirebaseStaffSession(fbUser) || !firestore || !isGestorOrAdminRole(callerRole)) {
+    return { written: 0, skipped: 0 };
+  }
+  const callerIsAdmin = isAdminRole(callerRole);
+  const allEntries = buildStaffLoginIndexEntries(profiles, invites);
+  const restrictSet = options?.restrictToKeys
+    ? new Set(options.restrictToKeys.filter(Boolean))
+    : null;
+  const targets = restrictSet
+    ? allEntries.filter((e) => restrictSet.has(e.key))
+    : allEntries;
+
+  const adminProtectedEmails = new Set<string>(BOOTSTRAPPED_ADMIN_EMAILS);
+  for (const inv of invites) {
+    if (isAdminRole(inv.role)) {
+      for (const em of getAllStaffEmails(inv)) adminProtectedEmails.add(em);
+    }
+  }
+  for (const prof of profiles) {
+    if (isAdminRole(prof.role)) {
+      for (const em of getAllStaffEmails(prof)) adminProtectedEmails.add(em);
+    }
+  }
+
+  let written = 0;
+  let skipped = 0;
+  for (const entry of targets) {
+    if (
+      !callerIsAdmin &&
+      (adminProtectedEmails.has(entry.loginEmail) ||
+        (entry.alternateEmail && adminProtectedEmails.has(entry.alternateEmail)))
+    ) {
+      skipped += 1;
+      continue;
+    }
+    try {
+      const ref = doc(firestore, 'staff_login_index', entry.key);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        const cur = snap.data() as Record<string, unknown>;
+        const same =
+          cur.loginEmail === entry.loginEmail &&
+          String(cur.alternateEmail || '') === entry.alternateEmail &&
+          Boolean(cur.ambiguous) === entry.ambiguous &&
+          Boolean(cur.active) === entry.active;
+        if (same) {
+          skipped += 1;
+          continue;
+        }
+        await updateDoc(ref, {
+          loginEmail: entry.loginEmail,
+          alternateEmail: entry.alternateEmail,
+          ambiguous: entry.ambiguous,
+          active: entry.active,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(ref, {
+          key: entry.key,
+          kind: entry.kind,
+          loginEmail: entry.loginEmail,
+          alternateEmail: entry.alternateEmail,
+          ambiguous: entry.ambiguous,
+          active: entry.active,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      written += 1;
+    } catch {
+      skipped += 1;
+    }
+  }
+
+  return { written, skipped };
 }
 
 export function composeStaffFullName(firstName?: string, lastName?: string, fallback?: string): string {
@@ -1188,7 +1882,8 @@ export function mergeTeamWithLegacyMigration(params: {
 
 export function subscribeStaffProfiles(
   onData: (profiles: StaffProfileDoc[]) => void,
-  onError?: (err: Error) => void
+  onError?: (err: Error) => void,
+  options?: { callerRole?: string | null }
 ): () => void {
   let disposed = false;
   const cachedProfiles = loadCachedStaffProfiles();
@@ -1210,104 +1905,166 @@ export function subscribeStaffProfiles(
     };
   }
 
-  const profilesQuery = query(collection(firestore, 'staff_profiles'), limit(200));
-  const unsubProfiles = onSnapshot(
-    profilesQuery,
-    (snapshot) => {
-      const fromCache = Boolean(snapshot.metadata?.fromCache);
-      const list: StaffProfileDoc[] = [];
-      snapshot.forEach((docSnap) => {
-        list.push(decodeStaffProfileDoc(docSnap.id, docSnap.data() as Record<string, unknown>));
-      });
-
-      const prevCached = loadCachedStaffProfiles();
-      if (fromCache && list.length === 0 && prevCached.length > 0) {
-        onData(combineProfilesWithInvites(prevCached, loadCachedStaffInvites()));
-        return;
-      }
-
-      const photoCache = loadAllCachedStaffPhotosSync();
-      const hydratedList = list.map((prof) => {
-        if (sanitizeSafePhotoDataUrl(prof.photoDataUrl)) return prof;
-        const prev = prevCached.find((p) => p.uid === prof.uid);
-        if (prev && sanitizeSafePhotoDataUrl(prev.photoDataUrl)) {
-          return { ...prof, photoDataUrl: prev.photoDataUrl };
-        }
-        const hit = findCachedStaffPhoto(
-          { uid: prof.uid, email: prof.email, username: prof.username, name: prof.name },
-          photoCache
-        );
-        return hit?.photoDataUrl ? { ...prof, photoDataUrl: hit.photoDataUrl } : prof;
-      });
-
-      saveCachedStaffProfiles(hydratedList);
-      onData(combineProfilesWithInvites(hydratedList, loadCachedStaffInvites()));
-    },
-    (error) => {
-      onError?.(error instanceof Error ? error : new Error(String(error)));
-    }
-  );
-
-  // Sincroniza também /staff_invites (fotos e aliases cadastrados em Equipe Autorizada antes do 1º login)
+  let unsubProfiles: () => void = () => {};
   let unsubInvites: () => void = () => {};
-  const invitesQuery = query(collection(firestore, 'staff_invites'), limit(200));
-  unsubInvites = onSnapshot(
-    invitesQuery,
-    (snapshot) => {
-      const fromCache = Boolean(snapshot.metadata?.fromCache);
-      const invList: StaffInviteDoc[] = [];
-      snapshot.forEach((docSnap) => {
-        invList.push(decodeStaffInviteDoc(docSnap.id, docSnap.data() as Record<string, unknown>));
-      });
-      const prevInvites = loadCachedStaffInvites();
-      if (fromCache && invList.length === 0 && prevInvites.length > 0) {
-        return;
-      }
-      if (invList.length > 0 || !fromCache) {
+
+  const attachProfilesListener = () => {
+    if (disposed) return;
+    const profilesQuery = query(collection(firestore, 'staff_profiles'), limit(200));
+    unsubProfiles = onSnapshot(
+      profilesQuery,
+      (snapshot) => {
+        const fromCache = Boolean(snapshot.metadata?.fromCache);
+        const list: StaffProfileDoc[] = [];
+        snapshot.forEach((docSnap) => {
+          list.push(decodeStaffProfileDoc(docSnap.id, docSnap.data() as Record<string, unknown>));
+        });
+
+        const prevCached = loadCachedStaffProfiles();
+        if (fromCache && list.length === 0 && prevCached.length > 0) {
+          onData(combineProfilesWithInvites(prevCached, loadCachedStaffInvites()));
+          return;
+        }
+
         const photoCache = loadAllCachedStaffPhotosSync();
-        const hydratedInvites = invList.map((inv) => {
-          if (sanitizeSafePhotoDataUrl(inv.photoDataUrl)) return inv;
-          const prev = prevInvites.find(
-            (i) => normalizeStaffEmail(i.email) === normalizeStaffEmail(inv.email)
-          );
+        const hydratedList = list.map((prof) => {
+          if (sanitizeSafePhotoDataUrl(prof.photoDataUrl)) return prof;
+          const prev = prevCached.find((p) => p.uid === prof.uid);
           if (prev && sanitizeSafePhotoDataUrl(prev.photoDataUrl)) {
-            return { ...inv, photoDataUrl: prev.photoDataUrl };
+            return { ...prof, photoDataUrl: prev.photoDataUrl };
           }
           const hit = findCachedStaffPhoto(
-            { email: inv.email, username: inv.username, name: inv.name },
+            { uid: prof.uid, email: prof.email, username: prof.username, name: prof.name },
             photoCache
           );
-          return hit?.photoDataUrl ? { ...inv, photoDataUrl: hit.photoDataUrl } : inv;
+          return hit?.photoDataUrl ? { ...prof, photoDataUrl: hit.photoDataUrl } : prof;
         });
-        saveCachedStaffInvites(hydratedInvites);
-        onData(combineProfilesWithInvites(loadCachedStaffProfiles(), hydratedInvites));
+
+        saveCachedStaffProfiles(hydratedList);
+        onData(combineProfilesWithInvites(hydratedList, loadCachedStaffInvites()));
+      },
+      (error) => {
+        onError?.(error instanceof Error ? error : new Error(String(error)));
       }
-    },
-    () => {
-      // Consultores não têm list em staff_invites; busca apenas o próprio documento /staff_invites/{email}
-      const myEmail = normalizeStaffEmail(auth.currentUser?.email);
-      if (myEmail && isValidStaffEmail(myEmail)) {
-        void getDoc(doc(firestore, 'staff_invites', myEmail))
-          .then((docSnap) => {
-            if (disposed || !docSnap.exists()) return;
-            const decoded = decodeStaffInviteDoc(
-              docSnap.id,
-              docSnap.data() as Record<string, unknown>
-            );
-            const prevInvites = loadCachedStaffInvites();
-            const mergedInvites = [
-              ...prevInvites.filter((i) => normalizeStaffEmail(i.email) !== myEmail),
-              decoded,
-            ];
-            saveCachedStaffInvites(mergedInvites);
-            onData(combineProfilesWithInvites(loadCachedStaffProfiles(), mergedInvites));
-          })
-          .catch(() => {
-            // Cota 429 ou offline: preserva cache local intacto
-          });
+    );
+  };
+
+  const fetchSelfInvite = async () => {
+    const myEmail = normalizeStaffEmail(auth.currentUser?.email);
+    if (!myEmail || !isValidStaffEmail(myEmail)) return;
+    try {
+      let targetEmail = myEmail;
+      let docSnap = await getDoc(doc(firestore, 'staff_invites', myEmail));
+      if (!docSnap.exists()) {
+        const idxKey = buildStaffLoginIndexKey('email', myEmail);
+        if (isValidStaffLoginIndexKey(idxKey)) {
+          const idxSnap = await getDoc(doc(firestore, 'staff_login_index', idxKey)).catch(() => null);
+          const idxData = idxSnap?.exists() ? (idxSnap.data() as Record<string, unknown>) : null;
+          const canonEmail =
+            idxData && idxData.active === true && idxData.ambiguous !== true && typeof idxData.loginEmail === 'string'
+              ? normalizeStaffEmail(idxData.loginEmail)
+              : '';
+          if (canonEmail && isValidStaffEmail(canonEmail) && canonEmail !== myEmail) {
+            const canonSnap = await getDoc(doc(firestore, 'staff_invites', canonEmail)).catch(() => null);
+            if (canonSnap?.exists()) {
+              docSnap = canonSnap;
+              targetEmail = canonEmail;
+            }
+          }
+        }
       }
+      if (disposed || !docSnap.exists()) return;
+      const decoded = decodeStaffInviteDoc(
+        docSnap.id,
+        docSnap.data() as Record<string, unknown>
+      );
+      const prevInvites = loadCachedStaffInvites();
+      const mergedInvites = [
+        ...prevInvites.filter(
+          (i) =>
+            normalizeStaffEmail(i.email) !== myEmail &&
+            normalizeStaffEmail(i.email) !== targetEmail
+        ),
+        decoded,
+      ];
+      saveCachedStaffInvites(mergedInvites);
+      onData(combineProfilesWithInvites(loadCachedStaffProfiles(), mergedInvites));
+    } catch {
+      // Cota 429 ou offline: preserva cache local intacto
     }
-  );
+  };
+
+  const attachInvitesCollectionListener = () => {
+    if (disposed) return;
+    const invitesQuery = query(collection(firestore, 'staff_invites'), limit(200));
+    unsubInvites = onSnapshot(
+      invitesQuery,
+      (snapshot) => {
+        const fromCache = Boolean(snapshot.metadata?.fromCache);
+        const invList: StaffInviteDoc[] = [];
+        snapshot.forEach((docSnap) => {
+          invList.push(decodeStaffInviteDoc(docSnap.id, docSnap.data() as Record<string, unknown>));
+        });
+        const prevInvites = loadCachedStaffInvites();
+        if (fromCache && invList.length === 0 && prevInvites.length > 0) {
+          return;
+        }
+        if (invList.length > 0 || !fromCache) {
+          const photoCache = loadAllCachedStaffPhotosSync();
+          const hydratedInvites = invList.map((inv) => {
+            if (sanitizeSafePhotoDataUrl(inv.photoDataUrl)) return inv;
+            const prev = prevInvites.find(
+              (i) => normalizeStaffEmail(i.email) === normalizeStaffEmail(inv.email)
+            );
+            if (prev && sanitizeSafePhotoDataUrl(prev.photoDataUrl)) {
+              return { ...inv, photoDataUrl: prev.photoDataUrl };
+            }
+            const hit = findCachedStaffPhoto(
+              { email: inv.email, username: inv.username, name: inv.name },
+              photoCache
+            );
+            return hit?.photoDataUrl ? { ...inv, photoDataUrl: hit.photoDataUrl } : inv;
+          });
+          saveCachedStaffInvites(hydratedInvites);
+          onData(combineProfilesWithInvites(loadCachedStaffProfiles(), hydratedInvites));
+        }
+      },
+      () => {
+        void fetchSelfInvite();
+      }
+    );
+  };
+
+  // Garante provisionamento de /staff_profiles/{uid} e só abre listagem de /staff_invites para Gestor/Admin
+  void resolveCurrentFirebaseStaffProfile()
+    .then((resolvedProfile) => {
+      if (disposed) return;
+      if (resolvedProfile) {
+        const prevCached = loadCachedStaffProfiles();
+        const nextCached = [
+          ...prevCached.filter((p) => p.uid !== resolvedProfile.uid),
+          resolvedProfile,
+        ];
+        saveCachedStaffProfiles(nextCached);
+        onData(combineProfilesWithInvites(nextCached, loadCachedStaffInvites()));
+      }
+      attachProfilesListener();
+      const effectiveRole = resolvedProfile?.role || options?.callerRole || null;
+      if (effectiveRole && isGestorOrAdminRole(effectiveRole)) {
+        attachInvitesCollectionListener();
+      } else {
+        void fetchSelfInvite();
+      }
+    })
+    .catch(() => {
+      if (disposed) return;
+      attachProfilesListener();
+      if (options?.callerRole && isGestorOrAdminRole(options.callerRole)) {
+        attachInvitesCollectionListener();
+      } else {
+        void fetchSelfInvite();
+      }
+    });
 
   return () => {
     disposed = true;
@@ -1378,7 +2135,7 @@ export function formatFirebaseAuthErrorPtBr(
     code === 'auth/wrong-password' ||
     code === 'auth/user-not-found'
   ) {
-    return 'E-mail ou senha incorretos. Se for seu 1º acesso, clique em "1º acesso — Criar minha senha" ou use "Esqueci minha senha".';
+    return 'Usuário/e-mail ou senha incorretos. Se for seu 1º acesso, clique em "1º acesso — Criar minha senha" ou use "Esqueci minha senha" com seu e-mail cadastrado.';
   }
   if (code === 'auth/email-already-in-use') {
     return 'Este e-mail já possui conta vinculada (por exemplo via Google). Entre com Google ou clique em "Esqueci minha senha" para definir sua senha neste mesmo e-mail.';
@@ -1427,19 +2184,41 @@ export function formatFirebaseAuthErrorPtBr(
   return safeFallback;
 }
 
+let inFlightResolveStaffProfile: {
+  key: string;
+  promise: Promise<StaffProfileDoc | null>;
+} | null = null;
+
 /**
  * Resolve o perfil RBAC do usuário atualmente autenticado no Firebase Auth (Google ou E-mail/Senha).
  * - E-mails de bootstrap (com emailVerified == true) recebem role 'admin' e garantem /staff_profiles/{uid}.
- * - Demais contas (Google ou E-mail/Senha) precisam estar ativas em /staff_invites/{email} ou /staff_profiles/{uid}.
- * - Unifica vínculo por e-mail normalizado (`linkedUids` e `authProviders`) sem duplicar contas na equipe.
+ * - Demais contas (Google ou E-mail/Senha) precisam estar ativas em /staff_invites/{email} (ou canônico via /staff_login_index) ou /staff_profiles/{uid}.
+ * - Provisiona /staff_profiles/{uid} de forma idempotente no login e na restauração de sessão.
  */
 export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfileDoc | null> {
-  const fbUser = auth.currentUser;
+  const fbUser = auth?.currentUser;
   if (!hasFirebaseStaffSession(fbUser) || !fbUser) {
     return null;
   }
-
   const email = normalizeStaffEmail(fbUser.email);
+  const key = `${fbUser.uid}:${email}`;
+  if (inFlightResolveStaffProfile?.key === key) {
+    return inFlightResolveStaffProfile.promise;
+  }
+
+  const promise = resolveCurrentFirebaseStaffProfileInternal(fbUser, email).finally(() => {
+    if (inFlightResolveStaffProfile?.key === key) {
+      inFlightResolveStaffProfile = null;
+    }
+  });
+  inFlightResolveStaffProfile = { key, promise };
+  return promise;
+}
+
+async function resolveCurrentFirebaseStaffProfileInternal(
+  fbUser: FirebaseUser,
+  email: string
+): Promise<StaffProfileDoc | null> {
   const uid = fbUser.uid;
   const currentProviders = extractUserProviderIds(fbUser);
   const fallbackName = String(fbUser.displayName || email.split('@')[0] || 'Funcionário')
@@ -1504,15 +2283,36 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
 
   // 2. Consulta paralela em /staff_profiles/{uid} e /staff_invites/{email}
   const profileRef = doc(firestore, 'staff_profiles', uid);
-  const inviteRef = doc(firestore, 'staff_invites', email);
+  let effectiveInviteRef = doc(firestore, 'staff_invites', email);
 
-  const [profileSnapRes, inviteSnapRes] = await Promise.allSettled([
+  const [profileSnapRes, directInviteSnapRes] = await Promise.allSettled([
     getDoc(profileRef),
-    getDoc(inviteRef),
+    getDoc(effectiveInviteRef),
   ]);
 
   const profileSnap = profileSnapRes.status === 'fulfilled' ? profileSnapRes.value : null;
-  const inviteSnap = inviteSnapRes.status === 'fulfilled' ? inviteSnapRes.value : null;
+  let inviteSnap = directInviteSnapRes.status === 'fulfilled' ? directInviteSnapRes.value : null;
+
+  // Fallback seguro para convite canônico via staff_login_index/email:<email> quando o espelho ainda não existir
+  if ((!inviteSnap || !inviteSnap.exists()) && email) {
+    const idxKey = buildStaffLoginIndexKey('email', email);
+    if (isValidStaffLoginIndexKey(idxKey)) {
+      const idxSnap = await getDoc(doc(firestore, 'staff_login_index', idxKey)).catch(() => null);
+      const idxData = idxSnap?.exists() ? (idxSnap.data() as Record<string, unknown>) : null;
+      const canonEmail =
+        idxData && idxData.active === true && idxData.ambiguous !== true && typeof idxData.loginEmail === 'string'
+          ? normalizeStaffEmail(idxData.loginEmail)
+          : '';
+      if (canonEmail && isValidStaffEmail(canonEmail) && canonEmail !== email) {
+        const canonInviteRef = doc(firestore, 'staff_invites', canonEmail);
+        const canonSnap = await getDoc(canonInviteRef).catch(() => null);
+        if (canonSnap?.exists()) {
+          effectiveInviteRef = canonInviteRef;
+          inviteSnap = canonSnap;
+        }
+      }
+    }
+  }
 
   const profileExists = Boolean(profileSnap && profileSnap.exists());
   const profileData = profileExists ? profileSnap!.data() : null;
@@ -1537,7 +2337,7 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
       normalizeStaffEmail(inviteData.primaryEmail) !== email;
     const primaryInviteEmail = isAlias
       ? normalizeStaffEmail(inviteData.primaryEmail as string)
-      : email;
+      : normalizeStaffEmail(typeof inviteData.email === 'string' ? inviteData.email : email) || email;
     const mergedEmails = normalizeDualStaffEmails({
       email: primaryInviteEmail || String(profileData?.email || email),
       professionalEmail:
@@ -1562,15 +2362,18 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
       currentProviders
     );
 
-    const mergedFirstName = String(profileData?.firstName || inviteData.firstName || splitStaffNameParts(inviteName).firstName).trim().slice(0, 80);
-    const mergedLastName = String(profileData?.lastName || inviteData.lastName || splitStaffNameParts(inviteName).lastName).trim().slice(0, 80);
-    const mergedWhatsapp = String(profileData?.whatsapp || inviteData.whatsapp || '').trim().slice(0, 40);
-    const mergedUsername = sanitizeStaffUsername(String(profileData?.username || inviteData.username || ''));
-    const mergedPhoto = sanitizeSafePhotoDataUrl(profileData?.photoDataUrl || inviteData.photoDataUrl || '');
-    const mergedAliases = parseMicroworkAliasesInput([
-      ...(Array.isArray(inviteData.microworkAliases) ? inviteData.microworkAliases.map(String) : []),
-      ...(Array.isArray(profileData?.microworkAliases) ? profileData.microworkAliases.map(String) : []),
-    ]);
+    const mergedFirstName = String(inviteData.firstName || profileData?.firstName || splitStaffNameParts(inviteName).firstName).trim().slice(0, 80);
+    const mergedLastName = String(inviteData.lastName || profileData?.lastName || splitStaffNameParts(inviteName).lastName).trim().slice(0, 80);
+    const mergedWhatsapp = String(inviteData.whatsapp || profileData?.whatsapp || '').trim().slice(0, 40);
+    const mergedUsername = sanitizeStaffUsername(String(inviteData.username || profileData?.username || ''));
+    const mergedPhoto = sanitizeSafePhotoDataUrl(inviteData.photoDataUrl || profileData?.photoDataUrl || '');
+    const inviteAliases = parseMicroworkAliasesInput(
+      Array.isArray(inviteData.microworkAliases) ? inviteData.microworkAliases.map(String) : []
+    );
+    const profileAliases = parseMicroworkAliasesInput(
+      Array.isArray(profileData?.microworkAliases) ? profileData.microworkAliases.map(String) : []
+    );
+    const mergedAliases = inviteAliases.length > 0 ? inviteAliases : profileAliases;
     const mergedUnidades = deriveStaffUnits({
       unidades: Array.isArray(inviteData.unidades) ? inviteData.unidades : profileData?.unidades,
       unidade: inviteData.unidade ?? inviteData.unit ?? profileData?.unidade ?? profileData?.unit,
@@ -1580,15 +2383,16 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
       mergedUnidades,
       inviteData.unidade ?? inviteData.unit ?? profileData?.unidade ?? profileData?.unit
     );
+    const composedName = composeStaffFullName(mergedFirstName, mergedLastName, inviteName);
     const canonicalProfileEmail = mergedEmails.email || primaryInviteEmail || email;
 
     if (!profileExists) {
       await setDoc(profileRef, {
         uid,
-        email: email,
+        email,
         professionalEmail: mergedEmails.professionalEmail,
         secondaryEmail: mergedEmails.secondaryEmail,
-        name: composeStaffFullName(mergedFirstName, mergedLastName, inviteName),
+        name: composedName,
         firstName: mergedFirstName,
         lastName: mergedLastName,
         whatsapp: mergedWhatsapp,
@@ -1603,65 +2407,68 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
         microworkAliases: mergedAliases,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
-      }).catch(async () => {
-        // Compatibilidade caso regras publicadas ainda não incluam professionalEmail/secondaryEmail/unidade/unidades
-        await setDoc(profileRef, {
+      }).catch((err) => {
+        console.warn('[staffProfiles] Não foi possível provisionar /staff_profiles/{uid}:', {
           uid,
-          email: email,
-          name: composeStaffFullName(mergedFirstName, mergedLastName, inviteName),
-          firstName: mergedFirstName,
-          lastName: mergedLastName,
-          whatsapp: mergedWhatsapp,
-          username: mergedUsername,
-          photoDataUrl: mergedPhoto,
-          role: inviteRole,
-          active: true,
-          linkedUids: mergedLinkedUids,
-          authProviders: mergedProviders,
-          microworkAliases: mergedAliases,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
+          email,
+          code: String((err as { code?: string })?.code || ''),
         });
       });
     } else if (profileData) {
       const existingProfilePhoto = sanitizeSafePhotoDataUrl(profileData.photoDataUrl);
-      const needsPhotoBackfill = Boolean(!existingProfilePhoto && mergedPhoto);
-      const existingProfileAliases = parseMicroworkAliasesInput(
-        Array.isArray(profileData.microworkAliases) ? profileData.microworkAliases.map(String) : []
-      );
-      const needsAliasesBackfill = existingProfileAliases.length === 0 && mergedAliases.length > 0;
-      const needsUnidadeSync =
-        Boolean(inviteData.unidade || inviteData.unit) &&
-        normalizeUnitId(profileData.unidade ?? profileData.unit) !== mergedUnidade;
+      const needsPhotoSync = Boolean(mergedPhoto && mergedPhoto !== existingProfilePhoto);
+      const needsAliasesSync = mergedAliases.join('|') !== profileAliases.join('|');
+      const needsUnidadeSync = normalizeUnitId(profileData.unidade ?? profileData.unit) !== mergedUnidade;
       const existingProfileUnidades = Array.isArray(profileData.unidades)
         ? deriveStaffUnits({ unidades: profileData.unidades, preserveEmpty: true })
         : null;
       const needsUnidadesSync =
-        Array.isArray(inviteData.unidades) &&
-        (existingProfileUnidades === null ||
-          existingProfileUnidades.join('|') !== mergedUnidades.join('|'));
+        existingProfileUnidades === null ||
+        existingProfileUnidades.join('|') !== mergedUnidades.join('|');
+      const needsIdentitySync =
+        String(profileData.name || '') !== composedName ||
+        String(profileData.firstName || '') !== mergedFirstName ||
+        String(profileData.lastName || '') !== mergedLastName ||
+        String(profileData.whatsapp || '') !== mergedWhatsapp ||
+        sanitizeStaffUsername(String(profileData.username || '')) !== mergedUsername ||
+        normalizeStaffEmail(String(profileData.professionalEmail || '')) !== mergedEmails.professionalEmail ||
+        normalizeStaffEmail(String(profileData.secondaryEmail || '')) !== mergedEmails.secondaryEmail;
       const needsProfileSync =
         profileData.role !== inviteRole ||
         profileData.active !== true ||
         mergedLinkedUids.length !== toStringArray(profileData.linkedUids).length ||
         mergedProviders.length !== toStringArray(profileData.authProviders).length ||
-        needsPhotoBackfill ||
-        needsAliasesBackfill ||
+        needsPhotoSync ||
+        needsAliasesSync ||
         needsUnidadeSync ||
-        needsUnidadesSync;
+        needsUnidadesSync ||
+        needsIdentitySync;
       if (needsProfileSync) {
         const profileUpdatePayload: Record<string, unknown> = {
           role: inviteRole,
           active: true,
+          name: composedName,
+          firstName: mergedFirstName,
+          lastName: mergedLastName,
+          whatsapp: mergedWhatsapp,
+          username: mergedUsername,
+          professionalEmail: mergedEmails.professionalEmail,
+          secondaryEmail: mergedEmails.secondaryEmail,
+          microworkAliases: mergedAliases,
+          unidade: mergedUnidade,
+          unidades: mergedUnidades,
           linkedUids: mergedLinkedUids,
           authProviders: mergedProviders,
           updatedAt: serverTimestamp(),
         };
-        if (needsPhotoBackfill) profileUpdatePayload.photoDataUrl = mergedPhoto;
-        if (needsAliasesBackfill) profileUpdatePayload.microworkAliases = mergedAliases;
-        if (needsUnidadeSync) profileUpdatePayload.unidade = mergedUnidade;
-        if (needsUnidadesSync) profileUpdatePayload.unidades = mergedUnidades;
-        await updateDoc(profileRef, profileUpdatePayload).catch(() => {});
+        if (mergedPhoto) profileUpdatePayload.photoDataUrl = mergedPhoto;
+        await updateDoc(profileRef, profileUpdatePayload).catch((err) => {
+          console.warn('[staffProfiles] Falha ao sincronizar /staff_profiles/{uid} com /staff_invites:', {
+            uid,
+            email,
+            code: String((err as { code?: string })?.code || ''),
+          });
+        });
       }
     }
 
@@ -1670,7 +2477,7 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
         uid,
         email: canonicalProfileEmail,
         username: mergedUsername,
-        name: composeStaffFullName(mergedFirstName, mergedLastName, inviteName),
+        name: composedName,
         microworkAliases: mergedAliases,
         photoDataUrl: mergedPhoto,
         pendingSync: false,
@@ -1681,19 +2488,19 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
       mergedLinkedUids.length !== toStringArray(inviteData.linkedUids).length ||
       mergedProviders.length !== toStringArray(inviteData.authProviders).length;
     if (needsInviteLinkUpdate) {
-      await updateDoc(inviteRef, {
+      await updateDoc(effectiveInviteRef, {
         linkedUids: mergedLinkedUids,
         authProviders: mergedProviders,
         updatedAt: serverTimestamp(),
       }).catch(() => {});
     }
 
-    return {
+    const resolvedProfile: StaffProfileDoc = {
       uid,
       email: String(profileData?.email || canonicalProfileEmail),
       professionalEmail: mergedEmails.professionalEmail,
       secondaryEmail: mergedEmails.secondaryEmail,
-      name: composeStaffFullName(mergedFirstName, mergedLastName, inviteName),
+      name: composedName,
       firstName: mergedFirstName,
       lastName: mergedLastName,
       whatsapp: mergedWhatsapp,
@@ -1709,6 +2516,12 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
       createdAt: toIso(profileData?.createdAt),
       updatedAt: toIso(profileData?.updatedAt),
     };
+    const prevCached = loadCachedStaffProfiles();
+    saveCachedStaffProfiles([
+      ...prevCached.filter((p) => p.uid !== uid),
+      resolvedProfile,
+    ]);
+    return resolvedProfile;
   }
 
   if (profileData && profileData.active === true) {
@@ -1725,48 +2538,119 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
       }).catch(() => {});
     }
     const decoded = decodeStaffProfileDoc(uid, profileData as Record<string, unknown>);
-    return {
+    const resolvedProfile: StaffProfileDoc = {
       ...decoded,
       email: decoded.email || email,
       linkedUids: mergedLinkedUids,
       authProviders: mergedProviders,
     };
+    const prevCached = loadCachedStaffProfiles();
+    saveCachedStaffProfiles([
+      ...prevCached.filter((p) => p.uid !== uid),
+      resolvedProfile,
+    ]);
+    return resolvedProfile;
   }
 
   return null;
 }
 
 /**
- * Autentica funcionário por E-mail e Senha no Firebase Auth e valida presença ativa na Equipe Autorizada.
+ * Autentica funcionário por Usuário, E-mail profissional ou E-mail pessoal + Senha no Firebase Auth
+ * e valida presença ativa na Equipe Autorizada.
+ * - Normaliza espaços, caixa e acentos (username).
+ * - Se um identificador for ambíguo (mais de 1 cadastro distinto), bloqueia sem adivinhar.
+ * - Se o mesmo usuário tiver dois e-mails vinculados no mesmo cadastro, tenta ambos com segurança.
  */
 export async function signInWithStaffEmailPassword(
-  emailRaw?: unknown,
+  identifierRaw?: unknown,
   passwordRaw?: unknown
 ): Promise<StaffProfileDoc> {
-  const email = normalizeStaffEmail(emailRaw);
+  const norm = normalizeStaffLoginIdentifier(identifierRaw);
   const password = typeof passwordRaw === 'string' ? passwordRaw : '';
 
-  if (!email) {
-    throw new StaffAuthValidationError('Informe seu e-mail de acesso.');
+  if (norm.kind === 'empty') {
+    throw new StaffAuthValidationError(
+      'Informe seu nome de usuário, e-mail profissional ou e-mail pessoal.'
+    );
   }
-  if (!isValidStaffEmail(email)) {
-    throw new StaffAuthValidationError('Informe um e-mail válido.');
+  if (norm.kind === 'email' && !isValidStaffEmail(norm.value)) {
+    throw new StaffAuthValidationError('Informe um e-mail válido ou seu nome de usuário.');
   }
   if (!password) {
     throw new StaffAuthValidationError('Digite sua senha.');
   }
+
+  const resolution = await resolveStaffLoginIdentifier(norm.raw);
+  if (resolution.status === 'ambiguous') {
+    throw new StaffAuthValidationError(
+      'Este nome de usuário está vinculado a mais de um cadastro na Equipe Autorizada. Por segurança, entre com seu e-mail profissional ou pessoal.'
+    );
+  }
+  if (resolution.status === 'inactive') {
+    throw new StaffAuthValidationError(
+      'Este acesso está suspenso ou inativo na Equipe Autorizada. Peça ao Gestor ou Administrador para reativá-lo.'
+    );
+  }
+  if (norm.kind === 'username' && resolution.status === 'not_found') {
+    throw new StaffAuthValidationError(
+      'Nome de usuário não encontrado na Equipe Autorizada. Confira a digitação ou entre com seu e-mail profissional ou pessoal.'
+    );
+  }
+
+  const candidateEmails =
+    resolution.status === 'resolved'
+      ? resolution.candidateEmails
+      : norm.kind === 'email'
+        ? [norm.value]
+        : [];
+
+  if (candidateEmails.length === 0) {
+    throw new StaffAuthValidationError(
+      'Não foi possível localizar um e-mail válido para este usuário na Equipe Autorizada.'
+    );
+  }
+
   if (!auth) {
     throw new StaffAuthValidationError(
       'O serviço de autenticação está indisponível no momento. Recarregue a página e tente novamente.'
     );
   }
 
+  const primaryCandidate = candidateEmails[0];
+  let signedIn = false;
+  let lastAuthErr: unknown = null;
+
   try {
     await ensureAuthLocalPersistence();
-    await signInWithEmailAndPassword(auth, email, password);
+    await signInWithEmailAndPassword(auth, primaryCandidate, password);
+    signedIn = true;
   } catch (err) {
+    lastAuthErr = err;
+  }
+
+  if (!signedIn && candidateEmails.length > 1) {
+    const code = extractFirebaseAuthCode(lastAuthErr);
+    if (
+      code === 'auth/invalid-credential' ||
+      code === 'auth/wrong-password' ||
+      code === 'auth/user-not-found'
+    ) {
+      for (const altEmail of candidateEmails.slice(1)) {
+        try {
+          await signInWithEmailAndPassword(auth, altEmail, password);
+          signedIn = true;
+          break;
+        } catch (altErr) {
+          lastAuthErr = altErr;
+        }
+      }
+    }
+  }
+
+  if (!signedIn) {
     throw new StaffAuthValidationError(
-      formatFirebaseAuthErrorPtBr(err, 'Erro ao entrar com E-mail e Senha.')
+      formatFirebaseAuthErrorPtBr(lastAuthErr, 'Erro ao entrar com Usuário/E-mail e Senha.')
     );
   }
 
@@ -1774,7 +2658,7 @@ export async function signInWithStaffEmailPassword(
   if (!profile) {
     await signOut(auth).catch(() => {});
     throw new StaffAuthValidationError(
-      'Este e-mail não está ativo na Equipe Autorizada (/staff_invites). Peça ao Gestor ou Administrador para autorizá-lo.'
+      'Este acesso não está ativo na Equipe Autorizada (/staff_invites). Peça ao Gestor ou Administrador para autorizá-lo.'
     );
   }
 
@@ -1782,24 +2666,27 @@ export async function signInWithStaffEmailPassword(
 }
 
 /**
- * 1º acesso com E-mail + Senha escolhida pelo próprio funcionário:
- * - O Admin/Gestor cadastra apenas o e-mail e o perfil na Equipe Autorizada (sem senha padrão no código).
- * - O funcionário cria sua própria senha; se o e-mail não estiver autorizado/ativo, exclui imediatamente a conta recém-criada.
+ * 1º acesso com Usuário / E-mail profissional / E-mail pessoal + Senha escolhida pelo funcionário:
+ * - Quando o identificador resolve sem ambiguidade para um membro existente, cria a conta no e-mail
+ *   canônico desse cadastro (evitando criar um segundo perfil para a mesma pessoa).
+ * - Se o identificador não estiver autorizado/ativo, exclui imediatamente a conta recém-criada.
  */
 export async function activateStaffInviteWithPassword(
-  emailRaw?: unknown,
+  identifierRaw?: unknown,
   passwordRaw?: unknown,
   displayNameRaw?: unknown
 ): Promise<StaffProfileDoc> {
-  const email = normalizeStaffEmail(emailRaw);
+  const norm = normalizeStaffLoginIdentifier(identifierRaw);
   const password = typeof passwordRaw === 'string' ? passwordRaw : '';
   const displayName = typeof displayNameRaw === 'string' ? displayNameRaw.trim().slice(0, 120) : '';
 
-  if (!email) {
-    throw new StaffAuthValidationError('Informe seu e-mail de acesso.');
+  if (norm.kind === 'empty') {
+    throw new StaffAuthValidationError(
+      'Informe seu nome de usuário, e-mail profissional ou e-mail pessoal.'
+    );
   }
-  if (!isValidStaffEmail(email)) {
-    throw new StaffAuthValidationError('Informe um e-mail válido.');
+  if (norm.kind === 'email' && !isValidStaffEmail(norm.value)) {
+    throw new StaffAuthValidationError('Informe um e-mail válido ou seu nome de usuário.');
   }
   if (!password) {
     throw new StaffAuthValidationError('Crie uma senha com pelo menos 6 caracteres.');
@@ -1807,6 +2694,37 @@ export async function activateStaffInviteWithPassword(
   if (password.length < 6) {
     throw new StaffAuthValidationError('A senha deve ter pelo menos 6 caracteres.');
   }
+
+  const resolution = await resolveStaffLoginIdentifier(norm.raw);
+  if (resolution.status === 'ambiguous') {
+    throw new StaffAuthValidationError(
+      'Este nome de usuário está vinculado a mais de um cadastro na Equipe Autorizada. Por segurança, informe seu e-mail profissional ou pessoal.'
+    );
+  }
+  if (resolution.status === 'inactive') {
+    throw new StaffAuthValidationError(
+      'Este acesso está suspenso ou inativo na Equipe Autorizada. Peça ao Gestor ou Administrador para reativá-lo.'
+    );
+  }
+  if (norm.kind === 'username' && resolution.status === 'not_found') {
+    throw new StaffAuthValidationError(
+      'Nome de usuário não encontrado na Equipe Autorizada. Confira a digitação ou informe seu e-mail profissional ou pessoal.'
+    );
+  }
+
+  const email =
+    resolution.status === 'resolved'
+      ? resolution.canonicalEmail
+      : norm.kind === 'email'
+        ? norm.value
+        : '';
+
+  if (!email || !isValidStaffEmail(email)) {
+    throw new StaffAuthValidationError(
+      'Informe um e-mail válido cadastrado na Equipe Autorizada para o 1º acesso.'
+    );
+  }
+
   if (!auth) {
     throw new StaffAuthValidationError(
       'O serviço de autenticação está indisponível no momento. Recarregue a página e tente novamente.'
@@ -1843,15 +2761,21 @@ export async function activateStaffInviteWithPassword(
 
 /**
  * Envia link de redefinição de senha do Firebase Auth para o e-mail informado.
- * Também permite que quem já entrou com Google crie/redefina senha para entrar por E-mail/Senha.
+ * Por segurança, não resolve nome de usuário para envio de e-mail de reset (exige o e-mail cadastrado).
  */
 export async function sendStaffPasswordReset(emailRaw?: unknown): Promise<void> {
-  const email = normalizeStaffEmail(emailRaw);
-  if (!email) {
+  const trimmed = typeof emailRaw === 'string' ? emailRaw.trim() : '';
+  if (!trimmed) {
     throw new StaffAuthValidationError(
-      'Informe seu e-mail para receber o link de redefinição de senha.'
+      'Informe seu e-mail profissional ou pessoal para receber o link de redefinição de senha.'
     );
   }
+  if (!trimmed.includes('@') || trimmed.startsWith('@')) {
+    throw new StaffAuthValidationError(
+      'Para redefinir sua senha com segurança, informe seu e-mail profissional ou pessoal cadastrado (não o nome de usuário).'
+    );
+  }
+  const email = normalizeStaffEmail(trimmed);
   if (!isValidStaffEmail(email)) {
     throw new StaffAuthValidationError(
       'Informe um e-mail válido para receber o link de redefinição de senha.'
@@ -2018,18 +2942,96 @@ async function syncAliasInviteMirrors(params: {
   }
 }
 
+export async function repairMissingDualEmailInviteMirrors(
+  invites: StaffInviteDoc[],
+  callerRole?: StaffRole | UserRole | null
+): Promise<{ repaired: number }> {
+  const fbUser = auth.currentUser;
+  if (!hasFirebaseStaffSession(fbUser) || !fbUser || !firestore || !isGestorOrAdminRole(callerRole)) {
+    return { repaired: 0 };
+  }
+  const callerIsAdmin = isAdminRole(callerRole);
+  const existingIds = new Set(invites.map((i) => normalizeStaffEmail(i.email)).filter(Boolean));
+  let repaired = 0;
+
+  for (const inv of invites) {
+    if (!inv || inv.active !== true || inv.isAliasInvite === true) continue;
+    if (!callerIsAdmin && isAdminRole(inv.role)) continue;
+    const canonical = normalizeStaffEmail(inv.email);
+    const aliasEmail = getAllStaffEmails(inv).find((em) => em !== canonical && isValidStaffEmail(em)) || '';
+    if (!aliasEmail || existingIds.has(aliasEmail)) continue;
+
+    try {
+      const aliasRef = doc(firestore, 'staff_invites', aliasEmail);
+      const aliasSnap = await getDoc(aliasRef).catch(() => null);
+      if (aliasSnap?.exists()) {
+        existingIds.add(aliasEmail);
+        continue;
+      }
+      const resolvedUnidade = derivePrimaryUnit(inv.unidades, inv.unidade);
+      const resolvedUnidades = deriveStaffUnits({
+        unidades: inv.unidades,
+        unidade: resolvedUnidade,
+        preserveEmpty: Array.isArray(inv.unidades),
+      });
+      await setDoc(aliasRef, {
+        email: aliasEmail,
+        professionalEmail: normalizeStaffEmail(inv.professionalEmail),
+        secondaryEmail: normalizeStaffEmail(inv.secondaryEmail),
+        primaryEmail: canonical,
+        isAliasInvite: true,
+        name: inv.name,
+        firstName: inv.firstName || '',
+        lastName: inv.lastName || '',
+        whatsapp: inv.whatsapp || '',
+        username: inv.username || '',
+        photoDataUrl: inv.photoDataUrl || '',
+        microworkAliases: Array.isArray(inv.microworkAliases) ? inv.microworkAliases : [],
+        role: sanitizeRole(inv.role),
+        unidade: resolvedUnidade,
+        unidades: resolvedUnidades,
+        active: true,
+        linkedUids: Array.isArray(inv.linkedUids) ? inv.linkedUids : [],
+        authProviders: Array.isArray(inv.authProviders) ? inv.authProviders : [],
+        createdByUid: inv.createdByUid || fbUser.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      existingIds.add(aliasEmail);
+      repaired += 1;
+    } catch {
+      // Não bloqueia listagem caso haja restrição de cota ou regra específica
+    }
+  }
+
+  return { repaired };
+}
+
 async function syncMatchingProfilesForEmail(
   email: string,
   patch: StaffDetailsPatch
 ): Promise<void> {
+  const normEmail = normalizeStaffEmail(email);
+  if (!normEmail) return;
   try {
-    const q = query(collection(firestore, 'staff_profiles'), where('email', '==', email));
-    const snap = await getDocs(q);
+    const colRef = collection(firestore, 'staff_profiles');
+    const [byPrimary, byProfessional, bySecondary] = await Promise.all([
+      getDocs(query(colRef, where('email', '==', normEmail))).catch(() => null),
+      getDocs(query(colRef, where('professionalEmail', '==', normEmail))).catch(() => null),
+      getDocs(query(colRef, where('secondaryEmail', '==', normEmail))).catch(() => null),
+    ]);
+    const matchedDocs = new Map<string, (typeof byPrimary extends null ? never : NonNullable<typeof byPrimary>['docs'][number])>();
+    for (const snap of [byPrimary, byProfessional, bySecondary]) {
+      snap?.forEach((docSnap) => {
+        matchedDocs.set(docSnap.id, docSnap);
+      });
+    }
     const updates: Promise<unknown>[] = [];
-    snap.forEach((docSnap) => {
+    matchedDocs.forEach((docSnap) => {
       const data = docSnap.data();
+      const docEmail = normalizeStaffEmail(typeof data.email === 'string' ? data.email : normEmail);
       const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
-      if (!isBootstrappedAdminEmail(email) && !isAdminRole(data.role)) {
+      if (!isBootstrappedAdminEmail(normEmail) && !isBootstrappedAdminEmail(docEmail) && !isAdminRole(data.role)) {
         if (patch.role) payload.role = sanitizeRole(patch.role);
         if (typeof patch.active === 'boolean') payload.active = patch.active;
       }
@@ -2390,6 +3392,21 @@ export async function upsertStaffInvite(input: {
       });
     }
     removeOfflineMutation(`staff_invite:${email}`);
+    const indexKeysToSync = [
+      ...(username ? [buildStaffLoginIndexKey('username', username)] : []),
+      ...(previousInvite?.username
+        ? [buildStaffLoginIndexKey('username', sanitizeStaffUsername(previousInvite.username))]
+        : []),
+      ...Array.from(new Set([...prevEmails, ...getAllStaffEmails(nextInvite)])).map((em) =>
+        buildStaffLoginIndexKey('email', em)
+      ),
+    ];
+    void syncStaffLoginIndexFromTeam(
+      loadCachedStaffInvites(),
+      loadCachedStaffProfiles(),
+      input.callerRole,
+      { restrictToKeys: indexKeysToSync }
+    ).catch(() => {});
     return {
       invite: nextInvite,
       synced: true,

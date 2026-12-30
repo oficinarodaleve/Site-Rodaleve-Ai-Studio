@@ -339,7 +339,7 @@ test('Página de login usa visual dark glass Rodaleve, foco visível, reduced-mo
   );
   assert.match(loginSrc, /login-glass-bg/);
   assert.match(loginSrc, /login-glass-card/);
-  assert.match(loginSrc, /autoComplete="email"/);
+  assert.match(loginSrc, /autoComplete=\{emailAuthMode === 'reset' \? 'email' : 'username'\}/);
   assert.match(loginSrc, /autoComplete=\{emailAuthMode === 'first_access' \? 'new-password' : 'current-password'\}/);
   assert.match(loginSrc, /aria-label="Mostrar ou ocultar senha"/);
   assert.match(loginSrc, /role="alert"/);

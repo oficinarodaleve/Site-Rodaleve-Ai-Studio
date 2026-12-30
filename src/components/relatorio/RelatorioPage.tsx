@@ -70,6 +70,7 @@ import { auth } from "../../lib/firebase";
 import {
   findMatchingStaffProfile,
   hasFirebaseStaffSession,
+  resolveCurrentFirebaseStaffProfile,
   subscribeStaffProfiles,
 } from "../../lib/staffProfiles";
 import { subscribeTecnicoPhotos } from "../../lib/tecnicoPhotos";
@@ -404,6 +405,9 @@ export function RelatorioPage({
   const [firebaseSignedIn, setFirebaseSignedIn] = useState<boolean>(() =>
     hasFirebaseStaffSession(auth.currentUser)
   );
+  const [staffProfileReady, setStaffProfileReady] = useState<boolean>(
+    () => !hasFirebaseStaffSession(auth.currentUser)
+  );
   const [dataSource, setDataSource] = useState<"import" | "api">("import");
   const [importState, setImportState] = useState<TabImportState>(() =>
     createEmptyTabImportState("relatorio")
@@ -661,66 +665,116 @@ export function RelatorioPage({
     };
   }, [activeUnitLabel, executarSync, isMecanico, seoConfig]);
 
-  // 2. Listener de Firebase Auth (isolado)
+  // 2. Listener de Firebase Auth + provisionamento idempotente de /staff_profiles/{uid}
   useEffect(() => {
     if (!auth) return;
+    let active = true;
+    const syncFirebaseProfile = async () => {
+      try {
+        const profile = await resolveCurrentFirebaseStaffProfile();
+        if (!active) return;
+        if (profile) {
+          setEffectiveAuthUser((prev) => ({
+            id: prev?.id || 0,
+            email: profile.email || prev?.email || "",
+            professionalEmail: profile.professionalEmail || prev?.professionalEmail || "",
+            secondaryEmail: profile.secondaryEmail || prev?.secondaryEmail || "",
+            username: profile.username || prev?.username || "",
+            name: profile.name || prev?.name || profile.email,
+            role: profile.role || prev?.role || "consultant",
+            unidade: profile.unidade ?? prev?.unidade,
+            unidades: profile.unidades ?? prev?.unidades,
+            microworkAliases: profile.microworkAliases ?? prev?.microworkAliases,
+            avatar_url: auth.currentUser?.photoURL || prev?.avatar_url || "",
+          }));
+        }
+      } catch {
+        // Falha transitória não bloqueia fallback local
+      } finally {
+        if (active) setStaffProfileReady(true);
+      }
+    };
+
+    if (hasFirebaseStaffSession(auth.currentUser)) {
+      setStaffProfileReady(false);
+      void syncFirebaseProfile();
+    } else {
+      setStaffProfileReady(true);
+    }
+
     const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
-      setFirebaseSignedIn(hasFirebaseStaffSession(fbUser));
+      const signed = hasFirebaseStaffSession(fbUser);
+      setFirebaseSignedIn(signed);
+      if (signed && fbUser) {
+        setStaffProfileReady(false);
+        void syncFirebaseProfile();
+      } else {
+        setStaffProfileReady(true);
+      }
     });
-    return () => unsubAuth();
+    return () => {
+      active = false;
+      unsubAuth();
+    };
   }, []);
 
   // Hidrata cache local de fotos e mantém aliases/fotos reais da Equipe/Microwork e técnicos (somente leitura por nome)
   useEffect(() => {
     void loadAllCachedStaffPhotos().catch(() => undefined);
-    if (!firebaseSignedIn) return;
+    if (!firebaseSignedIn || !staffProfileReady) return;
     const unsubTecPhotos = subscribeTecnicoPhotos(() => undefined);
-    const unsubProfiles = subscribeStaffProfiles((profiles) => {
-      syncStaffTeamPhotosToCacheSync(profiles);
-      if (!effectiveAuthUser) return;
-      const myMatch = findMatchingStaffProfile(profiles, {
-        uid: auth.currentUser?.uid || undefined,
-        email: auth.currentUser?.email || effectiveAuthUser.email,
-        username: effectiveAuthUser.username,
-        name: effectiveAuthUser.name,
-      });
-      if (!myMatch) return;
-      const nextAliases = Array.isArray(myMatch.microworkAliases)
-        ? myMatch.microworkAliases
-        : [];
-      const prevAliases = Array.isArray(effectiveAuthUser.microworkAliases)
-        ? effectiveAuthUser.microworkAliases
-        : [];
-      const nextUnitsKey = Array.isArray(myMatch.unidades) ? myMatch.unidades.join("|") : "";
-      const prevUnitsKey = Array.isArray(effectiveAuthUser.unidades)
-        ? effectiveAuthUser.unidades.join("|")
-        : "";
-      if (
-        nextAliases.join("|") !== prevAliases.join("|") ||
-        (myMatch.name && myMatch.name !== effectiveAuthUser.name) ||
-        (myMatch.unidade && myMatch.unidade !== effectiveAuthUser.unidade) ||
-        (Array.isArray(myMatch.unidades) && nextUnitsKey !== prevUnitsKey)
-      ) {
-        setEffectiveAuthUser((prev) =>
-          prev
-            ? {
-                ...prev,
-                name: myMatch.name || prev.name,
-                microworkAliases: nextAliases,
-                unidade: myMatch.unidade || prev.unidade,
-                unidades: Array.isArray(myMatch.unidades) ? myMatch.unidades : prev.unidades,
-              }
-            : prev
-        );
-      }
-    });
+    const unsubProfiles = subscribeStaffProfiles(
+      (profiles) => {
+        syncStaffTeamPhotosToCacheSync(profiles);
+        if (!effectiveAuthUser) return;
+        const myMatch = findMatchingStaffProfile(profiles, {
+          uid: auth.currentUser?.uid || undefined,
+          email: auth.currentUser?.email || effectiveAuthUser.email,
+          username: effectiveAuthUser.username,
+          name: effectiveAuthUser.name,
+        });
+        if (!myMatch) return;
+        const nextAliases = Array.isArray(myMatch.microworkAliases)
+          ? myMatch.microworkAliases
+          : [];
+        const prevAliases = Array.isArray(effectiveAuthUser.microworkAliases)
+          ? effectiveAuthUser.microworkAliases
+          : [];
+        const nextUnitsKey = Array.isArray(myMatch.unidades) ? myMatch.unidades.join("|") : "";
+        const prevUnitsKey = Array.isArray(effectiveAuthUser.unidades)
+          ? effectiveAuthUser.unidades.join("|")
+          : "";
+        if (
+          nextAliases.join("|") !== prevAliases.join("|") ||
+          (myMatch.name && myMatch.name !== effectiveAuthUser.name) ||
+          (myMatch.unidade && myMatch.unidade !== effectiveAuthUser.unidade) ||
+          (Array.isArray(myMatch.unidades) && nextUnitsKey !== prevUnitsKey)
+        ) {
+          setEffectiveAuthUser((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  name: myMatch.name || prev.name,
+                  microworkAliases: nextAliases,
+                  unidade: myMatch.unidade || prev.unidade,
+                  unidades: Array.isArray(myMatch.unidades) ? myMatch.unidades : prev.unidades,
+                }
+              : prev
+          );
+        }
+      },
+      undefined,
+      { callerRole: effectiveAuthUser?.role }
+    );
     return () => {
       unsubProfiles();
       unsubTecPhotos();
     };
   }, [
     firebaseSignedIn,
+    staffProfileReady,
     effectiveAuthUser?.email,
+    effectiveAuthUser?.role,
     effectiveAuthUser?.username,
     effectiveAuthUser?.unidade,
     effectiveAuthUser?.unidades,
@@ -733,8 +787,8 @@ export function RelatorioPage({
   const authUserRole = effectiveAuthUser?.role;
 
   useEffect(() => {
-    if (!firebaseSignedIn) {
-      setHistoryRequests([]);
+    if (!firebaseSignedIn || !staffProfileReady) {
+      if (!firebaseSignedIn) setHistoryRequests([]);
       return;
     }
     return subscribeHistoryAccessRequests({
@@ -746,7 +800,7 @@ export function RelatorioPage({
         setHistoryRequests(list);
       },
     });
-  }, [authUserId, canManageImport, firebaseSignedIn]);
+  }, [authUserId, canManageImport, firebaseSignedIn, staffProfileReady]);
 
   // Limpa filtros, caches em memória e estado de tela ao alternar unidade
   useEffect(() => {
@@ -770,6 +824,12 @@ export function RelatorioPage({
   useEffect(() => {
     let cancelled = false;
     const targetUnit = effectiveUnit;
+
+    if (firebaseSignedIn && !staffProfileReady) {
+      return () => {
+        cancelled = true;
+      };
+    }
 
     const loadCloudRelatorio = async () => {
       // Migração automática de cache legado roda EXCLUSIVAMENTE para Vitória da Conquista
@@ -831,7 +891,9 @@ export function RelatorioPage({
     canManageImport,
     effectiveAuthUser?.unidade,
     effectiveAuthUser?.unidades,
+    effectiveUnit,
     firebaseSignedIn,
+    staffProfileReady,
     sixMonthWindow.minDate,
   ]);
 
@@ -853,6 +915,9 @@ export function RelatorioPage({
         if (!cancelled) setProductHydrated(true);
         return;
       }
+      if (!staffProfileReady) {
+        return;
+      }
 
       try {
         const remoteAll = await loadAllSharedProductStates(targetUnit);
@@ -869,7 +934,7 @@ export function RelatorioPage({
     return () => {
       cancelled = true;
     };
-  }, [effectiveUnit, firebaseSignedIn]);
+  }, [effectiveUnit, firebaseSignedIn, staffProfileReady]);
 
   const handleProductCategoryStateChange = useCallback(
     (category: ProductSaleCategoryKey, next: ProductSalesCategoryState) => {
