@@ -86,10 +86,17 @@ import {
   filterRowsByConsultantScope,
   resolveLockedConsultantLabel,
 } from "../../utils/consultantScope";
+import {
+  DEFAULT_UNIT_ID,
+  getUnitLabel,
+  normalizeUnitId,
+  type UnitId,
+} from "../../utils/units";
 
 export type { OrdemServico, StatusOS };
 
 export interface BoxPageProps {
+  unit?: UnitId;
   logoUrl?: string;
   authUser?: AdminUser | null;
   seoConfig?: PanelPageSeoConfig | null;
@@ -497,6 +504,7 @@ function getColumnSearchText(
 }
 
 export function BoxPage({
+  unit,
   logoUrl,
   authUser,
   seoConfig,
@@ -508,6 +516,10 @@ export function BoxPage({
   useEffect(() => {
     setEffectiveAuthUser(authUser ?? null);
   }, [authUser]);
+
+  const resolvedUnit = normalizeUnitId(unit);
+  const activeUnitLabel = getUnitLabel(resolvedUnit);
+  const previousBoxUnitRef = useRef<UnitId>(resolvedUnit);
 
   const hideGestorNav =
     effectiveAuthUser?.role === "consultant" || effectiveAuthUser?.role === "gestor";
@@ -1057,21 +1069,42 @@ export function BoxPage({
   }, [authUserId, canManageImport, firebaseSignedIn]);
 
   useEffect(() => {
+    if (previousBoxUnitRef.current === resolvedUnit) return;
+    previousBoxUnitRef.current = resolvedUnit;
+    setImportState(createEmptyTabImportState("box"));
+    setImportHydrated(false);
+    setUltimaAtualizacao("");
+    setFiltroConsultores([]);
+    setFiltroTecnico("TODOS");
+    setFiltroTipo("TODOS");
+    setFiltroStatus("TODOS");
+  }, [resolvedUnit]);
+
+  useEffect(() => {
     let cancelled = false;
+    const targetUnit = resolvedUnit;
 
     const loadCloudBox = async () => {
-      if (firebaseSignedIn && canManageImport) {
-        await migrateLocalImportsToFirestore("box", {
-          uid: auth.currentUser?.uid || authUserId,
-          name: authUserName,
-          email: authUserEmail,
-          role: authUserRole,
-        });
+      // Migração automática de cache legado roda apenas para Vitória da Conquista
+      if (firebaseSignedIn && canManageImport && targetUnit === DEFAULT_UNIT_ID) {
+        await migrateLocalImportsToFirestore(
+          "box",
+          {
+            uid: auth.currentUser?.uid || authUserId,
+            name: authUserName,
+            email: authUserEmail,
+            role: authUserRole,
+            unidade: effectiveAuthUser?.unidade,
+          },
+          undefined,
+          targetUnit
+        );
       }
       if (cancelled) return;
       try {
         const loaded = await loadSharedTabImportState("box", {
           windowMinDate: sixMonthWindow.minDate,
+          unit: targetUnit,
         });
         if (cancelled) return;
         setImportState(loaded);
@@ -1127,7 +1160,7 @@ export function BoxPage({
           }
         }
       },
-      { windowMinDate: sixMonthWindow.minDate }
+      { windowMinDate: sixMonthWindow.minDate, unit: targetUnit }
     );
 
     return () => {
@@ -1140,7 +1173,9 @@ export function BoxPage({
     authUserName,
     authUserRole,
     canManageImport,
+    effectiveAuthUser?.unidade,
     firebaseSignedIn,
+    resolvedUnit,
     sixMonthWindow.minDate,
   ]);
 
@@ -1213,6 +1248,7 @@ export function BoxPage({
     void loadSharedTabImportState("box", {
       windowMinDate: coveringApprovedBox.periodStart,
       windowMaxDate: coveringApprovedBox.periodEnd,
+      unit: resolvedUnit,
     }).then((loaded) => {
       if (cancelled || loaded.rows.length === 0) return;
       setImportState(loaded);
@@ -1221,7 +1257,7 @@ export function BoxPage({
     return () => {
       cancelled = true;
     };
-  }, [coveringApprovedBox, firebaseSignedIn]);
+  }, [coveringApprovedBox, firebaseSignedIn, resolvedUnit]);
 
   const ordensComStatusDinamico = useMemo(() => {
     const refNowMs = dynamicClockBucket * 30_000 + 15_000;
@@ -1966,6 +2002,7 @@ export function BoxPage({
 
         <LocalExcelImportSection
           tabKey="box"
+          unit={resolvedUnit}
           variant="slate"
           externalState={importState}
           externalHydrated={importHydrated}
@@ -1978,6 +2015,7 @@ export function BoxPage({
           onGoogleLoginSuccess={() => {
             void loadSharedTabImportState("box", {
               windowMinDate: sixMonthWindow.minDate,
+              unit: resolvedUnit,
             }).then((loaded) => {
               if (!mountedRef.current) return;
               setImportState(loaded);
@@ -1991,6 +2029,7 @@ export function BoxPage({
                   name: effectiveAuthUser.name,
                   email: effectiveAuthUser.email,
                   role: effectiveAuthUser.role,
+                  unidade: effectiveAuthUser.unidade,
                 }
               : undefined
           }
@@ -2025,6 +2064,7 @@ export function BoxPage({
               void loadSharedTabImportState("box", {
                 windowMinDate: start,
                 windowMaxDate: end,
+                unit: resolvedUnit,
               }).then((loaded) => {
                 if (!mountedRef.current) return;
                 setImportState(loaded);
@@ -2035,9 +2075,9 @@ export function BoxPage({
         )}
 
         <PremiumDashboardSummary
-          eyebrow="Box · Oficina"
-          title="Resumo do Box"
-          subtitle="O.S. em acompanhamento, pendências e valor aberto no período selecionado."
+          eyebrow={`Box · Oficina · ${activeUnitLabel}`}
+          title={`Resumo do Box — ${activeUnitLabel}`}
+          subtitle={`O.S. em acompanhamento, pendências e valor aberto em ${activeUnitLabel} no período selecionado.`}
           periodLabel={activePeriodLabel}
           cards={[
             { label: "O.S. em acompanhamento", value: kpis.total, detail: "ordens no período", tone: "sky" },

@@ -211,14 +211,14 @@ test('server middleware, routes, and firestore.rules restrict mecanico to read-o
   const viewerBlock = rulesSrc.match(/function isReportViewer\(\) \{[\s\S]*?\}/)?.[0] || '';
   assert.ok(viewerBlock && viewerBlock.includes("'mecanico'"), 'isReportViewer must include mecanico');
 
-  // internal_imports allows get only for relatorio/osAberto for mecanico, list stays isAuthorizedStaff
-  assert.match(rulesSrc, /isReportViewer\(\) && tabKey in \['relatorio', 'osAberto'\]/);
+  // internal_imports allows get only for relatorio/osAberto for mecanico (unit-scoped), list stays isGestorOrAdmin
+  assert.match(rulesSrc, /isReportViewer\(\) && importDocBaseTab\(docId\) in \['relatorio', 'osAberto'\]/);
   assert.match(
     rulesSrc,
-    /match \/internal_imports\/\{tabKey\} \{[\s\S]*?allow list: if isAuthorizedStaff\(\);/
+    /match \/internal_imports\/\{docId\} \{[\s\S]*?allow list: if isGestorOrAdmin\(\);/
   );
-  // Writes remain restricted to isAuthorizedStaff / isGestorOrAdmin
-  assert.match(rulesSrc, /match \/relatorio_product_imports\/\{categoryKey\} \{[\s\S]*?allow create, update: if isAuthorizedStaff\(\)/);
+  // Writes remain restricted to canWriteUnit (isGestorOrAdmin / isAuthorizedStaff of same unit) / isGestorOrAdmin
+  assert.match(rulesSrc, /match \/relatorio_product_imports\/\{docId\} \{[\s\S]*?allow create, update: if isValidProductDocId\(docId\)[\s\S]*?canWriteUnit\(importDocUnit\(docId\)\)/);
   assert.match(rulesSrc, /match \/internal_config\/\{configId\} \{[\s\S]*?allow create, update: if isGestorOrAdmin\(\)/);
   assert.match(rulesSrc, /match \/internal_tecnico_photos\/\{photoId\} \{[\s\S]*?allow create, update: if isGestorOrAdmin\(\)/);
 });

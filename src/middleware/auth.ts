@@ -12,6 +12,7 @@ import {
 import { findConsultantByUsername } from '../server/seguradoras.ts';
 
 import { splitFullName } from '../utils/seguradoras.ts';
+import type { UnitId } from '../utils/units.ts';
 
 export interface AuthRequest extends Request {
   user?: DecodedIdToken;
@@ -21,6 +22,7 @@ export interface AuthRequest extends Request {
     email: string;
     name: string;
     role: string;
+    unidade?: UnitId;
     username?: string;
     first_name?: string;
     last_name?: string;

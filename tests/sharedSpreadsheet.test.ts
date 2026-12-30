@@ -689,7 +689,7 @@ test('SEO & robots.txt: garante Disallow para /gestor, /login, /box, /relatorio,
 
 test('Segurança e rotas internas: Firestore rules RBAC, checklists de Seguradoras, server headers e App guard', () => {
   const rules = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
-  assert.match(rules, /match \/internal_imports\/\{tabKey\}/);
+  assert.match(rules, /match \/internal_imports\/\{docId\}/);
   assert.match(rules, /match \/internal_config\/\{configId\}/);
   assert.match(rules, /match \/staff_profiles\/\{uid\}/);
   assert.match(rules, /match \/staff_invites\/\{emailId\}/);
@@ -824,7 +824,7 @@ test('Regras Firestore e validação de equipe: Gestor autorizado sem promoção
   const rules = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
   // Listagem sem filtro resource.data.* nas coleções internas (previne HTTP 403 no listener/query)
   assert.match(rules, /match \/seguradoras_checklists\/\{checklistId\}[\s\S]*?allow list:\s*if isAuthorizedStaff\(\);/);
-  assert.match(rules, /match \/internal_imports\/\{tabKey\}[\s\S]*?allow list:\s*if isAuthorizedStaff\(\);/);
+  assert.match(rules, /match \/internal_imports\/\{docId\}[\s\S]*?allow list:\s*if isGestorOrAdmin\(\);/);
   // Gestor gerencia convites/perfis sem poder criar/editar Admin ou Superadmin
   assert.match(rules, /isGestorOrAdmin\(\)[\s\S]*?incoming\(\)\.role in \['gestor', 'consultant', 'mecanico'\]/);
   assert.match(rules, /isGestorOrAdmin\(\)[\s\S]*?!\(existing\(\)\.role in \['admin', 'superadmin'\]\)/);

@@ -1,3 +1,5 @@
+import type { UnitId } from './utils/units';
+
 export const STANDARD_PART_UNITS = [
   'UN',
   'ML',
@@ -596,6 +598,7 @@ export interface AdminUser {
   whatsapp?: string;
   avatar_url?: string;
   microworkAliases?: string[];
+  unidade?: UnitId;
 }
 
 export interface ConsultantProfile {
@@ -610,6 +613,7 @@ export interface ConsultantProfile {
   department?: string;
   microworkAliases?: string[];
   role?: 'consultant' | 'gestor';
+  unidade?: UnitId;
   active: boolean;
   must_change_password?: boolean;
   last_login_at?: string;

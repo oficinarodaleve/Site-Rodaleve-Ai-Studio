@@ -24,8 +24,10 @@ import { TabSeguradoras } from '../admin/TabSeguradoras';
 import { StaffProfileModal } from './StaffProfileModal';
 import { useBrandLogo } from '../../utils/brandLogo';
 import InternalThemeToggle from '../internal/InternalThemeToggle';
+import type { UnitId } from '../../utils/units';
 
 export interface SeguradorasPageProps {
+  unit?: UnitId;
   user: AdminUser;
   logoUrl?: string;
   seoConfig?: PanelPageSeoConfig | null;
@@ -54,6 +56,7 @@ function resolveSafeLogoSrc(rawUrl?: string): string {
 }
 
 export function SeguradorasPage({
+  unit,
   user,
   logoUrl,
   seoConfig,
@@ -307,6 +310,7 @@ export function SeguradorasPage({
 
       <main className="relative z-10 mx-auto w-full max-w-none lg:max-w-[1680px] px-2 py-3 sm:px-6 sm:py-6 min-w-0">
         <TabSeguradoras
+          unit={unit}
           user={user}
           logoUrl={logoUrl}
           models={models}

@@ -28,6 +28,13 @@ import {
   sanitizeProductImportHistory,
 } from './relatorioProductSales.ts';
 import { formatFirestoreErrorDetails, withTimeout } from './sharedSpreadsheetStore.ts';
+import {
+  getLocalProductStorageKey,
+  normalizeUnitId,
+  resolveEffectiveUnit,
+  resolveProductDocId,
+  type UnitId,
+} from './units.ts';
 
 const DB_NAME = 'rodaleve_product_sales_v1';
 const DB_VERSION = 1;
@@ -37,13 +44,14 @@ const COLLECTION_NAME = 'relatorio_product_imports';
 const READ_TIMEOUT_MS = 18_000;
 const WRITE_TIMEOUT_MS = 35_000;
 
-const memoryCache = new Map<ProductSaleCategoryKey, ProductSalesCategoryState>();
+const memoryCache = new Map<string, ProductSalesCategoryState>();
 
 export interface ProductImportUserContext {
   uid?: string | null;
   name?: string | null;
   email?: string | null;
   role?: string | null;
+  unidade?: UnitId | null;
 }
 
 export interface SaveProductImportResult {
@@ -97,10 +105,13 @@ function toIsoTimestamp(value: unknown, fallback: string | null = null): string 
 }
 
 export async function loadLocalProductCategoryState(
-  category: ProductSaleCategoryKey
+  category: ProductSaleCategoryKey,
+  unit?: UnitId
 ): Promise<ProductSalesCategoryState> {
+  const storageKey = getLocalProductStorageKey(category, unit);
   if (typeof window === 'undefined') {
-    return memoryCache.get(category) || createEmptyProductCategoryState(category);
+    const hit = memoryCache.get(storageKey);
+    return hit ? { ...hit, category } : createEmptyProductCategoryState(category);
   }
 
   if (isIndexedDbAvailable()) {
@@ -109,14 +120,15 @@ export async function loadLocalProductCategoryState(
       const result = await new Promise<ProductSalesCategoryState | undefined>((resolve, reject) => {
         const tx = db.transaction(STORE_NAME, 'readonly');
         const store = tx.objectStore(STORE_NAME);
-        const req = store.get(category);
+        const req = store.get(storageKey);
         req.onsuccess = () => resolve(req.result as ProductSalesCategoryState | undefined);
         req.onerror = () => reject(req.error);
       });
       db.close();
       if (result && Array.isArray(result.records)) {
-        memoryCache.set(category, result);
-        return result;
+        const normalized: ProductSalesCategoryState = { ...result, category };
+        memoryCache.set(storageKey, normalized);
+        return normalized;
       }
     } catch {
       // fallback localStorage
@@ -124,7 +136,7 @@ export async function loadLocalProductCategoryState(
   }
 
   try {
-    const raw = window.localStorage?.getItem(`${LOCAL_STORAGE_PREFIX}${category}`);
+    const raw = window.localStorage?.getItem(`${LOCAL_STORAGE_PREFIX}${storageKey}`);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<ProductSalesCategoryState>;
       if (parsed && Array.isArray(parsed.records)) {
@@ -133,7 +145,7 @@ export async function loadLocalProductCategoryState(
           ...parsed,
           category,
         };
-        memoryCache.set(category, state);
+        memoryCache.set(storageKey, state);
         return state;
       }
     }
@@ -141,18 +153,27 @@ export async function loadLocalProductCategoryState(
     // fallback memória
   }
 
-  return memoryCache.get(category) || createEmptyProductCategoryState(category);
+  const fromMem = memoryCache.get(storageKey);
+  return fromMem ? { ...fromMem, category } : createEmptyProductCategoryState(category);
 }
 
 export async function saveLocalProductCategoryState(
-  state: ProductSalesCategoryState
+  state: ProductSalesCategoryState,
+  unit?: UnitId
 ): Promise<void> {
+  const resolvedUnit = normalizeUnitId(unit);
+  const storageKey = getLocalProductStorageKey(state.category, resolvedUnit);
   const safeState: ProductSalesCategoryState = {
     ...state,
     category: state.category,
     updatedAt: state.updatedAt || new Date().toISOString(),
   };
-  memoryCache.set(state.category, safeState);
+  const dbRecord = {
+    ...safeState,
+    category: storageKey,
+    unit: resolvedUnit,
+  };
+  memoryCache.set(storageKey, safeState);
 
   if (typeof window === 'undefined') return;
 
@@ -162,7 +183,7 @@ export async function saveLocalProductCategoryState(
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(STORE_NAME, 'readwrite');
         const store = tx.objectStore(STORE_NAME);
-        const req = store.put(safeState);
+        const req = store.put(dbRecord);
         req.onsuccess = () => resolve();
         req.onerror = () => reject(req.error);
       });
@@ -174,16 +195,18 @@ export async function saveLocalProductCategoryState(
   }
 
   try {
-    window.localStorage?.setItem(`${LOCAL_STORAGE_PREFIX}${state.category}`, JSON.stringify(safeState));
+    window.localStorage?.setItem(`${LOCAL_STORAGE_PREFIX}${storageKey}`, JSON.stringify(safeState));
   } catch {
     // cache em memória preservado
   }
 }
 
 export async function clearLocalProductCategoryState(
-  category: ProductSaleCategoryKey
+  category: ProductSaleCategoryKey,
+  unit?: UnitId
 ): Promise<void> {
-  memoryCache.delete(category);
+  const storageKey = getLocalProductStorageKey(category, unit);
+  memoryCache.delete(storageKey);
   if (typeof window === 'undefined') return;
 
   if (isIndexedDbAvailable()) {
@@ -192,7 +215,7 @@ export async function clearLocalProductCategoryState(
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(STORE_NAME, 'readwrite');
         const store = tx.objectStore(STORE_NAME);
-        const req = store.delete(category);
+        const req = store.delete(storageKey);
         req.onsuccess = () => resolve();
         req.onerror = () => reject(req.error);
       });
@@ -203,28 +226,31 @@ export async function clearLocalProductCategoryState(
   }
 
   try {
-    window.localStorage?.removeItem(`${LOCAL_STORAGE_PREFIX}${category}`);
+    window.localStorage?.removeItem(`${LOCAL_STORAGE_PREFIX}${storageKey}`);
   } catch {
     // ignore
   }
 }
 
-export async function loadAllLocalProductStates(): Promise<
-  Record<ProductSaleCategoryKey, ProductSalesCategoryState>
-> {
+export async function loadAllLocalProductStates(
+  unit?: UnitId
+): Promise<Record<ProductSaleCategoryKey, ProductSalesCategoryState>> {
   const result = createEmptyAllProductStates();
   await Promise.all(
     PRODUCT_SALE_CATEGORY_KEYS.map(async (key) => {
-      result[key] = await loadLocalProductCategoryState(key);
+      result[key] = await loadLocalProductCategoryState(key, unit);
     })
   );
   return result;
 }
 
 export async function loadSharedProductCategoryState(
-  category: ProductSaleCategoryKey
+  category: ProductSaleCategoryKey,
+  unit?: UnitId
 ): Promise<ProductSalesCategoryState> {
-  const local = await loadLocalProductCategoryState(category);
+  const resolvedUnit = normalizeUnitId(unit);
+  const docId = resolveProductDocId(category, resolvedUnit);
+  const local = await loadLocalProductCategoryState(category, resolvedUnit);
 
   if (!hasFirebaseStaffSession(auth.currentUser)) {
     return {
@@ -234,11 +260,11 @@ export async function loadSharedProductCategoryState(
   }
 
   try {
-    const metaRef = doc(firestore, COLLECTION_NAME, category);
+    const metaRef = doc(firestore, COLLECTION_NAME, docId);
     const metaSnap = await withTimeout(
       getDoc(metaRef),
       READ_TIMEOUT_MS,
-      `leitura de metadados de produtos (${category})`
+      `leitura de metadados de produtos (${docId})`
     );
 
     if (!metaSnap.exists()) {
@@ -274,7 +300,7 @@ export async function loadSharedProductCategoryState(
         cloudSyncStatus: 'synced' as const,
         lastSuccessfulSyncAt: nowIso,
       };
-      await saveLocalProductCategoryState(empty);
+      await saveLocalProductCategoryState(empty, resolvedUnit);
       return empty;
     }
 
@@ -302,14 +328,14 @@ export async function loadSharedProductCategoryState(
         staleCacheReason: null,
         lastSuccessfulSyncAt: nowIso,
       };
-      await saveLocalProductCategoryState(refreshed);
+      await saveLocalProductCategoryState(refreshed, resolvedUnit);
       return refreshed;
     }
 
     const chunksSnap = await withTimeout(
-      getDocs(collection(firestore, COLLECTION_NAME, category, 'chunks')),
+      getDocs(collection(firestore, COLLECTION_NAME, docId, 'chunks')),
       READ_TIMEOUT_MS,
-      `download de chunks de produtos (${category})`
+      `download de chunks de produtos (${docId})`
     );
 
     const cloudRecords: ProductSaleRecord[] = [];
@@ -358,7 +384,7 @@ export async function loadSharedProductCategoryState(
       lastSuccessfulSyncAt: nowIso,
     };
 
-    await saveLocalProductCategoryState(hydrated);
+    await saveLocalProductCategoryState(hydrated, resolvedUnit);
     return hydrated;
   } catch (err) {
     const details = formatFirestoreErrorDetails(err, 'leitura');
@@ -366,6 +392,8 @@ export async function loadSharedProductCategoryState(
     const status = mapFirestoreErrorCodeToHttpStatus(code);
     console.warn('[relatorioProductSalesStore] Falha ao ler Firestore (cache preservado):', {
       category,
+      unit: resolvedUnit,
+      docId,
       code,
       status,
       message: details.message,
@@ -381,13 +409,13 @@ export async function loadSharedProductCategoryState(
   }
 }
 
-export async function loadAllSharedProductStates(): Promise<
-  Record<ProductSaleCategoryKey, ProductSalesCategoryState>
-> {
+export async function loadAllSharedProductStates(
+  unit?: UnitId
+): Promise<Record<ProductSaleCategoryKey, ProductSalesCategoryState>> {
   const result = createEmptyAllProductStates();
   await Promise.all(
     PRODUCT_SALE_CATEGORY_KEYS.map(async (key) => {
-      result[key] = await loadSharedProductCategoryState(key);
+      result[key] = await loadSharedProductCategoryState(key, unit);
     })
   );
   return result;
@@ -402,8 +430,11 @@ export async function loadAllSharedProductStates(): Promise<
 export async function confirmAndSaveProductImport(
   preview: ProductImportPreview,
   currentState: ProductSalesCategoryState,
-  user?: ProductImportUserContext | null
+  user?: ProductImportUserContext | null,
+  unit?: UnitId
 ): Promise<SaveProductImportResult> {
+  const resolvedUnit = normalizeUnitId(unit);
+  const docId = resolveProductDocId(preview.category, resolvedUnit);
   const category = preview.category;
   if (!isValidProductSaleCategory(category)) {
     return {
@@ -415,6 +446,19 @@ export async function confirmAndSaveProductImport(
       chunksWritten: 0,
       skippedNoWrites: true,
       error: 'Categoria de produto inválida.',
+    };
+  }
+
+  if (user?.role && resolveEffectiveUnit({ role: user.role, userUnit: user.unidade, requestedUnit: resolvedUnit }) !== resolvedUnit) {
+    return {
+      ok: false,
+      state: currentState,
+      cloudSync: 'error',
+      addedCount: 0,
+      duplicateCount: 0,
+      chunksWritten: 0,
+      skippedNoWrites: true,
+      error: 'Permissão negada: você só pode importar produtos para a sua própria unidade.',
     };
   }
 
@@ -485,7 +529,7 @@ export async function confirmAndSaveProductImport(
     cloudSyncStatus: hasFirebaseStaffSession(fbUser) ? 'syncing' : 'local_only',
     cloudSyncError: null,
   };
-  await saveLocalProductCategoryState(localOptimisticState);
+  await saveLocalProductCategoryState(localOptimisticState, resolvedUnit);
 
   // Sem sessão Firebase Auth: permanece salvo no cache local
   if (!hasFirebaseStaffSession(fbUser) || !fbUser) {
@@ -493,7 +537,7 @@ export async function confirmAndSaveProductImport(
       ...localOptimisticState,
       cloudSyncStatus: 'local_only',
     };
-    await saveLocalProductCategoryState(localState);
+    await saveLocalProductCategoryState(localState, resolvedUnit);
     return {
       ok: true,
       state: localState,
@@ -519,7 +563,7 @@ export async function confirmAndSaveProductImport(
       cloudSyncStatus: 'synced',
       cloudSyncError: null,
     };
-    await saveLocalProductCategoryState(unchangedState);
+    await saveLocalProductCategoryState(unchangedState, resolvedUnit);
     return {
       ok: true,
       state: unchangedState,
@@ -538,11 +582,11 @@ export async function confirmAndSaveProductImport(
   let prevChunkHashes: string[] = [];
 
   try {
-    const metaRef = doc(firestore, COLLECTION_NAME, category);
+    const metaRef = doc(firestore, COLLECTION_NAME, docId);
     const metaSnap = await withTimeout(
       getDoc(metaRef),
       READ_TIMEOUT_MS,
-      `verificação de metadados (${category})`
+      `verificação de metadados (${docId})`
     );
     if (metaSnap.exists()) {
       const remoteData = metaSnap.data() as Record<string, unknown>;
@@ -556,9 +600,9 @@ export async function confirmAndSaveProductImport(
       // Se houver mais registros remotos do que tínhamos localmente, baixa e mescla (nunca apaga!)
       if (remoteTotal > (currentState.records || []).length) {
         const remoteChunksSnap = await withTimeout(
-          getDocs(collection(firestore, COLLECTION_NAME, category, 'chunks')),
+          getDocs(collection(firestore, COLLECTION_NAME, docId, 'chunks')),
           READ_TIMEOUT_MS,
-          `mesclagem remota (${category})`
+          `mesclagem remota (${docId})`
         );
         const remoteRecords: ProductSaleRecord[] = [];
         remoteChunksSnap.docs.forEach((docSnap) => {
@@ -601,10 +645,11 @@ export async function confirmAndSaveProductImport(
     // Grava chunks alterados
     let chunksWritten = 0;
     for (const chunk of dirtyChunks) {
-      const chunkRef = doc(firestore, COLLECTION_NAME, category, 'chunks', getChunkDocId(chunk.chunkIndex));
+      const chunkRef = doc(firestore, COLLECTION_NAME, docId, 'chunks', getChunkDocId(chunk.chunkIndex));
       const batch = writeBatch(firestore);
       batch.set(chunkRef, {
         categoryKey: category,
+        unit: resolvedUnit,
         chunkIndex: chunk.chunkIndex,
         v: chunk.v,
         rows: chunk.rows,
@@ -615,7 +660,7 @@ export async function confirmAndSaveProductImport(
       await withTimeout(
         batch.commit(),
         WRITE_TIMEOUT_MS,
-        `gravação chunk ${chunk.chunkIndex} (${category})`
+        `gravação chunk ${chunk.chunkIndex} (${docId})`
       );
       chunksWritten += 1;
     }
@@ -623,6 +668,7 @@ export async function confirmAndSaveProductImport(
     // Grava metadados por último
     const metaPayload: Record<string, unknown> = {
       categoryKey: category,
+      unit: resolvedUnit,
       importedByUid: fbUser.uid,
       importedByName: actorName,
       ...(actorEmail ? { importedByEmail: actorEmail } : {}),
@@ -639,7 +685,7 @@ export async function confirmAndSaveProductImport(
     };
     const metaBatch = writeBatch(firestore);
     metaBatch.set(metaRef, metaPayload);
-    await withTimeout(metaBatch.commit(), WRITE_TIMEOUT_MS, `metadados produtos (${category})`);
+    await withTimeout(metaBatch.commit(), WRITE_TIMEOUT_MS, `metadados produtos (${docId})`);
 
     const syncedState: ProductSalesCategoryState = {
       category,
@@ -659,7 +705,7 @@ export async function confirmAndSaveProductImport(
       staleCacheReason: null,
       lastSuccessfulSyncAt: nowIso,
     };
-    await saveLocalProductCategoryState(syncedState);
+    await saveLocalProductCategoryState(syncedState, resolvedUnit);
 
     return {
       ok: true,
@@ -683,7 +729,7 @@ export async function confirmAndSaveProductImport(
       isStaleCache: false,
       staleCacheReason: details.message,
     };
-    await saveLocalProductCategoryState(pendingState);
+    await saveLocalProductCategoryState(pendingState, resolvedUnit);
 
     return {
       ok: false,
@@ -704,8 +750,11 @@ export async function confirmAndSaveProductImport(
  */
 export async function clearProductCategoryBase(
   category: ProductSaleCategoryKey,
-  user?: ProductImportUserContext | null
+  user?: ProductImportUserContext | null,
+  unit?: UnitId
 ): Promise<{ ok: boolean; error?: string; state?: ProductSalesCategoryState }> {
+  const resolvedUnit = normalizeUnitId(unit);
+  const docId = resolveProductDocId(category, resolvedUnit);
   if (!isGestorOrAdminRole(user?.role)) {
     return {
       ok: false,
@@ -715,7 +764,7 @@ export async function clearProductCategoryBase(
 
   const fbUser = auth.currentUser;
   if (!hasFirebaseStaffSession(fbUser) || !fbUser) {
-    await clearLocalProductCategoryState(category);
+    await clearLocalProductCategoryState(category, resolvedUnit);
     return {
       ok: true,
       state: createEmptyProductCategoryState(category),
@@ -724,20 +773,21 @@ export async function clearProductCategoryBase(
 
   try {
     const chunksSnap = await withTimeout(
-      getDocs(collection(firestore, COLLECTION_NAME, category, 'chunks')),
+      getDocs(collection(firestore, COLLECTION_NAME, docId, 'chunks')),
       READ_TIMEOUT_MS,
-      `listagem de chunks para limpeza (${category})`
+      `listagem de chunks para limpeza (${docId})`
     );
     if (!chunksSnap.empty) {
       const batch = writeBatch(firestore);
       chunksSnap.docs.forEach((docSnap) => batch.delete(docSnap.ref));
-      await withTimeout(batch.commit(), WRITE_TIMEOUT_MS, `limpeza chunks (${category})`);
+      await withTimeout(batch.commit(), WRITE_TIMEOUT_MS, `limpeza chunks (${docId})`);
     }
 
-    const metaRef = doc(firestore, COLLECTION_NAME, category);
+    const metaRef = doc(firestore, COLLECTION_NAME, docId);
     const metaBatch = writeBatch(firestore);
     metaBatch.set(metaRef, {
       categoryKey: category,
+      unit: resolvedUnit,
       importedByUid: fbUser.uid,
       importedByName: String(user?.name || fbUser.displayName || fbUser.email || 'Gestor').slice(0, 120),
       ...(fbUser.email ? { importedByEmail: fbUser.email.toLowerCase() } : {}),
@@ -752,9 +802,9 @@ export async function clearProductCategoryBase(
       lastImportedAt: null,
       updatedAt: serverTimestamp(),
     });
-    await withTimeout(metaBatch.commit(), WRITE_TIMEOUT_MS, `limpeza metadados (${category})`);
+    await withTimeout(metaBatch.commit(), WRITE_TIMEOUT_MS, `limpeza metadados (${docId})`);
 
-    await clearLocalProductCategoryState(category);
+    await clearLocalProductCategoryState(category, resolvedUnit);
     const empty: ProductSalesCategoryState = {
       ...createEmptyProductCategoryState(category),
       cloudSyncStatus: 'synced',

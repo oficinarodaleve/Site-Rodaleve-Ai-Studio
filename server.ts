@@ -116,6 +116,11 @@ import {
 } from './src/server/microwork.ts';
 import { fetchMicroWorkRelatorio } from './src/server/relatorio.ts';
 import {
+  canAccessAllUnits,
+  parseRequestedUnitId,
+  resolveEffectiveUnit,
+} from './src/utils/units.ts';
+import {
   extractGestorApiKeyFromHeaders,
   ingestMwSnapshot,
   queryMicroWorkViaAgent,
@@ -1905,7 +1910,29 @@ app.post('/api/relatorio/sync', requirePanelOrStaffAuth, requireNotMecanicoWrite
       ? scope.aliases[0] || ''
       : req.body?.consultor;
 
+    const requestedUnitRaw = req.body?.unit ?? req.body?.unidade ?? req.query?.unidade ?? req.query?.unit;
+    const requestedUnitParsed = parseRequestedUnitId(requestedUnitRaw);
+    const effectiveUnit = resolveEffectiveUnit({
+      role: req.adminUser?.role,
+      userUnit: req.adminUser?.unidade,
+      requestedUnit: requestedUnitParsed,
+    });
+    if (
+      req.adminUser &&
+      !canAccessAllUnits(req.adminUser.role) &&
+      requestedUnitParsed &&
+      requestedUnitParsed !== effectiveUnit
+    ) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(403).json({
+        code: 'UNIT_FORBIDDEN',
+        error: 'Seu usuário não tem permissão para acessar dados de outra unidade.',
+      });
+      return;
+    }
+
     const result = await fetchMicroWorkRelatorio({
+      unit: effectiveUnit,
       mes: req.body?.mes,
       dataInicial: req.body?.dataInicial,
       dataFinal: req.body?.dataFinal,
@@ -2117,9 +2144,34 @@ function createMwAgentRouteHandler(context: MicroWorkProfileContext): express.Re
         query.snapshotOnly === '1' ||
         (req.method === 'GET' && !forceLive && (context === 'seguradoras' || context === 'relatorio'));
 
+      const authReq = req as AuthRequest;
+      const rawUnitParam = body.unit ?? body.unidade ?? query.unidade ?? query.unit;
+      const parsedUnitParam = parseRequestedUnitId(rawUnitParam);
+      const effectiveMwUnit = resolveEffectiveUnit({
+        role: authReq.adminUser?.role,
+        userUnit: authReq.adminUser?.unidade,
+        requestedUnit: parsedUnitParam,
+      });
+      if (
+        context === 'relatorio' &&
+        authReq.adminUser &&
+        !canAccessAllUnits(authReq.adminUser.role) &&
+        parsedUnitParam &&
+        parsedUnitParam !== effectiveMwUnit
+      ) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(403).json({
+          ok: false,
+          code: 'UNIT_FORBIDDEN',
+          error: 'Seu usuário não tem permissão para acessar dados de outra unidade.',
+        });
+        return;
+      }
+
       const result = hasIngestPayload
         ? await ingestMwSnapshot({
             context,
+            unit: context === 'relatorio' ? effectiveMwUnit : undefined,
             rawPayload: bodyIsArray ? rawBody : body.payload ?? rawBody,
             schema: typeof body.schema === 'string' ? body.schema : undefined,
             startDate: rawStart,
@@ -2128,6 +2180,7 @@ function createMwAgentRouteHandler(context: MicroWorkProfileContext): express.Re
           })
         : await queryMicroWorkViaAgent({
             context,
+            unit: context === 'relatorio' ? effectiveMwUnit : undefined,
             startDate: rawStart,
             endDate: rawEnd,
             listaempresas,
@@ -2149,8 +2202,15 @@ function createMwAgentRouteHandler(context: MicroWorkProfileContext): express.Re
           ok: false,
           code: result.code || 'MICROWORK_ERROR',
           context: result.context,
+          ...(result.unit ? { unit: result.unit } : {}),
           schema: result.schema,
           source: result.source,
+          ...(result.skippedOtherUnit
+            ? {
+                skippedOtherUnit: result.skippedOtherUnit,
+                skippedOtherUnitLabel: result.skippedOtherUnitLabel,
+              }
+            : {}),
           networkBlocked: Boolean(result.networkBlocked),
           challengeDetected: Boolean(result.challengeDetected),
           ...(result.rayId ? { rayId: result.rayId } : {}),
@@ -2185,11 +2245,18 @@ function createMwAgentRouteHandler(context: MicroWorkProfileContext): express.Re
         res.status(200).json({
           ok: true,
           context: result.context,
+          ...(result.unit ? { unit: result.unit } : {}),
           schema: result.schema,
           source: result.source,
           fetchedAt: result.fetchedAt,
           rowCount: scopedRows.length,
           rows: scopedRows,
+          ...(result.skippedOtherUnit
+            ? {
+                skippedOtherUnit: result.skippedOtherUnit,
+                skippedOtherUnitLabel: result.skippedOtherUnitLabel,
+              }
+            : {}),
           ...(scopedSegNorm ? { seguradorasNormalized: scopedSegNorm } : {}),
           ...(scopedSegCand ? { seguradorasCandidates: scopedSegCand } : {}),
           ...(scopedRelRows ? { relatorioRows: scopedRelRows } : {}),
@@ -2205,11 +2272,18 @@ function createMwAgentRouteHandler(context: MicroWorkProfileContext): express.Re
       res.status(200).json({
         ok: true,
         context: result.context,
+        ...(result.unit ? { unit: result.unit } : {}),
         schema: result.schema,
         source: result.source,
         fetchedAt: result.fetchedAt,
         rowCount: result.rowCount,
         rows: result.rows,
+        ...(result.skippedOtherUnit
+          ? {
+              skippedOtherUnit: result.skippedOtherUnit,
+              skippedOtherUnitLabel: result.skippedOtherUnitLabel,
+            }
+          : {}),
         ...(result.seguradorasNormalized
           ? { seguradorasNormalized: result.seguradorasNormalized }
           : {}),

@@ -4,6 +4,7 @@ import {
   type LocalImportTabKey,
   type TabImportState,
 } from './localSpreadsheetImport.ts';
+import { getLocalImportStorageKey, normalizeUnitId, type UnitId } from './units.ts';
 
 const DB_NAME = 'rodaleve_local_imports_v1';
 const DB_VERSION = 2;
@@ -14,6 +15,7 @@ const QUEUE_STORAGE_PREFIX = 'rodaleve_upload_queue_';
 
 export interface PendingUploadQueueEntry {
   tabKey: LocalImportTabKey;
+  unit?: UnitId;
   fileName: string;
   candidateState: TabImportState;
   changedIndexes: number[];
@@ -37,8 +39,8 @@ export interface PendingUploadQueueEntry {
 }
 
 // Fallback em memória caso o navegador bloqueie IndexedDB e localStorage (ex.: navegação privada restrita ou testes Node)
-const memoryFallback = new Map<LocalImportTabKey, TabImportState>();
-const queueMemoryFallback = new Map<LocalImportTabKey, PendingUploadQueueEntry>();
+const memoryFallback = new Map<string, TabImportState>();
+const queueMemoryFallback = new Map<string, PendingUploadQueueEntry>();
 
 function isIndexedDbAvailable(): boolean {
   return typeof window !== 'undefined' && typeof window.indexedDB !== 'undefined';
@@ -61,9 +63,13 @@ function openImportsDb(): Promise<IDBDatabase> {
   });
 }
 
-function readFromLocalStorageFallback(tabKey: LocalImportTabKey): TabImportState | null {
+function readFromLocalStorageFallback(
+  tabKey: LocalImportTabKey,
+  unit?: UnitId
+): TabImportState | null {
+  const storageKey = getLocalImportStorageKey(tabKey, unit);
   try {
-    const raw = window.localStorage?.getItem(`${LOCAL_STORAGE_PREFIX}${tabKey}`);
+    const raw = window.localStorage?.getItem(`${LOCAL_STORAGE_PREFIX}${storageKey}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<TabImportState>;
     if (!parsed || !Array.isArray(parsed.rows)) return null;
@@ -82,9 +88,14 @@ function readFromLocalStorageFallback(tabKey: LocalImportTabKey): TabImportState
   }
 }
 
-export async function loadTabImportState(tabKey: LocalImportTabKey): Promise<TabImportState> {
+export async function loadTabImportState(
+  tabKey: LocalImportTabKey,
+  unit?: UnitId
+): Promise<TabImportState> {
+  const storageKey = getLocalImportStorageKey(tabKey, unit);
   if (typeof window === 'undefined') {
-    return memoryFallback.get(tabKey) || createEmptyTabImportState(tabKey);
+    const hit = memoryFallback.get(storageKey);
+    return hit ? { ...hit, tabKey } : createEmptyTabImportState(tabKey);
   }
 
   if (isIndexedDbAvailable()) {
@@ -93,14 +104,15 @@ export async function loadTabImportState(tabKey: LocalImportTabKey): Promise<Tab
       const result = await new Promise<TabImportState | undefined>((resolve, reject) => {
         const tx = db.transaction(STORE_NAME, 'readonly');
         const store = tx.objectStore(STORE_NAME);
-        const req = store.get(tabKey);
+        const req = store.get(storageKey);
         req.onsuccess = () => resolve(req.result as TabImportState | undefined);
         req.onerror = () => reject(req.error);
       });
       db.close();
       if (result && Array.isArray(result.rows)) {
-        memoryFallback.set(tabKey, result);
-        return result;
+        const normalized: TabImportState = { ...result, tabKey };
+        memoryFallback.set(storageKey, normalized);
+        return normalized;
       }
       return createEmptyTabImportState(tabKey);
     } catch {
@@ -108,23 +120,29 @@ export async function loadTabImportState(tabKey: LocalImportTabKey): Promise<Tab
     }
   }
 
-  return (
-    readFromLocalStorageFallback(tabKey) ||
-    memoryFallback.get(tabKey) ||
-    createEmptyTabImportState(tabKey)
-  );
+  const fromLs = readFromLocalStorageFallback(tabKey, unit);
+  if (fromLs) return fromLs;
+  const fromMem = memoryFallback.get(storageKey);
+  return fromMem ? { ...fromMem, tabKey } : createEmptyTabImportState(tabKey);
 }
 
 export async function saveTabImportState(
   tabKey: LocalImportTabKey,
-  state: TabImportState
+  state: TabImportState,
+  unit?: UnitId
 ): Promise<{ storage: 'indexeddb' | 'localstorage' | 'memory' }> {
+  const storageKey = getLocalImportStorageKey(tabKey, unit);
   const record: TabImportState = {
     ...state,
     tabKey,
     updatedAt: state.updatedAt || new Date().toISOString(),
   };
-  memoryFallback.set(tabKey, record);
+  const dbRecord = {
+    ...record,
+    tabKey: storageKey,
+    unit: normalizeUnitId(unit),
+  };
+  memoryFallback.set(storageKey, record);
 
   if (typeof window === 'undefined') {
     return { storage: 'memory' };
@@ -136,7 +154,7 @@ export async function saveTabImportState(
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(STORE_NAME, 'readwrite');
         const store = tx.objectStore(STORE_NAME);
-        const req = store.put(record);
+        const req = store.put(dbRecord);
         req.onsuccess = () => resolve();
         req.onerror = () => reject(req.error);
         tx.onabort = () => reject(tx.error || new Error('Transação IndexedDB abortada.'));
@@ -149,15 +167,19 @@ export async function saveTabImportState(
   }
 
   try {
-    window.localStorage?.setItem(`${LOCAL_STORAGE_PREFIX}${tabKey}`, JSON.stringify(record));
+    window.localStorage?.setItem(`${LOCAL_STORAGE_PREFIX}${storageKey}`, JSON.stringify(record));
     return { storage: 'localstorage' };
   } catch {
     return { storage: 'memory' };
   }
 }
 
-export async function clearTabImportState(tabKey: LocalImportTabKey): Promise<void> {
-  memoryFallback.delete(tabKey);
+export async function clearTabImportState(
+  tabKey: LocalImportTabKey,
+  unit?: UnitId
+): Promise<void> {
+  const storageKey = getLocalImportStorageKey(tabKey, unit);
+  memoryFallback.delete(storageKey);
 
   if (typeof window === 'undefined') return;
 
@@ -167,7 +189,7 @@ export async function clearTabImportState(tabKey: LocalImportTabKey): Promise<vo
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(STORE_NAME, 'readwrite');
         const store = tx.objectStore(STORE_NAME);
-        const req = store.delete(tabKey);
+        const req = store.delete(storageKey);
         req.onsuccess = () => resolve();
         req.onerror = () => reject(req.error);
       });
@@ -178,17 +200,20 @@ export async function clearTabImportState(tabKey: LocalImportTabKey): Promise<vo
   }
 
   try {
-    window.localStorage?.removeItem(`${LOCAL_STORAGE_PREFIX}${tabKey}`);
+    window.localStorage?.removeItem(`${LOCAL_STORAGE_PREFIX}${storageKey}`);
   } catch {
     // Ignore storage access errors
   }
 }
 
 export async function loadPendingUploadQueue(
-  tabKey: LocalImportTabKey
+  tabKey: LocalImportTabKey,
+  unit?: UnitId
 ): Promise<PendingUploadQueueEntry | null> {
+  const storageKey = getLocalImportStorageKey(tabKey, unit);
   if (typeof window === 'undefined') {
-    return queueMemoryFallback.get(tabKey) || null;
+    const hit = queueMemoryFallback.get(storageKey);
+    return hit ? { ...hit, tabKey, unit: normalizeUnitId(unit) } : null;
   }
 
   if (isIndexedDbAvailable()) {
@@ -201,14 +226,19 @@ export async function loadPendingUploadQueue(
         }
         const tx = db.transaction(QUEUE_STORE_NAME, 'readonly');
         const store = tx.objectStore(QUEUE_STORE_NAME);
-        const req = store.get(tabKey);
+        const req = store.get(storageKey);
         req.onsuccess = () => resolve(req.result as PendingUploadQueueEntry | undefined);
         req.onerror = () => reject(req.error);
       });
       db.close();
       if (result && result.candidateState && Array.isArray(result.candidateState.rows)) {
-        queueMemoryFallback.set(tabKey, result);
-        return result;
+        const normalized: PendingUploadQueueEntry = {
+          ...result,
+          tabKey,
+          unit: normalizeUnitId(result.unit ?? unit),
+        };
+        queueMemoryFallback.set(storageKey, normalized);
+        return normalized;
       }
       return null;
     } catch {
@@ -217,29 +247,42 @@ export async function loadPendingUploadQueue(
   }
 
   try {
-    const raw = window.localStorage?.getItem(`${QUEUE_STORAGE_PREFIX}${tabKey}`);
+    const raw = window.localStorage?.getItem(`${QUEUE_STORAGE_PREFIX}${storageKey}`);
     if (raw) {
       const parsed = JSON.parse(raw) as PendingUploadQueueEntry;
       if (parsed && parsed.candidateState && Array.isArray(parsed.candidateState.rows)) {
-        return parsed;
+        return {
+          ...parsed,
+          tabKey,
+          unit: normalizeUnitId(parsed.unit ?? unit),
+        };
       }
     }
   } catch {
     // Ignore storage errors
   }
 
-  return queueMemoryFallback.get(tabKey) || null;
+  const fromMem = queueMemoryFallback.get(storageKey);
+  return fromMem ? { ...fromMem, tabKey, unit: normalizeUnitId(fromMem.unit ?? unit) } : null;
 }
 
 export async function savePendingUploadQueue(
-  entry: PendingUploadQueueEntry
+  entry: PendingUploadQueueEntry,
+  unit?: UnitId
 ): Promise<{ storage: 'indexeddb' | 'localstorage' | 'memory' }> {
+  const resolvedUnit = normalizeUnitId(unit ?? entry.unit);
+  const storageKey = getLocalImportStorageKey(entry.tabKey, resolvedUnit);
   const normalized: PendingUploadQueueEntry = {
     ...entry,
+    unit: resolvedUnit,
     confirmedChunkIndexes: Array.from(new Set(entry.confirmedChunkIndexes)).sort((a, b) => a - b),
     updatedAt: new Date().toISOString(),
   };
-  queueMemoryFallback.set(entry.tabKey, normalized);
+  const dbRecord = {
+    ...normalized,
+    tabKey: storageKey,
+  };
+  queueMemoryFallback.set(storageKey, normalized);
 
   if (typeof window === 'undefined') {
     return { storage: 'memory' };
@@ -252,7 +295,7 @@ export async function savePendingUploadQueue(
         await new Promise<void>((resolve, reject) => {
           const tx = db.transaction(QUEUE_STORE_NAME, 'readwrite');
           const store = tx.objectStore(QUEUE_STORE_NAME);
-          const req = store.put(normalized);
+          const req = store.put(dbRecord);
           req.onsuccess = () => resolve();
           req.onerror = () => reject(req.error);
           tx.onabort = () => reject(tx.error || new Error('Transação IndexedDB da fila abortada.'));
@@ -268,7 +311,7 @@ export async function savePendingUploadQueue(
 
   try {
     window.localStorage?.setItem(
-      `${QUEUE_STORAGE_PREFIX}${entry.tabKey}`,
+      `${QUEUE_STORAGE_PREFIX}${storageKey}`,
       JSON.stringify(normalized)
     );
     return { storage: 'localstorage' };
@@ -277,8 +320,12 @@ export async function savePendingUploadQueue(
   }
 }
 
-export async function clearPendingUploadQueue(tabKey: LocalImportTabKey): Promise<void> {
-  queueMemoryFallback.delete(tabKey);
+export async function clearPendingUploadQueue(
+  tabKey: LocalImportTabKey,
+  unit?: UnitId
+): Promise<void> {
+  const storageKey = getLocalImportStorageKey(tabKey, unit);
+  queueMemoryFallback.delete(storageKey);
 
   if (typeof window === 'undefined') return;
 
@@ -289,7 +336,7 @@ export async function clearPendingUploadQueue(tabKey: LocalImportTabKey): Promis
         await new Promise<void>((resolve, reject) => {
           const tx = db.transaction(QUEUE_STORE_NAME, 'readwrite');
           const store = tx.objectStore(QUEUE_STORE_NAME);
-          const req = store.delete(tabKey);
+          const req = store.delete(storageKey);
           req.onsuccess = () => resolve();
           req.onerror = () => reject(req.error);
         });
@@ -301,7 +348,7 @@ export async function clearPendingUploadQueue(tabKey: LocalImportTabKey): Promis
   }
 
   try {
-    window.localStorage?.removeItem(`${QUEUE_STORAGE_PREFIX}${tabKey}`);
+    window.localStorage?.removeItem(`${QUEUE_STORAGE_PREFIX}${storageKey}`);
   } catch {
     // Ignore storage access errors
   }

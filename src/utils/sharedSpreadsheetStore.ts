@@ -61,6 +61,12 @@ import {
   type ChunkDateBounds,
 } from './historyWindow.ts';
 import { sanitizePlateAndChassi } from './seguradoras.ts';
+import {
+  normalizeUnitId,
+  resolveEffectiveUnit,
+  resolveImportDocId,
+  type UnitId,
+} from './units.ts';
 
 /**
  * Formato compacto v2 ajustado para evitar estourar cota/tempo do Firestore (HTTP 504 / 429):
@@ -103,6 +109,7 @@ export interface SharedImportUserContext {
   name?: string | null;
   email?: string | null;
   role?: string | null;
+  unidade?: UnitId | null;
 }
 
 export interface SharedImportMeta {
@@ -182,7 +189,7 @@ export interface PlannedFirestoreBatch {
 }
 
 // Evita re-download desnecessário na mesma aba que acabou de gravar com sucesso
-const lastSelfConfirmedUpdatedByTab = new Map<LocalImportTabKey, string>();
+const lastSelfConfirmedUpdatedByTab = new Map<string, string>();
 
 export function isFirebaseAuthConnected(): boolean {
   return hasFirebaseStaffSession(auth.currentUser);
@@ -1084,12 +1091,15 @@ export interface LoadSharedTabImportOptions {
   windowMinDate?: string;
   windowMaxDate?: string;
   fullHistory?: boolean;
+  unit?: UnitId;
 }
 
 export async function loadSharedTabImportState(
   tabKey: LocalImportTabKey,
   options?: LoadSharedTabImportOptions
 ): Promise<TabImportState> {
+  const unit = normalizeUnitId(options?.unit);
+  const docId = resolveImportDocId(tabKey, unit);
   if (!isFirebaseAuthConnected()) {
     return {
       ...createEmptyTabImportState(tabKey),
@@ -1109,11 +1119,11 @@ export async function loadSharedTabImportState(
 
   let lastKnownMetaStats: TabImportState['cloudMetaStats'] = null;
   try {
-    const metaRef = doc(firestore, 'internal_imports', tabKey);
+    const metaRef = doc(firestore, 'internal_imports', docId);
     const metaSnap = await withTimeout(
       getDoc(metaRef),
       readTimeout,
-      `leitura de metadados (${tabKey})`
+      `leitura de metadados (${docId})`
     );
 
     if (!metaSnap.exists()) {
@@ -1165,7 +1175,7 @@ export async function loadSharedTabImportState(
     };
 
     if (totalRows === 0) {
-      await clearTabImportState(tabKey).catch(() => {});
+      await clearTabImportState(tabKey, unit).catch(() => {});
       return {
         ...createEmptyTabImportState(tabKey),
         lastImportedAt: null,
@@ -1184,7 +1194,7 @@ export async function loadSharedTabImportState(
 
     // Usa IndexedDB como acelerador se metadados coincidirem E o cache cobrir o período pedido
     if (!options?.skipLocalCache) {
-      const local = await loadTabImportState(tabKey);
+      const local = await loadTabImportState(tabKey, unit);
       const updatedMatch = Boolean(remoteUpdatedIso && local.updatedAt === remoteUpdatedIso);
       const hashesMatch = Boolean(
         remoteChunkHashes &&
@@ -1281,11 +1291,11 @@ export async function loadSharedTabImportState(
         const chunkSnaps = await withTimeout(
           Promise.all(
             targetChunkIndexes.map((idx) =>
-              getDoc(doc(firestore, 'internal_imports', tabKey, 'chunks', getChunkDocId(idx)))
+              getDoc(doc(firestore, 'internal_imports', docId, 'chunks', getChunkDocId(idx)))
             )
           ),
           Math.max(readTimeout, 45_000),
-          `download parcial dos lotes (${tabKey})`
+          `download parcial dos lotes (${docId})`
         );
         for (const chunkDoc of chunkSnaps) {
           if (!chunkDoc.exists()) continue;
@@ -1303,13 +1313,13 @@ export async function loadSharedTabImportState(
       }
     } else {
       const chunksQuery = query(
-        collection(firestore, 'internal_imports', tabKey, 'chunks'),
+        collection(firestore, 'internal_imports', docId, 'chunks'),
         orderBy('chunkIndex', 'asc')
       );
       const chunksSnap = await withTimeout(
         getDocs(chunksQuery),
         Math.max(readTimeout, 45_000),
-        `download dos lotes (${tabKey})`
+        `download dos lotes (${docId})`
       );
 
       chunksSnap.forEach((chunkDoc) => {
@@ -1349,7 +1359,7 @@ export async function loadSharedTabImportState(
 
     // Atualiza cache local apenas como espelho validado da nuvem (não substitui base completa sem necessidade se só pediu subjanela menor para consulta aprovada)
     if (!effectiveWindowMax) {
-      void saveTabImportState(tabKey, remoteState).catch(() => {});
+      void saveTabImportState(tabKey, remoteState, unit).catch(() => {});
     }
 
     options?.onProgress?.({
@@ -1365,6 +1375,8 @@ export async function loadSharedTabImportState(
     const details = formatFirestoreErrorDetails(err, 'leitura');
     console.error('[sharedSpreadsheetStore] Erro ao ler Firestore:', {
       tabKey,
+      unit,
+      docId,
       ...getActiveFirestoreTargetInfo(),
       code: details.code,
       httpStatus: details.httpStatus,
@@ -1372,7 +1384,7 @@ export async function loadSharedTabImportState(
     });
 
     // NUNCA limpa a tela em erro de cota (429) ou rede: preserva a última cópia válida do cache local
-    const cached = await loadTabImportState(tabKey).catch(() => createEmptyTabImportState(tabKey));
+    const cached = await loadTabImportState(tabKey, unit).catch(() => createEmptyTabImportState(tabKey));
     if (cached.rows && cached.rows.length > 0) {
       return {
         ...cached,
@@ -1424,10 +1436,13 @@ export async function saveSharedTabImportState(
     attemptCount?: number;
     skippedGroupHeaders?: number;
     coverageMeta?: ImportCoverageMetaInput;
+    unit?: UnitId;
     onProgress?: (progress: SpreadsheetParseProgress) => void;
     onChunkBatchConfirmed?: (confirmedChunkIndexes: number[]) => void;
   }
 ): Promise<SaveSharedImportResult> {
+  const unit = normalizeUnitId(options?.unit);
+  const docId = resolveImportDocId(tabKey, unit);
   if (!isFirebaseAuthConnected()) {
     return {
       ok: false,
@@ -1445,6 +1460,15 @@ export async function saveSharedTabImportState(
       blockedReason: 'forbidden',
       error:
         'Permissão negada: apenas Gestores e Administradores podem importar ou alterar planilhas compartilhadas.',
+    };
+  }
+
+  if (user?.role && resolveEffectiveUnit({ role: user.role, userUnit: (user as { unidade?: UnitId }).unidade, requestedUnit: unit }) !== unit) {
+    return {
+      ok: false,
+      cloudSync: 'forbidden',
+      blockedReason: 'forbidden',
+      error: 'Permissão negada: você só pode importar dados para a sua própria unidade.',
     };
   }
 
@@ -1469,6 +1493,7 @@ export async function saveSharedTabImportState(
 
   let queueDraft: PendingUploadQueueEntry = {
     tabKey,
+    unit,
     fileName: resolvedFileName,
     candidateState: state,
     changedIndexes: options?.changedIndexes || [],
@@ -1487,7 +1512,7 @@ export async function saveSharedTabImportState(
   };
 
   try {
-    const metaRef = doc(firestore, 'internal_imports', tabKey);
+    const metaRef = doc(firestore, 'internal_imports', docId);
 
     let prevChunkCount = options?.previousChunkCount;
     let prevTotalRows = 0;
@@ -1501,7 +1526,7 @@ export async function saveSharedTabImportState(
         const prevMetaSnap = await withTimeout(
           getDoc(metaRef),
           READ_TIMEOUT_MS,
-          `verificação de metadados (${tabKey})`
+          `verificação de metadados (${docId})`
         );
         if (prevMetaSnap.exists()) {
           const prevData = prevMetaSnap.data();
@@ -1609,7 +1634,7 @@ export async function saveSharedTabImportState(
       hashFilteredDirtyIndexes.length === 0 &&
       !cleanCoverageRange
     ) {
-      await clearPendingUploadQueue(tabKey).catch(() => {});
+      await clearPendingUploadQueue(tabKey, unit).catch(() => {});
       options?.onProgress?.({
         phase: 'done',
         percent: 100,
@@ -1639,7 +1664,7 @@ export async function saveSharedTabImportState(
       chunkHashes: packed.chunkHashes,
       confirmedChunkIndexes: Array.from(confirmedSet),
     };
-    await savePendingUploadQueue(queueDraft).catch(() => {});
+    await savePendingUploadQueue(queueDraft, unit).catch(() => {});
 
     const ops: Array<
       | { type: 'set'; ref: DocumentReference; data: Record<string, unknown>; chunkIndex: number }
@@ -1652,6 +1677,7 @@ export async function saveSharedTabImportState(
       if (!packedChunk) continue;
       const payload: Record<string, unknown> = {
         tabKey,
+        unit,
         v: packedChunk.v,
         chunkIndex: packedChunk.chunkIndex,
         cols: packedChunk.cols,
@@ -1671,7 +1697,7 @@ export async function saveSharedTabImportState(
       const chunkRef = doc(
         firestore,
         'internal_imports',
-        tabKey,
+        docId,
         'chunks',
         getChunkDocId(chunkIdx)
       );
@@ -1689,7 +1715,7 @@ export async function saveSharedTabImportState(
         const orphanRef = doc(
           firestore,
           'internal_imports',
-          tabKey,
+          docId,
           'chunks',
           getChunkDocId(i)
         );
@@ -1753,7 +1779,7 @@ export async function saveSharedTabImportState(
           ...queueDraft,
           confirmedChunkIndexes: confirmedList,
         };
-        void savePendingUploadQueue(queueDraft).catch(() => {});
+        void savePendingUploadQueue(queueDraft, unit).catch(() => {});
         options?.onChunkBatchConfirmed?.(confirmedList);
         const pct =
           totalChunksToSend > 0
@@ -1798,7 +1824,7 @@ export async function saveSharedTabImportState(
         lastError: errorMsg,
         lastErrorCode: details.code,
         lastHttpStatus: details.httpStatus,
-      }).catch(() => {});
+      }, unit).catch(() => {});
 
       console.error('[sharedSpreadsheetStore] Falha no envio sequencial:', {
         ...targetInfo,
@@ -1836,6 +1862,7 @@ export async function saveSharedTabImportState(
 
     const metaPayload: Record<string, unknown> = {
       tabKey,
+      unit,
       importedByUid: actor.uid,
       importedByName: actor.name,
       ...(actor.email ? { importedByEmail: actor.email } : {}),
@@ -1917,7 +1944,7 @@ export async function saveSharedTabImportState(
     confirmedLastImportedAt =
       toIsoTimestamp(cd.lastImportedAt, confirmedLastImportedAt) || confirmedLastImportedAt;
 
-    lastSelfConfirmedUpdatedByTab.set(tabKey, confirmedUpdatedAt);
+    lastSelfConfirmedUpdatedByTab.set(docId, confirmedUpdatedAt);
 
     const confirmedMetaStats: TabImportState['cloudMetaStats'] = {
       totalRows: state.rows.length,
@@ -1956,8 +1983,8 @@ export async function saveSharedTabImportState(
       loadedWindowMinDate: null,
     };
 
-    await clearPendingUploadQueue(tabKey).catch(() => {});
-    await saveTabImportState(tabKey, syncedRecord).catch(() => {});
+    await clearPendingUploadQueue(tabKey, unit).catch(() => {});
+    await saveTabImportState(tabKey, syncedRecord, unit).catch(() => {});
 
     console.info('[sharedSpreadsheetStore] Gravação confirmada no Firestore', {
       ...targetInfo,
@@ -2035,13 +2062,16 @@ export async function resumePendingUploadForTab(
   tabKey: LocalImportTabKey,
   user?: SharedImportUserContext | null,
   options?: {
+    unit?: UnitId;
     onProgress?: (progress: SpreadsheetParseProgress) => void;
     onChunkBatchConfirmed?: (confirmedChunkIndexes: number[]) => void;
   }
 ): Promise<SaveSharedImportResult | null> {
-  const entry = await loadPendingUploadQueue(tabKey);
+  const unit = normalizeUnitId(options?.unit);
+  const entry = await loadPendingUploadQueue(tabKey, unit);
   if (!entry) return null;
   return saveSharedTabImportState(tabKey, entry.candidateState, user, entry.fileName, {
+    unit,
     changedIndexes: entry.changedIndexes,
     alreadyConfirmedChunkIndexes: entry.confirmedChunkIndexes,
     lastReport: entry.lastReport,
@@ -2060,19 +2090,21 @@ export async function resumePendingUploadForTab(
 export async function migrateLocalImportsToFirestore(
   tabKey: LocalImportTabKey,
   user?: SharedImportUserContext | null,
-  onProgress?: (progress: SpreadsheetParseProgress) => void
+  onProgress?: (progress: SpreadsheetParseProgress) => void,
+  unit?: UnitId
 ): Promise<MigrationReport> {
+  const resolvedUnit = normalizeUnitId(unit);
   if (!isFirebaseAuthConnected() || (user?.role && !canUserManageImport(user.role))) {
     return { tabKey, migrated: false, addedCount: 0, updatedCount: 0, duplicateCount: 0 };
   }
 
   try {
-    const local = await loadTabImportState(tabKey);
+    const local = await loadTabImportState(tabKey, resolvedUnit);
     if (!local.rows || local.rows.length === 0 || local.cloudSyncStatus === 'synced') {
       return { tabKey, migrated: false, addedCount: 0, updatedCount: 0, duplicateCount: 0 };
     }
 
-    const remote = await loadSharedTabImportState(tabKey, { skipLocalCache: true });
+    const remote = await loadSharedTabImportState(tabKey, { skipLocalCache: true, unit: resolvedUnit });
     if (remote.cloudSyncStatus === 'error' || remote.cloudSyncStatus === 'pending') {
       return {
         tabKey,
@@ -2090,7 +2122,7 @@ export async function migrateLocalImportsToFirestore(
         ...remote,
         cloudSyncStatus: 'synced',
         cloudSyncError: null,
-      }).catch(() => {});
+      }, resolvedUnit).catch(() => {});
       return {
         tabKey,
         migrated: false,
@@ -2112,6 +2144,7 @@ export async function migrateLocalImportsToFirestore(
       user,
       local.lastFileName || remote.lastFileName || 'migracao-local.xlsx',
       {
+        unit: resolvedUnit,
         changedIndexes: merged.changedIndexes,
         lastReport: {
           addedCount: merged.addedCount,
@@ -2159,8 +2192,11 @@ export async function migrateLocalImportsToFirestore(
  */
 export async function clearSharedTabImportState(
   tabKey: LocalImportTabKey,
-  user?: SharedImportUserContext | null
+  user?: SharedImportUserContext | null,
+  unit?: UnitId
 ): Promise<{ ok: boolean; cloudSync: CloudSyncState | 'forbidden'; error?: string }> {
+  const resolvedUnit = normalizeUnitId(unit);
+  const docId = resolveImportDocId(tabKey, resolvedUnit);
   if (!isFirebaseAuthConnected()) {
     return {
       ok: false,
@@ -2180,11 +2216,11 @@ export async function clearSharedTabImportState(
   const actor = resolveActorContext(user);
 
   try {
-    const metaRef = doc(firestore, 'internal_imports', tabKey);
+    const metaRef = doc(firestore, 'internal_imports', docId);
     const existingChunksSnap = await withTimeout(
-      getDocs(collection(firestore, 'internal_imports', tabKey, 'chunks')),
+      getDocs(collection(firestore, 'internal_imports', docId, 'chunks')),
       Math.max(READ_TIMEOUT_MS, 30_000),
-      `listagem de chunks (${tabKey})`
+      `listagem de chunks (${docId})`
     );
 
     const deleteOps: Array<{ type: 'delete'; ref: DocumentReference }> = [];
@@ -2211,6 +2247,7 @@ export async function clearSharedTabImportState(
     const metaBatch = writeBatch(firestore);
     metaBatch.set(metaRef, {
       tabKey,
+      unit: resolvedUnit,
       importedByUid: actor.uid,
       importedByName: actor.name,
       ...(actor.email ? { importedByEmail: actor.email } : {}),
@@ -2229,16 +2266,18 @@ export async function clearSharedTabImportState(
       lastImportedAt: null,
       updatedAt: serverTimestamp(),
     });
-    await withTimeout(metaBatch.commit(), BATCH_TIMEOUT_MS, `limpeza de metadados (${tabKey})`);
+    await withTimeout(metaBatch.commit(), BATCH_TIMEOUT_MS, `limpeza de metadados (${docId})`);
 
-    lastSelfConfirmedUpdatedByTab.delete(tabKey);
-    await clearPendingUploadQueue(tabKey).catch(() => {});
-    await clearTabImportState(tabKey).catch(() => {});
+    lastSelfConfirmedUpdatedByTab.delete(docId);
+    await clearPendingUploadQueue(tabKey, resolvedUnit).catch(() => {});
+    await clearTabImportState(tabKey, resolvedUnit).catch(() => {});
     return { ok: true, cloudSync: 'synced' };
   } catch (err) {
     const details = formatFirestoreErrorDetails(err, 'limpeza');
     console.error('[sharedSpreadsheetStore] Erro ao limpar no Firestore:', {
       tabKey,
+      unit: resolvedUnit,
+      docId,
       ...getActiveFirestoreTargetInfo(),
       code: details.code,
       httpStatus: details.httpStatus,
@@ -2259,14 +2298,16 @@ export async function clearSharedTabImportState(
 export function subscribeSharedTabImport(
   tabKey: LocalImportTabKey,
   onRemoteChange: (updatedState: TabImportState) => void,
-  options?: Pick<LoadSharedTabImportOptions, 'windowMinDate' | 'windowMaxDate' | 'fullHistory'>
+  options?: Pick<LoadSharedTabImportOptions, 'windowMinDate' | 'windowMaxDate' | 'fullHistory' | 'unit'>
 ): () => void {
+  const unit = normalizeUnitId(options?.unit);
+  const docId = resolveImportDocId(tabKey, unit);
   if (!isFirebaseAuthConnected()) {
     return () => {};
   }
 
   try {
-    const metaRef = doc(firestore, 'internal_imports', tabKey);
+    const metaRef = doc(firestore, 'internal_imports', docId);
     let lastKnownUpdated = '';
     let quotaBlockedUntil = 0;
 
@@ -2285,13 +2326,14 @@ export function subscribeSharedTabImport(
         lastKnownUpdated = updatedIso;
 
         // Evita re-baixar todos os chunks se acabou de ser gravado por esta própria aba
-        const selfUpdated = lastSelfConfirmedUpdatedByTab.get(tabKey);
+        const selfUpdated = lastSelfConfirmedUpdatedByTab.get(docId);
         if (updatedIso && selfUpdated && updatedIso === selfUpdated) {
           return;
         }
 
         const refreshed = await loadSharedTabImportState(tabKey, {
           skipLocalCache: false,
+          unit,
           windowMinDate: options?.windowMinDate,
           windowMaxDate: options?.windowMaxDate,
           fullHistory: options?.fullHistory,
@@ -2312,6 +2354,8 @@ export function subscribeSharedTabImport(
         }
         console.warn('[sharedSpreadsheetStore] Snapshot listener error:', {
           tabKey,
+          unit,
+          docId,
           code: details.code,
           httpStatus: details.httpStatus,
           message: details.message,

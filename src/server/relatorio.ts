@@ -60,6 +60,37 @@ import {
   MICROWORK_TERCEIRO_HOST,
   MICROWORK_TERCEIRO_URL,
 } from '../utils/microworkProfiles.ts';
+import {
+  normalizeUnitId,
+  partitionRowsByTargetUnit,
+  type UnitId,
+} from '../utils/units.ts';
+
+/**
+ * Resolve o IdEmpresa compartilhado da API MicroWork.
+ * Regra do Lázaro: a API e as credenciais são as mesmas para Vitória da Conquista e Guanambi;
+ * a separação acontece apenas no destino (unidade ativa + campo empresa/unidade por registro).
+ */
+export function resolveUnitMicroWorkCompanyId(params: {
+  unit?: unknown;
+  vitoriaCompanyId?: string;
+  envCompanyId?: string;
+  legacyConfigCompanyId?: string | number;
+}): { ok: true; unit: UnitId; companyIdStr: string; companyIdNum: number } {
+  const unit = normalizeUnitId(params.unit);
+  const rawShared =
+    String(params.vitoriaCompanyId ?? '').trim() ||
+    String(params.envCompanyId ?? '').trim() ||
+    String(params.legacyConfigCompanyId ?? '').trim();
+  const companyIdStr = normalizeMicroWorkCompanyId(rawShared);
+  const companyIdNum = Number.parseInt(companyIdStr, 10) || 3;
+  return {
+    ok: true,
+    unit,
+    companyIdStr,
+    companyIdNum,
+  };
+}
 
 const BRAZIL_OFFSET_MS = 3 * 60 * 60 * 1000;
 
@@ -956,6 +987,7 @@ function aggregateOrdersToRelatorio(
 const inFlightRelatorioRequests = new Map<string, Promise<MicroWorkRelatorioResponse>>();
 
 export async function fetchMicroWorkRelatorio(params?: {
+  unit?: unknown;
   mes?: unknown;
   dataInicial?: unknown;
   dataFinal?: unknown;
@@ -963,6 +995,7 @@ export async function fetchMicroWorkRelatorio(params?: {
   tecnico?: unknown;
   tipoOs?: unknown;
 }): Promise<MicroWorkRelatorioResponse> {
+  const unit = normalizeUnitId(params?.unit);
   const todayIso = getTodayBahiaIsoDate();
   const currentMonth = todayIso.slice(0, 7);
 
@@ -1006,7 +1039,7 @@ export async function fetchMicroWorkRelatorio(params?: {
   const tecnico = normalizeFilterText(params?.tecnico, 'TODOS');
   const tipoOs = normalizeFilterText(params?.tipoOs, 'TODOS');
 
-  const cacheKey = JSON.stringify({ mes, dataInicial, dataFinal, consultor, tecnico, tipoOs });
+  const cacheKey = JSON.stringify({ unit, mes, dataInicial, dataFinal, consultor, tecnico, tipoOs });
   const existing = inFlightRelatorioRequests.get(cacheKey);
   if (existing) {
     return existing;
@@ -1060,12 +1093,13 @@ export async function fetchMicroWorkRelatorio(params?: {
       const rawSchema =
         (panelDoc.customized ? panelDoc.box.schema : '') || envSchema || config.schema?.trim() || '';
       const schema = normalizeMicroWorkSchema(rawSchema);
-      const companyIdStr = normalizeMicroWorkCompanyId(
-        (panelDoc.customized ? panelDoc.box.company_id : '') ||
-          process.env.MICROWORK_COMPANY_ID?.trim() ||
-          config.company_id
-      );
-      const companyIdNum = Number.parseInt(companyIdStr, 10) || 3;
+      const companyResolution = resolveUnitMicroWorkCompanyId({
+        unit,
+        vitoriaCompanyId: panelDoc.customized ? panelDoc.box.company_id : '',
+        envCompanyId: process.env.MICROWORK_COMPANY_ID?.trim(),
+        legacyConfigCompanyId: config.company_id,
+      });
+      const { companyIdNum } = companyResolution;
 
       const envToken = normalizeBearerToken(process.env.MICROWORK_TOKEN || '');
       const dbToken = normalizeBearerToken(row?.secretValue || '');
@@ -1325,8 +1359,14 @@ export async function fetchMicroWorkRelatorio(params?: {
       }
 
       const collectedRows = extractOrdersArrayFromPayload(parsed) || [];
+      const partitioned = partitionRowsByTargetUnit(collectedRows, unit);
+      if (partitioned.skippedOtherUnit > 0) {
+        console.log(
+          `[RELATORIO SYNC] Separação automática no destino (${unit}): ${partitioned.skippedOtherUnit} registro(s) de ${partitioned.skippedOtherUnitLabel} ignorado(s).`
+        );
+      }
       const aggregated = aggregateOrdersToRelatorio(
-        collectedRows,
+        partitioned.accepted,
         {
           dataInicial,
           dataFinal,
@@ -1339,7 +1379,7 @@ export async function fetchMicroWorkRelatorio(params?: {
       );
 
       console.log(
-        `[RELATORIO SYNC] Sucesso (exclusivo) · URL=${targetUrl} · HTTP=${resp.status} · registros=${collectedRows.length}`
+        `[RELATORIO SYNC] Sucesso (exclusivo) · unit=${unit} · URL=${targetUrl} · HTTP=${resp.status} · registros=${partitioned.accepted.length}/${collectedRows.length}`
       );
       return {
         ok: true,

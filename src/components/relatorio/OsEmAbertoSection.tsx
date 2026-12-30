@@ -11,6 +11,7 @@ import {
   type ComissoesConfig,
 } from '../../utils/comissoesBonificacoes';
 import { fmtBRL, loadComissoesConfig, sameConsultor } from './ComissoesBonificacoesSection';
+import { getUnitLabel, normalizeUnitId, type UnitId } from '../../utils/units';
 import { StaffAvatar } from '../internal/StaffAvatar';
 
 function formatDateOnlyBR(raw: unknown): string {
@@ -31,39 +32,46 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
   canManage,
   currentUser,
   firebaseAuthenticated,
+  unit,
 }: {
   rows: any[];
   consultantScope: any;
   canManage: boolean;
   currentUser: any;
   firebaseAuthenticated: boolean;
+  unit?: UnitId;
 }) {
+  const resolvedUnit = normalizeUnitId(unit);
+  const unitLabel = getUnitLabel(resolvedUnit);
   const [orders, setOrders] = useState<any[]>([]);
   const [cfg, setCfg] = useState<ComissoesConfig | null>(null);
   const [info, setInfo] = useState(''); const [relatorioNumeros, setRelatorioNumeros] = useState<string[]>([]); const [periodoCopiado, setPeriodoCopiado] = useState(false); const [expandidos, setExpandidos] = useState<Record<string, boolean>>({}); const [showAllConsultantsOs, setShowAllConsultantsOs] = useState(false); const toggleExpandido = (nome: string) => setExpandidos((prev) => ({ ...prev, [nome]: !prev[nome] }));
 
   const reload = async () => {
     try {
-      const st: any = await loadSharedTabImportState('osAberto');
+      const st: any = await loadSharedTabImportState('osAberto', { unit: resolvedUnit });
       const all = adaptImportedRowsToBoxOrders(st?.rows || []);
-      setOrders(all); try { const stRel: any = await loadSharedTabImportState('relatorio'); setRelatorioNumeros(extrairNumerosOs(stRel?.rows || [])); } catch { setRelatorioNumeros([]); }
+      setOrders(all); try { const stRel: any = await loadSharedTabImportState('relatorio', { unit: resolvedUnit }); setRelatorioNumeros(extrairNumerosOs(stRel?.rows || [])); } catch { setRelatorioNumeros([]); }
       const fileLabel = String(st?.lastFileName || st?.fileName || '').trim();
       setInfo(
         fileLabel
-          ? `Relatório O.S. em Aberto: ${fileLabel}`
+          ? `Relatório O.S. em Aberto (${unitLabel}): ${fileLabel}`
           : all.length > 0
-            ? `Relatório O.S. em Aberto carregado (${all.length} registro(s)).`
-            : 'Nenhum relatório de O.S. em Aberto importado ainda.'
+            ? `Relatório O.S. em Aberto (${unitLabel}) carregado (${all.length} registro(s)).`
+            : `Nenhum relatório de O.S. em Aberto importado para ${unitLabel} ainda.`
       );
     } catch {
-      setInfo('Não foi possível carregar o relatório de O.S. em Aberto.');
+      setInfo(`Não foi possível carregar o relatório de O.S. em Aberto (${unitLabel}).`);
     }
   };
 
   useEffect(() => {
+    setOrders([]);
+    setRelatorioNumeros([]);
+    setExpandidos({});
     reload();
     loadComissoesConfig().then(setCfg).catch(() => setCfg(null));
-    const unsub = subscribeSharedTabImport('osAberto', () => reload());
+    const unsub = subscribeSharedTabImport('osAberto', () => reload(), { unit: resolvedUnit });
     return () => {
       try {
         (unsub as any)?.();
@@ -71,7 +79,7 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
         // noop
       }
     };
-  }, []);
+  }, [resolvedUnit]);
 
   const restricted = !!consultantScope?.isRestricted;
   const abertas = useMemo(
@@ -209,6 +217,7 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
       )}
       <LocalExcelImportSection
         tabKey="osAberto"
+        unit={resolvedUnit}
         canImport={canManage}
         canManageImport={canManage}
         firebaseAuthenticated={firebaseAuthenticated}

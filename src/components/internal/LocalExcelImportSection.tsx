@@ -72,10 +72,17 @@ import {
   isValidIsoDate,
   type ImportCoverageRange,
 } from '../../utils/importCoverage';
+import {
+  getUnitLabel,
+  normalizeUnitId,
+  partitionRowsByTargetUnit,
+  type UnitId,
+} from '../../utils/units';
 
 interface LocalExcelImportSectionProps {
   children?: React.ReactNode;
   tabKey: LocalImportTabKey;
+  unit?: UnitId;
   titleSuffix?: string;
   variant?: 'slate' | 'glass';
   externalState?: TabImportState;
@@ -121,6 +128,7 @@ function formatLastImportDateTime(iso: string | null): string {
 
 export function LocalExcelImportSection({
   tabKey,
+  unit,
   titleSuffix,
   children,
   variant = 'slate',
@@ -137,6 +145,8 @@ export function LocalExcelImportSection({
   onGoogleLoginSuccess,
   onStateChange,
 }: LocalExcelImportSectionProps) {
+  const resolvedUnit = normalizeUnitId(unit);
+  const unitLabel = getUnitLabel(resolvedUnit);
   // RBAC: Consultor PODE importar e ver cobertura, mas NÃO pode limpar base nem gerenciar usuários/logos
   const resolvedCanClear =
     canClearBase !== undefined
@@ -206,6 +216,8 @@ export function LocalExcelImportSection({
     detectedEnd: string;
     detectedFromRows: boolean;
     usedFallbackColumn: boolean;
+    skippedOtherUnit?: number;
+    skippedOtherUnitLabel?: string | null;
   } | null>(null);
   const [confirmStartDate, setConfirmStartDate] = useState('');
   const [confirmEndDate, setConfirmEndDate] = useState('');
@@ -221,14 +233,16 @@ export function LocalExcelImportSection({
   const state = isControlled ? externalState : internalState;
   const hydrated = isControlled ? (externalHydrated ?? true) : internalHydrated;
 
-  // Hidrata fila persistente em IndexedDB após recarregar a página
+  // Hidrata fila persistente em IndexedDB após recarregar a página ou trocar de unidade
   useEffect(() => {
+    setPendingResume(null);
+    setPendingConfirm(null);
+    setFeedback(null);
     if (!resolvedCanManage) {
-      setPendingResume(null);
       return;
     }
     let active = true;
-    void loadPendingUploadQueue(tabKey).then((queued) => {
+    void loadPendingUploadQueue(tabKey, resolvedUnit).then((queued) => {
       if (!active || !queued) return;
       setPendingResume((prev) => {
         if (prev) return prev;
@@ -256,13 +270,13 @@ export function LocalExcelImportSection({
     return () => {
       active = false;
     };
-  }, [resolvedCanManage, tabKey]);
+  }, [resolvedCanManage, resolvedUnit, tabKey]);
 
   useEffect(() => {
     if (!resolvedCanManage || isControlled) return;
     let active = true;
     setInternalHydrated(false);
-    void loadSharedTabImportState(tabKey).then((loaded) => {
+    void loadSharedTabImportState(tabKey, { unit: resolvedUnit }).then((loaded) => {
       if (!active) return;
       setInternalState(loaded);
       setInternalHydrated(true);
@@ -270,7 +284,7 @@ export function LocalExcelImportSection({
     return () => {
       active = false;
     };
-  }, [isControlled, isFbConnected, resolvedCanManage, tabKey]);
+  }, [isControlled, isFbConnected, resolvedCanManage, resolvedUnit, tabKey]);
 
   const filteredRows = useMemo(
     () => (resolvedCanManage ? filterImportedRows(state.rows, searchQuery, tabKey) : []),
@@ -443,6 +457,7 @@ export function LocalExcelImportSection({
     try {
       const reloaded = await loadSharedTabImportState(tabKey, {
         skipLocalCache: true,
+        unit: resolvedUnit,
         onProgress: (p) => setProgress(p),
       });
       if (!isControlled) {
@@ -466,7 +481,7 @@ export function LocalExcelImportSection({
       setRetryingRead(false);
       setProgress(null);
     }
-  }, [isControlled, onStateChange, tabKey]);
+  }, [isControlled, onStateChange, resolvedUnit, tabKey]);
 
   const executeUploadWithResume = useCallback(
     async (payload: {
@@ -497,6 +512,7 @@ export function LocalExcelImportSection({
             attemptCount: nextAttempt,
             skippedGroupHeaders: payload.skippedGroupHeaders,
             coverageMeta: payload.coverageMeta,
+            unit: resolvedUnit,
             onChunkBatchConfirmed: (confirmedList) => {
               for (const ci of confirmedList) trackedConfirmed.add(ci);
             },
@@ -648,6 +664,7 @@ export function LocalExcelImportSection({
           const latestRemote = await loadSharedTabImportState(tabKey, {
             skipLocalCache: false,
             fullHistory: true,
+            unit: resolvedUnit,
           });
           if (
             latestRemote.cloudSyncStatus === 'error' ||
@@ -681,17 +698,28 @@ export function LocalExcelImportSection({
           return;
         }
 
+        const partitioned = partitionRowsByTargetUnit(parsed.rows, resolvedUnit);
+        if (partitioned.accepted.length === 0) {
+          setFeedback({
+            kind: 'warning',
+            message: `Nenhum registro destinado a ${unitLabel}: todas as ${parsed.rows.length.toLocaleString('pt-BR')} linha(s) identificam explicitamente ${partitioned.skippedOtherUnitLabel || 'a outra unidade'}. Nada foi gravado.`,
+          });
+          setImporting(false);
+          setProgress(null);
+          return;
+        }
+
         setProgress({
           phase: 'merging',
           percent: 50,
           processed: 0,
-          total: parsed.rows.length,
-          message: `Mesclando ${parsed.rows.length.toLocaleString('pt-BR')} linha(s) com o histórico (${baseState.rows.length.toLocaleString('pt-BR')})...`,
+          total: partitioned.accepted.length,
+          message: `Mesclando ${partitioned.accepted.length.toLocaleString('pt-BR')} linha(s) em ${unitLabel} com o histórico (${baseState.rows.length.toLocaleString('pt-BR')})...`,
         });
 
         await new Promise((r) => setTimeout(r, 0));
 
-        const merged = upsertRowsWithReport(baseState.rows, parsed.rows, tabKey);
+        const merged = upsertRowsWithReport(baseState.rows, partitioned.accepted, tabKey);
         const totalDuplicates = parsed.internalDuplicates + merged.duplicateCount;
         const report: ImportReportStats = {
           addedCount: merged.addedCount,
@@ -723,9 +751,13 @@ export function LocalExcelImportSection({
           loadedWindowMinDate: null,
         };
 
-        const fileSummary = computeImportedSummary(parsed.rows, parsed.rows.length, tabKey);
+        const fileSummary = computeImportedSummary(
+          partitioned.accepted,
+          partitioned.accepted.length,
+          tabKey
+        );
         const detectedRange = detectCoverageRangeFromRows(
-          parsed.rows,
+          partitioned.accepted,
           tabKey,
           getTodayIsoSaoPaulo()
         );
@@ -736,12 +768,14 @@ export function LocalExcelImportSection({
           fileName: parsed.fileName,
           report,
           skippedGroupHeaders: parsed.skippedGroupHeaders,
-          fileRowCount: parsed.rows.length,
+          fileRowCount: partitioned.accepted.length,
           fileDistinctOsCount: fileSummary.distinctOsCount,
           detectedStart: detectedRange.start,
           detectedEnd: detectedRange.end,
           detectedFromRows: detectedRange.detectedFromRows,
           usedFallbackColumn: detectedRange.usedFallbackColumn,
+          skippedOtherUnit: partitioned.skippedOtherUnit,
+          skippedOtherUnitLabel: partitioned.skippedOtherUnitLabel,
         });
         setConfirmStartDate(detectedRange.start);
         setConfirmEndDate(detectedRange.end);
@@ -756,7 +790,7 @@ export function LocalExcelImportSection({
         setProgress(null);
       }
     },
-    [currentUser, hydrated, resolvedCanManage, state, tabKey]
+    [currentUser, hydrated, resolvedCanManage, resolvedUnit, state, tabKey, unitLabel]
   );
 
   const handleConfirmPendingImport = useCallback(() => {
@@ -875,7 +909,7 @@ export function LocalExcelImportSection({
 
     setClearing(true);
     try {
-      const clearRes = await clearSharedTabImportState(tabKey, currentUser);
+      const clearRes = await clearSharedTabImportState(tabKey, currentUser, resolvedUnit);
       if (!clearRes.ok) {
         setFeedback({
           kind: clearRes.cloudSync === 'pending' ? 'warning' : 'error',
@@ -1050,6 +1084,15 @@ export function LocalExcelImportSection({
             <h2 className={`text-sm font-bold tracking-tight sm:text-base ${valueTextClass}`}>
               Importação Compartilhada MicroWork — {tabName}{titleSuffix ? ` ${titleSuffix}` : ''}
             </h2>
+            <span
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-bold ${
+                resolvedUnit === 'guanambi'
+                  ? 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-200'
+                  : 'border-slate-300 bg-slate-100 text-slate-800 dark:border-white/15 dark:bg-zinc-800 dark:text-zinc-200'
+              }`}
+            >
+              Importando para: {unitLabel}
+            </span>
             {renderCloudBadge()}
             {!panelExpanded && (
               <span
@@ -1383,6 +1426,11 @@ export function LocalExcelImportSection({
               {!pendingConfirm.detectedFromRows && (
                 <p className="mt-0.5 text-[11px] font-medium text-amber-800">
                   Nenhuma data válida encontrada no arquivo — informe manualmente o período tirado no Microwork.
+                </p>
+              )}
+              {(pendingConfirm.skippedOtherUnit ?? 0) > 0 && (
+                <p className="mt-0.5 text-[11px] font-semibold text-amber-900">
+                  Separação automática: {pendingConfirm.skippedOtherUnit?.toLocaleString('pt-BR')} linha(s) identificada(s) como {pendingConfirm.skippedOtherUnitLabel} foram ignoradas para não misturar em {unitLabel}.
                 </p>
               )}
             </div>

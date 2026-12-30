@@ -18,6 +18,14 @@ import {
 } from 'lucide-react';
 import { auth } from '../../lib/firebase';
 import {
+  canAccessAllUnits,
+  DEFAULT_UNIT_ID,
+  getUnitLabel,
+  normalizeUnitId,
+  UNIT_OPTIONS,
+  type UnitId,
+} from '../../utils/units';
+import {
   type StaffInviteDoc,
   type StaffProfileDoc,
   type StaffRole,
@@ -85,6 +93,7 @@ type EditableEntry =
       microworkAliasesText: string;
       photoDataUrl: string;
       role: StaffRole;
+      unidade: UnitId;
       active: boolean;
       invite: StaffInviteDoc;
     }
@@ -101,6 +110,7 @@ type EditableEntry =
       microworkAliasesText: string;
       photoDataUrl: string;
       role: StaffRole;
+      unidade: UnitId;
       active: boolean;
       profile: StaffProfileDoc;
     };
@@ -190,6 +200,7 @@ export function StaffAccessPanel({
   const [newMicroworkAliasesText, setNewMicroworkAliasesText] = useState('');
   const [newPhotoDataUrl, setNewPhotoDataUrl] = useState('');
   const [newRole, setNewRole] = useState<StaffRole>('consultant');
+  const [newUnidade, setNewUnidade] = useState<UnitId>(DEFAULT_UNIT_ID);
   const [newActive, setNewActive] = useState(true);
   const newPhotoInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -416,6 +427,7 @@ export function StaffAccessPanel({
         microworkAliases: parseMicroworkAliasesInput(newMicroworkAliasesText),
         photoDataUrl: newPhotoDataUrl,
         role: newRole,
+        unidade: newUnidade,
         active: newActive,
         callerRole: effectiveCallerRole,
         allProfiles: profiles,
@@ -430,6 +442,7 @@ export function StaffAccessPanel({
       setNewMicroworkAliasesText('');
       setNewPhotoDataUrl('');
       setNewRole('consultant');
+      setNewUnidade(DEFAULT_UNIT_ID);
       setNewActive(true);
       applyLocalCachedTeamState();
       if (result.synced) {
@@ -507,6 +520,7 @@ export function StaffAccessPanel({
           microworkAliases: parseMicroworkAliasesInput(editing.microworkAliasesText),
           photoDataUrl: editing.photoDataUrl,
           role: editing.role,
+          unidade: editing.unidade,
           active: editing.active,
           callerRole: effectiveCallerRole,
           allProfiles: profiles,
@@ -529,6 +543,7 @@ export function StaffAccessPanel({
               ? {
                   professionalEmail: dual.professionalEmail,
                   secondaryEmail: dual.secondaryEmail,
+                  unidade: editing.unidade,
                 }
               : {}),
             role: editing.role,
@@ -595,6 +610,7 @@ export function StaffAccessPanel({
         photoDataUrl: invite.photoDataUrl,
         microworkAliases: invite.microworkAliases,
         role: invite.role,
+        unidade: normalizeUnitId(invite.unidade),
         active: !invite.active,
         callerRole: effectiveCallerRole,
         allProfiles: profiles,
@@ -929,6 +945,27 @@ export function StaffAccessPanel({
                     {callerIsAdmin && <option value="admin">Administrador (acesso total)</option>}
                   </select>
                 </div>
+                <div className="md:col-span-3">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                    Unidade
+                  </label>
+                  <select
+                    value={newUnidade}
+                    onChange={(e) => setNewUnidade(normalizeUnitId(e.target.value))}
+                    className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink focus:border-brand focus:outline-none"
+                  >
+                    {UNIT_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  {canAccessAllUnits(newRole) && (
+                    <p className="mt-1 text-[10px] text-ink-muted">
+                      Admin/Gestor sempre acessam ambas as unidades.
+                    </p>
+                  )}
+                </div>
                 <div className="md:col-span-2">
                   <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
                     Status
@@ -1047,6 +1084,22 @@ export function StaffAccessPanel({
                               >
                                 {ROLE_LABELS[inv.role]}
                               </span>
+                              <span
+                                className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                                  normalizeUnitId(inv.unidade) === 'guanambi'
+                                    ? 'border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-200'
+                                    : 'border-border bg-surface text-ink-muted'
+                                }`}
+                                title={
+                                  canAccessAllUnits(inv.role)
+                                    ? `${getUnitLabel(inv.unidade)} (acesso às duas unidades por perfil)`
+                                    : `Unidade: ${getUnitLabel(inv.unidade)}`
+                                }
+                              >
+                                {canAccessAllUnits(inv.role)
+                                  ? `${getUnitLabel(inv.unidade)} · Ambas`
+                                  : getUnitLabel(inv.unidade)}
+                              </span>
                               {inv.username && (
                                 <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
                                   @{inv.username}
@@ -1124,6 +1177,7 @@ export function StaffAccessPanel({
                                   microworkAliasesText: (inv.microworkAliases || []).join(', '),
                                   photoDataUrl: inv.photoDataUrl || '',
                                   role: inv.role,
+                                  unidade: normalizeUnitId(inv.unidade),
                                   active: inv.active,
                                   invite: inv,
                                 });
@@ -1240,6 +1294,22 @@ export function StaffAccessPanel({
                               >
                                 {ROLE_LABELS[prof.role]}
                               </span>
+                              <span
+                                className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                                  normalizeUnitId(prof.unidade) === 'guanambi'
+                                    ? 'border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-200'
+                                    : 'border-border bg-surface text-ink-muted'
+                                }`}
+                                title={
+                                  canAccessAllUnits(prof.role)
+                                    ? `${getUnitLabel(prof.unidade)} (acesso às duas unidades por perfil)`
+                                    : `Unidade: ${getUnitLabel(prof.unidade)}`
+                                }
+                              >
+                                {canAccessAllUnits(prof.role)
+                                  ? `${getUnitLabel(prof.unidade)} · Ambas`
+                                  : getUnitLabel(prof.unidade)}
+                              </span>
                               {prof.username && (
                                 <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
                                   @{prof.username}
@@ -1324,6 +1394,7 @@ export function StaffAccessPanel({
                                   microworkAliasesText: (prof.microworkAliases || []).join(', '),
                                   photoDataUrl: prof.photoDataUrl || '',
                                   role: prof.role,
+                                  unidade: normalizeUnitId(prof.unidade),
                                   active: prof.active,
                                   profile: prof,
                                 });
@@ -1618,6 +1689,32 @@ export function StaffAccessPanel({
                         <option value="gestor">Gestor</option>
                         {callerIsAdmin && <option value="admin">Administrador</option>}
                       </select>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                        Unidade
+                      </label>
+                      <select
+                        disabled={!callerCanManageTeam}
+                        value={editing.unidade}
+                        onChange={(e) =>
+                          setEditing((prev) =>
+                            prev ? { ...prev, unidade: normalizeUnitId(e.target.value) } : prev
+                          )
+                        }
+                        className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink focus:border-brand focus:outline-none disabled:opacity-60"
+                      >
+                        {UNIT_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      {canAccessAllUnits(editing.role) && (
+                        <p className="mt-1 text-[10px] text-ink-muted">
+                          Admin/Gestor sempre acessam ambas as unidades.
+                        </p>
+                      )}
                     </div>
                     <div>
                       <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">

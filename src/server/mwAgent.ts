@@ -43,6 +43,12 @@ import {
   sanitizeInsurerEntityType,
   sanitizeOpenedAtDate,
 } from '../utils/seguradoras.ts';
+import {
+  getUnitLabel,
+  normalizeUnitId,
+  partitionRowsByTargetUnit,
+  type UnitId,
+} from '../utils/units.ts';
 
 export const MW_SNAPSHOT_SETTING_PREFIX = 'mw_agent_snapshot_';
 const MW_DEFAULT_TIMEOUT_MS = 25000;
@@ -71,6 +77,7 @@ export interface CloudflareChallengeDetection {
 
 export interface MwAgentSnapshot {
   context: MicroWorkProfileContext;
+  unit?: UnitId;
   schema: string;
   fetchedAt: string;
   startDate: string;
@@ -89,10 +96,13 @@ export interface MwAgentQueryResult {
   ok: boolean;
   status: number;
   context: MicroWorkProfileContext;
+  unit?: UnitId;
   schema: string;
   source: 'microwork-live' | 'persisted-snapshot' | 'synced-snapshot' | 'error';
   rows: Record<string, unknown>[];
   rowCount: number;
+  skippedOtherUnit?: number;
+  skippedOtherUnitLabel?: string | null;
   seguradorasNormalized?: NormalizedObterDadosSeguradoraRow[];
   seguradorasCandidates?: Partial<InsurerOrder>[];
   relatorioRows?: NormalizedObterDadosRelatorioRow[];
@@ -121,7 +131,22 @@ const schemaRefreshInFlight = new Map<
   Promise<{ recovered: boolean; token: string; useCookieOnly: boolean }>
 >();
 const schemaTokenMemory = new Map<string, SchemaRuntimeState>();
-const memorySnapshots = new Map<MicroWorkProfileContext, MwAgentSnapshot>();
+const memorySnapshots = new Map<string, MwAgentSnapshot>();
+
+/**
+ * Resolve a chave de snapshot preservando 100% de compatibilidade com Vitória da Conquista:
+ * - Vitória (ou contextos não-relatorio): `relatorio`, `box`, `seguradoras`
+ * - Guanambi no relatório: `relatorio__guanambi`
+ */
+export function getSnapshotStorageKey(
+  context: MicroWorkProfileContext,
+  unit?: UnitId | string | null
+): string {
+  if (context === 'relatorio' && normalizeUnitId(unit) === 'guanambi') {
+    return 'relatorio__guanambi';
+  }
+  return context;
+}
 
 /**
  * Executa uma operação sob lock exclusivo por schema para impedir tempestade de refresh
@@ -343,7 +368,8 @@ export function mapMicroWorkRowToSeguradoraCandidate(
 }
 
 export async function persistMwSnapshot(snapshot: MwAgentSnapshot): Promise<void> {
-  memorySnapshots.set(snapshot.context, snapshot);
+  const storageKey = getSnapshotStorageKey(snapshot.context, snapshot.unit);
+  memorySnapshots.set(storageKey, snapshot);
   const isTestRuntime = Boolean(process.env.NODE_TEST_CONTEXT) || process.env.NODE_ENV === 'test';
   if (isTestRuntime) return;
   try {
@@ -361,31 +387,33 @@ export async function persistMwSnapshot(snapshot: MwAgentSnapshot): Promise<void
         : {}),
     };
     await upsertSettingValue(
-      `${MW_SNAPSHOT_SETTING_PREFIX}${snapshot.context}`,
+      `${MW_SNAPSHOT_SETTING_PREFIX}${storageKey}`,
       JSON.stringify(trimmedSnapshot)
     );
   } catch (err) {
     console.warn(
-      `[MW AGENT] Falha ao persistir snapshot (${snapshot.context}):`,
+      `[MW AGENT] Falha ao persistir snapshot (${storageKey}):`,
       err instanceof Error ? err.message : 'erro desconhecido'
     );
   }
 }
 
 export async function getPersistedMwSnapshot(
-  context: MicroWorkProfileContext
+  context: MicroWorkProfileContext,
+  unit?: UnitId | string | null
 ): Promise<MwAgentSnapshot | null> {
-  const mem = memorySnapshots.get(context);
+  const storageKey = getSnapshotStorageKey(context, unit);
+  const mem = memorySnapshots.get(storageKey);
   if (mem) return mem;
   try {
     await ensureDatabaseSeeded();
-    const raw = await getSettingValue(`${MW_SNAPSHOT_SETTING_PREFIX}${context}`);
+    const raw = await getSettingValue(`${MW_SNAPSHOT_SETTING_PREFIX}${storageKey}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as MwAgentSnapshot | null;
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.rows)) {
       return null;
     }
-    memorySnapshots.set(context, parsed);
+    memorySnapshots.set(storageKey, parsed);
     return parsed;
   } catch {
     return null;
@@ -466,6 +494,7 @@ async function performSingleSchemaRefresh(ctx: {
  */
 export async function queryMicroWorkViaAgent(params: {
   context: MicroWorkProfileContext;
+  unit?: UnitId | string | null;
   startDate?: string | null;
   endDate?: string | null;
   listaempresas?: Array<number | string> | null;
@@ -482,6 +511,7 @@ export async function queryMicroWorkViaAgent(params: {
   conflictDelayMs?: number;
 }): Promise<MwAgentQueryResult> {
   const context = params.context;
+  const resolvedUnit = context === 'relatorio' ? normalizeUnitId(params.unit) : undefined;
   if (!(context in MICROWORK_PROFILES)) {
     return {
       ok: false,
@@ -497,18 +527,22 @@ export async function queryMicroWorkViaAgent(params: {
   }
 
   if (params.snapshotOnly) {
-    const snap = await getPersistedMwSnapshot(context);
+    const snap = await getPersistedMwSnapshot(context, resolvedUnit);
     if (!snap) {
       return {
         ok: false,
         status: 404,
         context,
+        ...(resolvedUnit ? { unit: resolvedUnit } : {}),
         schema: DEFAULT_MICROWORK_SCHEMA,
         source: 'error',
         rows: [],
         rowCount: 0,
         code: 'MICROWORK_ERROR',
-        error: `Nenhum snapshot válido salvo para o contexto "${context}" ainda.`,
+        error:
+          resolvedUnit
+            ? `Nenhum snapshot válido salvo para "${context}" (${getUnitLabel(resolvedUnit)}) ainda.`
+            : `Nenhum snapshot válido salvo para o contexto "${context}" ainda.`,
         snapshot: null,
       };
     }
@@ -516,6 +550,7 @@ export async function queryMicroWorkViaAgent(params: {
       ok: true,
       status: 200,
       context,
+      ...(resolvedUnit ? { unit: resolvedUnit } : {}),
       schema: snap.schema,
       source: 'persisted-snapshot',
       rows: snap.rows,
@@ -595,7 +630,7 @@ export async function queryMicroWorkViaAgent(params: {
       baseToken;
 
     if (!initialToken && !cookie) {
-      const lastSnap = await getPersistedMwSnapshot(context);
+      const lastSnap = await getPersistedMwSnapshot(context, resolvedUnit);
       return {
         ok: false,
         status: 503,
@@ -664,7 +699,7 @@ export async function queryMicroWorkViaAgent(params: {
         attempt.rawText
       );
       if (cfCheck.blocked) {
-        const lastSnap = await getPersistedMwSnapshot(context);
+        const lastSnap = await getPersistedMwSnapshot(context, resolvedUnit);
         return {
           ok: false,
           status: 503,
@@ -733,7 +768,7 @@ export async function queryMicroWorkViaAgent(params: {
             attempt.rawText
           );
           if (cfCheck.blocked) {
-            const lastSnap = await getPersistedMwSnapshot(context);
+            const lastSnap = await getPersistedMwSnapshot(context, resolvedUnit);
             return {
               ok: false,
               status: 503,
@@ -758,7 +793,7 @@ export async function queryMicroWorkViaAgent(params: {
 
       const { resp, rawText } = attempt;
       if (!resp.ok) {
-        const lastSnap = await getPersistedMwSnapshot(context);
+        const lastSnap = await getPersistedMwSnapshot(context, resolvedUnit);
         const code: MwAgentErrorCode =
           resp.status === 401
             ? 'MICROWORK_AUTH_ERROR'
@@ -792,7 +827,7 @@ export async function queryMicroWorkViaAgent(params: {
       const contentType = (resp.headers.get('content-type') || '').toLowerCase();
       const trimmed = rawText.trim();
       if (contentType.includes('text/html') || /^<!doctype|^<html\b/i.test(trimmed)) {
-        const lastSnap = await getPersistedMwSnapshot(context);
+        const lastSnap = await getPersistedMwSnapshot(context, resolvedUnit);
         return {
           ok: false,
           status: 502,
@@ -815,7 +850,7 @@ export async function queryMicroWorkViaAgent(params: {
         try {
           parsed = JSON.parse(trimmed);
         } catch {
-          const lastSnap = await getPersistedMwSnapshot(context);
+          const lastSnap = await getPersistedMwSnapshot(context, resolvedUnit);
           return {
             ok: false,
             status: 502,
@@ -834,27 +869,45 @@ export async function queryMicroWorkViaAgent(params: {
         }
       }
 
-      const extractedRows = extractObterDadosRows(parsed);
+      const rawExtractedRows = extractObterDadosRows(parsed);
+      const partitioned =
+        context === 'relatorio' && resolvedUnit
+          ? partitionRowsByTargetUnit(rawExtractedRows, resolvedUnit)
+          : {
+              accepted: rawExtractedRows,
+              skippedOtherUnit: 0,
+              skippedOtherUnitId: null,
+              skippedOtherUnitLabel: null,
+            };
+      const extractedRows = partitioned.accepted;
 
       if (
         (context === 'relatorio' || context === 'seguradoras') &&
         extractedRows.length === 0
       ) {
-        const lastSnap = await getPersistedMwSnapshot(context);
+        const lastSnap = await getPersistedMwSnapshot(context, resolvedUnit);
+        const allFromOtherUnit =
+          context === 'relatorio' &&
+          rawExtractedRows.length > 0 &&
+          partitioned.skippedOtherUnit === rawExtractedRows.length;
         return {
           ok: false,
-          status: 404,
+          status: allFromOtherUnit ? 422 : 404,
           context,
+          ...(resolvedUnit ? { unit: resolvedUnit } : {}),
           schema,
           source: 'error',
           rows: [],
           rowCount: 0,
+          skippedOtherUnit: partitioned.skippedOtherUnit,
+          skippedOtherUnitLabel: partitioned.skippedOtherUnitLabel,
           payloadSent: payload,
           tokenRotated,
           retryAttempted,
           code: 'MICROWORK_EMPTY_RESULT',
-          error:
-            context === 'relatorio'
+          error: allFromOtherUnit
+            ? `Nenhum registro destinado a ${getUnitLabel(resolvedUnit)}: todos os ${rawExtractedRows.length} registro(s) pertencem explicitamente a ${partitioned.skippedOtherUnitLabel}. O último snapshot válido foi mantido.`
+            : context === 'relatorio'
               ? `A MicroWork retornou uma lista vazia para o relatório no período ${resolvedStartDate} a ${resolvedEndDate}. O último snapshot válido foi mantido.`
               : `A MicroWork retornou uma lista vazia de seguradoras no período ${resolvedStartDate} a ${resolvedEndDate}. O último snapshot válido foi mantido.`,
           snapshot: lastSnap,
@@ -866,6 +919,7 @@ export async function queryMicroWorkViaAgent(params: {
 
       const snapshot: MwAgentSnapshot = {
         context,
+        ...(resolvedUnit ? { unit: resolvedUnit } : {}),
         schema,
         fetchedAt,
         startDate: resolvedStartDate,
@@ -882,10 +936,17 @@ export async function queryMicroWorkViaAgent(params: {
         ok: true,
         status: 200,
         context,
+        ...(resolvedUnit ? { unit: resolvedUnit } : {}),
         schema,
         source: 'microwork-live',
         rows: extractedRows,
         rowCount: extractedRows.length,
+        ...(partitioned.skippedOtherUnit > 0
+          ? {
+              skippedOtherUnit: partitioned.skippedOtherUnit,
+              skippedOtherUnitLabel: partitioned.skippedOtherUnitLabel,
+            }
+          : {}),
         ...built,
         payloadSent: payload,
         fetchedAt,
@@ -894,7 +955,7 @@ export async function queryMicroWorkViaAgent(params: {
         snapshot,
       };
     } catch (err) {
-      const lastSnap = await getPersistedMwSnapshot(context);
+      const lastSnap = await getPersistedMwSnapshot(context, resolvedUnit);
       const isTimeout = err instanceof Error && err.name === 'AbortError';
       return {
         ok: false,
@@ -952,6 +1013,7 @@ function buildSnapshotArtifacts(
  */
 export async function ingestMwSnapshot(params: {
   context: MicroWorkProfileContext;
+  unit?: UnitId | string | null;
   rawPayload: unknown;
   schema?: string | null;
   startDate?: string | null;
@@ -959,21 +1021,53 @@ export async function ingestMwSnapshot(params: {
   listaempresas?: Array<number | string> | null;
 }): Promise<MwAgentQueryResult> {
   const context = params.context;
+  const resolvedUnit = context === 'relatorio' ? normalizeUnitId(params.unit) : undefined;
   const schema = normalizeMicroWorkSchema(params.schema || DEFAULT_MICROWORK_SCHEMA);
-  const extractedRows = extractObterDadosRows(params.rawPayload).slice(0, MW_MAX_INGEST_ROWS);
+  const rawExtractedRows = extractObterDadosRows(params.rawPayload).slice(0, MW_MAX_INGEST_ROWS);
 
-  if (extractedRows.length === 0) {
-    const lastSnap = await getPersistedMwSnapshot(context);
+  if (rawExtractedRows.length === 0) {
+    const lastSnap = await getPersistedMwSnapshot(context, resolvedUnit);
     return {
       ok: false,
       status: 422,
       context,
+      ...(resolvedUnit ? { unit: resolvedUnit } : {}),
       schema,
       source: 'error',
       rows: [],
       rowCount: 0,
       code: 'MICROWORK_EMPTY_RESULT',
       error: `Snapshot ignorado: o payload de ${context} veio vazio (Data: []). O último snapshot válido foi preservado.`,
+      snapshot: lastSnap,
+    };
+  }
+
+  const partitioned =
+    context === 'relatorio' && resolvedUnit
+      ? partitionRowsByTargetUnit(rawExtractedRows, resolvedUnit)
+      : {
+          accepted: rawExtractedRows,
+          skippedOtherUnit: 0,
+          skippedOtherUnitId: null,
+          skippedOtherUnitLabel: null,
+        };
+  const extractedRows = partitioned.accepted;
+
+  if (extractedRows.length === 0) {
+    const lastSnap = await getPersistedMwSnapshot(context, resolvedUnit);
+    return {
+      ok: false,
+      status: 422,
+      context,
+      ...(resolvedUnit ? { unit: resolvedUnit } : {}),
+      schema,
+      source: 'error',
+      rows: [],
+      rowCount: 0,
+      skippedOtherUnit: partitioned.skippedOtherUnit,
+      skippedOtherUnitLabel: partitioned.skippedOtherUnitLabel,
+      code: 'MICROWORK_EMPTY_RESULT',
+      error: `Snapshot ignorado para ${getUnitLabel(resolvedUnit)}: todos os ${rawExtractedRows.length} registro(s) pertencem explicitamente a ${partitioned.skippedOtherUnitLabel}. O último snapshot válido foi preservado.`,
       snapshot: lastSnap,
     };
   }
@@ -991,6 +1085,7 @@ export async function ingestMwSnapshot(params: {
 
   const snapshot: MwAgentSnapshot = {
     context,
+    ...(resolvedUnit ? { unit: resolvedUnit } : {}),
     schema,
     fetchedAt,
     startDate: resolvedStartDate,
@@ -1011,10 +1106,17 @@ export async function ingestMwSnapshot(params: {
     ok: true,
     status: 200,
     context,
+    ...(resolvedUnit ? { unit: resolvedUnit } : {}),
     schema,
     source: 'synced-snapshot',
     rows: extractedRows,
     rowCount: extractedRows.length,
+    ...(partitioned.skippedOtherUnit > 0
+      ? {
+          skippedOtherUnit: partitioned.skippedOtherUnit,
+          skippedOtherUnitLabel: partitioned.skippedOtherUnitLabel,
+        }
+      : {}),
     ...built,
     fetchedAt,
     snapshot,

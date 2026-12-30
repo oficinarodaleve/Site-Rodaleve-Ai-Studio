@@ -7,6 +7,7 @@ import type {
 import { CONSULTOR_CATALOG, getTodayBahiaIsoDate, TECNICO_CATALOG } from './boxNormalize';
 import { getPanelToken } from './panelAuth';
 import { isJsonResponse, markStaticHostMode } from './staticFallback';
+import { DEFAULT_UNIT_ID, normalizeUnitId, type UnitId } from './units';
 
 export class RelatorioSyncError extends Error {
   status?: number;
@@ -98,7 +99,11 @@ export function createDefaultRelatorioFilters(): RelatorioFilters {
   };
 }
 
-export function createEmptyRelatorioPayload(filters: RelatorioFilters): RelatorioPayload {
+export function createEmptyRelatorioPayload(
+  filters: RelatorioFilters,
+  unit: UnitId = DEFAULT_UNIT_ID
+): RelatorioPayload {
+  const isVitoria = normalizeUnitId(unit) === DEFAULT_UNIT_ID;
   return {
     summary: {
       vendasGerais: 0,
@@ -120,8 +125,12 @@ export function createEmptyRelatorioPayload(filters: RelatorioFilters): Relatori
       rentabilidadePercent: 0,
     },
     filterOptions: {
-      consultores: CONSULTOR_CATALOG.map((c) => c.nome).sort((a, b) => a.localeCompare(b, 'pt-BR')),
-      tecnicos: TECNICO_CATALOG.map((t) => t.nome).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+      consultores: isVitoria
+        ? CONSULTOR_CATALOG.map((c) => c.nome).sort((a, b) => a.localeCompare(b, 'pt-BR'))
+        : [],
+      tecnicos: isVitoria
+        ? TECNICO_CATALOG.map((t) => t.nome).sort((a, b) => a.localeCompare(b, 'pt-BR'))
+        : [],
       tiposOs: [],
     },
     lastUpdatedAt: '',
@@ -160,7 +169,11 @@ export function formatCurrencyBRL(value: number): string {
 let inFlightPromise: Promise<RelatorioPayload> | null = null;
 let inFlightKey = '';
 
-async function performSyncRequest(filters: RelatorioFilters): Promise<RelatorioPayload> {
+async function performSyncRequest(
+  filters: RelatorioFilters,
+  unit: UnitId = DEFAULT_UNIT_ID
+): Promise<RelatorioPayload> {
+  const resolvedUnit = normalizeUnitId(unit);
   const panelToken = getPanelToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -176,6 +189,8 @@ async function performSyncRequest(filters: RelatorioFilters): Promise<RelatorioP
     headers,
     credentials: 'include',
     body: JSON.stringify({
+      unit: resolvedUnit,
+      unidade: resolvedUnit,
       mes: filters.mes,
       dataInicial: filters.dataInicial,
       dataFinal: filters.dataFinal,
@@ -253,13 +268,17 @@ async function performSyncRequest(filters: RelatorioFilters): Promise<RelatorioP
   return parsed as RelatorioPayload;
 }
 
-export async function syncRelatorioFromServer(filters: RelatorioFilters): Promise<RelatorioPayload> {
-  const key = JSON.stringify(filters);
+export async function syncRelatorioFromServer(
+  filters: RelatorioFilters,
+  unit: UnitId = DEFAULT_UNIT_ID
+): Promise<RelatorioPayload> {
+  const resolvedUnit = normalizeUnitId(unit);
+  const key = JSON.stringify({ unit: resolvedUnit, filters });
   if (inFlightPromise && inFlightKey === key) {
     return inFlightPromise;
   }
 
-  const run = performSyncRequest(filters).finally(() => {
+  const run = performSyncRequest(filters, resolvedUnit).finally(() => {
     if (inFlightPromise === run) {
       inFlightPromise = null;
       inFlightKey = '';
@@ -309,8 +328,10 @@ function extractIsoDateFromMwText(raw: string): string {
 export async function buildRelatorioPayloadFromObterDados(
   rawPayload: unknown,
   filters: RelatorioFilters,
-  fetchedAt?: string
+  fetchedAt?: string,
+  unit: UnitId = DEFAULT_UNIT_ID
 ): Promise<RelatorioPayload | null> {
+  const isVitoria = normalizeUnitId(unit) === DEFAULT_UNIT_ID;
   const {
     computeRelatorioKpisFromObterDados,
     parseObterDadosRelatorio,
@@ -319,7 +340,9 @@ export async function buildRelatorioPayloadFromObterDados(
   const allNormalized = parseObterDadosRelatorio(rawPayload);
   if (allNormalized.length === 0) return null;
 
-  const consultorSet = new Set<string>(CONSULTOR_CATALOG.map((c) => c.nome));
+  const consultorSet = new Set<string>(
+    isVitoria ? CONSULTOR_CATALOG.map((c) => c.nome) : []
+  );
   const tipoSet = new Set<string>();
   for (const r of allNormalized) {
     if (r.consultor) consultorSet.add(r.consultor);
@@ -451,7 +474,9 @@ export async function buildRelatorioPayloadFromObterDados(
     },
     filterOptions: {
       consultores: Array.from(consultorSet).sort((a, b) => a.localeCompare(b, 'pt-BR')),
-      tecnicos: TECNICO_CATALOG.map((t) => t.nome).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+      tecnicos: isVitoria
+        ? TECNICO_CATALOG.map((t) => t.nome).sort((a, b) => a.localeCompare(b, 'pt-BR'))
+        : [],
       tiposOs: Array.from(tipoSet).sort((a, b) => a.localeCompare(b, 'pt-BR')),
     },
     lastUpdatedAt: fetchedAt || new Date().toISOString(),
@@ -465,8 +490,10 @@ export async function buildRelatorioPayloadFromObterDados(
  * funcional quando o servidor não tem sessão ativa (`CloudSession`/`cf_clearance`).
  */
 export async function fetchRelatorioSnapshotPayload(
-  filters: RelatorioFilters
+  filters: RelatorioFilters,
+  unit: UnitId = DEFAULT_UNIT_ID
 ): Promise<{ payload: RelatorioPayload; fetchedAt?: string; rowCount: number } | null> {
+  const resolvedUnit = normalizeUnitId(unit);
   const panelToken = getPanelToken();
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -477,7 +504,8 @@ export async function fetchRelatorioSnapshotPayload(
   }
 
   try {
-    const res = await fetch('/api/mw/relatorio', {
+    const query = resolvedUnit === DEFAULT_UNIT_ID ? '' : `?unidade=${encodeURIComponent(resolvedUnit)}`;
+    const res = await fetch(`/api/mw/relatorio${query}`, {
       method: 'GET',
       headers,
       credentials: 'include',
@@ -498,7 +526,7 @@ export async function fetchRelatorioSnapshotPayload(
         : [];
     if (rawRows.length === 0) return null;
     const fetchedAt = data.fetchedAt || data.snapshot?.fetchedAt;
-    const payload = await buildRelatorioPayloadFromObterDados(rawRows, filters, fetchedAt);
+    const payload = await buildRelatorioPayloadFromObterDados(rawRows, filters, fetchedAt, resolvedUnit);
     if (!payload) return null;
     return { payload, fetchedAt, rowCount: rawRows.length };
   } catch {
@@ -512,8 +540,10 @@ export async function fetchRelatorioSnapshotPayload(
  */
 export async function uploadRelatorioObterDadosSnapshot(
   rawPayload: unknown,
-  filters: RelatorioFilters
+  filters: RelatorioFilters,
+  unit: UnitId = DEFAULT_UNIT_ID
 ): Promise<{ payload: RelatorioPayload; fetchedAt?: string; rowCount: number }> {
+  const resolvedUnit = normalizeUnitId(unit);
   const panelToken = getPanelToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -529,6 +559,8 @@ export async function uploadRelatorioObterDadosSnapshot(
     headers,
     credentials: 'include',
     body: JSON.stringify({
+      unit: resolvedUnit,
+      unidade: resolvedUnit,
       payload: rawPayload,
       startDate: filters.dataInicial,
       endDate: filters.dataFinal,
@@ -561,7 +593,8 @@ export async function uploadRelatorioObterDadosSnapshot(
   const built = await buildRelatorioPayloadFromObterDados(
     parsed.rows || rawPayload,
     filters,
-    parsed.fetchedAt
+    parsed.fetchedAt,
+    resolvedUnit
   );
   if (!built) {
     throw new RelatorioSyncError(

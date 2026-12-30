@@ -97,6 +97,12 @@ import {
   resolveLockedConsultantLabel,
 } from '../../utils/consultantScope';
 import {
+  DEFAULT_UNIT_ID,
+  getUnitLabel,
+  normalizeUnitId,
+  type UnitId,
+} from '../../utils/units';
+import {
   canUseFirestoreClientSync,
   deleteInsurerFromFirestore,
   deleteOrderFromFirestore,
@@ -217,6 +223,7 @@ import {
 import { StaffProfileModal } from '../seguradoras/StaffProfileModal';
 
 interface TabSeguradorasProps {
+  unit?: UnitId;
   user: AdminUser;
   logoUrl?: string;
   models?: MotoModel[];
@@ -323,6 +330,7 @@ function InsurerLogoBadge({ insurerName, customerName, logosById }: { insurerNam
 }
 
 export function TabSeguradoras({
+  unit,
   user,
   logoUrl,
   models = [],
@@ -335,6 +343,9 @@ export function TabSeguradoras({
   const isGestor = user.role === 'gestor';
   const isAdmin = !isConsultant && !isGestor;
   const canEditOwnProfile = isConsultant || isGestor;
+  const resolvedUnit = normalizeUnitId(unit);
+  const activeUnitLabel = getUnitLabel(resolvedUnit);
+  const previousSegUnitRef = useRef<UnitId>(resolvedUnit);
 
   const [orders, setOrders] = useState<InsurerOrder[]>(() => {
     const cached = loadSeguradorasOfflineCache();
@@ -787,6 +798,7 @@ export function TabSeguradoras({
     setLoading(true);
     loadSharedTabImportState('seguradoras', {
       windowMinDate: sixMonthWindow.minDate,
+      unit: resolvedUnit,
     })
       .then((loaded) => {
         setImportState(loaded);
@@ -797,7 +809,7 @@ export function TabSeguradoras({
         setImportHydrated(true);
         setLoading(false);
       });
-  }, [sixMonthWindow.minDate]);
+  }, [resolvedUnit, sixMonthWindow.minDate]);
 
   useEffect(() => {
     let cancelled = false;
@@ -846,14 +858,28 @@ export function TabSeguradoras({
       }
     });
 
+    if (previousSegUnitRef.current !== resolvedUnit) {
+      previousSegUnitRef.current = resolvedUnit;
+      setImportState(createEmptyTabImportState('seguradoras'));
+      setImportHydrated(false);
+      setLoading(true);
+    }
+
+    const targetUnit = resolvedUnit;
     const init = async () => {
-      if (firebaseSignedIn && (isAdmin || isGestor)) {
-        const mig = await migrateLocalImportsToFirestore('seguradoras', {
-          uid: auth.currentUser?.uid || String(user.id),
-          name: user.name,
-          email: user.email,
-          role: user.role,
-        });
+      if (firebaseSignedIn && (isAdmin || isGestor) && targetUnit === DEFAULT_UNIT_ID) {
+        const mig = await migrateLocalImportsToFirestore(
+          'seguradoras',
+          {
+            uid: auth.currentUser?.uid || String(user.id),
+            name: user.name,
+            email: user.email,
+            role: user.role,
+            unidade: user.unidade,
+          },
+          undefined,
+          targetUnit
+        );
         if (!cancelled && mig.migrated) {
           onToast(
             'success',
@@ -865,6 +891,7 @@ export function TabSeguradoras({
       try {
         const loaded = await loadSharedTabImportState('seguradoras', {
           windowMinDate: sixMonthWindow.minDate,
+          unit: targetUnit,
         });
         if (cancelled) return;
         setImportState(loaded);
@@ -885,7 +912,7 @@ export function TabSeguradoras({
         setImportState(remote);
         setImportHydrated(true);
       },
-      { windowMinDate: sixMonthWindow.minDate }
+      { windowMinDate: sixMonthWindow.minDate, unit: targetUnit }
     );
 
     const unsubChecklists = firebaseSignedIn
@@ -1279,6 +1306,7 @@ export function TabSeguradoras({
     void loadSharedTabImportState('seguradoras', {
       windowMinDate: coveringApprovedSeg.periodStart,
       windowMaxDate: coveringApprovedSeg.periodEnd,
+      unit: resolvedUnit,
     }).then((loaded) => {
       if (cancelled || loaded.rows.length === 0) return;
       setImportState(loaded);
@@ -1287,7 +1315,7 @@ export function TabSeguradoras({
     return () => {
       cancelled = true;
     };
-  }, [coveringApprovedSeg, firebaseSignedIn]);
+  }, [coveringApprovedSeg, firebaseSignedIn, resolvedUnit]);
 
   const importedOrders = useMemo(() => {
     if (isBlockedOlderSeg && !coveringApprovedSeg) {
@@ -3151,6 +3179,7 @@ export function TabSeguradoras({
 
       <LocalExcelImportSection
         tabKey="seguradoras"
+        unit={resolvedUnit}
         variant="glass"
         externalState={importState}
         externalHydrated={importHydrated}
@@ -3168,6 +3197,7 @@ export function TabSeguradoras({
                 name: user.name,
                 email: user.email,
                 role: user.role,
+                unidade: user.unidade,
               }
             : undefined
         }
@@ -3203,6 +3233,7 @@ export function TabSeguradoras({
             void loadSharedTabImportState('seguradoras', {
               windowMinDate: start,
               windowMaxDate: end,
+              unit: resolvedUnit,
             }).then((loaded) => {
               setImportState(loaded);
               setImportHydrated(true);
@@ -3212,9 +3243,9 @@ export function TabSeguradoras({
       )}
 
       <PremiumDashboardSummary
-        eyebrow="Seguradoras · Sinistros"
-        title="Resumo das seguradoras"
-        subtitle="OS abertas, pendências, vistorias, fechadas e concluídas do painel. Concluídas continuam ocultas por padrão."
+        eyebrow={`Seguradoras · Sinistros · ${activeUnitLabel}`}
+        title={`Resumo das seguradoras — ${activeUnitLabel}`}
+        subtitle={`OS abertas, pendências, vistorias, fechadas e concluídas de ${activeUnitLabel}. Concluídas continuam ocultas por padrão.`}
         cards={[
           { label: 'OS em aberto', value: kpis.openCount, detail: 'em atendimento ou etapas', tone: 'amber' },
           { label: 'OS pendentes', value: kpis.pendingCount, detail: 'aguardando aprovação', tone: 'red' },

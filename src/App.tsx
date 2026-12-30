@@ -7,6 +7,7 @@ import {
   readStaffRoleHint,
   writeStaffRoleHint,
 } from './utils/adminAuth';
+import { DEFAULT_UNIT_ID, type UnitId } from './utils/units';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { PublicPage } from './components/PublicPage';
 import { PigmeuCursor } from './components/PigmeuCursor';
@@ -198,6 +199,7 @@ export default function App() {
     false /* visitante nao ve botoes internos: so apos verificacao de sessao confirmar funcionario */
   );
   const [authUser, setAuthUser] = useState<AdminUser | null>(null);
+  const [relatorioActiveUnit, setRelatorioActiveUnit] = useState<UnitId>(DEFAULT_UNIT_ID);
   const [checkingStaffAuth, setCheckingStaffAuth] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     if (shouldRedirectPublicHostRoute(window.location.pathname)) return false;
@@ -1065,7 +1067,36 @@ export default function App() {
                 onBackToSite={() => navigate('/')}
               />
             ) : (
-              <RelatorioPage initialTab={(new URLSearchParams(window.location.search).get('aba') as any) || undefined} boxContent={authUser.role === 'mecanico' ? undefined : <BoxPage logoUrl={panelLogoUrl} authUser={authUser} seoConfig={panelModules?.box_seo || null} catalogModels={publicData?.models || []} onNavigate={navigate} onPanelAuthExpired={handlePanelAuthExpired} onLogoutPanel={handlePanelLogout} />} seguradorasContent={authUser.role === 'mecanico' ? undefined : <SeguradorasPage user={authUser as any} logoUrl={panelLogoUrl} seoConfig={panelModules?.seguradoras_seo || null} onNavigate={navigate} onLogout={handlePanelLogout} onUserUpdated={setAuthUser} />}
+              <RelatorioPage
+                initialTab={(new URLSearchParams(window.location.search).get('aba') as any) || undefined}
+                onActiveUnitChange={setRelatorioActiveUnit}
+                boxContent={
+                  authUser.role === 'mecanico' ? undefined : (
+                    <BoxPage
+                      unit={relatorioActiveUnit}
+                      logoUrl={panelLogoUrl}
+                      authUser={authUser}
+                      seoConfig={panelModules?.box_seo || null}
+                      catalogModels={publicData?.models || []}
+                      onNavigate={navigate}
+                      onPanelAuthExpired={handlePanelAuthExpired}
+                      onLogoutPanel={handlePanelLogout}
+                    />
+                  )
+                }
+                seguradorasContent={
+                  authUser.role === 'mecanico' ? undefined : (
+                    <SeguradorasPage
+                      unit={relatorioActiveUnit}
+                      user={authUser as any}
+                      logoUrl={panelLogoUrl}
+                      seoConfig={panelModules?.seguradoras_seo || null}
+                      onNavigate={navigate}
+                      onLogout={handlePanelLogout}
+                      onUserUpdated={setAuthUser}
+                    />
+                  )
+                }
                 logoUrl={panelLogoUrl}
                 authUser={authUser}
                 isAdminLoggedIn={isAdminLoggedIn}

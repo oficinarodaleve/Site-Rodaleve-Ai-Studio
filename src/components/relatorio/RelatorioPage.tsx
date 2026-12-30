@@ -98,6 +98,17 @@ import {
   resolveLockedConsultantLabel,
   scopeRelatorioPayloadForConsultant,
 } from "../../utils/consultantScope";
+import {
+  canAccessAllUnits,
+  DEFAULT_UNIT_ID,
+  enforceUnitQueryParam,
+  getUnitLabel,
+  persistUnitSelection,
+  readPersistedUnitSelection,
+  resolveEffectiveUnit,
+  UNIT_OPTIONS,
+  type UnitId,
+} from "../../utils/units";
 
 export interface RelatorioPageProps {
   logoUrl?: string;
@@ -106,8 +117,11 @@ export interface RelatorioPageProps {
   seoConfig?: PanelPageSeoConfig | null;
   onNavigate: (path: string) => void;
   onPanelAuthExpired?: () => void;
-  onLogoutPanel?: () => void; boxContent?: any; seguradorasContent?: any; initialTab?: 'relatorios' | 'reuniao' | 'comissoes' | 'os-aberto' | 'box' | 'seguradoras';
-  
+  onLogoutPanel?: () => void;
+  onActiveUnitChange?: (unit: UnitId) => void;
+  boxContent?: any;
+  seguradorasContent?: any;
+  initialTab?: 'relatorios' | 'reuniao' | 'comissoes' | 'os-aberto' | 'box' | 'seguradoras';
 }
 
 const DEFAULT_RODALEVE_LOGO_SRC = "/rodaleve-gestor-logo.svg";
@@ -317,7 +331,11 @@ export function RelatorioPage({
   authUser,
   seoConfig,
   onNavigate,
-  onLogoutPanel, boxContent, seguradorasContent, initialTab,
+  onLogoutPanel,
+  onActiveUnitChange,
+  boxContent,
+  seguradorasContent,
+  initialTab,
 }: RelatorioPageProps) {
   const [effectiveAuthUser, setEffectiveAuthUser] = useState<AdminUser | null>(authUser ?? null);
   useEffect(() => {
@@ -325,6 +343,41 @@ export function RelatorioPage({
   }, [authUser]);
 
   const isMecanico = isMecanicoRole(effectiveAuthUser?.role);
+  const canSwitchUnits = canAccessAllUnits(effectiveAuthUser?.role);
+  const [requestedUnit, setRequestedUnit] = useState<UnitId>(
+    () => readPersistedUnitSelection() ?? DEFAULT_UNIT_ID
+  );
+  const effectiveUnit = useMemo<UnitId>(
+    () =>
+      resolveEffectiveUnit({
+        role: effectiveAuthUser?.role,
+        userUnit: effectiveAuthUser?.unidade,
+        requestedUnit,
+      }),
+    [effectiveAuthUser?.role, effectiveAuthUser?.unidade, requestedUnit]
+  );
+  const activeUnitLabel = getUnitLabel(effectiveUnit);
+  const effectiveUnitRef = useRef<UnitId>(effectiveUnit);
+  effectiveUnitRef.current = effectiveUnit;
+  const previousUnitRef = useRef<UnitId>(effectiveUnit);
+
+  useEffect(() => {
+    enforceUnitQueryParam(effectiveUnit);
+    if (canSwitchUnits) {
+      persistUnitSelection(effectiveUnit, true);
+    }
+    onActiveUnitChange?.(effectiveUnit);
+  }, [canSwitchUnits, effectiveUnit, onActiveUnitChange]);
+
+  const handleSelectUnit = useCallback(
+    (nextUnit: UnitId) => {
+      if (!canSwitchUnits || nextUnit === effectiveUnitRef.current) return;
+      setRequestedUnit(nextUnit);
+      persistUnitSelection(nextUnit, true);
+    },
+    [canSwitchUnits]
+  );
+
   const hideGestorNav =
     effectiveAuthUser?.role === "consultant" ||
     effectiveAuthUser?.role === "gestor" ||
@@ -412,7 +465,10 @@ export function RelatorioPage({
 
     if (consultantScope.isRestricted && !consultantScope.hasLink) {
       setApiReportData(
-        scopeRelatorioPayloadForConsultant(createEmptyRelatorioPayload(activeFilters), consultantScope)
+        scopeRelatorioPayloadForConsultant(
+          createEmptyRelatorioPayload(activeFilters, effectiveUnit),
+          consultantScope
+        )
       );
       setSyncNotice(null);
       return;
@@ -423,16 +479,17 @@ export function RelatorioPage({
       return;
     }
 
+    const requestUnit = effectiveUnit;
     syncInFlightRef.current = true;
     setIsSyncing(true);
 
     try {
-      const payload = await syncRelatorioFromServer(activeFilters);
-      if (!mountedRef.current) return;
+      const payload = await syncRelatorioFromServer(activeFilters, requestUnit);
+      if (!mountedRef.current || effectiveUnitRef.current !== requestUnit) return;
       setApiReportData(scopeRelatorioPayloadForConsultant(payload, consultantScope));
       setSyncNotice(null);
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || effectiveUnitRef.current !== requestUnit) return;
 
       if (err instanceof RelatorioSyncError && err.isPanelAuthRequired) {
         setSyncNotice({
@@ -477,8 +534,8 @@ export function RelatorioPage({
         (err instanceof Error && /\b401\b|\b403\b|expirad|não configurad/i.test(err.message));
 
       // Tenta exibir o último snapshot válido salvo em /api/mw/relatorio (GET)
-      const fallbackSnapshot = await fetchRelatorioSnapshotPayload(activeFilters);
-      if (!mountedRef.current) return;
+      const fallbackSnapshot = await fetchRelatorioSnapshotPayload(activeFilters, requestUnit);
+      if (!mountedRef.current || effectiveUnitRef.current !== requestUnit) return;
       if (fallbackSnapshot) {
         setApiReportData(scopeRelatorioPayloadForConsultant(fallbackSnapshot.payload, consultantScope));
         setSyncNotice({
@@ -529,7 +586,7 @@ export function RelatorioPage({
         }
       }
     }
-  }, [consultantScope, isMecanico]);
+  }, [consultantScope, effectiveUnit, isMecanico]);
 
   const sixMonthWindow = useMemo(() => getRollingSixMonthWindowSaoPaulo(), []);
 
@@ -540,13 +597,14 @@ export function RelatorioPage({
 
   useEffect(() => {
     mountedRef.current = true;
-    document.title = seoConfig?.meta_title?.trim() || "Oficina — Relatório | Rodaleve";
+    const baseTitle = seoConfig?.meta_title?.trim() || "Oficina — Relatório | Rodaleve";
+    document.title = `${baseTitle} (${activeUnitLabel})`;
     const metaDesc = document.querySelector('meta[name="description"]');
     if (metaDesc) {
       metaDesc.setAttribute(
         "content",
         seoConfig?.meta_description?.trim() ||
-          "Oficina Rodaleve — Performance da oficina, serviços, mercadorias e rentabilidade de peças."
+          `Oficina Rodaleve (${activeUnitLabel}) — Performance da oficina, serviços, mercadorias e rentabilidade de peças.`
       );
     }
     const metaRobots = document.querySelector('meta[name="robots"]');
@@ -591,7 +649,7 @@ export function RelatorioPage({
       mountedRef.current = false;
       unsubDataSources();
     };
-  }, [executarSync, isMecanico, seoConfig]);
+  }, [activeUnitLabel, executarSync, isMecanico, seoConfig]);
 
   // 2. Listener de Firebase Auth (isolado)
   useEffect(() => {
@@ -625,7 +683,8 @@ export function RelatorioPage({
         : [];
       if (
         nextAliases.join("|") !== prevAliases.join("|") ||
-        (myMatch.name && myMatch.name !== effectiveAuthUser.name)
+        (myMatch.name && myMatch.name !== effectiveAuthUser.name) ||
+        (myMatch.unidade && myMatch.unidade !== effectiveAuthUser.unidade)
       ) {
         setEffectiveAuthUser((prev) =>
           prev
@@ -633,6 +692,7 @@ export function RelatorioPage({
                 ...prev,
                 name: myMatch.name || prev.name,
                 microworkAliases: nextAliases,
+                unidade: myMatch.unidade || prev.unidade,
               }
             : prev
         );
@@ -642,7 +702,7 @@ export function RelatorioPage({
       unsubProfiles();
       unsubTecPhotos();
     };
-  }, [firebaseSignedIn, effectiveAuthUser?.email, effectiveAuthUser?.username]);
+  }, [firebaseSignedIn, effectiveAuthUser?.email, effectiveAuthUser?.username, effectiveAuthUser?.unidade]);
 
   // 3. Migração automática + carregamento inicial + listener em tempo real no Firestore
   const authUserId = effectiveAuthUser ? String(effectiveAuthUser.id) : null;
@@ -666,22 +726,50 @@ export function RelatorioPage({
     });
   }, [authUserId, canManageImport, firebaseSignedIn]);
 
+  // Limpa filtros, caches em memória e estado de tela ao alternar unidade
+  useEffect(() => {
+    if (previousUnitRef.current === effectiveUnit) return;
+    previousUnitRef.current = effectiveUnit;
+    const defaults = createDefaultRelatorioFilters();
+    setFilters(defaults);
+    setDraftFilters(defaults);
+    filtersRef.current = defaults;
+    draftFiltersRef.current = defaults;
+    setProductCategoryFilter("TODAS");
+    setImportState(createEmptyTabImportState("relatorio"));
+    setImportHydrated(false);
+    setProductStates(createEmptyAllProductStates());
+    setProductHydrated(false);
+    setApiReportData(createEmptyRelatorioPayload(defaults, effectiveUnit));
+    setSyncNotice(null);
+    pendingFiltersRef.current = null;
+  }, [effectiveUnit]);
+
   useEffect(() => {
     let cancelled = false;
+    const targetUnit = effectiveUnit;
 
     const loadCloudRelatorio = async () => {
-      if (firebaseSignedIn && canManageImport) {
-        await migrateLocalImportsToFirestore("relatorio", {
-          uid: auth.currentUser?.uid || authUserId,
-          name: authUserName,
-          email: authUserEmail,
-          role: authUserRole,
-        });
+      // Migração automática de cache legado roda EXCLUSIVAMENTE para Vitória da Conquista
+      if (firebaseSignedIn && canManageImport && targetUnit === DEFAULT_UNIT_ID) {
+        await migrateLocalImportsToFirestore(
+          "relatorio",
+          {
+            uid: auth.currentUser?.uid || authUserId,
+            name: authUserName,
+            email: authUserEmail,
+            role: authUserRole,
+            unidade: effectiveAuthUser?.unidade,
+          },
+          undefined,
+          targetUnit
+        );
       }
       if (cancelled) return;
       try {
         const loaded = await loadSharedTabImportState("relatorio", {
           windowMinDate: sixMonthWindow.minDate,
+          unit: targetUnit,
         });
         if (cancelled) return;
         setImportState(loaded);
@@ -705,7 +793,7 @@ export function RelatorioPage({
           setSyncNotice(null);
         }
       },
-      { windowMinDate: sixMonthWindow.minDate }
+      { windowMinDate: sixMonthWindow.minDate, unit: targetUnit }
     );
 
     return () => {
@@ -718,6 +806,8 @@ export function RelatorioPage({
     authUserName,
     authUserRole,
     canManageImport,
+    effectiveAuthUser?.unidade,
+    effectiveUnit,
     firebaseSignedIn,
     sixMonthWindow.minDate,
   ]);
@@ -725,9 +815,10 @@ export function RelatorioPage({
   // Carrega cache local imediatamente e sincroniza vendas de produtos em segundo plano
   useEffect(() => {
     let cancelled = false;
+    const targetUnit = effectiveUnit;
     const hydrateProducts = async () => {
       try {
-        const localAll = await loadAllLocalProductStates();
+        const localAll = await loadAllLocalProductStates(targetUnit);
         if (!cancelled) {
           setProductStates(localAll);
         }
@@ -741,7 +832,7 @@ export function RelatorioPage({
       }
 
       try {
-        const remoteAll = await loadAllSharedProductStates();
+        const remoteAll = await loadAllSharedProductStates(targetUnit);
         if (!cancelled) {
           setProductStates(remoteAll);
           setProductHydrated(true);
@@ -755,7 +846,7 @@ export function RelatorioPage({
     return () => {
       cancelled = true;
     };
-  }, [firebaseSignedIn]);
+  }, [effectiveUnit, firebaseSignedIn]);
 
   const handleProductCategoryStateChange = useCallback(
     (category: ProductSaleCategoryKey, next: ProductSalesCategoryState) => {
@@ -812,9 +903,11 @@ export function RelatorioPage({
   useEffect(() => {
     if (!coveringApprovedRelatorio || !firebaseSignedIn) return;
     let cancelled = false;
+    const targetUnit = effectiveUnit;
     void loadSharedTabImportState("relatorio", {
       windowMinDate: coveringApprovedRelatorio.periodStart,
       windowMaxDate: coveringApprovedRelatorio.periodEnd,
+      unit: targetUnit,
     }).then((loaded) => {
       if (cancelled || loaded.rows.length === 0) return;
       setImportState(loaded);
@@ -823,12 +916,12 @@ export function RelatorioPage({
     return () => {
       cancelled = true;
     };
-  }, [coveringApprovedRelatorio, firebaseSignedIn]);
+  }, [coveringApprovedRelatorio, effectiveUnit, firebaseSignedIn]);
 
   const reportData = useMemo(() => {
     if (consultantScope.isRestricted && !consultantScope.hasLink) {
       return scopeRelatorioPayloadForConsultant(
-        createEmptyRelatorioPayload(filters),
+        createEmptyRelatorioPayload(filters, effectiveUnit),
         consultantScope
       );
     }
@@ -838,7 +931,7 @@ export function RelatorioPage({
     if (dataSource === "import") {
       if (isBlockedOlderRange && !coveringApprovedRelatorio) {
         return scopeRelatorioPayloadForConsultant(
-          createEmptyRelatorioPayload(effectiveFilters),
+          createEmptyRelatorioPayload(effectiveFilters, effectiveUnit),
           consultantScope
         );
       }
@@ -863,6 +956,7 @@ export function RelatorioPage({
     consultantScope,
     coveringApprovedRelatorio,
     dataSource,
+    effectiveUnit,
     filters,
     importState.lastImportedAt,
     importState.rows,
@@ -974,14 +1068,14 @@ export function RelatorioPage({
     try {
       const rawText = await file.text();
       const parsed = JSON.parse(rawText) as unknown;
-      const result = await uploadRelatorioObterDadosSnapshot(parsed, filtersRef.current);
+      const result = await uploadRelatorioObterDadosSnapshot(parsed, filtersRef.current, effectiveUnit);
       if (!mountedRef.current) return;
       setDataSource("api");
       dataSourceRef.current = "api";
       setApiReportData(scopeRelatorioPayloadForConsultant(result.payload, consultantScope));
       setSyncNotice({
         kind: "warning",
-        title: "Snapshot ObterDados importado: ",
+        title: `Snapshot ObterDados importado (${activeUnitLabel}): `,
         message: `${result.rowCount} registro(s) sincronizado(s) com sucesso em /api/mw/relatorio (contagem sem duplicar OS).`,
       });
     } catch (err) {
@@ -1309,10 +1403,10 @@ export function RelatorioPage({
             <div className="h-8 w-px bg-zinc-200 dark:bg-white/15 shrink-0" />
             <div className="min-w-0">
               <h1 className="text-lg font-bold tracking-tight text-zinc-900 dark:text-white leading-tight whitespace-nowrap">
-                Oficina
+                Oficina · {activeUnitLabel}
               </h1>
               <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
-                Performance da oficina, serviços e mercadorias
+                Performance da oficina, serviços e mercadorias · {activeUnitLabel}
               </p>
             </div>
           </div>
@@ -1357,11 +1451,13 @@ export function RelatorioPage({
           <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full sm:w-auto justify-start sm:justify-end min-w-0">
             <div className="text-right leading-tight">
               <div className="text-[11px] text-slate-400">
-                {dataSource === "import" ? "Última atualização na nuvem" : "Última atualização"}
+                {dataSource === "import"
+                  ? `Última atualização · ${activeUnitLabel}`
+                  : `Última atualização · ${activeUnitLabel}`}
               </div>
               <div className="text-xs font-semibold text-zinc-700 dark:text-zinc-200 tabular-nums">
                 {dataSource === "import" && !importState.lastImportedAt
-                  ? "Nenhuma importação"
+                  ? `Nenhuma importação (${activeUnitLabel})`
                   : `${formatRelatorioLastUpdated(reportData.lastUpdatedAt)}${
                       dataSource === "import" && importState.importedByName && importState.lastImportedAt
                         ? ` · ${importState.importedByName}`
@@ -1450,6 +1546,64 @@ export function RelatorioPage({
 
       {/* Conteúdo Principal */}
       <main className="flex-1 w-full max-w-none lg:max-w-[1440px] mx-auto px-2 sm:px-6 py-3 sm:py-6 space-y-4 sm:space-y-6 min-w-0">
+        {/* Seletor de unidade no topo do painel */}
+        <div
+          role="region"
+          aria-label="Seleção de unidade"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-900 px-4 py-3"
+        >
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+              Unidade
+            </span>
+            {canSwitchUnits ? (
+              <div
+                role="group"
+                aria-label="Alternar unidade do relatório"
+                className="inline-flex flex-wrap items-center gap-1.5"
+              >
+                {UNIT_OPTIONS.map((opt) => {
+                  const isActive = opt.id === effectiveUnit;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handleSelectUnit(opt.id)}
+                      aria-pressed={isActive}
+                      className={`rounded-xl px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer border ${
+                        isActive
+                          ? opt.id === "guanambi"
+                            ? "bg-amber-600 text-white border-amber-600"
+                            : "bg-[#C8102E] text-white border-[#C8102E]"
+                          : "bg-zinc-50 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 border-zinc-200 dark:border-white/10 hover:bg-zinc-100 dark:hover:bg-zinc-700"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <span
+                className={`inline-flex items-center rounded-xl px-3.5 py-1.5 text-xs font-bold border ${
+                  effectiveUnit === "guanambi"
+                    ? "bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-500/30"
+                    : "bg-zinc-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-100 border-zinc-200 dark:border-white/10"
+                }`}
+              >
+                {activeUnitLabel}
+              </span>
+            )}
+          </div>
+          <div className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+            {importHydrated && dataSource === "import" && importState.rows.length > 0
+              ? `Exibindo ${activeUnitLabel} · ${importState.rows.length.toLocaleString("pt-BR")} registro(s)`
+              : dataSource === "import" && importHydrated
+                ? `Exibindo ${activeUnitLabel} · Nenhum dado importado ainda`
+                : `Exibindo ${activeUnitLabel}`}
+          </div>
+        </div>
+
         <nav aria-label="Relatórios" className="flex flex-wrap gap-2 rounded-2xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-900 p-2">
           {([
             ['relatorios', 'Relatórios'],
@@ -1485,8 +1639,23 @@ export function RelatorioPage({
           </div>
         )}
 
+        {dataSource === "import" && importHydrated && importState.rows.length === 0 && !hasAnyProductData && (
+          <div
+            role="status"
+            className="rounded-xl border border-dashed border-zinc-300 dark:border-white/15 bg-zinc-50 dark:bg-zinc-900/60 px-4 py-3 text-xs text-zinc-600 dark:text-zinc-300"
+          >
+            <span className="font-bold text-zinc-900 dark:text-white">
+              Nenhum dado importado para {activeUnitLabel} ainda.
+            </span>{" "}
+            {canImportRelatorio
+              ? "Os dados de outras unidades nunca são misturados. Importe as planilhas MicroWork desta unidade abaixo para alimentar os relatórios."
+              : "Aguarde a importação das planilhas MicroWork desta unidade."}
+          </div>
+        )}
+
         {activeRelatorioTab === 'relatorios' && (<>        <LocalExcelImportSection
           tabKey="relatorio"
+          unit={effectiveUnit}
           variant="slate"
           externalState={importState}
           externalHydrated={importHydrated}
@@ -1499,6 +1668,7 @@ export function RelatorioPage({
           onGoogleLoginSuccess={() => {
             void loadSharedTabImportState("relatorio", {
               windowMinDate: sixMonthWindow.minDate,
+              unit: effectiveUnit,
             }).then((loaded) => {
               if (!mountedRef.current) return;
               setImportState(loaded);
@@ -1512,12 +1682,14 @@ export function RelatorioPage({
                   name: effectiveAuthUser.name,
                   email: effectiveAuthUser.email,
                   role: effectiveAuthUser.role,
+                  unidade: effectiveAuthUser.unidade,
                 }
               : undefined
           }
           onStateChange={handleImportStateChange}
         >
         <ProductSalesSection
+          unit={effectiveUnit}
           allStates={productStates}
           hydrated={productHydrated}
           canImport={canImportRelatorio}
@@ -1531,6 +1703,7 @@ export function RelatorioPage({
                   name: effectiveAuthUser.name,
                   email: effectiveAuthUser.email,
                   role: effectiveAuthUser.role,
+                  unidade: effectiveAuthUser.unidade,
                 }
               : undefined
           }
@@ -1724,6 +1897,7 @@ export function RelatorioPage({
               void loadSharedTabImportState("relatorio", {
                 windowMinDate: start,
                 windowMaxDate: end,
+                unit: effectiveUnit,
               }).then((loaded) => {
                 if (!mountedRef.current) return;
                 setImportState(loaded);
@@ -1757,9 +1931,9 @@ export function RelatorioPage({
         )}
 
         <PremiumDashboardSummary
-          eyebrow="Relatórios · Oficina"
-          title="Resumo do período"
-          subtitle="Vendas, passagens, ticket e revisões do período selecionado."
+          eyebrow={`Relatórios · Oficina · ${activeUnitLabel}`}
+          title={`Resumo do período — ${activeUnitLabel}`}
+          subtitle={`Vendas, passagens, ticket e revisões do período selecionado em ${activeUnitLabel}.`}
           cards={[
             { label: "Vendas gerais", value: formatCurrencyBRL(summary.vendasGerais), detail: "total faturado no período", tone: "emerald" },
             { label: "Passagens", value: summary.passagens.toLocaleString("pt-BR"), detail: "O.S. no período", tone: "sky" },
@@ -1771,7 +1945,7 @@ export function RelatorioPage({
             { label: "Mão de obra", value: summary.vendasMaoDeObra, display: formatCurrencyBRL(summary.vendasMaoDeObra), tone: "sky" },
             { label: "Mercadorias", value: summary.vendasMercadorias, display: formatCurrencyBRL(summary.vendasMercadorias), tone: "emerald" },
           ]}
-          emptyText="Sem vendas registradas neste período. Confira o período ou importe os dados para atualizar o resumo."
+          emptyText={`Sem vendas registradas neste período para ${activeUnitLabel}. Confira o período ou importe os dados desta unidade para atualizar o resumo.`}
         />
 
         {/* Vendas de Produtos (sem O.S.) — Categorias Separadas */}
@@ -2445,13 +2619,13 @@ export function RelatorioPage({
             canManage={canManageImport} onMonthChange={handleMonthChange} rowsPorMes={Object.fromEntries(Array.from({ length: 6 }, (_, i) => { const base = filters.mes && /^\d{4}-\d{2}$/.test(filters.mes) ? filters.mes : new Date().toISOString().slice(0, 7); const [yy, mm] = base.split('-').map(Number); const d = new Date(yy, mm - 1 - (5 - i), 1); const mes = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; const range = getMonthRangeBahia(mes); const payload: any = adaptImportedRowsToRelatorioPayload(importState.rows, { ...filters, mes, dataInicial: range.dataInicial, dataFinal: range.dataFinal } as any, { lastImportedAt: importState.lastImportedAt }); return [mes, payload.performanceConsultor || []]; }))} monthOptions={monthOptions} mesesComDado={Array.from(new Set([...(importState.rows || []).map((o: any) => String(o.fechamento || o.dataFechamento || o.emissao || o.dateIso || '').slice(0, 7)), ...(allProductRecords || []).map((p: any) => String(p.dateIso || '').slice(0, 7))].filter((m: string) => /^\d{4}-\d{2}$/.test(m))))}
           />
         )}
-        {activeRelatorioTab === 'os-aberto' && <OsEmAbertoSection rows={reportData.performanceConsultor} consultantScope={consultantScope} canManage={canManageImport} currentUser={effectiveAuthUser} firebaseAuthenticated={firebaseSignedIn} />}
+        {activeRelatorioTab === 'os-aberto' && <OsEmAbertoSection unit={effectiveUnit} rows={reportData.performanceConsultor} consultantScope={consultantScope} canManage={canManageImport} currentUser={effectiveAuthUser} firebaseAuthenticated={firebaseSignedIn} />}
       </main>
 
       {/* Rodapé discreto */}
       <footer className="border-t border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-900 w-full px-2.5 sm:px-6 py-3 text-[11px] text-zinc-500 dark:text-zinc-400">
         <div className="w-full max-w-none lg:max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
-          <span>Rodaleve Honda · Relatório de Performance da Oficina</span>
+          <span>Rodaleve Honda · Relatório de Performance da Oficina · {activeUnitLabel}</span>
           <span className="tabular-nums">
             Período: {filters.dataInicial} a {filters.dataFinal}
           </span>
