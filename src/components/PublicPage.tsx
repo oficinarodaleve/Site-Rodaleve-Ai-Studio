@@ -5076,7 +5076,7 @@ export function PublicPage({
                     onCommit={handleCommitText}
                     className="text-sm font-bold text-slate-900 dark:text-white"
                   />
-                  <ul className="mt-3 space-y-1.5 text-sm text-slate-600 dark:text-slate-300"><li className="font-semibold text-slate-900 dark:text-white" aria-live="polite">{(() => { const p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Bahia', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date()); const g = (t: string) => p.find((x) => x.type === t)?.value || ''; const mins = Number(g('hour')) * 60 + Number(g('minute')); const open = ['Mon','Tue','Wed','Thu','Fri'].includes(g('weekday')) && mins >= 456 && mins < 1104; return open ? '🟢 Aberto agora · seg–sex até 18h24' : '🔴 Fechado agora · seg–sex 07h36–18h24'; })()}</li>
+                  <ul className="mt-3 space-y-1.5 text-sm text-slate-600 dark:text-slate-300"><li className="font-semibold text-slate-900 dark:text-white" aria-live="polite">{(() => { const p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Bahia', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date()); const g = (t: string) => p.find((x) => x.type === t)?.value || ''; const mins = Number(g('hour')) * 60 + Number(g('minute')); const open = ['Mon','Tue','Wed','Thu','Fri'].includes(g('weekday')) && mins >= 456 && mins < 1104; return open ? '🟢 Aberto agora · seg–sex 07h36–18h24' : '🔴 Fechado agora · seg–sex 07h36–18h24'; })()}</li>
                     
                     
                     <li className="pt-1 font-semibold text-slate-900 dark:text-white">
