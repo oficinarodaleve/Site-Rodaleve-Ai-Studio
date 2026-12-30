@@ -1,10 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
   BarChart3,
   Bike,
+  Check,
   CheckCircle2,
+  Copy,
   Download,
   Eye,
   FileSpreadsheet,
@@ -12,6 +14,7 @@ import {
   Globe,
   Info,
   Layers,
+  Link2,
   MapPin,
   MessageCircle,
   MousePointerClick,
@@ -29,6 +32,12 @@ import {
   buildAnalyticsCsv,
 } from '../../utils/clickAnalytics';
 import { isJsonResponse } from '../../utils/staticFallback';
+import {
+  UTM_DEFAULT_PARAMS,
+  UTM_PRESETS,
+  buildUtmLink,
+  normalizeUtmValue,
+} from '../../utils/utmLink';
 
 interface TabClicksOriginProps {
   models: MotoModel[];
@@ -85,6 +94,59 @@ export function TabClicksOrigin({ models, onToast }: TabClicksOriginProps) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [utmSource, setUtmSource] = useState(UTM_DEFAULT_PARAMS.source);
+  const [utmMedium, setUtmMedium] = useState(UTM_DEFAULT_PARAMS.medium);
+  const [utmCampaign, setUtmCampaign] = useState(UTM_DEFAULT_PARAMS.campaign);
+  const [utmCopied, setUtmCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const utmPreviewUrl = useMemo(
+    () =>
+      buildUtmLink({
+        source: utmSource,
+        medium: utmMedium,
+        campaign: utmCampaign,
+      }),
+    [utmSource, utmMedium, utmCampaign]
+  );
+
+  const handleCopyUtmLink = async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(utmPreviewUrl);
+      } else {
+        const area = document.createElement('textarea');
+        area.value = utmPreviewUrl;
+        area.setAttribute('readonly', 'true');
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        const ok = document.execCommand('copy');
+        area.remove();
+        if (!ok) throw new Error('Copy command failed');
+      }
+      setUtmCopied(true);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setUtmCopied(false);
+        copyTimerRef.current = null;
+      }, 2200);
+      onToast('success', 'Link UTM copiado!');
+    } catch {
+      onToast('error', 'Não foi possível copiar o link automaticamente.');
+    }
+  };
 
   const modelLookup = useMemo(() => {
     const map = new Map<number, MotoModel>();
@@ -345,6 +407,152 @@ export function TabClicksOrigin({ models, onToast }: TabClicksOriginProps) {
           </button>
         </div>
       )}
+
+      {/* Gerador de link UTM */}
+      <section className="glass-card rounded-2xl border p-5 sm:p-6">
+        <div className="flex flex-col justify-between gap-3 border-b border-border/60 pb-4 lg:flex-row lg:items-center">
+          <div>
+            <h3 className="flex items-center gap-2 font-display text-base font-extrabold text-ink sm:text-lg">
+              <Link2 className="h-4.5 w-4.5 text-brand-text" />
+              Gerador de link UTM
+            </h3>
+            <p className="mt-0.5 text-xs text-ink-muted">
+              Monte links rastreáveis para identificar a origem exata de cada acesso. Espaços viram hífens e letras ficam minúsculas automaticamente.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {UTM_PRESETS.map((preset) => {
+              const isActive =
+                normalizeUtmValue(utmSource) === preset.source &&
+                normalizeUtmValue(utmMedium) === preset.medium &&
+                normalizeUtmValue(utmCampaign) === preset.campaign;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    setUtmSource(preset.source);
+                    setUtmMedium(preset.medium);
+                    setUtmCampaign(preset.campaign);
+                    setUtmCopied(false);
+                  }}
+                  className={`cursor-pointer rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
+                    isActive
+                      ? 'bg-brand text-on-brand shadow-xs'
+                      : 'glass-pill border text-ink-muted hover:border-brand/50 hover:text-ink'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div>
+            <label
+              htmlFor="utm-source-input"
+              className="block text-xs font-bold text-ink"
+            >
+              Source{' '}
+              <span className="font-mono text-[11px] font-normal text-ink-muted">
+                (utm_source)
+              </span>
+            </label>
+            <input
+              id="utm-source-input"
+              type="text"
+              value={utmSource}
+              onChange={(e) => {
+                setUtmSource(e.target.value);
+                setUtmCopied(false);
+              }}
+              placeholder="instagram"
+              className="mt-1.5 w-full rounded-xl border border-border bg-card/90 px-3 py-2 text-xs font-semibold text-ink placeholder:text-ink-muted/70 focus:border-brand focus:outline-none sm:text-sm"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="utm-medium-input"
+              className="block text-xs font-bold text-ink"
+            >
+              Medium{' '}
+              <span className="font-mono text-[11px] font-normal text-ink-muted">
+                (utm_medium)
+              </span>
+            </label>
+            <input
+              id="utm-medium-input"
+              type="text"
+              value={utmMedium}
+              onChange={(e) => {
+                setUtmMedium(e.target.value);
+                setUtmCopied(false);
+              }}
+              placeholder="bio"
+              className="mt-1.5 w-full rounded-xl border border-border bg-card/90 px-3 py-2 text-xs font-semibold text-ink placeholder:text-ink-muted/70 focus:border-brand focus:outline-none sm:text-sm"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="utm-campaign-input"
+              className="block text-xs font-bold text-ink"
+            >
+              Campaign{' '}
+              <span className="font-mono text-[11px] font-normal text-ink-muted">
+                (utm_campaign)
+              </span>
+            </label>
+            <input
+              id="utm-campaign-input"
+              type="text"
+              value={utmCampaign}
+              onChange={(e) => {
+                setUtmCampaign(e.target.value);
+                setUtmCopied(false);
+              }}
+              placeholder="perfil"
+              className="mt-1.5 w-full rounded-xl border border-border bg-card/90 px-3 py-2 text-xs font-semibold text-ink placeholder:text-ink-muted/70 focus:border-brand focus:outline-none sm:text-sm"
+            />
+          </div>
+        </div>
+
+        <div className="mt-4 flex flex-col gap-2.5 rounded-xl border border-border/80 bg-card/75 p-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0 flex-1">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+              Prévia ao vivo
+            </p>
+            <code className="mt-0.5 block overflow-x-auto whitespace-nowrap font-mono text-xs font-semibold text-ink sm:text-[13px]">
+              {utmPreviewUrl}
+            </code>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleCopyUtmLink()}
+            className={`inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold transition-all ${
+              utmCopied
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'bg-brand text-on-brand shadow-xs hover:bg-brand-hover'
+            }`}
+          >
+            {utmCopied ? (
+              <>
+                <Check className="h-3.5 w-3.5" />
+                Copiado!
+              </>
+            ) : (
+              <>
+                <Copy className="h-3.5 w-3.5" />
+                Copiar link
+              </>
+            )}
+          </button>
+        </div>
+      </section>
 
       {/* Painel Superior: Status das Integrações & Eventos Padrão */}
       <section className="glass-card rounded-2xl border p-5 sm:p-6">
