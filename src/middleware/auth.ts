@@ -167,12 +167,40 @@ export const requireAdminOnly = (
     res.status(401).json({ error: 'Não autorizado. Faça login para continuar.' });
     return;
   }
-  if (req.adminUser.role === 'consultant' || req.adminUser.role === 'gestor') {
+  if (
+    req.adminUser.role === 'consultant' ||
+    req.adminUser.role === 'gestor' ||
+    req.adminUser.role === 'mecanico'
+  ) {
     drainIncomingBody(req);
     res.status(403).json({
       code: 'ADMIN_ONLY',
       error:
-        'Acesso restrito a administradores. Consultores e gestores não têm permissão para alterar configurações estruturais do site.',
+        'Acesso restrito a administradores. Este perfil não tem permissão para alterar configurações estruturais do site.',
+    });
+    return;
+  }
+  next();
+};
+
+export const requireNotMecanicoWrite = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  if (!req.adminUser) {
+    try {
+      await tryResolveAuthenticatedStaff(req);
+    } catch {
+      // Sem sessão staff válida (deixa o middleware seguinte decidir)
+    }
+  }
+  if (req.adminUser?.role === 'mecanico') {
+    drainIncomingBody(req);
+    res.status(403).json({
+      code: 'READ_ONLY_ROLE',
+      error:
+        'O perfil Mecânico/Técnico é somente leitura e não tem permissão para importar, sincronizar ou alterar dados.',
     });
     return;
   }

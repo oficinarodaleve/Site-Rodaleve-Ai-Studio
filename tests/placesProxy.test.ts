@@ -61,7 +61,7 @@ test('Validação sanitiza query, coordenadas do Brasil e placeId', () => {
   assert.deepEqual(ok, { ok: true, query: 'duo jardim' });
 
   // Coordenadas inválidas caem no padrão Vitória da Conquista
-  assert.deepEqual(sanitizeBrazilCoords(90, 90), { lat: -14.8655, lng: -40.8385 });
+  assert.deepEqual(sanitizeBrazilCoords(90, 90), { lat: -14.8522614, lng: -40.8484967 });
   assert.deepEqual(sanitizeBrazilCoords(-14.2233, -42.7814), { lat: -14.2233, lng: -42.7814 });
 
   // Place ID bloqueia traversal/injeção

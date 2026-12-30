@@ -18,7 +18,7 @@ export interface HistoryAccessRequestDoc {
   requesterUid: string;
   requesterName: string;
   requesterEmail: string;
-  requesterRole: 'superadmin' | 'admin' | 'gestor' | 'consultant';
+  requesterRole: 'superadmin' | 'admin' | 'gestor' | 'consultant' | 'mecanico';
   reason?: string;
   status: HistoryAccessRequestStatus;
   reviewedByUid?: string;

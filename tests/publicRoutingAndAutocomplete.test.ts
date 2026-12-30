@@ -104,7 +104,7 @@ test('fetchAddressSuggestionsWithFallback usa fallback quando ponte falha e info
   // Caso 1: Ponte retorna 403 -> cai para Photon com sugestões válidas
   const fallbackPhotonResult = await fetchAddressSuggestionsWithFallback({
     query: 'Avenida Brumado',
-    biasCenter: { lat: -14.8655, lng: -40.8385 },
+    biasCenter: { lat: -14.8522614, lng: -40.8484967 },
     proxyBaseUrl: 'https://oficinarodaleve.ai.studio',
     fetchImpl: async (input) => {
       const url = String(input);
@@ -144,7 +144,7 @@ test('fetchAddressSuggestionsWithFallback usa fallback quando ponte falha e info
   // Caso 2: Ponte + Photon + Nominatim falham -> retorna erro amigável claro
   const allFailResult = await fetchAddressSuggestionsWithFallback({
     query: 'Rua Qualquer',
-    biasCenter: { lat: -14.8655, lng: -40.8385 },
+    biasCenter: { lat: -14.8522614, lng: -40.8484967 },
     proxyBaseUrl: 'https://oficinarodaleve.ai.studio',
     fetchImpl: async () => {
       throw new Error('Network unreachable');

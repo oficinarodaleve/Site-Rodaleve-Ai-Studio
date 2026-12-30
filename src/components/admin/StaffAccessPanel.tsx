@@ -114,7 +114,19 @@ const ROLE_LABELS: Record<StaffRole, string> = {
   admin: 'Administrador',
   gestor: 'Gestor',
   consultant: 'Consultor',
+  mecanico: 'Mecânico/Técnico',
 };
+
+const ROLE_BADGE_CLASSES: Record<StaffRole, string> = {
+  superadmin: 'border border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300',
+  admin: 'border border-violet-500/25 bg-violet-500/10 text-violet-700 dark:text-violet-300',
+  gestor: 'border border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+  consultant: 'bg-surface text-ink-muted',
+  mecanico: 'border border-sky-500/35 bg-sky-500/12 text-sky-800 dark:text-sky-200',
+};
+
+const MECANICO_ROLE_OPTION_LABEL =
+  'Mecânico/Técnico (relatório — todos os técnicos e consultores)';
 
 function formatProviderLabel(providerId: string): string {
   if (providerId === 'google.com') return 'Google';
@@ -912,6 +924,7 @@ export function StaffAccessPanel({
                     className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink focus:border-brand focus:outline-none"
                   >
                     <option value="consultant">Consultor (leitura, checklist e termo)</option>
+                    <option value="mecanico">{MECANICO_ROLE_OPTION_LABEL}</option>
                     <option value="gestor">Gestor (importação, logos e consultores)</option>
                     {callerIsAdmin && <option value="admin">Administrador (acesso total)</option>}
                   </select>
@@ -931,15 +944,26 @@ export function StaffAccessPanel({
                 </div>
                 <div className="md:col-span-9">
                   <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
-                    Nome(s) no Microwork (separados por vírgula — obrigatório p/ Consultor ver seus dados)
+                    {newRole === 'mecanico'
+                      ? 'Nome(s) no Microwork (opcional — não obrigatório para Mecânico/Técnico)'
+                      : 'Nome(s) no Microwork (separados por vírgula — obrigatório p/ Consultor ver seus dados)'}
                   </label>
                   <input
                     type="text"
                     value={newMicroworkAliasesText}
                     onChange={(e) => setNewMicroworkAliasesText(e.target.value)}
-                    placeholder="Ex.: CAROL, ANA CAROLINA SILVA"
+                    placeholder={
+                      newRole === 'mecanico'
+                        ? 'Opcional — vê todos os técnicos e consultores em modo somente leitura'
+                        : 'Ex.: CAROL, ANA CAROLINA SILVA'
+                    }
                     className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none"
                   />
+                  {newRole === 'mecanico' && (
+                    <p className="mt-1 text-[10px] font-medium text-sky-700 dark:text-sky-300">
+                      Não obrigatório para Mecânico/Técnico — este perfil acessa o /relatorio em modo somente leitura com todos os técnicos e consultores.
+                    </p>
+                  )}
                 </div>
                 <div className="flex items-end md:col-span-3">
                   <button
@@ -994,7 +1018,7 @@ export function StaffAccessPanel({
                       !isSelf &&
                       !isBootstrapped &&
                       !isLastAdmin &&
-                      (callerIsAdmin || inv.role === 'consultant');
+                      (callerIsAdmin || inv.role === 'consultant' || inv.role === 'mecanico');
                     const split = splitStaffNameParts(inv.name);
 
                     return (
@@ -1017,7 +1041,10 @@ export function StaffAccessPanel({
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <p className="truncate font-semibold text-ink">{inv.name || inv.email}</p>
-                              <span className="rounded bg-surface px-1.5 py-0.5 text-[10px] font-bold text-ink-muted">
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${ROLE_BADGE_CLASSES[inv.role]}`}
+                                title={inv.role === 'mecanico' ? MECANICO_ROLE_OPTION_LABEL : ROLE_LABELS[inv.role]}
+                              >
                                 {ROLE_LABELS[inv.role]}
                               </span>
                               {inv.username && (
@@ -1055,6 +1082,11 @@ export function StaffAccessPanel({
                                 {(inv.microworkAliases || []).length > 0
                                   ? `Microwork: ${(inv.microworkAliases || []).join(', ')}`
                                   : 'Sem vínculo Microwork — Consultor verá 0 registros até vincular'}
+                              </p>
+                            )}
+                            {inv.role === 'mecanico' && (
+                              <p className="text-[10px] font-medium text-sky-700 dark:text-sky-300">
+                                {MECANICO_ROLE_OPTION_LABEL} · somente leitura
                               </p>
                             )}
                           </div>
@@ -1179,7 +1211,7 @@ export function StaffAccessPanel({
                       !isSelf &&
                       !isBootstrapped &&
                       !isLastAdmin &&
-                      (callerIsAdmin || prof.role === 'consultant');
+                      (callerIsAdmin || prof.role === 'consultant' || prof.role === 'mecanico');
                     const split = splitStaffNameParts(prof.name);
 
                     return (
@@ -1202,7 +1234,10 @@ export function StaffAccessPanel({
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <p className="truncate font-semibold text-ink">{prof.name || prof.email}</p>
-                              <span className="rounded bg-surface px-1.5 py-0.5 text-[10px] font-bold text-ink-muted">
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${ROLE_BADGE_CLASSES[prof.role]}`}
+                                title={prof.role === 'mecanico' ? MECANICO_ROLE_OPTION_LABEL : ROLE_LABELS[prof.role]}
+                              >
                                 {ROLE_LABELS[prof.role]}
                               </span>
                               {prof.username && (
@@ -1246,6 +1281,11 @@ export function StaffAccessPanel({
                                 {(prof.microworkAliases || []).length > 0
                                   ? `Microwork: ${(prof.microworkAliases || []).join(', ')}`
                                   : 'Sem vínculo Microwork — Consultor verá 0 registros até vincular'}
+                              </p>
+                            )}
+                            {prof.role === 'mecanico' && (
+                              <p className="text-[10px] font-medium text-sky-700 dark:text-sky-300">
+                                {MECANICO_ROLE_OPTION_LABEL} · somente leitura
                               </p>
                             )}
                           </div>
@@ -1531,7 +1571,9 @@ export function StaffAccessPanel({
               </div>
               <div className="sm:col-span-2">
                 <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
-                  Nome(s) no Microwork (separados por vírgula)
+                  {editing.role === 'mecanico'
+                    ? 'Nome(s) no Microwork (opcional — não obrigatório para Mecânico/Técnico)'
+                    : 'Nome(s) no Microwork (separados por vírgula)'}
                 </label>
                 <input
                   type="text"
@@ -1542,9 +1584,18 @@ export function StaffAccessPanel({
                       prev ? { ...prev, microworkAliasesText: e.target.value } : prev
                     )
                   }
-                  placeholder="Ex.: CAROL, ANA CAROLINA SILVA"
+                  placeholder={
+                    editing.role === 'mecanico'
+                      ? 'Opcional — vê todos os técnicos e consultores em modo somente leitura'
+                      : 'Ex.: CAROL, ANA CAROLINA SILVA'
+                  }
                   className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs text-ink focus:border-brand focus:outline-none disabled:opacity-60"
                 />
+                {editing.role === 'mecanico' && (
+                  <p className="mt-1 text-[10px] font-medium text-sky-700 dark:text-sky-300">
+                    Não obrigatório para Mecânico/Técnico — acesso somente leitura ao /relatorio com todos os técnicos e consultores.
+                  </p>
+                )}
               </div>
               {!isBootstrappedAdminEmail(editing.email) &&
                 !(editing.kind === 'profile' && editing.uid === callerUid) && (
@@ -1563,6 +1614,7 @@ export function StaffAccessPanel({
                         className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink focus:border-brand focus:outline-none"
                       >
                         <option value="consultant">Consultor</option>
+                        <option value="mecanico">{MECANICO_ROLE_OPTION_LABEL}</option>
                         <option value="gestor">Gestor</option>
                         {callerIsAdmin && <option value="admin">Administrador</option>}
                       </select>

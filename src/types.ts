@@ -579,7 +579,7 @@ export interface PublicBootstrapData {
   extra_config?: Record<string, unknown> | null;
 }
 
-export type UserRole = 'superadmin' | 'admin' | 'gestor' | 'consultant';
+export type UserRole = 'superadmin' | 'admin' | 'gestor' | 'consultant' | 'mecanico';
 
 export interface AdminUser {
   id: number;

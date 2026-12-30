@@ -1336,8 +1336,8 @@ function MapCameraController({
         units.forEach((u) =>
           bounds.extend(
             coordsById[u.id] || {
-              lat: Number(u.lat) || -14.8655,
-              lng: Number(u.lng) || -40.8385,
+              lat: Number(u.lat) || -14.8522614,
+              lng: Number(u.lng) || -40.8484967,
             }
           )
         );
@@ -1345,8 +1345,8 @@ function MapCameraController({
       } else {
         const target = units.find((u) => u.id === selectedTab) || units[0];
         const pos = coordsById[target.id] || {
-          lat: Number(target.lat) || -14.8655,
-          lng: Number(target.lng) || -40.8385,
+          lat: Number(target.lat) || -14.8522614,
+          lng: Number(target.lng) || -40.8484967,
         };
         map.panTo(pos);
         map.setZoom(16);
@@ -1468,8 +1468,8 @@ export function UnitsMapSection({
         map[u.id] = { lat: Number(u.lat), lng: Number(u.lng) };
       } else {
         map[u.id] = geocodedCoords[u.id] || {
-          lat: -14.8655,
-          lng: -40.8385,
+          lat: -14.8522614,
+          lng: -40.8484967,
         };
       }
     }
@@ -1556,8 +1556,8 @@ export function UnitsMapSection({
   const visibleUnits =
     selectedTab === 'both' ? safeUnits : safeUnits.filter((u) => u.id === activeUnit.id);
   const activeUnitCoords = coordsById[activeUnit.id] || {
-    lat: Number(activeUnit.lat) || -14.8655,
-    lng: Number(activeUnit.lng) || -40.8385,
+    lat: Number(activeUnit.lat) || -14.8522614,
+    lng: Number(activeUnit.lng) || -40.8484967,
   };
   const originMarkerCoords =
     activeOrigin && typeof activeOrigin === 'object' ? activeOrigin : null;

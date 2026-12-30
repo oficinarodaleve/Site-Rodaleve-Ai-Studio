@@ -12,38 +12,38 @@ export function setAdminToken(token: string | null): void {
 export const ADMIN_HINT_KEY = 'rodaleve_admin_hint';
 export const GESTOR_HINT_KEY = 'rodaleve_gestor_hint';
 export const CONSULTANT_HINT_KEY = 'rodaleve_consultant_hint';
+export const MECANICO_HINT_KEY = 'rodaleve_mecanico_hint';
 
-export function readStaffRoleHint(): 'admin' | 'gestor' | 'consultant' | null {
+export type StaffRoleHint = 'admin' | 'gestor' | 'consultant' | 'mecanico' | null;
+
+export function readStaffRoleHint(): StaffRoleHint {
   if (typeof window === 'undefined') return null;
   try {
     if (window.localStorage?.getItem(ADMIN_HINT_KEY) === '1') return 'admin';
     if (window.localStorage?.getItem(GESTOR_HINT_KEY) === '1') return 'gestor';
     if (window.localStorage?.getItem(CONSULTANT_HINT_KEY) === '1') return 'consultant';
+    if (window.localStorage?.getItem(MECANICO_HINT_KEY) === '1') return 'mecanico';
   } catch {
     // Ignore storage errors
   }
   return null;
 }
 
-export function writeStaffRoleHint(role: 'admin' | 'gestor' | 'consultant' | null): void {
+export function writeStaffRoleHint(role: StaffRoleHint): void {
   if (typeof window === 'undefined') return;
   try {
+    window.localStorage?.removeItem(ADMIN_HINT_KEY);
+    window.localStorage?.removeItem(GESTOR_HINT_KEY);
+    window.localStorage?.removeItem(CONSULTANT_HINT_KEY);
+    window.localStorage?.removeItem(MECANICO_HINT_KEY);
     if (role === 'admin') {
       window.localStorage?.setItem(ADMIN_HINT_KEY, '1');
-      window.localStorage?.removeItem(GESTOR_HINT_KEY);
-      window.localStorage?.removeItem(CONSULTANT_HINT_KEY);
     } else if (role === 'gestor') {
-      window.localStorage?.removeItem(ADMIN_HINT_KEY);
       window.localStorage?.setItem(GESTOR_HINT_KEY, '1');
-      window.localStorage?.removeItem(CONSULTANT_HINT_KEY);
     } else if (role === 'consultant') {
-      window.localStorage?.removeItem(ADMIN_HINT_KEY);
-      window.localStorage?.removeItem(GESTOR_HINT_KEY);
       window.localStorage?.setItem(CONSULTANT_HINT_KEY, '1');
-    } else {
-      window.localStorage?.removeItem(ADMIN_HINT_KEY);
-      window.localStorage?.removeItem(GESTOR_HINT_KEY);
-      window.localStorage?.removeItem(CONSULTANT_HINT_KEY);
+    } else if (role === 'mecanico') {
+      window.localStorage?.setItem(MECANICO_HINT_KEY, '1');
     }
   } catch {
     // Ignore storage errors

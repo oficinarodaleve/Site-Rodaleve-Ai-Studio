@@ -125,8 +125,8 @@ function normalizeSeoDraft(seo: SeoSettings): SeoSettings {
       state: u.state || 'BA',
       zip: u.zip || '',
       rating: typeof u.rating === 'number' ? u.rating : 4.8,
-      lat: typeof u.lat === 'number' ? u.lat : -14.8655,
-      lng: typeof u.lng === 'number' ? u.lng : -40.8385,
+      lat: typeof u.lat === 'number' ? u.lat : -14.8522614,
+      lng: typeof u.lng === 'number' ? u.lng : -40.8484967,
     })),
   };
 }
@@ -1580,23 +1580,23 @@ export function TabSeoIdentity({
                     </div>
                     <div className="grid grid-cols-1 gap-2 sm:col-span-3 sm:grid-cols-2">
                       <CoordinateInput
-                        label="Latitude (ex.: -14.8655)"
+                        label="Latitude (ex.: -14.8522614)"
                         value={unit.lat}
                         min={-90}
                         max={90}
-                        placeholder="-14.8655"
+                        placeholder="-14.8522614"
                         onChangeValue={(lat) => handleUpdateUnit(idx, { lat })}
                       />
                       <CoordinateInput
-                        label="Longitude (ex.: -40.8385)"
+                        label="Longitude (ex.: -40.8484967)"
                         value={unit.lng}
                         min={-180}
                         max={180}
-                        placeholder="-40.8385"
+                        placeholder="-40.8484967"
                         onChangeValue={(lng) => handleUpdateUnit(idx, { lng })}
                       />
                       <p className="text-[11px] text-ink-muted sm:col-span-2">
-                        Dica: no Google Maps, clique com o botão direito sobre o local da loja para copiar Latitude e Longitude (ex.: -14.8655, -40.8385).
+                        Dica: no Google Maps, clique com o botão direito sobre o local da loja para copiar Latitude e Longitude (ex.: -14.8522614, -40.8484967).
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 sm:col-span-3">

@@ -419,7 +419,9 @@ export default function App() {
             ? 'consultant'
             : instantStaticUser.role === 'gestor'
               ? 'gestor'
-              : 'admin';
+              : instantStaticUser.role === 'mecanico'
+                ? 'mecanico'
+                : 'admin';
         writeStaffRoleHint(instantRole);
         setIsAdminLoggedIn(instantRole === 'admin');
         if (instantRole !== 'admin') {
@@ -520,7 +522,9 @@ export default function App() {
                 ? 'consultant'
                 : staticUser.role === 'gestor'
                   ? 'gestor'
-                  : 'admin';
+                  : staticUser.role === 'mecanico'
+                    ? 'mecanico'
+                    : 'admin';
             writeStaffRoleHint(role);
             setIsAdminLoggedIn(role === 'admin');
             if (role !== 'admin') {
@@ -540,7 +544,11 @@ export default function App() {
           }
           if (json.user) {
             setAuthUser(json.user);
-            if (json.user.role === 'consultant' || json.user.role === 'gestor') {
+            if (
+              json.user.role === 'consultant' ||
+              json.user.role === 'gestor' ||
+              json.user.role === 'mecanico'
+            ) {
               writeStaffRoleHint(json.user.role);
               setIsAdminLoggedIn(false);
               setIsEditMode(false);
@@ -567,7 +575,11 @@ export default function App() {
         const staticUser = getStaticSessionUser();
         if (active && staticUser) {
           setAuthUser(staticUser);
-          setIsAdminLoggedIn(staticUser.role !== 'consultant' && staticUser.role !== 'gestor');
+          setIsAdminLoggedIn(
+            staticUser.role !== 'consultant' &&
+              staticUser.role !== 'gestor' &&
+              staticUser.role !== 'mecanico'
+          );
         }
         // Nunca desloga automaticamente por falha temporária de rede ou do servidor
       } finally {
@@ -619,7 +631,11 @@ export default function App() {
         }
         if (status.user) {
           setAuthUser(status.user);
-          setIsAdminLoggedIn(status.user.role !== 'consultant' && status.user.role !== 'gestor');
+          setIsAdminLoggedIn(
+            status.user.role !== 'consultant' &&
+              status.user.role !== 'gestor' &&
+              status.user.role !== 'mecanico'
+          );
         }
       })
       .catch(() => {
@@ -871,7 +887,12 @@ export default function App() {
   const handleAdminAuthChange = useCallback((loggedIn: boolean, u?: AdminUser) => {
     setAuthUser(loggedIn && u ? u : null);
     setIsAdminLoggedIn(
-      Boolean(loggedIn && u?.role !== 'consultant' && u?.role !== 'gestor')
+      Boolean(
+        loggedIn &&
+          u?.role !== 'consultant' &&
+          u?.role !== 'gestor' &&
+          u?.role !== 'mecanico'
+      )
     );
   }, []);
 
@@ -981,11 +1002,25 @@ export default function App() {
                 onSuccess={(loggedUser) => {
                   setAuthUser(loggedUser);
                   setIsAdminLoggedIn(
-                    loggedUser.role !== 'consultant' && loggedUser.role !== 'gestor'
+                    loggedUser.role !== 'consultant' &&
+                      loggedUser.role !== 'gestor' &&
+                      loggedUser.role !== 'mecanico'
                   );
+                  if (loggedUser.role === 'mecanico') {
+                    navigate('/relatorio');
+                  }
                 }}
                 onBackToSite={() => navigate('/')}
               />
+            ) : authUser.role === 'mecanico' ? (
+              (() => {
+                navigate('/relatorio');
+                return (
+                  <div className="flex min-h-screen items-center justify-center bg-surface text-sm text-ink-muted">
+                    Redirecionando para o Relatório...
+                  </div>
+                );
+              })()
             ) : (
               <SeguradorasPage
                 user={authUser}
@@ -1022,13 +1057,15 @@ export default function App() {
                 onSuccess={(loggedUser) => {
                   setAuthUser(loggedUser);
                   setIsAdminLoggedIn(
-                    loggedUser.role !== 'consultant' && loggedUser.role !== 'gestor'
+                    loggedUser.role !== 'consultant' &&
+                      loggedUser.role !== 'gestor' &&
+                      loggedUser.role !== 'mecanico'
                   );
                 }}
                 onBackToSite={() => navigate('/')}
               />
             ) : (
-              <RelatorioPage initialTab={(new URLSearchParams(window.location.search).get('aba') as any) || undefined} boxContent={<BoxPage logoUrl={panelLogoUrl} authUser={authUser} seoConfig={panelModules?.box_seo || null} catalogModels={publicData?.models || []} onNavigate={navigate} onPanelAuthExpired={handlePanelAuthExpired} onLogoutPanel={handlePanelLogout} />} seguradorasContent={<SeguradorasPage user={authUser as any} logoUrl={panelLogoUrl} seoConfig={panelModules?.seguradoras_seo || null} onNavigate={navigate} onLogout={handlePanelLogout} onUserUpdated={setAuthUser} />}
+              <RelatorioPage initialTab={(new URLSearchParams(window.location.search).get('aba') as any) || undefined} boxContent={authUser.role === 'mecanico' ? undefined : <BoxPage logoUrl={panelLogoUrl} authUser={authUser} seoConfig={panelModules?.box_seo || null} catalogModels={publicData?.models || []} onNavigate={navigate} onPanelAuthExpired={handlePanelAuthExpired} onLogoutPanel={handlePanelLogout} />} seguradorasContent={authUser.role === 'mecanico' ? undefined : <SeguradorasPage user={authUser as any} logoUrl={panelLogoUrl} seoConfig={panelModules?.seguradoras_seo || null} onNavigate={navigate} onLogout={handlePanelLogout} onUserUpdated={setAuthUser} />}
                 logoUrl={panelLogoUrl}
                 authUser={authUser}
                 isAdminLoggedIn={isAdminLoggedIn}
@@ -1064,11 +1101,25 @@ export default function App() {
                 onSuccess={(loggedUser) => {
                   setAuthUser(loggedUser);
                   setIsAdminLoggedIn(
-                    loggedUser.role !== 'consultant' && loggedUser.role !== 'gestor'
+                    loggedUser.role !== 'consultant' &&
+                      loggedUser.role !== 'gestor' &&
+                      loggedUser.role !== 'mecanico'
                   );
+                  if (loggedUser.role === 'mecanico') {
+                    navigate('/relatorio');
+                  }
                 }}
                 onBackToSite={() => navigate('/')}
               />
+            ) : authUser.role === 'mecanico' ? (
+              (() => {
+                navigate('/relatorio');
+                return (
+                  <div className="flex min-h-screen items-center justify-center bg-surface text-sm text-ink-muted">
+                    Redirecionando para o Relatório...
+                  </div>
+                );
+              })()
             ) : (
               <BoxPage
                 logoUrl={panelLogoUrl}
@@ -1101,9 +1152,11 @@ export default function App() {
               onSuccess={(loggedUser) => {
                 setAuthUser(loggedUser);
                 setIsAdminLoggedIn(
-                  loggedUser.role !== 'consultant' && loggedUser.role !== 'gestor'
+                  loggedUser.role !== 'consultant' &&
+                    loggedUser.role !== 'gestor' &&
+                    loggedUser.role !== 'mecanico'
                 );
-                navigate('/gestor');
+                navigate(loggedUser.role === 'mecanico' ? '/relatorio' : '/gestor');
               }}
               onBackToSite={() => navigate('/')}
             />

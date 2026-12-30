@@ -610,13 +610,19 @@ export function AdminPanel({
                 ? 'consultant'
                 : staticUser.role === 'gestor'
                   ? 'gestor'
-                  : 'admin'
+                  : staticUser.role === 'mecanico'
+                    ? 'mecanico'
+                    : 'admin'
             );
             setUser(staticUser);
             setCheckingAuth(false);
             onAuthChangeRef.current?.(true, staticUser);
             if (staticUser.role === 'consultant') {
               onNavigateRef.current('/seguradoras');
+              return;
+            }
+            if (staticUser.role === 'mecanico') {
+              onNavigateRef.current('/relatorio');
               return;
             }
             void loadBootstrapForUser(staticUser);
@@ -635,14 +641,20 @@ export function AdminPanel({
             json.user.role === 'consultant'
               ? 'consultant'
               : json.user.role === 'gestor'
-              ? 'gestor'
-              : 'admin'
+                ? 'gestor'
+                : json.user.role === 'mecanico'
+                  ? 'mecanico'
+                  : 'admin'
           );
           setUser(json.user);
           setCheckingAuth(false);
           onAuthChangeRef.current?.(true, json.user);
           if (json.user.role === 'consultant') {
             onNavigateRef.current('/seguradoras');
+            return;
+          }
+          if (json.user.role === 'mecanico') {
+            onNavigateRef.current('/relatorio');
             return;
           }
           void loadBootstrapForUser(json.user);
@@ -662,6 +674,10 @@ export function AdminPanel({
             onAuthChangeRef.current?.(true, restored);
             if (restored.role === 'consultant') {
               onNavigateRef.current('/seguradoras');
+              return;
+            }
+            if (restored.role === 'mecanico') {
+              onNavigateRef.current('/relatorio');
               return;
             }
             void loadBootstrapForUser(restored);
@@ -685,6 +701,10 @@ export function AdminPanel({
           onAuthChangeRef.current?.(true, staticUser);
           if (staticUser.role === 'consultant') {
             onNavigateRef.current('/seguradoras');
+            return;
+          }
+          if (staticUser.role === 'mecanico') {
+            onNavigateRef.current('/relatorio');
             return;
           }
           void loadBootstrapForUser(staticUser);
@@ -1165,10 +1185,23 @@ export function AdminPanel({
             onNavigate('/seguradoras');
             return;
           }
+          if (loggedUser.role === 'mecanico') {
+            onNavigate('/relatorio');
+            return;
+          }
           await loadBootstrapForUser(loggedUser);
         }}
         onBackToSite={() => window.location.assign('https://oficina.rodaleve.com.br/')}
       />
+    );
+  }
+
+  if (user.role === 'mecanico') {
+    onNavigate('/relatorio');
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-surface text-sm text-ink-muted">
+        Redirecionando para o Relatório...
+      </div>
     );
   }
 

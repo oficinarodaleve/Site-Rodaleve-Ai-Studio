@@ -1948,8 +1948,8 @@ test('33) Schema.org @graph multi-unidades, openingHoursSpecification, Service/O
       {
         ...INITIAL_SEO_SETTINGS.units[0],
         gmb_url: '',
-        lat: -14.8655,
-        lng: -40.8385,
+        lat: -14.8522614,
+        lng: -40.8484967,
         hours: 'Mo-Fr 07:30-18:00, Sa 07:30-12:00',
       },
       {
@@ -1995,10 +1995,10 @@ test('33) Schema.org @graph multi-unidades, openingHoursSpecification, Service/O
 
   const dealers = graphDoc['@graph'].filter((n) => n['@type'] === 'MotorcycleDealer');
   assert.equal(dealers.length, 2);
-  assert.match(String(dealers[0].hasMap), /-14\.8655,-40\.8385/);
+  assert.match(String(dealers[0].hasMap), /-14\.8522614,-40\.8484967/);
   assert.equal(dealers[1].hasMap, 'https://maps.google.com/?q=Guanambi');
   assert.ok(Array.isArray(dealers[0].openingHoursSpecification));
-  assert.equal((dealers[0].geo as Record<string, unknown>).latitude, -14.8655);
+  assert.equal((dealers[0].geo as Record<string, unknown>).latitude, -14.8522614);
 
   const serviceNode = graphDoc['@graph'].find((n) => n['@type'] === 'Service') as Record<
     string,

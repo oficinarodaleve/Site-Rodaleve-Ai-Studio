@@ -275,7 +275,9 @@ export function initDatabase() {
             (u.name === 'Rodaleve Vitória da Conquista' ||
               u.zip === '45005-075' ||
               u.street !== 'Av. Presidente Dutra' || String(u.street || '').includes('Brumado') || u.number === '1659' || u.neighborhood === 'Ibirapuera' || String(u.phone || '').includes('2101') || /07[:h]30|18[:h]30/.test(String(u.hours || '')) ||
-              !String(u.gmb_url || '').includes('Rodaleve'))
+              !String(u.gmb_url || '').includes('Rodaleve') ||
+              Number(u.lat) === -14.8655 ||
+              Number(u.lng) === -40.8385)
           ) {
             changed = true;
             return {
@@ -287,8 +289,8 @@ export function initDatabase() {
               city: 'Vitória da Conquista',
               state: 'BA',
               zip: '45065-075',
-              lat: -14.8655,
-              lng: -40.8385,
+              lat: -14.8522614,
+              lng: -40.8484967,
               gmb_url:
                 'https://www.google.com/maps/search/?api=1&query=Rodaleve%20Honda%2C%20Av.%20Pres.%20Dutra%2C%202879%20-%20Centro%2C%20Vit%C3%B3ria%20da%20Conquista%20-%20BA%2C%2045065-075',
             };

@@ -54,6 +54,7 @@ function formatRoleLabel(role?: string | null): string {
   const norm = String(role || '').trim().toLowerCase();
   if (norm === 'superadmin' || norm === 'admin') return 'Administrador';
   if (norm === 'gestor') return 'Gestor';
+  if (norm === 'mecanico') return 'Mecânico/Técnico';
   return 'Consultor';
 }
 
@@ -156,7 +157,9 @@ export function StaffFirebaseAuthCard({
         ? 'admin'
         : staffProfile.role === 'gestor'
           ? 'gestor'
-          : 'consultant'
+          : staffProfile.role === 'mecanico'
+            ? 'mecanico'
+            : 'consultant'
     );
     if (isAdminRole(staffProfile.role)) {
       void ensureFirestoreAdminDoc(nextUser).catch(() => {});

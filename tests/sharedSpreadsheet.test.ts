@@ -826,7 +826,7 @@ test('Regras Firestore e validação de equipe: Gestor autorizado sem promoção
   assert.match(rules, /match \/seguradoras_checklists\/\{checklistId\}[\s\S]*?allow list:\s*if isAuthorizedStaff\(\);/);
   assert.match(rules, /match \/internal_imports\/\{tabKey\}[\s\S]*?allow list:\s*if isAuthorizedStaff\(\);/);
   // Gestor gerencia convites/perfis sem poder criar/editar Admin ou Superadmin
-  assert.match(rules, /isGestorOrAdmin\(\)[\s\S]*?incoming\(\)\.role in \['gestor', 'consultant'\]/);
+  assert.match(rules, /isGestorOrAdmin\(\)[\s\S]*?incoming\(\)\.role in \['gestor', 'consultant', 'mecanico'\]/);
   assert.match(rules, /isGestorOrAdmin\(\)[\s\S]*?!\(existing\(\)\.role in \['admin', 'superadmin'\]\)/);
   // Staff pode autenticar por E-mail/Senha quando convidado em /staff_invites
   assert.match(rules, /function hasActiveStaffInvite\(\)/);

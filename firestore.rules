@@ -110,6 +110,12 @@ service cloud.firestore {
         || (hasActiveStaffInvite() && get(staffInvitePath()).data.role == 'consultant');
     }
 
+    function isReportViewer() {
+      return isAuthorizedStaff()
+        || (hasActiveStaffProfile() && get(staffProfilePath()).data.role == 'mecanico')
+        || (hasActiveStaffInvite() && get(staffInvitePath()).data.role == 'mecanico');
+    }
+
     // 3. Entity Validators (No resource/existing/diff inside validators)
     function isValidAdminUser(data, uid) {
       return data.keys().hasAll(['uid', 'email', 'name', 'role', 'createdAt', 'updatedAt'])
@@ -491,7 +497,7 @@ service cloud.firestore {
         && data.requesterUid is string && data.requesterUid.size() >= 1 && data.requesterUid.size() <= 128
         && data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 120
         && data.requesterEmail is string && data.requesterEmail.size() >= 3 && data.requesterEmail.size() <= 180
-        && data.requesterRole in ['superadmin', 'admin', 'gestor', 'consultant']
+        && data.requesterRole in ['superadmin', 'admin', 'gestor', 'consultant', 'mecanico']
         && (!('reason' in data) || (data.reason is string && data.reason.size() <= 400))
         && data.status in ['pending', 'approved', 'denied']
         && (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128))
@@ -516,7 +522,7 @@ service cloud.firestore {
         && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 40))
         && (!('username' in data) || (data.username is string && data.username.size() <= 80))
         && (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 250000))
-        && data.role in ['superadmin', 'admin', 'gestor', 'consultant']
+        && data.role in ['superadmin', 'admin', 'gestor', 'consultant', 'mecanico']
         && data.active is bool
         && (!('linkedUids' in data) || (data.linkedUids is list && data.linkedUids.size() <= 10))
         && (!('authProviders' in data) || (data.authProviders is list && data.authProviders.size() <= 10))
@@ -539,7 +545,7 @@ service cloud.firestore {
         && (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 40))
         && (!('username' in data) || (data.username is string && data.username.size() <= 80))
         && (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 250000))
-        && data.role in ['superadmin', 'admin', 'gestor', 'consultant']
+        && data.role in ['superadmin', 'admin', 'gestor', 'consultant', 'mecanico']
         && data.active is bool
         && (!('linkedUids' in data) || (data.linkedUids is list && data.linkedUids.size() <= 10))
         && (!('authProviders' in data) || (data.authProviders is list && data.authProviders.size() <= 10))
@@ -647,8 +653,8 @@ service cloud.firestore {
     }
 
     match /staff_profiles/{uid} {
-      allow get: if isValidId(uid) && (isOwner(uid) || isAuthorizedStaff());
-      allow list: if isAuthorizedStaff();
+      allow get: if isValidId(uid) && (isOwner(uid) || isReportViewer());
+      allow list: if isReportViewer();
       allow create: if isValidId(uid)
         && isAuthenticatedUser()
         && isValidStaffProfile(incoming(), uid)
@@ -658,7 +664,7 @@ service cloud.firestore {
           isAdmin() ||
           (
             isGestorOrAdmin()
-            && incoming().role in ['gestor', 'consultant']
+            && incoming().role in ['gestor', 'consultant', 'mecanico']
           ) ||
           (
             isOwner(uid)
@@ -690,7 +696,7 @@ service cloud.firestore {
           (
             isGestorOrAdmin()
             && !(existing().role in ['admin', 'superadmin'])
-            && incoming().role in ['gestor', 'consultant']
+            && incoming().role in ['gestor', 'consultant', 'mecanico']
             && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'professionalEmail', 'secondaryEmail', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'updatedAt'])
           ) ||
           (
@@ -713,7 +719,7 @@ service cloud.firestore {
       allow delete: if isValidId(uid)
         && isAuthenticatedUser()
         && request.auth.uid != uid
-        && (isAdmin() || (isGestorOrAdmin() && existing().role == 'consultant'));
+        && (isAdmin() || (isGestorOrAdmin() && existing().role in ['consultant', 'mecanico']));
     }
 
     match /staff_invites/{emailId} {
@@ -727,7 +733,7 @@ service cloud.firestore {
         && (incoming().updatedAt is timestamp || incoming().updatedAt is string)
         && (
           isAdmin() ||
-          (isGestorOrAdmin() && incoming().role in ['gestor', 'consultant'])
+          (isGestorOrAdmin() && incoming().role in ['gestor', 'consultant', 'mecanico'])
         );
       allow update: if isValidEmailDocId(emailId)
         && isValidStaffInvite(incoming(), emailId)
@@ -743,7 +749,7 @@ service cloud.firestore {
           (
             isGestorOrAdmin()
             && !(existing().role in ['admin', 'superadmin'])
-            && incoming().role in ['gestor', 'consultant']
+            && incoming().role in ['gestor', 'consultant', 'mecanico']
             && incoming().diff(existing()).affectedKeys().hasOnly(['professionalEmail', 'secondaryEmail', 'primaryEmail', 'isAliasInvite', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'updatedAt'])
           ) ||
           (
@@ -756,11 +762,12 @@ service cloud.firestore {
       allow delete: if isValidEmailDocId(emailId)
         && isAuthenticatedUser()
         && normalizedAuthEmail() != emailId
-        && (isAdmin() || (isGestorOrAdmin() && existing().role == 'consultant'));
+        && (isAdmin() || (isGestorOrAdmin() && existing().role in ['consultant', 'mecanico']));
     }
 
     match /internal_imports/{tabKey} {
-      allow get: if isAuthorizedStaff() && tabKey in ['box', 'relatorio', 'seguradoras', 'osAberto'];
+      allow get: if tabKey in ['box', 'relatorio', 'seguradoras', 'osAberto']
+        && (isAuthorizedStaff() || (isReportViewer() && tabKey in ['relatorio', 'osAberto']));
       allow list: if isAuthorizedStaff();
       allow create, update: if isAuthorizedStaff()
         && tabKey in ['box', 'relatorio', 'seguradoras', 'osAberto']
@@ -770,8 +777,11 @@ service cloud.firestore {
       allow delete: if isGestorOrAdmin() && tabKey in ['box', 'relatorio', 'seguradoras', 'osAberto'];
 
       match /chunks/{chunkId} {
-        allow get: if isAuthorizedStaff() && tabKey in ['box', 'relatorio', 'seguradoras', 'osAberto'] && isValidId(chunkId);
-        allow list: if isAuthorizedStaff() && tabKey in ['box', 'relatorio', 'seguradoras', 'osAberto'];
+        allow get: if tabKey in ['box', 'relatorio', 'seguradoras', 'osAberto']
+          && isValidId(chunkId)
+          && (isAuthorizedStaff() || (isReportViewer() && tabKey in ['relatorio', 'osAberto']));
+        allow list: if tabKey in ['box', 'relatorio', 'seguradoras', 'osAberto']
+          && (isAuthorizedStaff() || (isReportViewer() && tabKey in ['relatorio', 'osAberto']));
         allow create, update: if isAuthorizedStaff()
           && tabKey in ['box', 'relatorio', 'seguradoras', 'osAberto']
           && isValidId(chunkId)
@@ -782,8 +792,8 @@ service cloud.firestore {
     }
 
     match /relatorio_product_imports/{categoryKey} {
-      allow get: if isAuthorizedStaff() && isValidRelatorioProductCategory(categoryKey);
-      allow list: if isAuthorizedStaff();
+      allow get: if isReportViewer() && isValidRelatorioProductCategory(categoryKey);
+      allow list: if isReportViewer();
       allow create, update: if isAuthorizedStaff()
         && isValidRelatorioProductCategory(categoryKey)
         && isValidRelatorioProductMeta(incoming(), categoryKey)
@@ -792,8 +802,8 @@ service cloud.firestore {
       allow delete: if isGestorOrAdmin() && isValidRelatorioProductCategory(categoryKey);
 
       match /chunks/{chunkId} {
-        allow get: if isAuthorizedStaff() && isValidRelatorioProductCategory(categoryKey) && isValidId(chunkId);
-        allow list: if isAuthorizedStaff() && isValidRelatorioProductCategory(categoryKey);
+        allow get: if isReportViewer() && isValidRelatorioProductCategory(categoryKey) && isValidId(chunkId);
+        allow list: if isReportViewer() && isValidRelatorioProductCategory(categoryKey);
         allow create, update: if isAuthorizedStaff()
           && isValidRelatorioProductCategory(categoryKey)
           && isValidId(chunkId)
@@ -881,8 +891,8 @@ service cloud.firestore {
     }
 
     match /internal_config/{configId} {
-      allow get: if isAuthorizedStaff() && isValidId(configId);
-      allow list: if isAuthorizedStaff();
+      allow get: if isReportViewer() && isValidId(configId);
+      allow list: if isReportViewer();
       allow create, update: if isGestorOrAdmin()
         && isValidId(configId)
         && isValidInternalConfig(incoming(), configId)
@@ -891,8 +901,8 @@ service cloud.firestore {
     }
 
     match /internal_tecnico_photos/{photoId} {
-      allow get: if isAuthorizedStaff() && isValidId(photoId);
-      allow list: if isAuthorizedStaff();
+      allow get: if isReportViewer() && isValidId(photoId);
+      allow list: if isReportViewer();
       allow create, update: if isGestorOrAdmin()
         && isValidId(photoId)
         && isValidInternalTecnicoPhoto(incoming(), photoId)

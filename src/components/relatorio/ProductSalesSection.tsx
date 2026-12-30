@@ -49,6 +49,7 @@ import { StaffAvatar } from '../internal/StaffAvatar';
 interface ProductSalesSectionProps {
   allStates: Record<ProductSaleCategoryKey, ProductSalesCategoryState>;
   hydrated: boolean;
+  canImport?: boolean;
   canClearBase: boolean;
   firebaseSignedIn: boolean;
   currentUser?: ProductImportUserContext | null;
@@ -136,6 +137,7 @@ function renderCloudStatusBadge(state: ProductSalesCategoryState, firebaseSigned
 function PersonAvatar({ name, roleLabel }: { name: string; roleLabel?: string }) { return <StaffAvatar name={name} roleLabel={roleLabel} size="md" />; } function rankPeople(records: any[], pick: (r: any) => string) { const map = new Map<string, { name: string; qty: number; value: number }>(); records.forEach((r) => { const name = String(pick(r) || '').trim(); if (!name || name === '-' || name.toLowerCase() === 'null') return; const cur = map.get(name) || { name, qty: 0, value: 0 }; cur.qty += Number(r.quantity ?? r.qty ?? 0) || 0; cur.value += Number(r.totalValue ?? r.value ?? r.total ?? 0) || 0; map.set(name, cur); }); return [...map.values()].sort((a, b) => b.qty - a.qty || b.value - a.value); } function CategoryPeoplePanel({ allStates, selectedCategory }: any) { const raw: any[] = allStates?.[selectedCategory]?.records || []; const seen = new Set<string>(); const records = raw.filter((r) => { const id = String(r.id || `${r.date || ''}|${r.code || ''}|${r.description || ''}|${r.consultant || r.seller || ''}|${r.quantity || ''}|${r.totalValue || ''}`); if (seen.has(id)) return false; seen.add(id); return true; }); if (!records.length) return null; const money = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }); const consultants = rankPeople(records, (r) => r.consultant || r.seller || r.consultor || r.vendedor); const technicians = rankPeople(records, (r) => r.technician || r.mechanic || r.mechanicName || r.tecnico || r.mecanico); const items = rankPeople(records, (r) => r.description || r.code || r.item); const list = (title: string, rows: any[], roleLabel: string, limit = 3) => <div className="min-w-0 flex-1"><h4 className="text-sm font-black">{title}</h4>{rows.length ? rows.slice(0, limit).map((p, i) => <div key={p.name} className="mt-2 flex items-center gap-2 text-sm"><span className="font-black">{i + 1}º</span><PersonAvatar name={p.name} roleLabel={roleLabel} /><span className="min-w-0 flex-1 truncate font-bold">{p.name}</span><span>{p.qty} un · {money(p.value)}</span></div>) : <p className="mt-2 text-sm text-slate-500">Sem vínculo na fonte importada.</p>}</div>; return <div className="rounded-2xl border border-slate-200 bg-white p-4"><h3 className="font-black">Desempenho da categoria selecionada — Top 3</h3><p className="text-xs text-slate-500">Mesmos registros/filtros da categoria, sem duplicar por id. Consultor vê só os próprios dados; Gestor/Admin vê todos.</p><div className="mt-3 flex flex-wrap gap-6">{list('Top 3 consultores', consultants, 'Consultor')}{list('Top 3 técnicos', technicians, 'Técnico')}</div><div className="mt-4 space-y-2">{items.slice(0, 12).map((item) => { const itemRecords = records.filter((r) => String(r.description || r.code || r.item) === item.name); const byConsultant = rankPeople(itemRecords, (r) => r.consultant || r.seller || r.consultor || r.vendedor); return <details key={item.name} className="rounded-xl bg-slate-50 p-3"><summary className="cursor-pointer text-sm font-bold">{item.name} — {item.qty} un · {money(item.value)} (quem vendeu)</summary><div className="mt-2 space-y-1">{byConsultant.map((p, i) => <div key={p.name} className="flex items-center gap-2 text-sm"><span className="font-black">{i + 1}º</span><PersonAvatar name={p.name} roleLabel="Consultor" /><span className="min-w-0 flex-1 truncate">{p.name}</span><span>{p.qty} un · {money(p.value)}</span></div>)}</div></details>; })}</div></div>; } export function ProductSalesSection({
   allStates,
   hydrated,
+  canImport = true,
   canClearBase,
   firebaseSignedIn,
   currentUser,
@@ -219,6 +221,10 @@ function PersonAvatar({ name, roleLabel }: { name: string; roleLabel?: string })
 
   const handleFileChange = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
+      if (!canImport) {
+        e.target.value = '';
+        return;
+      }
       const file = e.target.files?.[0];
       e.target.value = '';
       if (!file) return;
@@ -254,7 +260,7 @@ function PersonAvatar({ name, roleLabel }: { name: string; roleLabel?: string })
         setReadingFile(false);
       }
     },
-    [allStates, selectedCategory]
+    [allStates, canImport, selectedCategory]
   );
 
   // Permite trocar a categoria diretamente dentro do modal de prévia recalculando duplicatas e totais
@@ -390,6 +396,7 @@ function PersonAvatar({ name, roleLabel }: { name: string; roleLabel?: string })
           </p>
         </div>
 
+        {(canImport || canClearBase) && (
         <div className="flex flex-wrap items-end gap-2 shrink-0">
           <div className="flex flex-col gap-1">
             <label
@@ -412,26 +419,30 @@ function PersonAvatar({ name, roleLabel }: { name: string; roleLabel?: string })
             </select>
           </div>
 
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
-            className="hidden"
-            onChange={(e) => void handleFileChange(e)}
-          />
-          <button
-            type="button"
-            disabled={readingFile || saving}
-            onClick={() => fileInputRef.current?.click()}
-            className="h-9 px-3.5 rounded-md bg-slate-900 hover:bg-slate-800 disabled:opacity-55 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
-          >
-            {readingFile ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Upload className="h-3.5 w-3.5" />
-            )}
-            {readingFile ? 'Lendo planilha...' : 'Importar Produtos'}
-          </button>
+          {canImport && (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+                className="hidden"
+                onChange={(e) => void handleFileChange(e)}
+              />
+              <button
+                type="button"
+                disabled={readingFile || saving}
+                onClick={() => fileInputRef.current?.click()}
+                className="h-9 px-3.5 rounded-md bg-slate-900 hover:bg-slate-800 disabled:opacity-55 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+              >
+                {readingFile ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Upload className="h-3.5 w-3.5" />
+                )}
+                {readingFile ? 'Lendo planilha...' : 'Importar Produtos'}
+              </button>
+            </>
+          )}
 
           {canClearBase && (
             <button
@@ -451,6 +462,7 @@ function PersonAvatar({ name, roleLabel }: { name: string; roleLabel?: string })
             </button>
           )}
         </div>
+        )}
       </div>
 
       {/* Feedback de operação */}

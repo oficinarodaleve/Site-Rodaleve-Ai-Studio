@@ -90,6 +90,7 @@ import {
   type AuthRequest,
   requireAdminOnly,
   requireAuth,
+  requireNotMecanicoWrite,
   requirePanelOrStaffAuth,
   tryResolveAuthenticatedStaff,
 } from './src/middleware/auth.ts';
@@ -1755,7 +1756,7 @@ app.get('/api/box/snapshot', requirePanelOrStaffAuth, async (req: AuthRequest, r
 });
 
 // Proxy backend seguro para consultar diretamente a grade de O.S. do MicroWork CLOUD DMS (/api/servico/os/grid/obtergrid)
-app.post('/api/box/sync', requirePanelOrStaffAuth, async (req: AuthRequest, res) => {
+app.post('/api/box/sync', requirePanelOrStaffAuth, requireNotMecanicoWrite, async (req: AuthRequest, res) => {
   try {
     const scope = await resolveServerConsultantScope(req);
     if (scope.isRestricted && !scope.hasLink) {
@@ -1891,7 +1892,7 @@ app.get('/api/box/os/:id', requirePanelOrStaffAuth, async (req: AuthRequest, res
 });
 
 // Proxy backend seguro para consultar indicadores e faturamento da oficina (/relatorio) no MicroWork CLOUD DMS
-app.post('/api/relatorio/sync', requirePanelOrStaffAuth, async (req: AuthRequest, res) => {
+app.post('/api/relatorio/sync', requirePanelOrStaffAuth, requireNotMecanicoWrite, async (req: AuthRequest, res) => {
   try {
     const scope = await resolveServerConsultantScope(req);
     if (scope.isRestricted && !scope.hasLink) {
@@ -1965,7 +1966,7 @@ app.post('/api/relatorio/sync', requirePanelOrStaffAuth, async (req: AuthRequest
 });
 
 // Proxy autenticado unificado para POST https://microworkcloud.com.br/api/integracao/terceiro (Box, Relatório e Seguradoras)
-app.post('/api/microwork/terceiro', requirePanelOrStaffAuth, async (req: AuthRequest, res) => {
+app.post('/api/microwork/terceiro', requirePanelOrStaffAuth, requireNotMecanicoWrite, async (req: AuthRequest, res) => {
   try {
     const scope = await resolveServerConsultantScope(req);
     const rawContext = typeof req.body?.context === 'string' ? req.body.context.trim().toLowerCase() : '';
@@ -2238,11 +2239,11 @@ function createMwAgentRouteHandler(context: MicroWorkProfileContext): express.Re
 
 // Rotas internas autenticadas por chave do Gestor (ou sessão) para o agente intermediário MicroWork
 app.get('/api/mw/box', requireGestorAgentAuth, createMwAgentRouteHandler('box'));
-app.post('/api/mw/box', requireGestorAgentAuth, createMwAgentRouteHandler('box'));
+app.post('/api/mw/box', requireGestorAgentAuth, requireNotMecanicoWrite, createMwAgentRouteHandler('box'));
 app.get('/api/mw/relatorio', requireGestorAgentAuth, createMwAgentRouteHandler('relatorio'));
-app.post('/api/mw/relatorio', requireGestorAgentAuth, createMwAgentRouteHandler('relatorio'));
+app.post('/api/mw/relatorio', requireGestorAgentAuth, requireNotMecanicoWrite, createMwAgentRouteHandler('relatorio'));
 app.get('/api/mw/seguradoras', requireGestorAgentAuth, createMwAgentRouteHandler('seguradoras'));
-app.post('/api/mw/seguradoras', requireGestorAgentAuth, createMwAgentRouteHandler('seguradoras'));
+app.post('/api/mw/seguradoras', requireGestorAgentAuth, requireNotMecanicoWrite, createMwAgentRouteHandler('seguradoras'));
 
 // Fallback CORS seguro no backend para a Edge Function sync-box
 let cachedBoxFallbackConfig: { syncUrl: string; anonKey: string } | null = null;
@@ -2276,7 +2277,7 @@ function getBoxFallbackConfig(): { syncUrl: string; anonKey: string } {
   return cachedBoxFallbackConfig;
 }
 
-app.post('/api/box/sync-fallback', requirePanelOrStaffAuth, async (req, res) => {
+app.post('/api/box/sync-fallback', requirePanelOrStaffAuth, requireNotMecanicoWrite, async (req, res) => {
   try {
     const triggerType = req.body?.trigger_type === 'manual' ? 'manual' : 'automatic';
     const { syncUrl, anonKey } = getBoxFallbackConfig();
@@ -5663,7 +5664,7 @@ app.get('/api/seguradoras/events', requireAuth, (req: AuthRequest, res: Response
   });
 });
 
-app.post('/api/seguradoras/insurers', requireAuth, async (req: AuthRequest, res: Response) => {
+app.post('/api/seguradoras/insurers', requireAuth, requireNotMecanicoWrite, async (req: AuthRequest, res: Response) => {
   res.setHeader('Cache-Control', 'no-store');
   if (!req.adminUser) {
     res.status(401).json({ error: 'Não autorizado.' });
@@ -5695,7 +5696,7 @@ app.post('/api/seguradoras/insurers', requireAuth, async (req: AuthRequest, res:
   }
 });
 
-app.post('/api/seguradoras/orders', requireAuth, async (req: AuthRequest, res: Response) => {
+app.post('/api/seguradoras/orders', requireAuth, requireNotMecanicoWrite, async (req: AuthRequest, res: Response) => {
   res.setHeader('Cache-Control', 'no-store');
   if (!req.adminUser) {
     res.status(401).json({ error: 'Não autorizado.' });
@@ -5721,7 +5722,7 @@ app.post('/api/seguradoras/orders', requireAuth, async (req: AuthRequest, res: R
   }
 });
 
-app.put('/api/seguradoras/orders/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+app.put('/api/seguradoras/orders/:id', requireAuth, requireNotMecanicoWrite, async (req: AuthRequest, res: Response) => {
   res.setHeader('Cache-Control', 'no-store');
   if (!req.adminUser) {
     res.status(401).json({ error: 'Não autorizado.' });
@@ -5750,7 +5751,7 @@ app.put('/api/seguradoras/orders/:id', requireAuth, async (req: AuthRequest, res
   }
 });
 
-app.delete('/api/seguradoras/orders/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+app.delete('/api/seguradoras/orders/:id', requireAuth, requireNotMecanicoWrite, async (req: AuthRequest, res: Response) => {
   res.setHeader('Cache-Control', 'no-store');
   if (!req.adminUser) {
     res.status(401).json({ error: 'Não autorizado.' });
@@ -5776,7 +5777,7 @@ app.delete('/api/seguradoras/orders/:id', requireAuth, async (req: AuthRequest, 
   }
 });
 
-app.post('/api/seguradoras/orders/merge', requireAuth, async (req: AuthRequest, res: Response) => {
+app.post('/api/seguradoras/orders/merge', requireAuth, requireNotMecanicoWrite, async (req: AuthRequest, res: Response) => {
   res.setHeader('Cache-Control', 'no-store');
   if (!req.adminUser) {
     res.status(401).json({ error: 'Não autorizado.' });

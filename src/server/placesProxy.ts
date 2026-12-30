@@ -10,8 +10,8 @@ export const ALLOWED_PLACES_PROXY_ORIGINS: readonly string[] = [
 const PAGES_PREVIEW_ORIGIN_REGEX =
   /^https:\/\/[a-z0-9-]{1,63}\.site-oficina-rodaleve\.pages\.dev$/;
 
-const DEFAULT_BIAS_LAT = -14.8655; // Vitória da Conquista - BA
-const DEFAULT_BIAS_LNG = -40.8385;
+const DEFAULT_BIAS_LAT = -14.8522614; // Vitória da Conquista - BA
+const DEFAULT_BIAS_LNG = -40.8484967;
 const AUTOCOMPLETE_MIN_LEN = 3;
 const AUTOCOMPLETE_MAX_LEN = 120;
 const PLACE_ID_REGEX = /^[A-Za-z0-9._-]{8,300}$/;

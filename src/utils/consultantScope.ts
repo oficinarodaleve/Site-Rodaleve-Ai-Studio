@@ -61,7 +61,12 @@ export function extractProfileMicroworkAliases(
 export function isConsultantRestrictedRole(role: ConsultantRoleLike): boolean {
   const normalized = String(role || '').trim().toLowerCase();
   if (!normalized) return false;
-  if (normalized === 'superadmin' || normalized === 'admin' || normalized === 'gestor') {
+  if (
+    normalized === 'superadmin' ||
+    normalized === 'admin' ||
+    normalized === 'gestor' ||
+    normalized === 'mecanico'
+  ) {
     return false;
   }
   return normalized === 'consultant';

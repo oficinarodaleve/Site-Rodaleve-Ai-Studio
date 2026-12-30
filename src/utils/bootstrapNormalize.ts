@@ -165,24 +165,30 @@ function asArray<T>(val: unknown): T[] {
 }
 
 function normalizeUnits(rawUnits: unknown): UnitLocation[] {
-  return asArray<Partial<UnitLocation>>(rawUnits).map((u, idx) => ({
-    id: String(u.id || `unit-${idx}`),
-    name: String(u.name || 'Rodaleve Honda'),
-    cnpj: String(u.cnpj || ''),
-    street: String(u.street || ''),
-    number: String(u.number || ''),
-    neighborhood: String(u.neighborhood || ''),
-    city: String(u.city || ''),
-    state: String(u.state || ''),
-    zip: String(u.zip || ''),
-    phone: String(u.phone || ''),
-    whatsapp: String(u.whatsapp || ''),
-    hours: normalizeUnitHoursValue(u.hours),
-    lat: Number.isFinite(Number(u.lat)) ? Number(u.lat) : -14.8655,
-    lng: Number.isFinite(Number(u.lng)) ? Number(u.lng) : -40.8385,
-    rating: Number.isFinite(Number(u.rating)) ? Number(u.rating) : 4.8,
-    gmb_url: String(u.gmb_url || ''),
-  }));
+  return asArray<Partial<UnitLocation>>(rawUnits).map((u, idx) => {
+    const rawLat = Number(u.lat);
+    const rawLng = Number(u.lng);
+    const lat = !Number.isFinite(rawLat) || rawLat === -14.8655 ? -14.8522614 : rawLat;
+    const lng = !Number.isFinite(rawLng) || rawLng === -40.8385 ? -40.8484967 : rawLng;
+    return {
+      id: String(u.id || `unit-${idx}`),
+      name: String(u.name || 'Rodaleve Honda'),
+      cnpj: String(u.cnpj || ''),
+      street: String(u.street || ''),
+      number: String(u.number || ''),
+      neighborhood: String(u.neighborhood || ''),
+      city: String(u.city || ''),
+      state: String(u.state || ''),
+      zip: String(u.zip || ''),
+      phone: String(u.phone || ''),
+      whatsapp: String(u.whatsapp || ''),
+      hours: normalizeUnitHoursValue(u.hours),
+      lat,
+      lng,
+      rating: Number.isFinite(Number(u.rating)) ? Number(u.rating) : 4.8,
+      gmb_url: String(u.gmb_url || ''),
+    };
+  });
 }
 
 function normalizeRobotsPolicy(raw: unknown): SeoSettings['robots_policy'] {

@@ -705,8 +705,8 @@ export const INITIAL_UNITS = [
     state: 'BA',
     zip: '45065-075',
     rating: 4.8,
-    lat: -14.8655,
-    lng: -40.8385,
+    lat: -14.8522614,
+    lng: -40.8484967,
   },
   {
     id: 'guanambi',

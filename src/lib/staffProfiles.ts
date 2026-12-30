@@ -45,7 +45,7 @@ export const BOOTSTRAPPED_ADMIN_EMAILS: readonly string[] = [
   'admin@rodaleve.com.br',
 ];
 
-export type StaffRole = 'superadmin' | 'admin' | 'gestor' | 'consultant';
+export type StaffRole = 'superadmin' | 'admin' | 'gestor' | 'consultant' | 'mecanico';
 
 export interface StaffProfileDoc {
   uid: string;
@@ -372,13 +372,28 @@ export function isAdminRole(role?: UserRole | string | null): boolean {
   return norm === 'superadmin' || norm === 'admin';
 }
 
+export function isMecanicoRole(role?: UserRole | string | null): boolean {
+  const norm = String(role || '').trim().toLowerCase();
+  return norm === 'mecanico';
+}
+
 export function isAuthorizedStaffRole(role?: UserRole | string | null): boolean {
   const norm = String(role || '').trim().toLowerCase();
   return norm === 'superadmin' || norm === 'admin' || norm === 'gestor' || norm === 'consultant';
 }
 
+export function isReportViewerRole(role?: UserRole | string | null): boolean {
+  return isAuthorizedStaffRole(role) || isMecanicoRole(role);
+}
+
 function sanitizeRole(raw: unknown): StaffRole {
-  if (raw === 'superadmin' || raw === 'admin' || raw === 'gestor' || raw === 'consultant') {
+  if (
+    raw === 'superadmin' ||
+    raw === 'admin' ||
+    raw === 'gestor' ||
+    raw === 'consultant' ||
+    raw === 'mecanico'
+  ) {
     return raw;
   }
   return 'consultant';
@@ -2297,7 +2312,11 @@ export async function deleteStaffInviteGuarded(params: {
   if (isBootstrappedAdminEmail(targetEmail)) {
     throw new Error('Este Administrador principal não pode ser excluído.');
   }
-  if (!isAdminRole(params.callerRole) && params.invite.role !== 'consultant') {
+  if (
+    !isAdminRole(params.callerRole) &&
+    params.invite.role !== 'consultant' &&
+    params.invite.role !== 'mecanico'
+  ) {
     throw new Error('Somente Administradores podem excluir Gestores ou Administradores.');
   }
   if (isAdminRole(params.invite.role) && params.invite.active) {
@@ -2380,7 +2399,11 @@ export async function deleteStaffProfileGuarded(params: {
   if (isBootstrappedAdminEmail(params.profile.email)) {
     throw new Error('Este Administrador principal não pode ser excluído.');
   }
-  if (!isAdminRole(params.callerRole) && params.profile.role !== 'consultant') {
+  if (
+    !isAdminRole(params.callerRole) &&
+    params.profile.role !== 'consultant' &&
+    params.profile.role !== 'mecanico'
+  ) {
     throw new Error('Somente Administradores podem excluir Gestores ou Administradores.');
   }
   if (isAdminRole(params.profile.role) && params.profile.active) {

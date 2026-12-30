@@ -26,7 +26,7 @@ import { ProductSalesSection } from "./ProductSalesSection";
 import { StaffFirebaseAuthCard } from "../internal/StaffFirebaseAuthCard";
 import ComissoesBonificacoesSection from "./ComissoesBonificacoesSection";
 import OsEmAbertoSection from "./OsEmAbertoSection";import { ReuniaoSection } from "./ReuniaoSection";
-import { isDefaultConsultantName } from "../../utils/consultantScope"; import { StaffAvatar } from "../internal/StaffAvatar";
+import { isDefaultConsultantName } from "../../utils/consultantScope"; import { isMecanicoRole } from "../../lib/staffProfiles"; import { StaffAvatar } from "../internal/StaffAvatar";
 import { useBrandLogo } from "../../utils/brandLogo";
 import {
   buildConsultorAndTecnicoRankings,
@@ -324,12 +324,16 @@ export function RelatorioPage({
     setEffectiveAuthUser(authUser ?? null);
   }, [authUser]);
 
+  const isMecanico = isMecanicoRole(effectiveAuthUser?.role);
   const hideGestorNav =
-    effectiveAuthUser?.role === "consultant" || effectiveAuthUser?.role === "gestor";
+    effectiveAuthUser?.role === "consultant" ||
+    effectiveAuthUser?.role === "gestor" ||
+    isMecanico;
   const canManageImport =
     effectiveAuthUser?.role === "admin" ||
     effectiveAuthUser?.role === "superadmin" ||
     effectiveAuthUser?.role === "gestor";
+  const canImportRelatorio = !isMecanico;
   const consultantScope = useMemo(
     () => buildConsultantScope(effectiveAuthUser),
     [effectiveAuthUser]
@@ -360,7 +364,12 @@ export function RelatorioPage({
     title: string;
     message: string;
   } | null>(null);
-  const [activeRelatorioTab, setActiveRelatorioTab] = useState<'relatorios' | 'reuniao' | 'comissoes' | 'os-aberto' | 'box' | 'seguradoras'>(initialTab && ((initialTab !== 'box' || boxContent) && (initialTab !== 'seguradoras' || seguradorasContent)) ? initialTab : 'relatorios');
+  const [activeRelatorioTab, setActiveRelatorioTab] = useState<'relatorios' | 'reuniao' | 'comissoes' | 'os-aberto' | 'box' | 'seguradoras'>(initialTab && !isMecanico && ((initialTab !== 'box' || boxContent) && (initialTab !== 'seguradoras' || seguradorasContent)) ? initialTab : 'relatorios');
+  useEffect(() => {
+    if (isMecanico && (activeRelatorioTab === 'box' || activeRelatorioTab === 'seguradoras')) {
+      setActiveRelatorioTab('relatorios');
+    }
+  }, [activeRelatorioTab, isMecanico]);
   const [consultorRankSort, setConsultorRankSort] = useState<RankingSortMetric>('passagens'); const [showAllConsultantsRanking, setShowAllConsultantsRanking] = useState(false);
   const [tecnicoRankSort, setTecnicoRankSort] = useState<RankingSortMetric>('passagens');
   const [topProdutosExpanded, setTopProdutosExpanded] = useState(false);
@@ -390,6 +399,9 @@ export function RelatorioPage({
   }, [resolvedLogoSrc]);
 
   const executarSync = useCallback(async (targetFilters?: RelatorioFilters) => {
+    if (isMecanico) {
+      return;
+    }
     const rawActiveFilters = targetFilters || filtersRef.current;
     const activeFilters = consultantScope.isRestricted
       ? {
@@ -517,7 +529,7 @@ export function RelatorioPage({
         }
       }
     }
-  }, [consultantScope]);
+  }, [consultantScope, isMecanico]);
 
   const sixMonthWindow = useMemo(() => getRollingSixMonthWindowSaoPaulo(), []);
 
@@ -545,6 +557,11 @@ export function RelatorioPage({
     // 1. Sincronização da configuração de fonte de dados (Firestore / Cache)
     void loadDataSourcesConfig().then((cfg) => {
       if (!mountedRef.current) return;
+      if (isMecanico) {
+        setDataSource("import");
+        dataSourceRef.current = "import";
+        return;
+      }
       setDataSource(cfg.relatorio);
       dataSourceRef.current = cfg.relatorio;
       if (cfg.relatorio === "api") {
@@ -554,6 +571,12 @@ export function RelatorioPage({
 
     const unsubDataSources = subscribeDataSourcesConfig((cfg) => {
       if (!mountedRef.current) return;
+      if (isMecanico) {
+        setDataSource("import");
+        dataSourceRef.current = "import";
+        setSyncNotice(null);
+        return;
+      }
       const prev = dataSourceRef.current;
       setDataSource(cfg.relatorio);
       dataSourceRef.current = cfg.relatorio;
@@ -568,7 +591,7 @@ export function RelatorioPage({
       mountedRef.current = false;
       unsubDataSources();
     };
-  }, [executarSync, seoConfig]);
+  }, [executarSync, isMecanico, seoConfig]);
 
   // 2. Listener de Firebase Auth (isolado)
   useEffect(() => {
@@ -918,7 +941,7 @@ export function RelatorioPage({
     draftFilters.tipoOs !== "TODOS";
 
   const handleAtualizarDados = () => {
-    if (syncInFlightRef.current || isSyncing) return;
+    if (isMecanico || syncInFlightRef.current || isSyncing) return;
     // Busca via API somente por ação manual explícita do usuário
     setDataSource("api");
     dataSourceRef.current = "api";
@@ -940,6 +963,10 @@ export function RelatorioPage({
   };
 
   const handleImportObterDadosSnapshot = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!canImportRelatorio) {
+      e.target.value = "";
+      return;
+    }
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
@@ -1343,53 +1370,57 @@ export function RelatorioPage({
               </div>
             </div>
 
-            <input
-              ref={snapshotImportRef}
-              type="file"
-              accept=".json,application/json"
-              className="hidden"
-              onChange={(e) => void handleImportObterDadosSnapshot(e)}
-            />
-            <button
-              type="button"
-              onClick={() => snapshotImportRef.current?.click()}
-              disabled={uploadingSnapshot}
-              title="Importar JSON real de ObterDados ({ Data: [...] }) para atualizar o snapshot de /api/mw/relatorio"
-              className="h-9 px-3 rounded-md border border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-60 text-zinc-700 dark:text-zinc-200 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              {uploadingSnapshot ? "Importando..." : "Importar JSON"}
-            </button>
+            {canImportRelatorio && (
+              <>
+                <input
+                  ref={snapshotImportRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="hidden"
+                  onChange={(e) => void handleImportObterDadosSnapshot(e)}
+                />
+                <button
+                  type="button"
+                  onClick={() => snapshotImportRef.current?.click()}
+                  disabled={uploadingSnapshot}
+                  title="Importar JSON real de ObterDados ({ Data: [...] }) para atualizar o snapshot de /api/mw/relatorio"
+                  className="h-9 px-3 rounded-md border border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-60 text-zinc-700 dark:text-zinc-200 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  {uploadingSnapshot ? "Importando..." : "Importar JSON"}
+                </button>
 
-            {dataSource === "api" && (
-              <button
-                type="button"
-                onClick={handleUseImportSource}
-                className="h-9 px-3 rounded-md border border-zinc-300 dark:border-white/15 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-              >
-                Voltar p/ Importação
-              </button>
+                {dataSource === "api" && (
+                  <button
+                    type="button"
+                    onClick={handleUseImportSource}
+                    className="h-9 px-3 rounded-md border border-zinc-300 dark:border-white/15 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                  >
+                    Voltar p/ Importação
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleAtualizarDados}
+                  disabled={isSyncing}
+                  aria-busy={isSyncing}
+                  title="Ação manual opcional: consulta diretamente a API do MicroWork"
+                  className={`h-9 px-3.5 rounded-md disabled:opacity-60 disabled:cursor-not-allowed text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    dataSource === "import"
+                      ? "border border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-200"
+                      : "bg-[#C8102E] hover:bg-[#A50D25] text-white"
+                  }`}
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`} />
+                  {isSyncing
+                    ? "Consultando API..."
+                    : dataSource === "import"
+                      ? "Buscar via API MicroWork"
+                      : "Atualizar Dados"}
+                </button>
+              </>
             )}
-
-            <button
-              type="button"
-              onClick={handleAtualizarDados}
-              disabled={isSyncing}
-              aria-busy={isSyncing}
-              title="Ação manual opcional: consulta diretamente a API do MicroWork"
-              className={`h-9 px-3.5 rounded-md disabled:opacity-60 disabled:cursor-not-allowed text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                dataSource === "import"
-                  ? "border border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-900 hover:bg-zinc-50 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-200"
-                  : "bg-[#C8102E] hover:bg-[#A50D25] text-white"
-              }`}
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`} />
-              {isSyncing
-                ? "Consultando API..."
-                : dataSource === "import"
-                  ? "Buscar via API MicroWork"
-                  : "Atualizar Dados"}
-            </button>
             <InternalThemeToggle />
             {effectiveAuthUser?.name && (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 dark:border-white/15 dark:bg-zinc-800 py-1 pl-1.5 pr-2.5 text-xs font-semibold text-zinc-700 dark:text-zinc-100 whitespace-nowrap">
@@ -1420,11 +1451,18 @@ export function RelatorioPage({
       {/* Conteúdo Principal */}
       <main className="flex-1 w-full max-w-none lg:max-w-[1440px] mx-auto px-2 sm:px-6 py-3 sm:py-6 space-y-4 sm:space-y-6 min-w-0">
         <nav aria-label="Relatórios" className="flex flex-wrap gap-2 rounded-2xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-900 p-2">
-          {([['relatorios', 'Relatórios'], ['reuniao', 'Relatório da Reunião'], ['comissoes', 'Comissões, Bonificações e Metas'], ['os-aberto', 'O.S. em Aberto'], ...(boxContent ? [['box', 'Box']] : []), ...(seguradorasContent ? [['seguradoras', 'Seguradoras']] : [])] as const).map(([key, label]) => (
+          {([
+            ['relatorios', 'Relatórios'],
+            ['reuniao', 'Relatório da Reunião'],
+            ['comissoes', 'Comissões, Bonificações e Metas'],
+            ['os-aberto', 'O.S. em Aberto'],
+            ...(!isMecanico && boxContent ? [['box', 'Box'] as const] : []),
+            ...(!isMecanico && seguradorasContent ? [['seguradoras', 'Seguradoras'] as const] : []),
+          ] as Array<readonly ['relatorios' | 'reuniao' | 'comissoes' | 'os-aberto' | 'box' | 'seguradoras', string]>).map(([key, label]) => (
             <button key={key} type="button" onClick={() => setActiveRelatorioTab(key)} aria-pressed={activeRelatorioTab === key} className={activeRelatorioTab === key ? 'rounded-xl bg-[#C8102E] px-4 py-2.5 font-bold text-white' : 'rounded-xl px-4 py-2.5 font-bold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800'}>{label}</button>
           ))}
         </nav>
-        {(activeRelatorioTab === 'box' && boxContent) || (activeRelatorioTab === 'seguradoras' && seguradorasContent) ? (<div className="relatorio-embedded-tab"><style>{".relatorio-embedded-tab>div{min-height:0!important}.relatorio-embedded-tab>div>header{display:none!important}.relatorio-embedded-tab~*{display:none!important}"}</style>{activeRelatorioTab === 'box' ? boxContent : seguradorasContent}</div>) : null}<StaffFirebaseAuthCard
+        {!isMecanico && ((activeRelatorioTab === 'box' && boxContent) || (activeRelatorioTab === 'seguradoras' && seguradorasContent)) ? (<div className="relatorio-embedded-tab"><style>{".relatorio-embedded-tab>div{min-height:0!important}.relatorio-embedded-tab>div>header{display:none!important}.relatorio-embedded-tab~*{display:none!important}"}</style>{activeRelatorioTab === 'box' ? boxContent : seguradorasContent}</div>) : null}<StaffFirebaseAuthCard
           variant="slate"
           currentUser={effectiveAuthUser}
           onAuthResolved={(resolvedUser) => {
@@ -1454,7 +1492,7 @@ export function RelatorioPage({
           externalHydrated={importHydrated}
           defaultExpanded={false}
           defaultTableExpanded={false}
-          canImport={true}
+          canImport={canImportRelatorio}
           canManageImport={canManageImport}
           canClearBase={canManageImport}
           firebaseAuthenticated={firebaseSignedIn}
@@ -1482,6 +1520,7 @@ export function RelatorioPage({
         <ProductSalesSection
           allStates={productStates}
           hydrated={productHydrated}
+          canImport={canImportRelatorio}
           canClearBase={canManageImport}
           firebaseSignedIn={firebaseSignedIn}
           consultantScope={consultantScope}

@@ -48,7 +48,7 @@ function mapDocToRequest(id: string, data: Record<string, unknown>): HistoryAcce
     data.status === 'approved' || data.status === 'denied' ? data.status : 'pending';
   const roleRaw = String(data.requesterRole || 'consultant');
   const requesterRole: StaffRole =
-    roleRaw === 'superadmin' || roleRaw === 'admin' || roleRaw === 'gestor'
+    roleRaw === 'superadmin' || roleRaw === 'admin' || roleRaw === 'gestor' || roleRaw === 'mecanico'
       ? roleRaw
       : 'consultant';
 
@@ -142,7 +142,7 @@ export async function createHistoryAccessRequest(input: {
   const requestId = `req_${input.tabKey}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   const roleRaw = String(input.requesterRole || 'consultant');
   const requesterRole: StaffRole =
-    roleRaw === 'superadmin' || roleRaw === 'admin' || roleRaw === 'gestor'
+    roleRaw === 'superadmin' || roleRaw === 'admin' || roleRaw === 'gestor' || roleRaw === 'mecanico'
       ? roleRaw
       : 'consultant';
   const cleanReason = (input.reason || '').trim().slice(0, 400);

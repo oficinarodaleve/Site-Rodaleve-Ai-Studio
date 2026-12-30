@@ -558,8 +558,8 @@ test('firestore.rules permite todos os campos atuais de comissoes_bonificacoes a
   const photoMatchStart = rules.indexOf('match /internal_tecnico_photos/{photoId}');
   assert.ok(photoMatchStart > -1, 'Bloco internal_tecnico_photos deve existir em firestore.rules');
   const photoMatchBlock = rules.slice(photoMatchStart, rules.indexOf('}', photoMatchStart + 40));
-  assert.match(photoMatchBlock, /allow get: if isAuthorizedStaff\(\)/);
-  assert.match(photoMatchBlock, /allow list: if isAuthorizedStaff\(\)/);
+  assert.match(photoMatchBlock, /allow get: if isReportViewer\(\)/);
+  assert.match(photoMatchBlock, /allow list: if isReportViewer\(\)/);
   assert.match(photoMatchBlock, /allow create, update: if isGestorOrAdmin\(\)/);
   assert.match(photoMatchBlock, /allow delete: if isValidId\(photoId\) && isGestorOrAdmin\(\)/);
 });

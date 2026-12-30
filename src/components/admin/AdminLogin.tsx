@@ -162,7 +162,9 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
             ? 'admin'
             : staffProfile.role === 'gestor'
               ? 'gestor'
-              : 'consultant'
+              : staffProfile.role === 'mecanico'
+                ? 'mecanico'
+                : 'consultant'
         );
         if (isAdminRole(staffProfile.role)) {
           void ensureFirestoreAdminDoc(fallbackFbUser).catch(() => {});
@@ -185,7 +187,9 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
             ? 'admin'
             : staffProfile.role === 'gestor'
               ? 'gestor'
-              : 'consultant'
+              : staffProfile.role === 'mecanico'
+                ? 'mecanico'
+                : 'consultant'
         );
         if (isAdminRole(staffProfile.role)) {
           void ensureFirestoreAdminDoc(fallbackFbUser).catch(() => {});
@@ -207,7 +211,9 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
           ? 'admin'
           : resolvedRole === 'gestor'
             ? 'gestor'
-            : 'consultant'
+            : resolvedRole === 'mecanico'
+              ? 'mecanico'
+              : 'consultant'
       );
       if (isAdminRole(resolvedRole)) {
         void ensureFirestoreAdminDoc(mergedUser).catch(() => {});
@@ -222,7 +228,9 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
           ? 'admin'
           : staffProfile.role === 'gestor'
             ? 'gestor'
-            : 'consultant'
+            : staffProfile.role === 'mecanico'
+              ? 'mecanico'
+              : 'consultant'
       );
       if (isAdminRole(staffProfile.role)) {
         void ensureFirestoreAdminDoc(fallbackFbUser).catch(() => {});
