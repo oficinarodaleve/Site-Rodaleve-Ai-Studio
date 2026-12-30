@@ -206,7 +206,7 @@ const TABS: Array<{ id: GestorTab; label: string; icon: React.ComponentType<{ cl
   { id: 'precos', label: 'Preços e Peças', icon: Tags },
   { id: 'modelos', label: 'Modelos e fotos', icon: Bike },
   { id: 'faqs', label: 'Perguntas frequentes', icon: HelpCircle },
-  { id: 'categorias', label: 'Categorias e abas', icon: Layers },
+  { id: 'categorias', label: 'Categoria e Revisao', icon: Layers },
   { id: 'seo', label: 'SEO & identidade', icon: Globe },
   { id: 'dominio', label: 'Domínio', icon: Link2 },
   { id: 'integracoes', label: 'Integrações & API', icon: Plug },
