@@ -446,7 +446,7 @@ export function TabBoxRelatorio({
         if (isSilent) {
           onAutoSaveComplete?.();
         } else {
-          onToast('success', 'Configurações de BOX, Relatório & Seguradoras salvas com sucesso!');
+          onToast('success', 'Configurações de Relatorios e Equipe Autorizada salvas com sucesso!');
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Erro ao salvar configurações.';
@@ -659,7 +659,7 @@ export function TabBoxRelatorio({
           <div className="flex items-center gap-2">
             <Monitor className="h-5 w-5 text-brand-text" />
             <h2 className="font-display text-lg font-bold text-ink">
-              BOX, Relatório &amp; Seguradoras — Endpoints, Acesso &amp; SEO
+              Relatorios e Equipe Autorizada — Endpoints, Acesso &amp; SEO
             </h2>
           </div>
           <p className="mt-1 text-xs text-ink-muted">
