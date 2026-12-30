@@ -46,7 +46,9 @@ import {
 } from '../../lib/insurerBindings';
 import { RELEASE_TERM_CITY } from '../../lib/seguradorasReleaseTermsSync';
 import {
+  RELEASE_TERM_QUITTANCE_CLAUSE,
   buildReleaseTermConsultantSignatureHtml,
+  buildReleaseTermDeclaration,
   ensureSvgLogoDimensions,
   resolveReleaseTermCustomerName,
   resolveReleaseTermVehicleInfo,
@@ -546,6 +548,16 @@ export function ReleaseTermModal({
     ? `Sim — ${formatCurrencyBRL(deductibleNumeric)}`
     : 'Não se aplica';
 
+  const declaration = buildReleaseTermDeclaration({
+    customerName: resolvedCustomerName,
+    partyType,
+    vehicle: vehicleInfo,
+    osNumber: order.os_number || 'S/N',
+    claimNumber,
+    insurerType,
+    insurerName,
+  });
+
   const sharePlainText = [
     'TERMO DE LIBERAÇÃO DE VEÍCULO E REGULARIZAÇÃO DE SINISTRO',
     '',
@@ -560,7 +572,9 @@ export function ReleaseTermModal({
     `Condição: ${partyType}`,
     `Franquia: ${deductibleSummaryText}`,
     '',
-    `Eu, ${resolvedCustomerName || '________________________________'}, na condição de ${partyType}, declaro que recebi da Rodaleve a motocicleta acima identificada (${vehicleInfo.declarationParentheticalText}), tendo conferido o veículo e os serviços realizados, concordando com a liberação do veículo e com a regularização do sinistro junto à ${insurerType.toLowerCase()} ${insurerName}, autorizando a liberação e o repasse dos valores referentes aos serviços executados.`,
+    declaration.p1,
+    '',
+    declaration.p2,
     '',
     `${RELEASE_TERM_CITY}, ${formatIsoDateLongPtBr(termDate)}.`,
   ].join('\n');
@@ -823,15 +837,16 @@ export function ReleaseTermModal({
 
     <p class="declaration">
       Eu, <strong>${escapeHtml(resolvedCustomerName || '________________________________')}</strong>, na condição de <strong>${escapeHtml(partyType)}</strong>,
-      declaro para os devidos fins que recebi da oficina <strong>Rodaleve</strong> a motocicleta acima identificada
-      (<strong>${escapeHtml(vehicleInfo.bikeModel)}</strong>${vehicleInfo.hasPlate ? `, placa <strong>${escapeHtml(vehicleInfo.plate)}</strong>` : ''}${vehicleInfo.hasChassi ? `, chassi <strong>${escapeHtml(vehicleInfo.chassi)}</strong>` : ''}),
-      tendo realizado a conferência do veículo e dos serviços executados na Ordem de Serviço nº <strong>${escapeHtml(order.os_number || 'S/N')}</strong>.
+      declaro para os devidos fins que conferi a motocicleta
+      (<strong>${escapeHtml(vehicleInfo.bikeModel)}</strong>${vehicleInfo.hasPlate ? `, placa <strong>${escapeHtml(vehicleInfo.plate)}</strong>` : ''}${vehicleInfo.hasChassi ? `, chassi <strong>${escapeHtml(vehicleInfo.chassi)}</strong>` : ''})
+      e os serviços executados pela oficina <strong>Rodaleve</strong> na Ordem de Serviço nº <strong>${escapeHtml(order.os_number || 'S/N')}</strong>,
+      estando de pleno acordo com a liberação do veículo e com a regularização do sinistro
+      nº <strong>${escapeHtml(claimNumber.trim() || '____________')}</strong> junto à ${escapeHtml(insurerType.toLowerCase())} <strong>${escapeHtml(insurerName)}</strong>,
+      autorizando expressamente o repasse dos valores correspondentes.
     </p>
 
     <p class="declaration">
-      Declaro ainda estar de pleno acordo com a liberação do veículo e com a regularização do sinistro
-      nº <strong>${escapeHtml(claimNumber.trim() || '____________')}</strong> junto à ${escapeHtml(insurerType.toLowerCase())} <strong>${escapeHtml(insurerName)}</strong>,
-      autorizando expressamente a liberação e o repasse dos valores correspondentes aos serviços executados pela Rodaleve.
+      ${escapeHtml(RELEASE_TERM_QUITTANCE_CLAUSE)}
     </p>
 
     <p class="meta-line"><strong>Condição:</strong> ${escapeHtml(partyType)}</p>
@@ -1525,9 +1540,8 @@ export function ReleaseTermModal({
           <div className="space-y-3 text-justify text-xs leading-relaxed text-slate-800">
             <p>
               Eu, <strong>{resolvedCustomerName || '________________________________'}</strong>, na
-              condição de <strong>{partyType}</strong>, declaro para os devidos fins que recebi da
-              oficina <strong>Rodaleve</strong> a motocicleta acima identificada (
-              <strong>{vehicleInfo.bikeModel}</strong>
+              condição de <strong>{partyType}</strong>, declaro para os devidos fins que conferi a
+              motocicleta (<strong>{vehicleInfo.bikeModel}</strong>
               {vehicleInfo.hasPlate && (
                 <>
                   , placa <strong>{vehicleInfo.plate}</strong>
@@ -1538,16 +1552,14 @@ export function ReleaseTermModal({
                   , chassi <strong>{vehicleInfo.chassi}</strong>
                 </>
               )}
-              ), tendo realizado a conferência do veículo e dos serviços executados na Ordem de
-              Serviço nº <strong>{order.os_number || 'S/N'}</strong>.
-            </p>
-            <p>
-              Declaro ainda estar de pleno acordo com a liberação do veículo e com a regularização
-              do sinistro nº <strong>{claimNumber.trim() || '____________'}</strong> junto à{' '}
+              ) e os serviços executados pela oficina <strong>Rodaleve</strong> na Ordem de Serviço
+              nº <strong>{order.os_number || 'S/N'}</strong>, estando de pleno acordo com a
+              liberação do veículo e com a regularização do sinistro nº{' '}
+              <strong>{claimNumber.trim() || '____________'}</strong> junto à{' '}
               {insurerType.toLowerCase()} <strong>{insurerName}</strong>, autorizando expressamente
-              a liberação e o repasse dos valores correspondentes aos serviços executados pela
-              Rodaleve.
+              o repasse dos valores correspondentes.
             </p>
+            <p>{RELEASE_TERM_QUITTANCE_CLAUSE}</p>
           </div>
 
           <p className="text-right text-xs font-semibold text-slate-800">

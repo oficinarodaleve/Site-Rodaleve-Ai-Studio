@@ -1,4 +1,7 @@
-import { resolveReleaseTermVehicleInfo } from './releaseTermHelpers.ts';
+import {
+  buildReleaseTermDeclaration,
+  resolveReleaseTermVehicleInfo,
+} from './releaseTermHelpers.ts';
 
 export interface ReleaseTermImageInput {
   osNumber: string;
@@ -208,8 +211,15 @@ export async function generateReleaseTermImage(
 
   const tableH = measuredRows.reduce((acc, r) => acc + r.rowH, 0);
 
-  const p1 = `Eu, ${input.customerName || '________________________________'}, na condição de ${input.partyType}, declaro para os devidos fins que recebi da oficina Rodaleve a motocicleta acima identificada (${vehicle.declarationParentheticalText}), tendo realizado a conferência do veículo e dos serviços executados na Ordem de Serviço nº ${input.osNumber || 'S/N'}.`;
-  const p2 = `Declaro ainda estar de pleno acordo com a liberação do veículo e com a regularização do sinistro nº ${input.claimNumber.trim() || '____________'} junto à ${(input.insurerType || 'seguradora').toLowerCase()} ${input.insurerName || 'Não informada'}, autorizando expressamente a liberação e o repasse dos valores correspondentes aos serviços executados pela Rodaleve.`;
+  const { p1, p2 } = buildReleaseTermDeclaration({
+    customerName: input.customerName,
+    partyType: input.partyType,
+    vehicle,
+    osNumber: input.osNumber,
+    claimNumber: input.claimNumber,
+    insurerType: input.insurerType,
+    insurerName: input.insurerName,
+  });
 
   mCtx.font = `400 22px ${fontStack}`;
   const p1Lines = wrapTextLines(mCtx, p1, contentW);

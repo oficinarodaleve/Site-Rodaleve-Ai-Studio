@@ -207,3 +207,37 @@ export function buildReleaseTermConsultantSignatureHtml(params: {
           </div>`;
 }
 
+export const RELEASE_TERM_QUITTANCE_CLAUSE =
+  'Tendo recebido o veículo acima identificado devidamente reparado dos danos do sinistro com o mesmo ocorrido, dou (amos) plena, rasa, geral e irrevogável quitação, para mais nada reclamar, em juízo ou fora dele, ficando ainda a Seguradora sob-rogada em todos os direitos e ações relativos ao referido sinistro.';
+
+export interface ReleaseTermDeclarationInput {
+  customerName: string;
+  partyType: string;
+  vehicle: Pick<ReleaseTermVehicleInfo, 'declarationParentheticalText'>;
+  osNumber: string;
+  claimNumber: string;
+  insurerType: string;
+  insurerName: string;
+}
+
+/**
+ * Monta os dois parágrafos legais do Termo de Liberação sem redundância entre
+ * identificação/conferência/acordo/repasse e a cláusula de quitação e sub-rogação.
+ */
+export function buildReleaseTermDeclaration(input: ReleaseTermDeclarationInput): {
+  p1: string;
+  p2: string;
+} {
+  const customer = input.customerName.trim() || '________________________________';
+  const osNum = input.osNumber.trim() || 'S/N';
+  const claimNum = input.claimNumber.trim() || '____________';
+  const insurerTypeLower = (input.insurerType || 'seguradora').toLowerCase();
+  const insurerName = input.insurerName.trim() || 'Não informada';
+
+  const p1 = `Eu, ${customer}, na condição de ${input.partyType}, declaro para os devidos fins que conferi a motocicleta (${input.vehicle.declarationParentheticalText}) e os serviços executados pela oficina Rodaleve na Ordem de Serviço nº ${osNum}, estando de pleno acordo com a liberação do veículo e com a regularização do sinistro nº ${claimNum} junto à ${insurerTypeLower} ${insurerName}, autorizando expressamente o repasse dos valores correspondentes.`;
+
+  return {
+    p1,
+    p2: RELEASE_TERM_QUITTANCE_CLAUSE,
+  };
+}
