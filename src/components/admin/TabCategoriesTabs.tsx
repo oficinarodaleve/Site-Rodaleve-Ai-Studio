@@ -150,10 +150,10 @@ export function TabCategoriesTabs({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ segments: segDrafts, revision_tabs: tabDrafts }),
       });
-      if (!res.ok) throw new Error('Erro ao salvar categorias e abas.');
+      if (!res.ok) throw new Error('Erro ao salvar Categoria e Revisao.');
       saveGestorDraftCache('categorias', { segments: segDrafts, revision_tabs: tabDrafts });
       await onSaved();
-      onToast('success', 'Categorias e abas atualizadas no site.');
+      onToast('success', 'Categoria e Revisao atualizada no site.');
     } catch (e) {
       onToast('error', e instanceof Error ? e.message : 'Erro ao salvar.');
     } finally {
@@ -166,7 +166,7 @@ export function TabCategoriesTabs({
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="font-display text-2xl font-bold text-ink">
-            Categorias e abas
+            Categoria e Revisao
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
             Inclua, oculte ou remova os segmentos e as abas de revisão do site.
