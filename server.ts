@@ -116,7 +116,7 @@ import {
 } from './src/server/microwork.ts';
 import { fetchMicroWorkRelatorio } from './src/server/relatorio.ts';
 import {
-  canAccessAllUnits,
+  isUnitAllowedForUser,
   parseRequestedUnitId,
   resolveEffectiveUnit,
 } from './src/utils/units.ts';
@@ -1914,14 +1914,19 @@ app.post('/api/relatorio/sync', requirePanelOrStaffAuth, requireNotMecanicoWrite
     const requestedUnitParsed = parseRequestedUnitId(requestedUnitRaw);
     const effectiveUnit = resolveEffectiveUnit({
       role: req.adminUser?.role,
+      userUnits: req.adminUser?.unidades,
       userUnit: req.adminUser?.unidade,
       requestedUnit: requestedUnitParsed,
     });
     if (
       req.adminUser &&
-      !canAccessAllUnits(req.adminUser.role) &&
       requestedUnitParsed &&
-      requestedUnitParsed !== effectiveUnit
+      !isUnitAllowedForUser({
+        role: req.adminUser.role,
+        userUnits: req.adminUser.unidades,
+        userUnit: req.adminUser.unidade,
+        targetUnit: requestedUnitParsed,
+      })
     ) {
       res.setHeader('Cache-Control', 'no-store');
       res.status(403).json({
@@ -2149,15 +2154,20 @@ function createMwAgentRouteHandler(context: MicroWorkProfileContext): express.Re
       const parsedUnitParam = parseRequestedUnitId(rawUnitParam);
       const effectiveMwUnit = resolveEffectiveUnit({
         role: authReq.adminUser?.role,
+        userUnits: authReq.adminUser?.unidades,
         userUnit: authReq.adminUser?.unidade,
         requestedUnit: parsedUnitParam,
       });
       if (
         context === 'relatorio' &&
         authReq.adminUser &&
-        !canAccessAllUnits(authReq.adminUser.role) &&
         parsedUnitParam &&
-        parsedUnitParam !== effectiveMwUnit
+        !isUnitAllowedForUser({
+          role: authReq.adminUser.role,
+          userUnits: authReq.adminUser.unidades,
+          userUnit: authReq.adminUser.unidade,
+          targetUnit: parsedUnitParam,
+        })
       ) {
         res.setHeader('Cache-Control', 'no-store');
         res.status(403).json({

@@ -99,12 +99,12 @@ import {
   scopeRelatorioPayloadForConsultant,
 } from "../../utils/consultantScope";
 import {
-  canAccessAllUnits,
   DEFAULT_UNIT_ID,
   enforceUnitQueryParam,
   getUnitLabel,
   persistUnitSelection,
   readPersistedUnitSelection,
+  resolveAllowedUnitsForUser,
   resolveEffectiveUnit,
   UNIT_OPTIONS,
   type UnitId,
@@ -343,7 +343,16 @@ export function RelatorioPage({
   }, [authUser]);
 
   const isMecanico = isMecanicoRole(effectiveAuthUser?.role);
-  const canSwitchUnits = canAccessAllUnits(effectiveAuthUser?.role);
+  const allowedUnits = useMemo<UnitId[]>(
+    () =>
+      resolveAllowedUnitsForUser({
+        role: effectiveAuthUser?.role,
+        userUnits: effectiveAuthUser?.unidades,
+        userUnit: effectiveAuthUser?.unidade,
+      }),
+    [effectiveAuthUser?.role, effectiveAuthUser?.unidades, effectiveAuthUser?.unidade]
+  );
+  const canSwitchUnits = allowedUnits.length > 1;
   const [requestedUnit, setRequestedUnit] = useState<UnitId>(
     () => readPersistedUnitSelection() ?? DEFAULT_UNIT_ID
   );
@@ -351,10 +360,11 @@ export function RelatorioPage({
     () =>
       resolveEffectiveUnit({
         role: effectiveAuthUser?.role,
+        userUnits: effectiveAuthUser?.unidades,
         userUnit: effectiveAuthUser?.unidade,
         requestedUnit,
       }),
-    [effectiveAuthUser?.role, effectiveAuthUser?.unidade, requestedUnit]
+    [effectiveAuthUser?.role, effectiveAuthUser?.unidades, effectiveAuthUser?.unidade, requestedUnit]
   );
   const activeUnitLabel = getUnitLabel(effectiveUnit);
   const effectiveUnitRef = useRef<UnitId>(effectiveUnit);
@@ -681,10 +691,15 @@ export function RelatorioPage({
       const prevAliases = Array.isArray(effectiveAuthUser.microworkAliases)
         ? effectiveAuthUser.microworkAliases
         : [];
+      const nextUnitsKey = Array.isArray(myMatch.unidades) ? myMatch.unidades.join("|") : "";
+      const prevUnitsKey = Array.isArray(effectiveAuthUser.unidades)
+        ? effectiveAuthUser.unidades.join("|")
+        : "";
       if (
         nextAliases.join("|") !== prevAliases.join("|") ||
         (myMatch.name && myMatch.name !== effectiveAuthUser.name) ||
-        (myMatch.unidade && myMatch.unidade !== effectiveAuthUser.unidade)
+        (myMatch.unidade && myMatch.unidade !== effectiveAuthUser.unidade) ||
+        (Array.isArray(myMatch.unidades) && nextUnitsKey !== prevUnitsKey)
       ) {
         setEffectiveAuthUser((prev) =>
           prev
@@ -693,6 +708,7 @@ export function RelatorioPage({
                 name: myMatch.name || prev.name,
                 microworkAliases: nextAliases,
                 unidade: myMatch.unidade || prev.unidade,
+                unidades: Array.isArray(myMatch.unidades) ? myMatch.unidades : prev.unidades,
               }
             : prev
         );
@@ -702,7 +718,13 @@ export function RelatorioPage({
       unsubProfiles();
       unsubTecPhotos();
     };
-  }, [firebaseSignedIn, effectiveAuthUser?.email, effectiveAuthUser?.username, effectiveAuthUser?.unidade]);
+  }, [
+    firebaseSignedIn,
+    effectiveAuthUser?.email,
+    effectiveAuthUser?.username,
+    effectiveAuthUser?.unidade,
+    effectiveAuthUser?.unidades,
+  ]);
 
   // 3. Migração automática + carregamento inicial + listener em tempo real no Firestore
   const authUserId = effectiveAuthUser ? String(effectiveAuthUser.id) : null;
@@ -760,6 +782,7 @@ export function RelatorioPage({
             email: authUserEmail,
             role: authUserRole,
             unidade: effectiveAuthUser?.unidade,
+            unidades: effectiveAuthUser?.unidades,
           },
           undefined,
           targetUnit
@@ -807,7 +830,7 @@ export function RelatorioPage({
     authUserRole,
     canManageImport,
     effectiveAuthUser?.unidade,
-    effectiveUnit,
+    effectiveAuthUser?.unidades,
     firebaseSignedIn,
     sixMonthWindow.minDate,
   ]);
@@ -1562,7 +1585,7 @@ export function RelatorioPage({
                 aria-label="Alternar unidade do relatório"
                 className="inline-flex flex-wrap items-center gap-1.5"
               >
-                {UNIT_OPTIONS.map((opt) => {
+                {UNIT_OPTIONS.filter((opt) => allowedUnits.includes(opt.id)).map((opt) => {
                   const isActive = opt.id === effectiveUnit;
                   return (
                     <button
@@ -1683,6 +1706,7 @@ export function RelatorioPage({
                   email: effectiveAuthUser.email,
                   role: effectiveAuthUser.role,
                   unidade: effectiveAuthUser.unidade,
+                  unidades: effectiveAuthUser.unidades,
                 }
               : undefined
           }
@@ -1704,6 +1728,7 @@ export function RelatorioPage({
                   email: effectiveAuthUser.email,
                   role: effectiveAuthUser.role,
                   unidade: effectiveAuthUser.unidade,
+                  unidades: effectiveAuthUser.unidades,
                 }
               : undefined
           }

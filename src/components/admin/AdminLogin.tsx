@@ -148,6 +148,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
       name: staffProfile.name || currentFb.displayName || staffProfile.email,
       role: staffProfile.role,
       unidade: staffProfile.unidade,
+      unidades: staffProfile.unidades,
       microworkAliases: staffProfile.microworkAliases,
       avatar_url: currentFb.photoURL || '',
     };
@@ -205,6 +206,7 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
         ...data.user,
         role: resolvedRole,
         unidade: staffProfile.unidade ?? data.user.unidade,
+        unidades: staffProfile.unidades ?? data.user.unidades,
         microworkAliases: staffProfile.microworkAliases ?? data.user.microworkAliases,
       };
       setStaticSessionUser(mergedUser);

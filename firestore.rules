@@ -120,6 +120,12 @@ service cloud.firestore {
       return unitId is string && unitId in ['vitoria-conquista', 'guanambi'];
     }
 
+    function isValidUnitList(listVal) {
+      return listVal is list
+        && listVal.size() <= 2
+        && listVal.hasOnly(['vitoria-conquista', 'guanambi']);
+    }
+
     function staffUnit() {
       return hasActiveStaffProfile()
         && ('unidade' in get(staffProfilePath()).data)
@@ -134,12 +140,26 @@ service cloud.firestore {
           );
     }
 
+    function staffHasUnit(unitId) {
+      return hasActiveStaffProfile()
+        && ('unidades' in get(staffProfilePath()).data)
+        && get(staffProfilePath()).data.unidades is list
+        ? (unitId in get(staffProfilePath()).data.unidades)
+        : (
+            hasActiveStaffInvite()
+              && ('unidades' in get(staffInvitePath()).data)
+              && get(staffInvitePath()).data.unidades is list
+              ? (unitId in get(staffInvitePath()).data.unidades)
+              : staffUnit() == unitId
+          );
+    }
+
     function canReadUnit(unitId) {
-      return isGestorOrAdmin() || (isReportViewer() && staffUnit() == unitId);
+      return isGestorOrAdmin() || (isReportViewer() && staffHasUnit(unitId));
     }
 
     function canWriteUnit(unitId) {
-      return isGestorOrAdmin() || (isAuthorizedStaff() && staffUnit() == unitId);
+      return isGestorOrAdmin() || (isAuthorizedStaff() && staffHasUnit(unitId));
     }
 
     function importDocUnit(docId) {
@@ -577,7 +597,7 @@ service cloud.firestore {
 
     function isValidStaffProfile(data, uid) {
       return data.keys().hasAll(['uid', 'email', 'name', 'role', 'active', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'email', 'professionalEmail', 'secondaryEmail', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'professionalEmail', 'secondaryEmail', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'unidades', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'createdAt', 'updatedAt'])
         && data.uid is string && data.uid == uid && isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
         && (!('professionalEmail' in data) || isValidOptionalEmail(data.professionalEmail))
@@ -590,6 +610,7 @@ service cloud.firestore {
         && (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 250000))
         && data.role in ['superadmin', 'admin', 'gestor', 'consultant', 'mecanico']
         && (!('unidade' in data) || isValidUnitId(data.unidade))
+        && (!('unidades' in data) || isValidUnitList(data.unidades))
         && data.active is bool
         && (!('linkedUids' in data) || (data.linkedUids is list && data.linkedUids.size() <= 10))
         && (!('authProviders' in data) || (data.authProviders is list && data.authProviders.size() <= 10))
@@ -600,7 +621,7 @@ service cloud.firestore {
 
     function isValidStaffInvite(data, emailId) {
       return data.keys().hasAll(['email', 'name', 'role', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['email', 'professionalEmail', 'secondaryEmail', 'primaryEmail', 'isAliasInvite', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'professionalEmail', 'secondaryEmail', 'primaryEmail', 'isAliasInvite', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'unidades', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'createdByUid', 'createdAt', 'updatedAt'])
         && data.email is string && data.email == emailId && isValidEmailDocId(data.email)
         && (!('professionalEmail' in data) || isValidOptionalEmail(data.professionalEmail))
         && (!('secondaryEmail' in data) || isValidOptionalEmail(data.secondaryEmail))
@@ -614,6 +635,7 @@ service cloud.firestore {
         && (!('photoDataUrl' in data) || (data.photoDataUrl is string && data.photoDataUrl.size() <= 250000))
         && data.role in ['superadmin', 'admin', 'gestor', 'consultant', 'mecanico']
         && (!('unidade' in data) || isValidUnitId(data.unidade))
+        && (!('unidades' in data) || isValidUnitList(data.unidades))
         && data.active is bool
         && (!('linkedUids' in data) || (data.linkedUids is list && data.linkedUids.size() <= 10))
         && (!('authProviders' in data) || (data.authProviders is list && data.authProviders.size() <= 10))
@@ -756,6 +778,22 @@ service cloud.firestore {
                   : 'vitoria-conquista'
               )
             )
+            && (
+              !('unidades' in incoming())
+              || (
+                ('unidades' in get(staffInvitePath()).data)
+                && isValidUnitList(get(staffInvitePath()).data.unidades)
+                && incoming().unidades == get(staffInvitePath()).data.unidades
+              )
+              || (
+                !('unidades' in get(staffInvitePath()).data)
+                && incoming().unidades == [
+                  ('unidade' in get(staffInvitePath()).data) && isValidUnitId(get(staffInvitePath()).data.unidade)
+                    ? get(staffInvitePath()).data.unidade
+                    : 'vitoria-conquista'
+                ]
+              )
+            )
           )
         );
       allow update: if isValidId(uid)
@@ -767,13 +805,13 @@ service cloud.firestore {
         && (
           (
             isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'professionalEmail', 'secondaryEmail', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'professionalEmail', 'secondaryEmail', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'unidades', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'updatedAt'])
           ) ||
           (
             isGestorOrAdmin()
             && !(existing().role in ['admin', 'superadmin'])
             && incoming().role in ['gestor', 'consultant', 'mecanico']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'professionalEmail', 'secondaryEmail', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'professionalEmail', 'secondaryEmail', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'unidades', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'updatedAt'])
           ) ||
           (
             isOwner(uid)
@@ -800,7 +838,28 @@ service cloud.firestore {
                 )
               )
             )
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'active', 'linkedUids', 'authProviders', 'updatedAt'])
+            && (
+              !incoming().diff(existing()).affectedKeys().hasAny(['unidades'])
+              || (
+                ('unidades' in incoming())
+                && (
+                  (
+                    ('unidades' in get(staffInvitePath()).data)
+                    && isValidUnitList(get(staffInvitePath()).data.unidades)
+                    && incoming().unidades == get(staffInvitePath()).data.unidades
+                  ) ||
+                  (
+                    !('unidades' in get(staffInvitePath()).data)
+                    && incoming().unidades == [
+                      ('unidade' in get(staffInvitePath()).data) && isValidUnitId(get(staffInvitePath()).data.unidade)
+                        ? get(staffInvitePath()).data.unidade
+                        : 'vitoria-conquista'
+                    ]
+                  )
+                )
+              )
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'unidades', 'active', 'linkedUids', 'authProviders', 'updatedAt'])
           )
         );
       allow delete: if isValidId(uid)
@@ -831,13 +890,13 @@ service cloud.firestore {
         && (
           (
             isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['professionalEmail', 'secondaryEmail', 'primaryEmail', 'isAliasInvite', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['professionalEmail', 'secondaryEmail', 'primaryEmail', 'isAliasInvite', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'unidades', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'updatedAt'])
           ) ||
           (
             isGestorOrAdmin()
             && !(existing().role in ['admin', 'superadmin'])
             && incoming().role in ['gestor', 'consultant', 'mecanico']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['professionalEmail', 'secondaryEmail', 'primaryEmail', 'isAliasInvite', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['professionalEmail', 'secondaryEmail', 'primaryEmail', 'isAliasInvite', 'name', 'firstName', 'lastName', 'whatsapp', 'username', 'photoDataUrl', 'role', 'unidade', 'unidades', 'active', 'linkedUids', 'authProviders', 'microworkAliases', 'primaryEmail','isAliasInvite','mustChangePassword','passwordResetRequired', 'updatedAt'])
           ) ||
           (
             isAuthenticatedUser()

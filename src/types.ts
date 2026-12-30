@@ -599,6 +599,7 @@ export interface AdminUser {
   avatar_url?: string;
   microworkAliases?: string[];
   unidade?: UnitId;
+  unidades?: UnitId[];
 }
 
 export interface ConsultantProfile {
@@ -614,6 +615,7 @@ export interface ConsultantProfile {
   microworkAliases?: string[];
   role?: 'consultant' | 'gestor';
   unidade?: UnitId;
+  unidades?: UnitId[];
   active: boolean;
   must_change_password?: boolean;
   last_login_at?: string;

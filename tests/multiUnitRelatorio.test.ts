@@ -4,22 +4,34 @@ import path from 'node:path';
 import test from 'node:test';
 
 import {
+  areAllUnitsSelected,
   canAccessAllUnits,
+  canAccessMultipleUnits,
   DEFAULT_UNIT_ID,
+  derivePrimaryUnit,
+  deriveStaffUnits,
   detectRecordUnit,
   filterProductMatrixByTargetUnit,
   filterRecordsByUnit,
+  formatStaffUnitsBadgeLabel,
   getLocalImportStorageKey,
   getLocalProductStorageKey,
   getUnitLabel,
+  isUnitAllowedForUser,
   normalizeUnitId,
   parseImportDocId,
   parseRequestedUnitId,
   partitionRowsByTargetUnit,
+  resolveAllowedUnitsForUser,
   resolveEffectiveUnit,
   resolveImportDocId,
   resolveProductDocId,
+  toggleAllStaffUnits,
+  toggleSingleStaffUnit,
+  UNIT_IDS,
+  validateStaffUnitsForRole,
 } from '../src/utils/units.ts';
+import { upsertStaffInvite } from '../src/lib/staffProfiles.ts';
 import {
   createDefaultRelatorioFilters,
   createEmptyRelatorioPayload,
@@ -117,7 +129,7 @@ test('empty relatorio payload does not leak Vitória catalogs into Guanambi', ()
   assert.equal(emptyGbi.summary.passagens, 0);
 });
 
-test('admin/superadmin/gestor access both units while consultant/mecanico stay locked even if tampered', () => {
+test('admin/superadmin/gestor access both units while consultant/mecanico follow checked unidades and legacy defaults', () => {
   for (const role of ['superadmin', 'admin', 'gestor']) {
     assert.equal(canAccessAllUnits(role), true);
     assert.equal(
@@ -132,21 +144,216 @@ test('admin/superadmin/gestor access both units while consultant/mecanico stay l
       resolveEffectiveUnit({ role, userUnit: 'guanambi', requestedUnit: undefined }),
       'vitoria-conquista'
     );
+    // Gestor/Admin with only 1 unit or 0 units checked STILL access BOTH units freely
+    assert.deepEqual(
+      resolveAllowedUnitsForUser({ role, userUnits: ['guanambi'], userUnit: 'guanambi' }),
+      ['vitoria-conquista', 'guanambi']
+    );
+    assert.deepEqual(
+      resolveAllowedUnitsForUser({ role, userUnits: [], userUnit: 'vitoria-conquista' }),
+      ['vitoria-conquista', 'guanambi']
+    );
+    assert.equal(
+      canAccessMultipleUnits({ role, userUnits: ['vitoria-conquista'] }),
+      true
+    );
+    assert.equal(
+      isUnitAllowedForUser({ role, userUnits: ['vitoria-conquista'], targetUnit: 'guanambi' }),
+      true
+    );
+    assert.equal(
+      resolveEffectiveUnit({ role, userUnits: ['vitoria-conquista'], requestedUnit: 'guanambi' }),
+      'guanambi'
+    );
+    assert.equal(
+      resolveEffectiveUnit({ role, userUnits: ['guanambi'], requestedUnit: 'vitoria-conquista' }),
+      'vitoria-conquista'
+    );
   }
 
   for (const role of ['consultant', 'mecanico', 'viewer']) {
     assert.equal(canAccessAllUnits(role), false);
-    // Legacy user without unidade stays locked to Vitória even when ?unidade=guanambi
+    // Legacy user without unidades/unidade stays locked to Vitória even when ?unidade=guanambi
+    assert.deepEqual(resolveAllowedUnitsForUser({ role, userUnit: undefined }), ['vitoria-conquista']);
+    assert.equal(canAccessMultipleUnits({ role, userUnit: undefined }), false);
+    assert.equal(isUnitAllowedForUser({ role, userUnit: undefined, targetUnit: 'guanambi' }), false);
     assert.equal(
       resolveEffectiveUnit({ role, userUnit: undefined, requestedUnit: 'guanambi' }),
       'vitoria-conquista'
     );
-    // Guanambi user stays locked to Guanambi even when ?unidade=vitoria-conquista
+    // Only Guanambi checked -> blocked from Vitória even when tampered
+    assert.deepEqual(
+      resolveAllowedUnitsForUser({ role, userUnits: ['guanambi'], userUnit: 'vitoria-conquista' }),
+      ['guanambi']
+    );
+    assert.equal(canAccessMultipleUnits({ role, userUnits: ['guanambi'] }), false);
     assert.equal(
-      resolveEffectiveUnit({ role, userUnit: 'guanambi', requestedUnit: 'vitoria-conquista' }),
+      isUnitAllowedForUser({ role, userUnits: ['guanambi'], targetUnit: 'vitoria-conquista' }),
+      false
+    );
+    assert.equal(
+      isUnitAllowedForUser({ role, userUnits: ['guanambi'], targetUnit: 'guanambi' }),
+      true
+    );
+    assert.equal(
+      resolveEffectiveUnit({ role, userUnits: ['guanambi'], requestedUnit: 'vitoria-conquista' }),
       'guanambi'
     );
+    // Both units checked -> free to switch between Vitória da Conquista and Guanambi
+    assert.deepEqual(
+      resolveAllowedUnitsForUser({
+        role,
+        userUnits: ['guanambi', 'vitoria-conquista'],
+        userUnit: 'vitoria-conquista',
+      }),
+      ['vitoria-conquista', 'guanambi']
+    );
+    assert.equal(
+      canAccessMultipleUnits({ role, userUnits: ['vitoria-conquista', 'guanambi'] }),
+      true
+    );
+    assert.equal(
+      isUnitAllowedForUser({
+        role,
+        userUnits: ['vitoria-conquista', 'guanambi'],
+        targetUnit: 'guanambi',
+      }),
+      true
+    );
+    assert.equal(
+      resolveEffectiveUnit({
+        role,
+        userUnits: ['vitoria-conquista', 'guanambi'],
+        requestedUnit: 'guanambi',
+      }),
+      'guanambi'
+    );
+    assert.equal(
+      resolveEffectiveUnit({
+        role,
+        userUnits: ['vitoria-conquista', 'guanambi'],
+        requestedUnit: 'vitoria-conquista',
+      }),
+      'vitoria-conquista'
+    );
   }
+});
+
+test('legacy derivation, zero-unit blocking for consultant/mecanico, and Equipe Autorizada badges', async () => {
+  // Legacy derivation: missing unidades falls back to unidade/unit, default vitoria-conquista
+  assert.deepEqual(deriveStaffUnits({}), ['vitoria-conquista']);
+  assert.deepEqual(deriveStaffUnits({ unidade: 'guanambi' }), ['guanambi']);
+  assert.deepEqual(deriveStaffUnits({ unit: 'GBI' }), ['guanambi']);
+  assert.deepEqual(
+    deriveStaffUnits({ unidades: ['guanambi', 'vitoria-conquista'], unidade: 'guanambi' }),
+    ['vitoria-conquista', 'guanambi']
+  );
+  assert.deepEqual(deriveStaffUnits({ unidades: [], preserveEmpty: true }), []);
+  assert.equal(derivePrimaryUnit(['guanambi']), 'guanambi');
+  assert.equal(derivePrimaryUnit([], 'vitoria-conquista'), 'vitoria-conquista');
+
+  // Validation: 0 units blocked for consultant & mecanico, allowed for gestor & admin
+  assert.equal(validateStaffUnitsForRole({ role: 'consultant', unidades: [] }).ok, false);
+  assert.equal(validateStaffUnitsForRole({ role: 'mecanico', unidades: [] }).ok, false);
+  assert.equal(validateStaffUnitsForRole({ role: 'consultant', unidades: ['guanambi'] }).ok, true);
+  assert.equal(
+    validateStaffUnitsForRole({ role: 'mecanico', unidades: ['vitoria-conquista', 'guanambi'] }).ok,
+    true
+  );
+  assert.equal(validateStaffUnitsForRole({ role: 'gestor', unidades: [] }).ok, true);
+  assert.equal(validateStaffUnitsForRole({ role: 'admin', unidades: [] }).ok, true);
+
+  // Also ensure upsertStaffInvite rejects saving 0 units for consultant and mecanico
+  await assert.rejects(
+    upsertStaffInvite({
+      email: 'consultor-teste@rodaleve.com.br',
+      name: 'Consultor Teste',
+      role: 'consultant',
+      unidades: [],
+      callerRole: 'admin',
+    }),
+    /Selecione pelo menos uma unidade/i
+  );
+  await assert.rejects(
+    upsertStaffInvite({
+      email: 'mecanico-teste@rodaleve.com.br',
+      name: 'Mecânico Teste',
+      role: 'mecanico',
+      unidades: [],
+      callerRole: 'admin',
+    }),
+    /Selecione pelo menos uma unidade/i
+  );
+
+  // Master checkbox ('Ver todas as unidades') behavior synced purely via unidades[]
+  let selectedUnits = ['vitoria-conquista'] as ReturnType<typeof toggleAllStaffUnits>;
+  assert.equal(areAllUnitsSelected(selectedUnits), false);
+
+  // 1) Checking master marks ALL individual units
+  selectedUnits = toggleAllStaffUnits(selectedUnits);
+  assert.deepEqual(selectedUnits, [...UNIT_IDS]);
+  assert.equal(areAllUnitsSelected(selectedUnits), true);
+
+  // 2) For consultant/mecanico with 'Ver todas' (= all checked), unit selector is free across all units
+  assert.equal(canAccessMultipleUnits({ role: 'consultant', userUnits: selectedUnits }), true);
+  assert.deepEqual(
+    resolveAllowedUnitsForUser({ role: 'consultant', userUnits: selectedUnits }),
+    [...UNIT_IDS]
+  );
+  assert.equal(
+    resolveEffectiveUnit({ role: 'consultant', userUnits: selectedUnits, requestedUnit: 'guanambi' }),
+    'guanambi'
+  );
+  assert.equal(
+    resolveEffectiveUnit({
+      role: 'mecanico',
+      userUnits: selectedUnits,
+      requestedUnit: 'vitoria-conquista',
+    }),
+    'vitoria-conquista'
+  );
+
+  // 3) Unchecking one individual clears master automatically
+  selectedUnits = toggleSingleStaffUnit(selectedUnits, 'guanambi');
+  assert.deepEqual(selectedUnits, ['vitoria-conquista']);
+  assert.equal(areAllUnitsSelected(selectedUnits), false);
+
+  // 4) Checking all individuals manually turns master ON automatically
+  selectedUnits = toggleSingleStaffUnit(selectedUnits, 'guanambi');
+  assert.deepEqual(selectedUnits, [...UNIT_IDS]);
+  assert.equal(areAllUnitsSelected(selectedUnits), true);
+
+  // 5) Unchecking master clears all and remains blocked from saving for consultant/mecanico
+  selectedUnits = toggleAllStaffUnits(selectedUnits);
+  assert.deepEqual(selectedUnits, []);
+  assert.equal(areAllUnitsSelected(selectedUnits), false);
+  assert.equal(validateStaffUnitsForRole({ role: 'consultant', unidades: selectedUnits }).ok, false);
+  assert.equal(validateStaffUnitsForRole({ role: 'mecanico', unidades: selectedUnits }).ok, false);
+
+  // Badge formatting
+  assert.equal(
+    formatStaffUnitsBadgeLabel({ role: 'consultant', unidade: 'vitoria-conquista' }),
+    'Vitória da Conquista'
+  );
+  assert.equal(
+    formatStaffUnitsBadgeLabel({ role: 'consultant', unidades: ['guanambi'] }),
+    'Guanambi'
+  );
+  assert.equal(
+    formatStaffUnitsBadgeLabel({
+      role: 'mecanico',
+      unidades: ['vitoria-conquista', 'guanambi'],
+    }),
+    'Todas as unidades'
+  );
+  assert.equal(
+    formatStaffUnitsBadgeLabel({ role: 'gestor', unidades: ['guanambi'] }),
+    'Todas (gestor/admin)'
+  );
+  assert.equal(
+    formatStaffUnitsBadgeLabel({ role: 'admin', unidades: ['vitoria-conquista'] }),
+    'Todas (gestor/admin)'
+  );
 });
 
 test('resolveUnitMicroWorkCompanyId uses the same shared API config for Vitória and Guanambi', () => {
@@ -300,12 +507,14 @@ test('/api/mw/relatorio snapshots are isolated per unit and reject all-other-uni
   assert.equal(readGbi.rows[0]?.NumeroOS, '300');
 });
 
-test('firestore.rules enforces unit-level RBAC, unidade field validation and guanambi__ isolation', () => {
+test('firestore.rules enforces unit-level RBAC, unidades array validation and guanambi__ isolation', () => {
   const rulesPath = path.resolve(process.cwd(), 'firestore.rules');
   const rules = fs.readFileSync(rulesPath, 'utf8');
 
   assert.match(rules, /function isValidUnitId\(unitId\)/);
+  assert.match(rules, /function isValidUnitList\(listVal\)/);
   assert.match(rules, /function staffUnit\(\)/);
+  assert.match(rules, /function staffHasUnit\(unitId\)/);
   assert.match(rules, /function canReadUnit\(unitId\)/);
   assert.match(rules, /function canWriteUnit\(unitId\)/);
   assert.match(rules, /function importDocUnit\(docId\)/);
@@ -320,6 +529,7 @@ test('firestore.rules enforces unit-level RBAC, unidade field validation and gua
   assert.match(rules, /'guanambi__pro_honda'/);
   assert.match(rules, /'guanambi__acessorios_honda_store'/);
   assert.match(rules, /'unidade'/);
+  assert.match(rules, /'unidades'/);
   assert.match(rules, /match \/internal_imports\/\{docId\}/);
   assert.match(rules, /match \/relatorio_product_imports\/\{docId\}/);
   assert.match(rules, /allow list: if isGestorOrAdmin\(\);/);
@@ -327,12 +537,32 @@ test('firestore.rules enforces unit-level RBAC, unidade field validation and gua
   assert.match(rules, /canWriteUnit\(importDocUnit\(docId\)\)/);
 });
 
-test('server.ts enforces UNIT_FORBIDDEN and passes unit to /api/mw/relatorio snapshots', () => {
+test('server.ts, StaffAccessPanel.tsx, and RelatorioPage.tsx wire multi-unit checkboxes and unit enforcement', () => {
   const serverPath = path.resolve(process.cwd(), 'server.ts');
   const serverSrc = fs.readFileSync(serverPath, 'utf8');
 
   assert.match(serverSrc, /UNIT_FORBIDDEN/);
+  assert.match(serverSrc, /isUnitAllowedForUser/);
   assert.match(serverSrc, /unit:\s*context === 'relatorio' \? effectiveMwUnit : undefined/);
   assert.doesNotMatch(serverSrc, /source:\s*'snapshot-empty'/);
   assert.match(serverSrc, /unit:\s*effectiveUnit/);
+
+  const staffPanelSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/admin/StaffAccessPanel.tsx'),
+    'utf8'
+  );
+  assert.ok(staffPanelSrc.includes('UNIDADES DOS RELATÓRIOS QUE PODE VER'));
+  assert.ok(staffPanelSrc.includes('Ver todas as unidades'));
+  assert.ok(staffPanelSrc.includes('areAllUnitsSelected'));
+  assert.ok(staffPanelSrc.includes('toggleAllStaffUnits'));
+  assert.ok(staffPanelSrc.includes('toggleSingleStaffUnit'));
+  assert.ok(staffPanelSrc.includes('Gestor/Admin veem todas as unidades, independente da marcação'));
+  assert.ok(staffPanelSrc.includes('type="checkbox"'));
+
+  const relatorioSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/relatorio/RelatorioPage.tsx'),
+    'utf8'
+  );
+  assert.match(relatorioSrc, /resolveAllowedUnitsForUser/);
+  assert.match(relatorioSrc, /UNIT_OPTIONS\.filter\(\(opt\) => allowedUnits\.includes\(opt\.id\)\)/);
 });

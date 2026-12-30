@@ -23,6 +23,7 @@ export interface AuthRequest extends Request {
     name: string;
     role: string;
     unidade?: UnitId;
+    unidades?: UnitId[];
     username?: string;
     first_name?: string;
     last_name?: string;

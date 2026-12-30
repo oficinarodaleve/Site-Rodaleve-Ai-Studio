@@ -18,11 +18,17 @@ import {
 } from 'lucide-react';
 import { auth } from '../../lib/firebase';
 import {
+  areAllUnitsSelected,
   canAccessAllUnits,
   DEFAULT_UNIT_ID,
-  getUnitLabel,
+  derivePrimaryUnit,
+  deriveStaffUnits,
+  formatStaffUnitsBadgeLabel,
   normalizeUnitId,
+  toggleAllStaffUnits,
+  toggleSingleStaffUnit,
   UNIT_OPTIONS,
+  validateStaffUnitsForRole,
   type UnitId,
 } from '../../utils/units';
 import {
@@ -93,7 +99,7 @@ type EditableEntry =
       microworkAliasesText: string;
       photoDataUrl: string;
       role: StaffRole;
-      unidade: UnitId;
+      unidades: UnitId[];
       active: boolean;
       invite: StaffInviteDoc;
     }
@@ -110,7 +116,7 @@ type EditableEntry =
       microworkAliasesText: string;
       photoDataUrl: string;
       role: StaffRole;
-      unidade: UnitId;
+      unidades: UnitId[];
       active: boolean;
       profile: StaffProfileDoc;
     };
@@ -200,7 +206,7 @@ export function StaffAccessPanel({
   const [newMicroworkAliasesText, setNewMicroworkAliasesText] = useState('');
   const [newPhotoDataUrl, setNewPhotoDataUrl] = useState('');
   const [newRole, setNewRole] = useState<StaffRole>('consultant');
-  const [newUnidade, setNewUnidade] = useState<UnitId>(DEFAULT_UNIT_ID);
+  const [newUnidades, setNewUnidades] = useState<UnitId[]>([DEFAULT_UNIT_ID]);
   const [newActive, setNewActive] = useState(true);
   const newPhotoInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -408,6 +414,15 @@ export function StaffAccessPanel({
       onToast('error', msg);
       return;
     }
+    const unitCheck = validateStaffUnitsForRole({
+      role: newRole,
+      unidades: newUnidades,
+    });
+    if (!unitCheck.ok) {
+      setErrorMsg(unitCheck.message);
+      onToast('error', unitCheck.message);
+      return;
+    }
     const dual = normalizeDualStaffEmails({
       professionalEmail: newProfessionalEmail,
       secondaryEmail: newSecondaryEmail,
@@ -427,7 +442,8 @@ export function StaffAccessPanel({
         microworkAliases: parseMicroworkAliasesInput(newMicroworkAliasesText),
         photoDataUrl: newPhotoDataUrl,
         role: newRole,
-        unidade: newUnidade,
+        unidade: derivePrimaryUnit(unitCheck.unidades),
+        unidades: unitCheck.unidades,
         active: newActive,
         callerRole: effectiveCallerRole,
         allProfiles: profiles,
@@ -442,7 +458,7 @@ export function StaffAccessPanel({
       setNewMicroworkAliasesText('');
       setNewPhotoDataUrl('');
       setNewRole('consultant');
-      setNewUnidade(DEFAULT_UNIT_ID);
+      setNewUnidades([DEFAULT_UNIT_ID]);
       setNewActive(true);
       applyLocalCachedTeamState();
       if (result.synced) {
@@ -496,6 +512,16 @@ export function StaffAccessPanel({
       return;
     }
 
+    const unitCheck = validateStaffUnitsForRole({
+      role: editing.role,
+      unidades: editing.unidades,
+    });
+    if (!unitCheck.ok) {
+      setEditErrorMsg(unitCheck.message);
+      onToast('error', unitCheck.message);
+      return;
+    }
+
     const dual = normalizeDualStaffEmails({
       professionalEmail: editing.professionalEmail,
       secondaryEmail: editing.secondaryEmail,
@@ -520,7 +546,8 @@ export function StaffAccessPanel({
           microworkAliases: parseMicroworkAliasesInput(editing.microworkAliasesText),
           photoDataUrl: editing.photoDataUrl,
           role: editing.role,
-          unidade: editing.unidade,
+          unidade: derivePrimaryUnit(unitCheck.unidades, editing.invite.unidade),
+          unidades: unitCheck.unidades,
           active: editing.active,
           callerRole: effectiveCallerRole,
           allProfiles: profiles,
@@ -543,7 +570,8 @@ export function StaffAccessPanel({
               ? {
                   professionalEmail: dual.professionalEmail,
                   secondaryEmail: dual.secondaryEmail,
-                  unidade: editing.unidade,
+                  unidade: derivePrimaryUnit(unitCheck.unidades, editing.profile.unidade),
+                  unidades: unitCheck.unidades,
                 }
               : {}),
             role: editing.role,
@@ -611,6 +639,11 @@ export function StaffAccessPanel({
         microworkAliases: invite.microworkAliases,
         role: invite.role,
         unidade: normalizeUnitId(invite.unidade),
+        unidades: deriveStaffUnits({
+          unidades: invite.unidades,
+          unidade: invite.unidade,
+          preserveEmpty: Array.isArray(invite.unidades),
+        }),
         active: !invite.active,
         callerRole: effectiveCallerRole,
         allProfiles: profiles,
@@ -945,26 +978,65 @@ export function StaffAccessPanel({
                     {callerIsAdmin && <option value="admin">Administrador (acesso total)</option>}
                   </select>
                 </div>
-                <div className="md:col-span-3">
-                  <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
-                    Unidade
-                  </label>
-                  <select
-                    value={newUnidade}
-                    onChange={(e) => setNewUnidade(normalizeUnitId(e.target.value))}
-                    className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink focus:border-brand focus:outline-none"
-                  >
-                    {UNIT_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                  {canAccessAllUnits(newRole) && (
+                <div className="md:col-span-6">
+                  <span className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                    UNIDADES DOS RELATÓRIOS QUE PODE VER
+                  </span>
+                  <div className="mt-1 flex flex-wrap gap-2">
+                    <label
+                      className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+                        areAllUnitsSelected(newUnidades)
+                          ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-900 dark:text-emerald-100'
+                          : 'border-border bg-card text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={areAllUnitsSelected(newUnidades)}
+                        onChange={() => {
+                          setErrorMsg(null);
+                          setNewUnidades((prev) => toggleAllStaffUnits(prev));
+                        }}
+                        className="h-3.5 w-3.5 rounded accent-[#C8102E]"
+                      />
+                      <span>Ver todas as unidades</span>
+                    </label>
+                    {UNIT_OPTIONS.map((opt) => {
+                      const checked = newUnidades.includes(opt.id);
+                      return (
+                        <label
+                          key={opt.id}
+                          className={`inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
+                            checked
+                              ? opt.id === 'guanambi'
+                                ? 'border-amber-500/40 bg-amber-500/12 text-amber-900 dark:text-amber-100'
+                                : 'border-brand/40 bg-brand/10 text-ink'
+                              : 'border-border bg-card text-ink-muted hover:text-ink'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => {
+                              setErrorMsg(null);
+                              setNewUnidades((prev) => toggleSingleStaffUnit(prev, opt.id));
+                            }}
+                            className="h-3.5 w-3.5 rounded accent-[#C8102E]"
+                          />
+                          <span>{opt.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  {canAccessAllUnits(newRole) ? (
                     <p className="mt-1 text-[10px] text-ink-muted">
-                      Admin/Gestor sempre acessam ambas as unidades.
+                      Gestor/Admin veem todas as unidades, independente da marcação
                     </p>
-                  )}
+                  ) : newUnidades.length === 0 ? (
+                    <p className="mt-1 text-[10px] font-semibold text-red-600 dark:text-red-400">
+                      Selecione pelo menos uma unidade para salvar Consultor ou Mecânico/Técnico.
+                    </p>
+                  ) : null}
                 </div>
                 <div className="md:col-span-2">
                   <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
@@ -1084,22 +1156,35 @@ export function StaffAccessPanel({
                               >
                                 {ROLE_LABELS[inv.role]}
                               </span>
-                              <span
-                                className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
-                                  normalizeUnitId(inv.unidade) === 'guanambi'
-                                    ? 'border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-200'
-                                    : 'border-border bg-surface text-ink-muted'
-                                }`}
-                                title={
-                                  canAccessAllUnits(inv.role)
-                                    ? `${getUnitLabel(inv.unidade)} (acesso às duas unidades por perfil)`
-                                    : `Unidade: ${getUnitLabel(inv.unidade)}`
-                                }
-                              >
-                                {canAccessAllUnits(inv.role)
-                                  ? `${getUnitLabel(inv.unidade)} · Ambas`
-                                  : getUnitLabel(inv.unidade)}
-                              </span>
+                              {(() => {
+                                const unitBadgeLabel = formatStaffUnitsBadgeLabel({
+                                  role: inv.role,
+                                  unidades: inv.unidades,
+                                  unidade: inv.unidade,
+                                });
+                                const isMultiBadge =
+                                  unitBadgeLabel === 'Todas as unidades' ||
+                                  unitBadgeLabel === 'Todas (gestor/admin)';
+                                const isGbiBadge = unitBadgeLabel === 'Guanambi';
+                                return (
+                                  <span
+                                    className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                                      isMultiBadge
+                                        ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-800 dark:text-emerald-200'
+                                        : isGbiBadge
+                                          ? 'border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-200'
+                                          : 'border-border bg-surface text-ink-muted'
+                                    }`}
+                                    title={
+                                      canAccessAllUnits(inv.role)
+                                        ? 'Gestor/Admin veem todas as unidades, independente da marcação'
+                                        : `Unidades dos relatórios: ${unitBadgeLabel}`
+                                    }
+                                  >
+                                    {unitBadgeLabel}
+                                  </span>
+                                );
+                              })()}
                               {inv.username && (
                                 <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
                                   @{inv.username}
@@ -1177,7 +1262,11 @@ export function StaffAccessPanel({
                                   microworkAliasesText: (inv.microworkAliases || []).join(', '),
                                   photoDataUrl: inv.photoDataUrl || '',
                                   role: inv.role,
-                                  unidade: normalizeUnitId(inv.unidade),
+                                  unidades: deriveStaffUnits({
+                                    unidades: inv.unidades,
+                                    unidade: inv.unidade,
+                                    preserveEmpty: Array.isArray(inv.unidades),
+                                  }),
                                   active: inv.active,
                                   invite: inv,
                                 });
@@ -1294,22 +1383,35 @@ export function StaffAccessPanel({
                               >
                                 {ROLE_LABELS[prof.role]}
                               </span>
-                              <span
-                                className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
-                                  normalizeUnitId(prof.unidade) === 'guanambi'
-                                    ? 'border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-200'
-                                    : 'border-border bg-surface text-ink-muted'
-                                }`}
-                                title={
-                                  canAccessAllUnits(prof.role)
-                                    ? `${getUnitLabel(prof.unidade)} (acesso às duas unidades por perfil)`
-                                    : `Unidade: ${getUnitLabel(prof.unidade)}`
-                                }
-                              >
-                                {canAccessAllUnits(prof.role)
-                                  ? `${getUnitLabel(prof.unidade)} · Ambas`
-                                  : getUnitLabel(prof.unidade)}
-                              </span>
+                              {(() => {
+                                const unitBadgeLabel = formatStaffUnitsBadgeLabel({
+                                  role: prof.role,
+                                  unidades: prof.unidades,
+                                  unidade: prof.unidade,
+                                });
+                                const isMultiBadge =
+                                  unitBadgeLabel === 'Todas as unidades' ||
+                                  unitBadgeLabel === 'Todas (gestor/admin)';
+                                const isGbiBadge = unitBadgeLabel === 'Guanambi';
+                                return (
+                                  <span
+                                    className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                                      isMultiBadge
+                                        ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-800 dark:text-emerald-200'
+                                        : isGbiBadge
+                                          ? 'border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-200'
+                                          : 'border-border bg-surface text-ink-muted'
+                                    }`}
+                                    title={
+                                      canAccessAllUnits(prof.role)
+                                        ? 'Gestor/Admin veem todas as unidades, independente da marcação'
+                                        : `Unidades dos relatórios: ${unitBadgeLabel}`
+                                    }
+                                  >
+                                    {unitBadgeLabel}
+                                  </span>
+                                );
+                              })()}
                               {prof.username && (
                                 <span className="rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
                                   @{prof.username}
@@ -1394,7 +1496,11 @@ export function StaffAccessPanel({
                                   microworkAliasesText: (prof.microworkAliases || []).join(', '),
                                   photoDataUrl: prof.photoDataUrl || '',
                                   role: prof.role,
-                                  unidade: normalizeUnitId(prof.unidade),
+                                  unidades: deriveStaffUnits({
+                                    unidades: prof.unidades,
+                                    unidade: prof.unidade,
+                                    preserveEmpty: Array.isArray(prof.unidades),
+                                  }),
                                   active: prof.active,
                                   profile: prof,
                                 });
@@ -1690,31 +1796,79 @@ export function StaffAccessPanel({
                         {callerIsAdmin && <option value="admin">Administrador</option>}
                       </select>
                     </div>
-                    <div>
-                      <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
-                        Unidade
-                      </label>
-                      <select
-                        disabled={!callerCanManageTeam}
-                        value={editing.unidade}
-                        onChange={(e) =>
-                          setEditing((prev) =>
-                            prev ? { ...prev, unidade: normalizeUnitId(e.target.value) } : prev
-                          )
-                        }
-                        className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink focus:border-brand focus:outline-none disabled:opacity-60"
-                      >
-                        {UNIT_OPTIONS.map((opt) => (
-                          <option key={opt.id} value={opt.id}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                      {canAccessAllUnits(editing.role) && (
+                    <div className="sm:col-span-2">
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                        UNIDADES DOS RELATÓRIOS QUE PODE VER
+                      </span>
+                      <div className="mt-1 flex flex-wrap gap-2">
+                        <label
+                          className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+                            !callerCanManageTeam ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
+                          } ${
+                            areAllUnitsSelected(editing.unidades)
+                              ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-900 dark:text-emerald-100'
+                              : 'border-border bg-card text-ink-muted hover:text-ink'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={!callerCanManageTeam}
+                            checked={areAllUnitsSelected(editing.unidades)}
+                            onChange={() => {
+                              setEditErrorMsg(null);
+                              setEditing((prev) =>
+                                prev
+                                  ? { ...prev, unidades: toggleAllStaffUnits(prev.unidades) }
+                                  : prev
+                              );
+                            }}
+                            className="h-3.5 w-3.5 rounded accent-[#C8102E]"
+                          />
+                          <span>Ver todas as unidades</span>
+                        </label>
+                        {UNIT_OPTIONS.map((opt) => {
+                          const checked = editing.unidades.includes(opt.id);
+                          return (
+                            <label
+                              key={opt.id}
+                              className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
+                                !callerCanManageTeam ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
+                              } ${
+                                checked
+                                  ? opt.id === 'guanambi'
+                                    ? 'border-amber-500/40 bg-amber-500/12 text-amber-900 dark:text-amber-100'
+                                    : 'border-brand/40 bg-brand/10 text-ink'
+                                  : 'border-border bg-card text-ink-muted hover:text-ink'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                disabled={!callerCanManageTeam}
+                                checked={checked}
+                                onChange={() => {
+                                  setEditErrorMsg(null);
+                                  setEditing((prev) =>
+                                    prev
+                                      ? { ...prev, unidades: toggleSingleStaffUnit(prev.unidades, opt.id) }
+                                      : prev
+                                  );
+                                }}
+                                className="h-3.5 w-3.5 rounded accent-[#C8102E]"
+                              />
+                              <span>{opt.label}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                      {canAccessAllUnits(editing.role) ? (
                         <p className="mt-1 text-[10px] text-ink-muted">
-                          Admin/Gestor sempre acessam ambas as unidades.
+                          Gestor/Admin veem todas as unidades, independente da marcação
                         </p>
-                      )}
+                      ) : editing.unidades.length === 0 ? (
+                        <p className="mt-1 text-[10px] font-semibold text-red-600 dark:text-red-400">
+                          Selecione pelo menos uma unidade para salvar Consultor ou Mecânico/Técnico.
+                        </p>
+                      ) : null}
                     </div>
                     <div>
                       <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">

@@ -110,6 +110,7 @@ export interface SharedImportUserContext {
   email?: string | null;
   role?: string | null;
   unidade?: UnitId | null;
+  unidades?: UnitId[] | null;
 }
 
 export interface SharedImportMeta {
@@ -1463,12 +1464,20 @@ export async function saveSharedTabImportState(
     };
   }
 
-  if (user?.role && resolveEffectiveUnit({ role: user.role, userUnit: (user as { unidade?: UnitId }).unidade, requestedUnit: unit }) !== unit) {
+  if (
+    user?.role &&
+    resolveEffectiveUnit({
+      role: user.role,
+      userUnits: (user as { unidades?: UnitId[] | null }).unidades,
+      userUnit: (user as { unidade?: UnitId | null }).unidade,
+      requestedUnit: unit,
+    }) !== unit
+  ) {
     return {
       ok: false,
       cloudSync: 'forbidden',
       blockedReason: 'forbidden',
-      error: 'Permissão negada: você só pode importar dados para a sua própria unidade.',
+      error: 'Permissão negada: você só pode importar dados para uma unidade autorizada.',
     };
   }
 

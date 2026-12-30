@@ -23,7 +23,13 @@ import {
 import type { ConsultantProfile, UserRole } from '../types.ts';
 import { auth, ensureAuthLocalPersistence, firestore } from './firebase.ts';
 import { parseMicroworkAliasesInput } from '../utils/consultantScope.ts';
-import { normalizeUnitId, type UnitId } from '../utils/units.ts';
+import {
+  derivePrimaryUnit,
+  deriveStaffUnits,
+  normalizeUnitId,
+  validateStaffUnitsForRole,
+  type UnitId,
+} from '../utils/units.ts';
 import {
   enqueueOfflineMutation,
   isOfflineOrQuotaError,
@@ -63,6 +69,7 @@ export interface StaffProfileDoc {
   department?: string;
   role: StaffRole;
   unidade?: UnitId;
+  unidades?: UnitId[];
   active: boolean;
   linkedUids?: string[];
   authProviders?: string[];
@@ -87,6 +94,7 @@ export interface StaffInviteDoc {
   department?: string;
   role: StaffRole;
   unidade?: UnitId;
+  unidades?: UnitId[];
   active: boolean;
   linkedUids?: string[];
   authProviders?: string[];
@@ -577,6 +585,12 @@ function decodeStaffProfileDoc(uidFallback: string, d: Record<string, unknown>):
     department,
     role: sanitizeRole(d.role),
     unidade: normalizeUnitId(d.unidade ?? d.unit),
+    unidades: deriveStaffUnits({
+      unidades: d.unidades,
+      unidade: d.unidade,
+      unit: d.unit,
+      preserveEmpty: Array.isArray(d.unidades),
+    }),
     active: d.active === true,
     linkedUids: toStringArray(d.linkedUids),
     authProviders: toStringArray(d.authProviders),
@@ -629,6 +643,12 @@ function decodeStaffInviteDoc(emailFallback: string, d: Record<string, unknown>)
     department,
     role: sanitizeRole(d.role),
     unidade: normalizeUnitId(d.unidade ?? d.unit),
+    unidades: deriveStaffUnits({
+      unidades: d.unidades,
+      unidade: d.unidade,
+      unit: d.unit,
+      preserveEmpty: Array.isArray(d.unidades),
+    }),
     active: d.active === true,
     linkedUids: toStringArray(d.linkedUids),
     authProviders: toStringArray(d.authProviders),
@@ -894,6 +914,8 @@ export function combineProfilesWithInvites(
         photoDataUrl: sanitizeSafePhotoDataUrl(prev.photoDataUrl) || normalizedProf.photoDataUrl || '',
         whatsapp: prev.whatsapp || normalizedProf.whatsapp || '',
         username: prev.username || normalizedProf.username || '',
+        unidade: prev.unidade || normalizedProf.unidade,
+        unidades: Array.isArray(prev.unidades) ? prev.unidades : normalizedProf.unidades,
         linkedUids: mergeLimitedUnique(prev.linkedUids || [], normalizedProf.linkedUids || []),
         authProviders: mergeLimitedUnique(prev.authProviders || [], normalizedProf.authProviders || []),
         microworkAliases:
@@ -949,6 +971,12 @@ export function combineProfilesWithInvites(
         username: inv.username,
         photoDataUrl: invPhoto,
         role: inv.role,
+        unidade: normalizeUnitId(inv.unidade),
+        unidades: deriveStaffUnits({
+          unidades: inv.unidades,
+          unidade: inv.unidade,
+          preserveEmpty: Array.isArray(inv.unidades),
+        }),
         active: inv.active,
         linkedUids: inv.linkedUids,
         authProviders: inv.authProviders,
@@ -972,6 +1000,12 @@ export function combineProfilesWithInvites(
         photoDataUrl: sanitizeSafePhotoDataUrl(existing.photoDataUrl) || invPhoto || '',
         whatsapp: existing.whatsapp || inv.whatsapp || '',
         username: existing.username || inv.username || '',
+        unidade: existing.unidade || normalizeUnitId(inv.unidade),
+        unidades: Array.isArray(inv.unidades)
+          ? inv.unidades
+          : Array.isArray(existing.unidades)
+            ? existing.unidades
+            : deriveStaffUnits({ unidade: existing.unidade ?? inv.unidade }),
         linkedUids: mergeLimitedUnique(existing.linkedUids || [], inv.linkedUids || []),
         authProviders: mergeLimitedUnique(existing.authProviders || [], inv.authProviders || []),
         microworkAliases:
@@ -1537,7 +1571,13 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
       ...(Array.isArray(inviteData.microworkAliases) ? inviteData.microworkAliases.map(String) : []),
       ...(Array.isArray(profileData?.microworkAliases) ? profileData.microworkAliases.map(String) : []),
     ]);
-    const mergedUnidade = normalizeUnitId(
+    const mergedUnidades = deriveStaffUnits({
+      unidades: Array.isArray(inviteData.unidades) ? inviteData.unidades : profileData?.unidades,
+      unidade: inviteData.unidade ?? inviteData.unit ?? profileData?.unidade ?? profileData?.unit,
+      preserveEmpty: Array.isArray(inviteData.unidades) || Array.isArray(profileData?.unidades),
+    });
+    const mergedUnidade = derivePrimaryUnit(
+      mergedUnidades,
       inviteData.unidade ?? inviteData.unit ?? profileData?.unidade ?? profileData?.unit
     );
     const canonicalProfileEmail = mergedEmails.email || primaryInviteEmail || email;
@@ -1556,6 +1596,7 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
         photoDataUrl: mergedPhoto,
         role: inviteRole,
         unidade: mergedUnidade,
+        unidades: mergedUnidades,
         active: true,
         linkedUids: mergedLinkedUids,
         authProviders: mergedProviders,
@@ -1563,7 +1604,7 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       }).catch(async () => {
-        // Compatibilidade caso regras publicadas ainda não incluam professionalEmail/secondaryEmail/unidade
+        // Compatibilidade caso regras publicadas ainda não incluam professionalEmail/secondaryEmail/unidade/unidades
         await setDoc(profileRef, {
           uid,
           email: email,
@@ -1592,6 +1633,13 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
       const needsUnidadeSync =
         Boolean(inviteData.unidade || inviteData.unit) &&
         normalizeUnitId(profileData.unidade ?? profileData.unit) !== mergedUnidade;
+      const existingProfileUnidades = Array.isArray(profileData.unidades)
+        ? deriveStaffUnits({ unidades: profileData.unidades, preserveEmpty: true })
+        : null;
+      const needsUnidadesSync =
+        Array.isArray(inviteData.unidades) &&
+        (existingProfileUnidades === null ||
+          existingProfileUnidades.join('|') !== mergedUnidades.join('|'));
       const needsProfileSync =
         profileData.role !== inviteRole ||
         profileData.active !== true ||
@@ -1599,7 +1647,8 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
         mergedProviders.length !== toStringArray(profileData.authProviders).length ||
         needsPhotoBackfill ||
         needsAliasesBackfill ||
-        needsUnidadeSync;
+        needsUnidadeSync ||
+        needsUnidadesSync;
       if (needsProfileSync) {
         const profileUpdatePayload: Record<string, unknown> = {
           role: inviteRole,
@@ -1611,6 +1660,7 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
         if (needsPhotoBackfill) profileUpdatePayload.photoDataUrl = mergedPhoto;
         if (needsAliasesBackfill) profileUpdatePayload.microworkAliases = mergedAliases;
         if (needsUnidadeSync) profileUpdatePayload.unidade = mergedUnidade;
+        if (needsUnidadesSync) profileUpdatePayload.unidades = mergedUnidades;
         await updateDoc(profileRef, profileUpdatePayload).catch(() => {});
       }
     }
@@ -1651,6 +1701,7 @@ export async function resolveCurrentFirebaseStaffProfile(): Promise<StaffProfile
       photoDataUrl: mergedPhoto,
       role: inviteRole,
       unidade: mergedUnidade,
+      unidades: mergedUnidades,
       active: true,
       linkedUids: mergedLinkedUids,
       authProviders: mergedProviders,
@@ -1855,6 +1906,7 @@ export interface StaffDetailsPatch {
   secondaryEmail?: string;
   role?: StaffRole;
   unidade?: UnitId;
+  unidades?: UnitId[];
   active?: boolean;
 }
 
@@ -1872,6 +1924,7 @@ async function syncAliasInviteMirrors(params: {
     microworkAliases: string[];
     role: StaffRole;
     unidade?: UnitId;
+    unidades?: UnitId[];
     active: boolean;
     linkedUids?: string[];
     authProviders?: string[];
@@ -1888,6 +1941,15 @@ async function syncAliasInviteMirrors(params: {
   });
   const aliasEmail = allTargets.find((em) => em !== canonical && isValidStaffEmail(em)) || '';
   const callerEmailNorm = normalizeStaffEmail(params.callerEmail);
+  const resolvedUnidade = derivePrimaryUnit(
+    params.inviteFields.unidades,
+    params.inviteFields.unidade
+  );
+  const resolvedUnidades = deriveStaffUnits({
+    unidades: params.inviteFields.unidades,
+    unidade: resolvedUnidade,
+    preserveEmpty: Array.isArray(params.inviteFields.unidades),
+  });
 
   if (aliasEmail) {
     const aliasRef = doc(firestore, 'staff_invites', aliasEmail);
@@ -1906,7 +1968,8 @@ async function syncAliasInviteMirrors(params: {
         photoDataUrl: params.inviteFields.photoDataUrl,
         microworkAliases: params.inviteFields.microworkAliases,
         role: params.inviteFields.role,
-        unidade: normalizeUnitId(params.inviteFields.unidade),
+        unidade: resolvedUnidade,
+        unidades: resolvedUnidades,
         active: params.inviteFields.active,
         linkedUids: params.inviteFields.linkedUids || [],
         authProviders: params.inviteFields.authProviders || [],
@@ -1927,7 +1990,8 @@ async function syncAliasInviteMirrors(params: {
         photoDataUrl: params.inviteFields.photoDataUrl,
         microworkAliases: params.inviteFields.microworkAliases,
         role: params.inviteFields.role,
-        unidade: normalizeUnitId(params.inviteFields.unidade),
+        unidade: resolvedUnidade,
+        unidades: resolvedUnidades,
         active: params.inviteFields.active,
         linkedUids: params.inviteFields.linkedUids || [],
         authProviders: params.inviteFields.authProviders || [],
@@ -1986,7 +2050,11 @@ async function syncMatchingProfilesForEmail(
       if (patch.secondaryEmail !== undefined) {
         payload.secondaryEmail = normalizeStaffEmail(patch.secondaryEmail);
       }
-      if (patch.unidade !== undefined) {
+      if (patch.unidades !== undefined) {
+        const normalizedUnits = deriveStaffUnits({ unidades: patch.unidades, preserveEmpty: true });
+        payload.unidades = normalizedUnits;
+        payload.unidade = derivePrimaryUnit(normalizedUnits, patch.unidade ?? data.unidade);
+      } else if (patch.unidade !== undefined) {
         payload.unidade = normalizeUnitId(patch.unidade);
       }
       if (Object.keys(payload).length > 1) {
@@ -2020,6 +2088,7 @@ export async function upsertStaffInvite(input: {
   microworkAliases?: string[];
   role: StaffRole;
   unidade?: UnitId;
+  unidades?: UnitId[];
   active?: boolean;
   callerRole?: StaffRole | UserRole | null;
   allProfiles?: StaffProfileDoc[];
@@ -2083,7 +2152,22 @@ export async function upsertStaffInvite(input: {
       ? parseMicroworkAliasesInput(input.microworkAliases)
       : previousInvite?.microworkAliases || [];
   const role = sanitizeRole(input.role);
-  const unidade = normalizeUnitId(input.unidade ?? previousInvite?.unidade);
+  const candidateUnidades =
+    input.unidades !== undefined
+      ? input.unidades
+      : input.unidade !== undefined
+        ? [normalizeUnitId(input.unidade)]
+        : deriveStaffUnits({
+            unidades: previousInvite?.unidades,
+            unidade: previousInvite?.unidade,
+            preserveEmpty: Array.isArray(previousInvite?.unidades),
+          });
+  const unitValidation = validateStaffUnitsForRole({ role, unidades: candidateUnidades });
+  if (!unitValidation.ok) {
+    throw new Error(unitValidation.message);
+  }
+  const unidades = unitValidation.unidades;
+  const unidade = derivePrimaryUnit(unidades, input.unidade ?? previousInvite?.unidade);
   const active = input.active !== false;
 
   if (input.callerRole && !isAdminRole(input.callerRole) && isAdminRole(role)) {
@@ -2106,6 +2190,7 @@ export async function upsertStaffInvite(input: {
     microworkAliases,
     role,
     unidade,
+    unidades,
     active,
     linkedUids: previousInvite?.linkedUids || [],
     authProviders: previousInvite?.authProviders || [],
@@ -2168,6 +2253,7 @@ export async function upsertStaffInvite(input: {
         microworkAliases,
         role,
         unidade,
+        unidades,
         active,
         createdByUid: nextInvite.createdByUid,
       },
@@ -2208,6 +2294,7 @@ export async function upsertStaffInvite(input: {
         username,
         role,
         unidade,
+        unidades,
         active,
         updatedAt: serverTimestamp(),
       };
@@ -2234,6 +2321,7 @@ export async function upsertStaffInvite(input: {
         microworkAliases,
         role,
         unidade,
+        unidades,
         active,
         linkedUids: previousInvite?.linkedUids || [],
         authProviders: previousInvite?.authProviders || [],
@@ -2257,6 +2345,7 @@ export async function upsertStaffInvite(input: {
         microworkAliases,
         role,
         unidade,
+        unidades,
         active,
         linkedUids: previousInvite?.linkedUids || [],
         authProviders: previousInvite?.authProviders || [],
@@ -2279,6 +2368,7 @@ export async function upsertStaffInvite(input: {
         ...(input.microworkAliases !== undefined ? { microworkAliases } : {}),
         role,
         unidade,
+        unidades,
         active,
       });
     }
@@ -2295,6 +2385,7 @@ export async function upsertStaffInvite(input: {
         ...(input.microworkAliases !== undefined ? { microworkAliases } : {}),
         role,
         unidade,
+        unidades,
         active,
       });
     }
@@ -2535,12 +2626,51 @@ export async function updateStaffProfileRoleOrStatus(
     }
   }
 
+  // Atualiza cache local imediatamente (preservando edição com foto offline/sob cota)
+  const cachedProfiles = loadCachedStaffProfiles();
+  const baseProf =
+    cachedProfiles.find((p) => p.uid === uid) ||
+    options?.targetProfile || {
+      uid,
+      email: options?.email || '',
+      name: String(patch.name || options?.email || uid),
+      role: sanitizeRole(patch.role),
+      active: true,
+    };
+
+  const effectiveRoleForUnitCheck = patch.role ? sanitizeRole(patch.role) : baseProf.role;
+  const candidateUnidades =
+    patch.unidades !== undefined
+      ? patch.unidades
+      : patch.unidade !== undefined
+        ? [normalizeUnitId(patch.unidade)]
+        : deriveStaffUnits({
+            unidades: baseProf.unidades,
+            unidade: baseProf.unidade,
+            preserveEmpty: Array.isArray(baseProf.unidades),
+          });
+  if (patch.unidades !== undefined || patch.unidade !== undefined || patch.role !== undefined) {
+    const unitValidation = validateStaffUnitsForRole({
+      role: effectiveRoleForUnitCheck,
+      unidades: candidateUnidades,
+    });
+    if (!unitValidation.ok) {
+      throw new Error(unitValidation.message);
+    }
+  }
+
   const ref = doc(firestore, 'staff_profiles', uid);
   const payload: Record<string, unknown> = {
     updatedAt: serverTimestamp(),
   };
   if (patch.role) payload.role = sanitizeRole(patch.role);
-  if (patch.unidade !== undefined) payload.unidade = normalizeUnitId(patch.unidade);
+  if (patch.unidades !== undefined) {
+    const normalizedUnits = deriveStaffUnits({ unidades: patch.unidades, preserveEmpty: true });
+    payload.unidades = normalizedUnits;
+    payload.unidade = derivePrimaryUnit(normalizedUnits, patch.unidade ?? baseProf.unidade);
+  } else if (patch.unidade !== undefined) {
+    payload.unidade = normalizeUnitId(patch.unidade);
+  }
   if (typeof patch.active === 'boolean') payload.active = patch.active;
   if (typeof patch.firstName === 'string') payload.firstName = patch.firstName.trim().slice(0, 80);
   if (typeof patch.lastName === 'string') payload.lastName = patch.lastName.trim().slice(0, 80);
@@ -2565,18 +2695,6 @@ export async function updateStaffProfileRoleOrStatus(
       options?.targetProfile?.name
     );
   }
-
-  // Atualiza cache local imediatamente (preservando edição com foto offline/sob cota)
-  const cachedProfiles = loadCachedStaffProfiles();
-  const baseProf =
-    cachedProfiles.find((p) => p.uid === uid) ||
-    options?.targetProfile || {
-      uid,
-      email: options?.email || '',
-      name: String(payload.name || options?.email || uid),
-      role: sanitizeRole(patch.role),
-      active: true,
-    };
   const prevEmails = getAllStaffEmails(baseProf);
   const hasEmailEdit =
     patch.professionalEmail !== undefined || patch.secondaryEmail !== undefined;
@@ -2625,6 +2743,7 @@ export async function updateStaffProfileRoleOrStatus(
       : {}),
     ...(payload.role ? { role: sanitizeRole(payload.role) } : {}),
     ...(payload.unidade ? { unidade: normalizeUnitId(payload.unidade) } : {}),
+    ...(Array.isArray(payload.unidades) ? { unidades: payload.unidades as UnitId[] } : {}),
     ...(typeof payload.active === 'boolean' ? { active: payload.active } : {}),
     updatedAt: new Date().toISOString(),
   };
@@ -2652,8 +2771,22 @@ export async function updateStaffProfileRoleOrStatus(
     updatedCachedProf,
   ]);
 
-  // Espelha imediatamente ambos os e-mails no cache local de /staff_invites
-  if (hasEmailEdit || patch.role || typeof patch.active === 'boolean' || payload.name) {
+  const syncedUnits = deriveStaffUnits({
+    unidades: updatedCachedProf.unidades,
+    unidade: updatedCachedProf.unidade,
+    preserveEmpty: Array.isArray(updatedCachedProf.unidades),
+  });
+  const syncedPrimaryUnit = derivePrimaryUnit(syncedUnits, updatedCachedProf.unidade);
+
+  // Espelha imediatamente ambos os e-mails e unidades no cache local de /staff_invites
+  if (
+    hasEmailEdit ||
+    patch.role ||
+    typeof patch.active === 'boolean' ||
+    payload.name ||
+    patch.unidades !== undefined ||
+    patch.unidade !== undefined
+  ) {
     const cachedInvites = loadCachedStaffInvites();
     const removeSet = new Set([...prevEmails, ...getAllStaffEmails(updatedCachedProf)]);
     const prevCanon = cachedInvites.find(
@@ -2682,7 +2815,8 @@ export async function updateStaffProfileRoleOrStatus(
         photoDataUrl: updatedCachedProf.photoDataUrl || '',
         microworkAliases: updatedCachedProf.microworkAliases || [],
         role: updatedCachedProf.role,
-        unidade: normalizeUnitId(updatedCachedProf.unidade),
+        unidade: syncedPrimaryUnit,
+        unidades: syncedUnits,
         active: updatedCachedProf.active !== false,
         linkedUids: updatedCachedProf.linkedUids || [uid],
         authProviders: updatedCachedProf.authProviders || [],
@@ -2760,7 +2894,8 @@ export async function updateStaffProfileRoleOrStatus(
             photoDataUrl: updatedCachedProf.photoDataUrl || '',
             microworkAliases: updatedCachedProf.microworkAliases || [],
             role: updatedCachedProf.role,
-            unidade: normalizeUnitId(updatedCachedProf.unidade),
+            unidade: syncedPrimaryUnit,
+            unidades: syncedUnits,
             active: updatedCachedProf.active !== false,
             linkedUids: [uid],
             createdAt: serverTimestamp(),
@@ -2806,6 +2941,12 @@ export async function updateStaffProfileRoleOrStatus(
         primaryEmail: '',
       };
       if (patch.role) invPatch.role = sanitizeRole(patch.role);
+      if (patch.unidades !== undefined) {
+        invPatch.unidades = syncedUnits;
+        invPatch.unidade = syncedPrimaryUnit;
+      } else if (patch.unidade !== undefined) {
+        invPatch.unidade = syncedPrimaryUnit;
+      }
       if (typeof patch.active === 'boolean') invPatch.active = patch.active;
       if (typeof payload.name === 'string') invPatch.name = payload.name;
       if (typeof patch.firstName === 'string') invPatch.firstName = patch.firstName.trim().slice(0, 80);
@@ -2836,6 +2977,8 @@ export async function updateStaffProfileRoleOrStatus(
         photoDataUrl: updatedCachedProf.photoDataUrl || '',
         microworkAliases: updatedCachedProf.microworkAliases || [],
         role: updatedCachedProf.role,
+        unidade: syncedPrimaryUnit,
+        unidades: syncedUnits,
         active: updatedCachedProf.active !== false,
         linkedUids: updatedCachedProf.linkedUids || [uid],
         authProviders: updatedCachedProf.authProviders || [],
@@ -2845,7 +2988,7 @@ export async function updateStaffProfileRoleOrStatus(
       }).catch(() => {});
     }
 
-    if (hasEmailEdit && fbUser) {
+    if ((hasEmailEdit || patch.unidades !== undefined || patch.unidade !== undefined || patch.role !== undefined) && fbUser) {
       await syncAliasInviteMirrors({
         canonicalEmail,
         professionalEmail: updatedCachedProf.professionalEmail || '',
@@ -2859,6 +3002,8 @@ export async function updateStaffProfileRoleOrStatus(
           photoDataUrl: updatedCachedProf.photoDataUrl || '',
           microworkAliases: updatedCachedProf.microworkAliases || [],
           role: updatedCachedProf.role,
+          unidade: syncedPrimaryUnit,
+          unidades: syncedUnits,
           active: updatedCachedProf.active !== false,
           linkedUids: updatedCachedProf.linkedUids || [uid],
           authProviders: updatedCachedProf.authProviders || [],
@@ -2960,6 +3105,11 @@ export function createStaffSyncHandlers(): {
           cachedInv?.photoDataUrl !== undefined ? cachedInv.photoDataUrl : '';
         const ref = doc(firestore, 'staff_invites', email);
         const snap = await getDoc(ref);
+        const syncedUnits = deriveStaffUnits({
+          unidades: cachedInv?.unidades ?? p.unidades,
+          unidade: cachedInv?.unidade ?? p.unidade,
+          preserveEmpty: Array.isArray(cachedInv?.unidades ?? p.unidades),
+        });
         const baseFields = {
           professionalEmail: dual.professionalEmail,
           secondaryEmail: dual.secondaryEmail,
@@ -2975,7 +3125,8 @@ export function createStaffSyncHandlers(): {
             (Array.isArray(p.microworkAliases) ? p.microworkAliases.map(String) : []),
           photoDataUrl,
           role: sanitizeRole(cachedInv?.role || p.role),
-          unidade: normalizeUnitId(cachedInv?.unidade ?? p.unidade),
+          unidade: derivePrimaryUnit(syncedUnits, cachedInv?.unidade ?? p.unidade),
+          unidades: syncedUnits,
           active: cachedInv ? cachedInv.active !== false : p.active !== false,
           updatedAt: serverTimestamp(),
         };
@@ -3003,6 +3154,7 @@ export function createStaffSyncHandlers(): {
             microworkAliases: baseFields.microworkAliases,
             role: baseFields.role,
             unidade: baseFields.unidade,
+            unidades: baseFields.unidades,
             active: baseFields.active,
             linkedUids: cachedInv?.linkedUids || [],
             authProviders: cachedInv?.authProviders || [],
@@ -3076,14 +3228,28 @@ export function createStaffSyncHandlers(): {
             (Array.isArray(p.microworkAliases) ? p.microworkAliases.map(String) : []);
         }
         if (cachedProf?.role || p.role) patchPayload.role = sanitizeRole(cachedProf?.role || p.role);
-        if (cachedProf?.unidade || p.unidade) {
+        const rawSyncedUnits = cachedProf?.unidades ?? p.unidades;
+        const syncedUnits =
+          rawSyncedUnits !== undefined
+            ? deriveStaffUnits({
+                unidades: rawSyncedUnits,
+                unidade: cachedProf?.unidade ?? p.unidade,
+                preserveEmpty: Array.isArray(rawSyncedUnits),
+              })
+            : undefined;
+        if (syncedUnits !== undefined) {
+          patchPayload.unidades = syncedUnits;
+          patchPayload.unidade = derivePrimaryUnit(syncedUnits, cachedProf?.unidade ?? p.unidade);
+        } else if (cachedProf?.unidade || p.unidade) {
           patchPayload.unidade = normalizeUnitId(cachedProf?.unidade ?? p.unidade);
         }
         if (typeof cachedProf?.active === 'boolean') patchPayload.active = cachedProf.active;
         await updateDoc(doc(firestore, 'staff_profiles', uid), patchPayload);
         if (
           typeof patchPayload.email === 'string' &&
-          (patchPayload.professionalEmail !== undefined || patchPayload.secondaryEmail !== undefined)
+          (patchPayload.professionalEmail !== undefined ||
+            patchPayload.secondaryEmail !== undefined ||
+            patchPayload.unidades !== undefined)
         ) {
           await syncAliasInviteMirrors({
             canonicalEmail: patchPayload.email,
@@ -3098,7 +3264,8 @@ export function createStaffSyncHandlers(): {
               photoDataUrl: String(cachedProf?.photoDataUrl || ''),
               microworkAliases: cachedProf?.microworkAliases || [],
               role: sanitizeRole(cachedProf?.role || p.role),
-              unidade: normalizeUnitId(cachedProf?.unidade ?? p.unidade),
+              unidade: derivePrimaryUnit(syncedUnits, cachedProf?.unidade ?? p.unidade),
+              unidades: syncedUnits,
               active: cachedProf ? cachedProf.active !== false : true,
               linkedUids: cachedProf?.linkedUids || [uid],
               authProviders: cachedProf?.authProviders || [],

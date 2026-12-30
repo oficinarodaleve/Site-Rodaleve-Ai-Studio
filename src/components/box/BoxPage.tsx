@@ -1023,9 +1023,15 @@ export function BoxPage({
       const prevAliases = Array.isArray(effectiveAuthUser.microworkAliases)
         ? effectiveAuthUser.microworkAliases
         : [];
+      const nextUnitsKey = Array.isArray(myMatch.unidades) ? myMatch.unidades.join("|") : "";
+      const prevUnitsKey = Array.isArray(effectiveAuthUser.unidades)
+        ? effectiveAuthUser.unidades.join("|")
+        : "";
       if (
         nextAliases.join("|") !== prevAliases.join("|") ||
-        (myMatch.name && myMatch.name !== effectiveAuthUser.name)
+        (myMatch.name && myMatch.name !== effectiveAuthUser.name) ||
+        (myMatch.unidade && myMatch.unidade !== effectiveAuthUser.unidade) ||
+        (Array.isArray(myMatch.unidades) && nextUnitsKey !== prevUnitsKey)
       ) {
         setEffectiveAuthUser((prev) =>
           prev
@@ -1033,6 +1039,8 @@ export function BoxPage({
                 ...prev,
                 name: myMatch.name || prev.name,
                 microworkAliases: nextAliases,
+                unidade: myMatch.unidade || prev.unidade,
+                unidades: Array.isArray(myMatch.unidades) ? myMatch.unidades : prev.unidades,
               }
             : prev
         );
@@ -1042,7 +1050,13 @@ export function BoxPage({
       unsubProfiles();
       unsubTecPhotos();
     };
-  }, [firebaseSignedIn, effectiveAuthUser?.email, effectiveAuthUser?.username]);
+  }, [
+    firebaseSignedIn,
+    effectiveAuthUser?.email,
+    effectiveAuthUser?.username,
+    effectiveAuthUser?.unidade,
+    effectiveAuthUser?.unidades,
+  ]);
 
   // 3. Migração automática + carregamento inicial + listener em tempo real no Firestore
   const authUserId = effectiveAuthUser ? String(effectiveAuthUser.id) : null;
@@ -1095,6 +1109,7 @@ export function BoxPage({
             email: authUserEmail,
             role: authUserRole,
             unidade: effectiveAuthUser?.unidade,
+            unidades: effectiveAuthUser?.unidades,
           },
           undefined,
           targetUnit
@@ -1174,6 +1189,7 @@ export function BoxPage({
     authUserRole,
     canManageImport,
     effectiveAuthUser?.unidade,
+    effectiveAuthUser?.unidades,
     firebaseSignedIn,
     resolvedUnit,
     sixMonthWindow.minDate,
@@ -2030,6 +2046,7 @@ export function BoxPage({
                   email: effectiveAuthUser.email,
                   role: effectiveAuthUser.role,
                   unidade: effectiveAuthUser.unidade,
+                  unidades: effectiveAuthUser.unidades,
                 }
               : undefined
           }

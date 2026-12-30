@@ -492,7 +492,12 @@
         "whatsapp": { "type": "string", "maxLength": 40 },
         "username": { "type": "string", "maxLength": 80 },
         "photoDataUrl": { "type": "string", "maxLength": 250000 },
-        "role": { "type": "string", "enum": ["superadmin", "admin", "gestor", "consultant"] },
+        "role": { "type": "string", "enum": ["superadmin", "admin", "gestor", "consultant", "mecanico"] },
+        "unidade": { "type": "string", "enum": ["vitoria-conquista", "guanambi"] },
+        "unidades": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["vitoria-conquista", "guanambi"] }
+        },
         "active": { "type": "boolean" },
         "linkedUids": { "type": "array", "items": { "type": "string" } },
         "authProviders": { "type": "array", "items": { "type": "string" } },
@@ -518,7 +523,12 @@
         "whatsapp": { "type": "string", "maxLength": 40 },
         "username": { "type": "string", "maxLength": 80 },
         "photoDataUrl": { "type": "string", "maxLength": 250000 },
-        "role": { "type": "string", "enum": ["superadmin", "admin", "gestor", "consultant"] },
+        "role": { "type": "string", "enum": ["superadmin", "admin", "gestor", "consultant", "mecanico"] },
+        "unidade": { "type": "string", "enum": ["vitoria-conquista", "guanambi"] },
+        "unidades": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["vitoria-conquista", "guanambi"] }
+        },
         "active": { "type": "boolean" },
         "linkedUids": { "type": "array", "items": { "type": "string" } },
         "authProviders": { "type": "array", "items": { "type": "string" } },

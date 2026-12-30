@@ -90,7 +90,50 @@ export function getUnitShortLabel(unit?: unknown): string {
 }
 
 /**
- * Somente Administradores e Gestores podem alternar livremente entre todas as unidades.
+ * Deriva a lista normalizada de unidades para um usuário de equipe.
+ * - Quando `unidades` é um array válido no documento, preserva os IDs canônicos deduplicados.
+ * - Quando `unidades` não existe (usuário legado), deriva de `unidade`/`unit` (padrão Vitória da Conquista).
+ */
+export function deriveStaffUnits(params: {
+  unidades?: unknown;
+  unidade?: unknown;
+  unit?: unknown;
+  preserveEmpty?: boolean;
+}): UnitId[] {
+  const { unidades, unidade, unit, preserveEmpty } = params;
+  if (Array.isArray(unidades)) {
+    const parsedSet = new Set<UnitId>();
+    for (const item of unidades) {
+      const parsed = parseRequestedUnitId(item);
+      if (parsed) parsedSet.add(parsed);
+    }
+    const ordered = UNIT_IDS.filter((id) => parsedSet.has(id));
+    if (ordered.length > 0) return ordered;
+    if (preserveEmpty) return [];
+  }
+  const legacyRaw = unidade ?? unit;
+  return [normalizeUnitId(legacyRaw)];
+}
+
+/**
+ * Mantém o campo legado `unidade` sincronizado a partir de `unidades` (primeira unidade marcada, ou fallback).
+ */
+export function derivePrimaryUnit(unidades?: ReadonlyArray<UnitId> | unknown, fallback?: unknown): UnitId {
+  if (Array.isArray(unidades)) {
+    const parsedSet = new Set<UnitId>();
+    for (const item of unidades) {
+      const parsed = parseRequestedUnitId(item);
+      if (parsed) parsedSet.add(parsed);
+    }
+    const ordered = UNIT_IDS.filter((id) => parsedSet.has(id));
+    if (ordered.length > 0) return ordered[0];
+  }
+  return normalizeUnitId(fallback);
+}
+
+/**
+ * Somente Administradores e Gestores podem alternar livremente entre todas as unidades,
+ * independentemente do que estiver marcado em `unidades`.
  */
 export function canAccessAllUnits(role?: unknown): boolean {
   const norm = String(role || '').trim().toLowerCase();
@@ -98,19 +141,148 @@ export function canAccessAllUnits(role?: unknown): boolean {
 }
 
 /**
+ * Lista efetiva de unidades que o usuário pode acessar nos relatórios:
+ * - Gestor / Admin / Superadmin: SEMPRE todas (`['vitoria-conquista', 'guanambi']`).
+ * - Consultor / Mecânico / demais: somente as unidades em `userUnits` (ou fallback legado em `userUnit`).
+ */
+export function resolveAllowedUnitsForUser(params: {
+  role?: unknown;
+  userUnits?: unknown;
+  userUnit?: unknown;
+}): UnitId[] {
+  if (canAccessAllUnits(params.role)) {
+    return [...UNIT_IDS];
+  }
+  if (Array.isArray(params.userUnits)) {
+    const parsedSet = new Set<UnitId>();
+    for (const item of params.userUnits) {
+      const parsed = parseRequestedUnitId(item);
+      if (parsed) parsedSet.add(parsed);
+    }
+    const ordered = UNIT_IDS.filter((id) => parsedSet.has(id));
+    if (ordered.length > 0) return ordered;
+    if (params.userUnits.length === 0) return [];
+  }
+  return [normalizeUnitId(params.userUnit)];
+}
+
+export function canAccessMultipleUnits(params: {
+  role?: unknown;
+  userUnits?: unknown;
+  userUnit?: unknown;
+}): boolean {
+  return resolveAllowedUnitsForUser(params).length > 1;
+}
+
+export function isUnitAllowedForUser(params: {
+  role?: unknown;
+  userUnits?: unknown;
+  userUnit?: unknown;
+  targetUnit?: unknown;
+}): boolean {
+  const allowed = resolveAllowedUnitsForUser({
+    role: params.role,
+    userUnits: params.userUnits,
+    userUnit: params.userUnit,
+  });
+  const target = parseRequestedUnitId(params.targetUnit) ?? normalizeUnitId(params.targetUnit);
+  return allowed.includes(target);
+}
+
+/**
  * Resolve a unidade efetiva do usuário de forma não contornável:
  * - Admin / Superadmin / Gestor: usa a unidade solicitada (ou Vitória por padrão).
- * - Consultor / Mecânico / demais: SEMPRE travado na própria unidade (ignora ?unidade= e localStorage).
+ * - Consultor / Mecânico / demais: usa `requestedUnit` apenas se estiver nas suas unidades permitidas;
+ *   caso contrário, trava na primeira unidade permitida.
  */
 export function resolveEffectiveUnit(params: {
   role?: unknown;
+  userUnits?: unknown;
   userUnit?: unknown;
   requestedUnit?: unknown;
 }): UnitId {
-  if (canAccessAllUnits(params.role)) {
-    return parseRequestedUnitId(params.requestedUnit) ?? DEFAULT_UNIT_ID;
+  const allowed = resolveAllowedUnitsForUser({
+    role: params.role,
+    userUnits: params.userUnits,
+    userUnit: params.userUnit,
+  });
+  const requested = parseRequestedUnitId(params.requestedUnit);
+  if (requested && allowed.includes(requested)) {
+    return requested;
+  }
+  if (allowed.length > 0) {
+    return allowed[0];
   }
   return normalizeUnitId(params.userUnit);
+}
+
+/**
+ * Validação obrigatória ao salvar usuário: Consultor e Mecânico/Técnico devem ter ao menos 1 unidade marcada.
+ */
+export function validateStaffUnitsForRole(params: {
+  role?: unknown;
+  unidades?: unknown;
+}): { ok: true; unidades: UnitId[] } | { ok: false; message: string } {
+  const normalized = deriveStaffUnits({ unidades: params.unidades, preserveEmpty: true });
+  if (!canAccessAllUnits(params.role) && normalized.length === 0) {
+    return {
+      ok: false,
+      message:
+        'Selecione pelo menos uma unidade (Vitória da Conquista ou Guanambi) para Consultor ou Mecânico/Técnico.',
+    };
+  }
+  return { ok: true, unidades: normalized };
+}
+
+export function areAllUnitsSelected(unidades?: ReadonlyArray<UnitId> | unknown): boolean {
+  if (!Array.isArray(unidades) || UNIT_IDS.length === 0) return false;
+  const parsedSet = new Set<UnitId>();
+  for (const item of unidades) {
+    const parsed = parseRequestedUnitId(item);
+    if (parsed) parsedSet.add(parsed);
+  }
+  return UNIT_IDS.every((id) => parsedSet.has(id));
+}
+
+export function toggleAllStaffUnits(current?: ReadonlyArray<UnitId> | unknown): UnitId[] {
+  return areAllUnitsSelected(current) ? [] : [...UNIT_IDS];
+}
+
+export function toggleSingleStaffUnit(
+  current: ReadonlyArray<UnitId> | unknown,
+  unitId: UnitId
+): UnitId[] {
+  const nextSet = new Set<UnitId>();
+  if (Array.isArray(current)) {
+    for (const item of current) {
+      const parsed = parseRequestedUnitId(item);
+      if (parsed) nextSet.add(parsed);
+    }
+  }
+  if (nextSet.has(unitId)) {
+    nextSet.delete(unitId);
+  } else {
+    nextSet.add(unitId);
+  }
+  return UNIT_IDS.filter((id) => nextSet.has(id));
+}
+
+/**
+ * Rótulo exibido na listagem da Equipe Autorizada (Pré-Autorizações e Contas Ativas).
+ */
+export function formatStaffUnitsBadgeLabel(params: {
+  role?: unknown;
+  unidades?: unknown;
+  unidade?: unknown;
+}): string {
+  if (canAccessAllUnits(params.role)) {
+    return 'Todas (gestor/admin)';
+  }
+  const units = deriveStaffUnits({ unidades: params.unidades, unidade: params.unidade });
+  if (areAllUnitsSelected(units) || units.length >= 2) {
+    return 'Todas as unidades';
+  }
+  return getUnitLabel(units[0]);
 }
 
 /**

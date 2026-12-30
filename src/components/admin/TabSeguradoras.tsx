@@ -876,6 +876,7 @@ export function TabSeguradoras({
             email: user.email,
             role: user.role,
             unidade: user.unidade,
+            unidades: user.unidades,
           },
           undefined,
           targetUnit
@@ -3198,6 +3199,7 @@ export function TabSeguradoras({
                 email: user.email,
                 role: user.role,
                 unidade: user.unidade,
+                unidades: user.unidades,
               }
             : undefined
         }

@@ -52,6 +52,7 @@ export interface ProductImportUserContext {
   email?: string | null;
   role?: string | null;
   unidade?: UnitId | null;
+  unidades?: UnitId[] | null;
 }
 
 export interface SaveProductImportResult {
@@ -449,7 +450,15 @@ export async function confirmAndSaveProductImport(
     };
   }
 
-  if (user?.role && resolveEffectiveUnit({ role: user.role, userUnit: user.unidade, requestedUnit: resolvedUnit }) !== resolvedUnit) {
+  if (
+    user?.role &&
+    resolveEffectiveUnit({
+      role: user.role,
+      userUnits: user.unidades,
+      userUnit: user.unidade,
+      requestedUnit: resolvedUnit,
+    }) !== resolvedUnit
+  ) {
     return {
       ok: false,
       state: currentState,
@@ -458,7 +467,7 @@ export async function confirmAndSaveProductImport(
       duplicateCount: 0,
       chunksWritten: 0,
       skippedNoWrites: true,
-      error: 'Permissão negada: você só pode importar produtos para a sua própria unidade.',
+      error: 'Permissão negada: você só pode importar produtos para uma unidade autorizada.',
     };
   }
 

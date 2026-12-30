@@ -128,6 +128,9 @@ export function StaffFirebaseAuthCard({
       secondaryEmail: staffProfile.secondaryEmail || '',
       name: staffProfile.name || firebaseAccount.displayName || staffProfile.email,
       role: staffProfile.role,
+      unidade: staffProfile.unidade,
+      unidades: staffProfile.unidades,
+      microworkAliases: staffProfile.microworkAliases,
       avatar_url: firebaseAccount.photoURL || currentUser?.avatar_url || '',
     };
 
@@ -143,6 +146,9 @@ export function StaffFirebaseAuthCard({
           nextUser = {
             ...data.user,
             role: staffProfile.role || data.user.role,
+            unidade: staffProfile.unidade ?? data.user.unidade,
+            unidades: staffProfile.unidades ?? data.user.unidades,
+            microworkAliases: staffProfile.microworkAliases ?? data.user.microworkAliases,
           };
         }
       }
