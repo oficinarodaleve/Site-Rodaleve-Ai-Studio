@@ -212,8 +212,8 @@ export function normalizeSeoSettings(raw: unknown): SeoSettings {
   return {
     ...DEFAULT_SEO_FALLBACK,
     ...s,
-    meta_title: String(s.meta_title || DEFAULT_SEO_FALLBACK.meta_title),
-    meta_description: String(s.meta_description ?? DEFAULT_SEO_FALLBACK.meta_description),
+    meta_title: DEFAULT_SEO_FALLBACK.meta_title,
+    meta_description: DEFAULT_SEO_FALLBACK.meta_description,
     meta_keywords: String(s.meta_keywords ?? DEFAULT_SEO_FALLBACK.meta_keywords),
     canonical_url: String(s.canonical_url ?? ''),
     domain_config: {
