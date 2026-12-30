@@ -187,18 +187,6 @@ export const isBateriaHondaCode = (codigo: unknown): boolean => {
   return norm.length > 0 && BATERIA_HONDA_CODIGOS_SET.has(norm);
 };
 
-export const calcularTaxaBateriaHonda = (qtd: number): number => {
-  if (!Number.isFinite(qtd) || qtd <= 0) return 0;
-  // Valor fixo de R$ 5,00 por bateria (sem faixa mensal).
-  return 5;
-};
-
-export const calcularBonificacaoBateriaHonda = (qtd: number) => {
-  const safeQtd = Number.isFinite(qtd) && qtd > 0 ? qtd : 0;
-  const taxa = calcularTaxaBateriaHonda(safeQtd);
-  return { qtd: safeQtd, taxa, total: safeQtd * taxa };
-};
-
 export const isLimpezaCapaceteText = (texto: unknown): boolean => {
   const norm = normalizeKey(texto);
   return norm.includes('LIMPEZA') && norm.includes('CAPACETE');
@@ -883,8 +871,7 @@ export const seedBonificacoesTecnico = (
 export interface BonificacaoProdutoResultado extends BonificacaoProduto {
   qtd: number;
   total: number;
-  isFaixaBateria?: boolean;
-}
+}  
 
 const matchesBonificacaoProduto = (b: BonificacaoProduto, p: ProdutoMinimo): boolean => {
   const bCode = normalizeCode(b.codigo);
@@ -900,7 +887,7 @@ const matchesBonificacaoProduto = (b: BonificacaoProduto, p: ProdutoMinimo): boo
 };
 
 /** Calcula bonificações por produto para um consultor, aplicando:
- * - Bateria Honda (31500KRMB26, R315AKRMM10, 31500GFP906) somadas em faixa mensal única (sem dupla contagem).
+ * - Bateria Honda (31500KRMB26, R315AKRMM10, 31500GFP906) pelo valor configurado em cada código, igual às demais peças.
  * - Limpeza Capacete (sem código) por descrição normalizada contendo LIMPEZA e CAPACETE. */
 export const calcularBonificacoesProdutosConsultor = <T extends ProdutoMinimo>(
   bonificacoes: BonificacaoProduto[],
@@ -910,14 +897,12 @@ export const calcularBonificacoesProdutosConsultor = <T extends ProdutoMinimo>(
   const produtosDoConsultor = (produtosPeriodo || []).filter(matchesConsultor);
   const resultados: BonificacaoProdutoResultado[] = [];
 
-  // 1) Linhas fixas (excluindo os 3 códigos de Bateria Honda para evitar dupla contagem).
+  // Linhas configuradas (incluindo as baterias, pelo valor salvo de cada código).
   const matchedLimpezaCapaceteIndices = new Set<number>();
   for (const b of bonificacoes || []) {
-    if (isBateriaHondaCode(b.codigo)) continue;
     const isCodeLessLimpeza = !normalizeCode(b.codigo) && isLimpezaCapaceteText(b.descricao);
     let qtd = 0;
     produtosDoConsultor.forEach((p, idx) => {
-      if (isBateriaHondaCode(p.productCode)) return;
       if (!matchesBonificacaoProduto(b, p)) return;
       if (isCodeLessLimpeza) {
         if (matchedLimpezaCapaceteIndices.has(idx)) return;
@@ -932,19 +917,6 @@ export const calcularBonificacoesProdutosConsultor = <T extends ProdutoMinimo>(
     });
   }
 
-  // 2) Bateria Honda — faixa mensal única somando os 3 códigos juntos.
-  const qtdBateria = produtosDoConsultor
-    .filter((p) => isBateriaHondaCode(p.productCode))
-    .reduce((sum, p) => sum + Number(p.quantity || 0), 0);
-  const batCalc = calcularBonificacaoBateriaHonda(qtdBateria);
-  resultados.push({
-    codigo: BATERIA_HONDA_CODIGOS.join(' / '),
-    descricao: 'Bateria Honda (R$ 5,00 fixo)',
-    valor: batCalc.taxa,
-    qtd: batCalc.qtd,
-    total: batCalc.total,
-    isFaixaBateria: true,
-  });
 
   return resultados;
 };

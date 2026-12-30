@@ -10,7 +10,6 @@ import {
   defaultComissoesConfig,
   getMetasDoConsultor,
   getMetasDoTecnico,
-  isBateriaHondaCode,
   isLimpezaCapaceteText,
   isPersonExcluded,
   mergeComissoesConfig,
@@ -373,13 +372,13 @@ function BonificacoesTable({
   labelPrefix,
   onChangeRow,
   onRemoveRow,
-  showBatteryTierNote = false,
+  isConsultorTable = false,
 }: {
   items: BonificacaoProduto[];
   labelPrefix: string;
   onChangeRow: (idx: number, patch: Partial<BonificacaoProduto>) => void;
   onRemoveRow: (idx: number) => void;
-  showBatteryTierNote?: boolean;
+  isConsultorTable?: boolean;
 }) {
   return (
     <div className="mt-3 overflow-x-auto">
@@ -394,9 +393,8 @@ function BonificacoesTable({
         </thead>
         <tbody className="divide-y divide-border/60">
           {items.map((b, idx) => {
-            const isBatteryRow = showBatteryTierNote && isBateriaHondaCode(b.codigo);
             const isCodeLessLimpeza =
-              showBatteryTierNote && !normalizeCode(b.codigo) && isLimpezaCapaceteText(b.descricao);
+              isConsultorTable && !normalizeCode(b.codigo) && isLimpezaCapaceteText(b.descricao);
             return (
               <tr key={`${labelPrefix}-${b.codigo || normalizeKey(b.descricao) || 'novo'}-${idx}`}>
                 <td className="py-2 pr-3">
@@ -423,11 +421,6 @@ function BonificacoesTable({
                   )}
                 </td>
                 <td className="py-2 pr-3">
-                  {isBatteryRow ? (
-                    <div className="w-40 rounded-lg border border-border/80 bg-surface px-2.5 py-1.5 text-[11px] font-semibold text-ink-muted">
-                      R$ 5,00 fixo
-                    </div>
-                  ) : (
                     <input
                       type="number"
                       step="any"
@@ -438,7 +431,6 @@ function BonificacoesTable({
                       onChange={(e) => onChangeRow(idx, { valor: parseNullableNonNeg(e.target.value) })}
                       className="w-32 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs text-ink tabular-nums placeholder:text-ink-muted/60 focus:border-brand focus:outline-none"
                     />
-                  )}
                 </td>
                 <td className="py-2 text-right">
                   <button
@@ -1571,18 +1563,10 @@ export function TabComissoes({
           </button>
         </div>
 
-        <div className="mt-3 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs text-ink-muted">
-          <strong className="text-ink">Bateria Honda — R$ 5,00 fixo (somente consultor):</strong>{' '}
-          paga R$ 5,00 por unidade vendida de cada um dos 3 códigos ({BATERIA_HONDA_CODIGOS.join(', ')}).{' '}
-          Qualquer quantidade paga <strong className="text-ink">R$ 5,00</strong> por unidade.{' '}
-          Não soma também pelo valor fixo da tabela (sem duplicar).
-          <strong className="text-ink">R$ 5</strong> por todas as unidades. Não soma também pelo valor fixo da tabela (sem dupla contagem). Técnico não recebe bateria.
-        </div>
-
         <BonificacoesTable
           items={cfg.bonificacoesProdutos}
           labelPrefix="Consultor"
-          showBatteryTierNote
+          isConsultorTable
           onChangeRow={(idx, patch) =>
             updateCfg((p) => ({
               ...p,

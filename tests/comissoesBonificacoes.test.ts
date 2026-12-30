@@ -6,12 +6,10 @@ import {
   BATERIA_HONDA_CODIGOS,
   buildCanonicalConsultants,
   buildCanonicalTecnicos,
-  calcularBonificacaoBateriaHonda,
   calcularBonificacoesProdutosConsultor,
   calcularBonificacoesProdutosTecnico,
   calcularLinha,
   calcularLinhaTecnico,
-  calcularTaxaBateriaHonda,
   defaultComissoesConfig,
   deriveTecnicoPhotoId,
   faixaDaMeta,
@@ -431,23 +429,12 @@ test('seed Staff + padrões da reunião (consultor e técnico) sem sobrescrever 
   );
 });
 
-test('Bateria Honda — R$ 5,00 fixo (9→45, 10→50, 15→75, 16→80) sem dupla contagem e técnico não recebe', () => {
-  assert.equal(calcularTaxaBateriaHonda(0), 0);
-  assert.equal(calcularTaxaBateriaHonda(9), 5);
-  assert.equal(calcularTaxaBateriaHonda(10), 5);
-  assert.equal(calcularTaxaBateriaHonda(15), 5);
-  assert.equal(calcularTaxaBateriaHonda(16), 5);
-
-  assert.equal(calcularBonificacaoBateriaHonda(9).total, 45);
-  assert.equal(calcularBonificacaoBateriaHonda(10).total, 50);
-  assert.equal(calcularBonificacaoBateriaHonda(15).total, 75);
-  assert.equal(calcularBonificacaoBateriaHonda(16).total, 80);
-
-  // Soma os 3 códigos juntos no mês, mesmo se houver valor fixo na tabela (sem dupla contagem).
-  const tabelaComValorFixoIncorreto = [
-    { codigo: '31500KRMB26', descricao: 'Bateria 1', valor: 10 },
-    { codigo: 'R315AKRMM10', descricao: 'Bateria 2', valor: 10 },
-    { codigo: '31500GFP906', descricao: 'Bateria 3', valor: 10 },
+test('Bateria Honda usa o valor salvo de cada código e técnico não recebe', () => {
+  // Cada código usa o valor salvo na tabela: 5×6 + 6×7 + 4×8 = 104.
+  const tabelaBaterias = [
+    { codigo: '31500KRMB26', descricao: 'Bateria 1', valor: 6 },
+    { codigo: 'R315AKRMM10', descricao: 'Bateria 2', valor: 7 },
+    { codigo: '31500GFP906', descricao: 'Bateria 3', valor: 8 },
   ];
   const vendas15 = [
     { consultant: 'Rafael', productCode: '31500KRMB26', quantity: 5 },
@@ -455,27 +442,27 @@ test('Bateria Honda — R$ 5,00 fixo (9→45, 10→50, 15→75, 16→80) sem dup
     { consultant: 'Rafael', productCode: '31500GFP906', quantity: 4 },
   ];
   const res15 = calcularBonificacoesProdutosConsultor(
-    tabelaComValorFixoIncorreto,
+    tabelaBaterias,
     vendas15,
     () => true
   );
-  assert.equal(res15.reduce((s, x) => s + x.total, 0), 75);
-  const linhaBat15 = res15.find((x) => x.isFaixaBateria);
-  assert.equal(linhaBat15?.qtd, 15);
-  assert.equal(linhaBat15?.valor, 5);
-  assert.equal(linhaBat15?.total, 75);
+  assert.equal(res15.reduce((s, x) => s + x.total, 0), 104);
+  const linhaBat15 = res15.find((x) => x.codigo === '31500KRMB26');
+  assert.equal(linhaBat15?.qtd, 5);
+  assert.equal(linhaBat15?.valor, 6);
+  assert.equal(linhaBat15?.total, 30);
 
   const vendas16 = [...vendas15, { consultant: 'Rafael', productCode: '31500GFP906', quantity: 1 }];
   const res16 = calcularBonificacoesProdutosConsultor(
-    tabelaComValorFixoIncorreto,
+    tabelaBaterias,
     vendas16,
     () => true
   );
-  assert.equal(res16.reduce((s, x) => s + x.total, 0), 80);
+  assert.equal(res16.reduce((s, x) => s + x.total, 0), 112);
 
   // Técnico nunca recebe bonificação de bateria mesmo se a linha existir com valor.
   const resTec = calcularBonificacoesProdutosTecnico(
-    tabelaComValorFixoIncorreto,
+    tabelaBaterias,
     vendas16,
     () => 1
   );

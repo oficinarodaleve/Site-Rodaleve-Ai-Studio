@@ -95,7 +95,7 @@ function ResultadoTable({
 
   const [bonifAberta, setBonifAberta] = useState<string | null>(null);
   const categoriaBonif = (x: BonificacaoProdutoResultado) => {
-    if (x.isFaixaBateria) return 'Bateria Honda (R$ 5,00 fixo)';
+    if ((x.descricao || '').toLowerCase().includes('bateria')) return 'Bateria Honda';
     const t = `${x.descricao || ''} ${x.codigo}`.toLowerCase();
     if (t.includes('capacete')) return 'Limpeza Capacete (por descrição)';
     if (t.includes('pro honda')) return 'Pro Honda';
