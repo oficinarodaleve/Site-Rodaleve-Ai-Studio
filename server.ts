@@ -6303,7 +6303,7 @@ async function startServer() {
           const seo = payload?.seo || INITIAL_SEO_SETTINGS;
           const tracking = payload?.tracking_config || null;
           const publicOrigin = resolvePublicOrigin(seo, req.get('host'));
-          const pageTitle = seo.meta_title || 'Rodaleve Honda – Tabela de Manutenção e Revisões';
+          const pageTitle = seo.meta_title || 'Oficina Rodaleve | Agende a Revisão da Sua Honda';
           const pageDesc =
             seo.meta_description ||
             'Consulte peças genuínas e valores estimados por modelo de cada revisão programada Honda na concessionária autorizada Rodaleve.';
