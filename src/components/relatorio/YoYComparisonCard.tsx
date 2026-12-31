@@ -51,7 +51,7 @@ function DeltaPill({ delta, kind }: { delta: YoYMetricDelta; kind: 'currency' | 
     return (
       <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
         <Minus className="h-3 w-3" />
-        Sem dado no ano anterior
+        Sem dado no mês anterior
       </span>
     );
   }
@@ -121,7 +121,7 @@ export function YoYComparisonCard({
         <div>
           <p className="text-[11px] font-bold uppercase tracking-wider text-[#C8102E] flex items-center gap-1.5">
             <CalendarDays className="h-3.5 w-3.5" />
-            Comparativo Anual (Ano × Ano){unitLabel ? ` · ${unitLabel}` : ''}
+            Comparativo mês anterior (Ano × Ano){unitLabel ? ` · ${unitLabel}` : ''}
           </p>
           <h2 className="mt-1 text-base sm:text-lg font-bold text-zinc-900 dark:text-white">
             {currentLabel} × {previousLabel}
