@@ -246,7 +246,7 @@ function extractMoneyParts(
     readCell(row, 'valorMercadoria', ['totalMercadoria', 'TotalMercadoria', 'valorPecas', 'mercadoria'])
   );
   const maoObra = parseBrazilianNumber(
-    readCell(row, 'valorServico', ['totalServico', 'TotalServico', 'valorServicos', 'servico'])
+    readCell(row, 'valorServico', ['totalServico', 'TotalServico', 'valorServicos', 'servico'])) + parseBrazilianNumber(readCell(row, 'totalRevisao', ['TotalRevisao', 'valorRevisao', 'revisao'])
   );
   if (totalMode === 'pecasPlusMo') {
     return { pecas, maoObra, total: pecas + maoObra };
