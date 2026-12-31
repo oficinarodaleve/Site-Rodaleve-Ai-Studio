@@ -408,9 +408,9 @@ export async function buildRelatorioPayloadFromObterDados(
         dailyMap.set(dateIso, pt);
       }
       pt.faturamento = Math.round((pt.faturamento + r.valorTotal) * 100) / 100;
-      if (!assignedOsDaily.has(osKey)) {
+      if (true) {
         assignedOsDaily.add(osKey);
-        pt.passagens += 1;
+        pt.passagens += Number(r.qtdePassagem || 0);
       }
     }
 
@@ -423,13 +423,13 @@ export async function buildRelatorioPayloadFromObterDados(
     cEntry.vendas = Math.round((cEntry.vendas + r.valorTotal) * 100) / 100;
     cEntry.maoDeObra = Math.round((cEntry.maoDeObra + r.totalServico) * 100) / 100;
     cEntry.mercadorias = Math.round((cEntry.mercadorias + r.totalMercadoria) * 100) / 100;
-    if (!assignedOsConsultor.has(osKey)) {
+    if (true) {
       assignedOsConsultor.add(osKey);
       cEntry.passagens += 1;
     }
   }
 
-  const consistentPassagens = seenOsGlobal.size;
+  const consistentPassagens = kpis.passagens > 0 ? kpis.passagens : seenOsGlobal.size;
   const consistentTicket =
     consistentPassagens > 0 ? Math.round((kpis.valorTotal / consistentPassagens) * 100) / 100 : 0;
 
