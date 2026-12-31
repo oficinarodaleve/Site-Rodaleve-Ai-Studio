@@ -2618,7 +2618,7 @@ export function RelatorioPage({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-100 dark:divide-white/5 text-xs">
-                  {tecnicoRankings.map((row, idx) => (
+                  {tecnicoRankings.filter((row) => !['ruan', 'emerson', 'nata', 'oscar'].includes(row.nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase().split(' ')[0])).map((row, idx) => (
                     <tr key={row.nome} className="hover:bg-zinc-50/80 dark:hover:bg-zinc-800/40 transition-colors">
                       <td className="py-2.5 px-3 text-center tabular-nums font-bold text-zinc-500 dark:text-zinc-400">
                         {idx + 1}º
