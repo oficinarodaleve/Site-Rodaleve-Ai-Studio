@@ -20,6 +20,7 @@ export interface DashboardCard {
   detail?: string;
   tone?: DashboardTone;
   icon?: React.ComponentType<{ className?: string }>;
+  footer?: React.ReactNode;
 }
 
 export interface DashboardBar {
@@ -40,7 +41,8 @@ interface Props {
   title: string;
   subtitle?: string;
   periodLabel?: string;
-  cards: DashboardCard[];
+  cards?: DashboardCard[];
+  cardRows?: DashboardCard[][];
   chartTitle?: string;
   bars?: DashboardBar[];
   extraMetric?: DashboardExtraMetric;
@@ -94,7 +96,8 @@ export default function PremiumDashboardSummary({
   title,
   subtitle,
   periodLabel,
-  cards,
+  cards = [],
+  cardRows,
   chartTitle,
   bars = [],
   extraMetric,
@@ -102,7 +105,7 @@ export default function PremiumDashboardSummary({
 }: Props) {
   const maxBar = Math.max(0, ...bars.map((bar) => (Number.isFinite(bar.value) ? bar.value : 0)));
   const hasBarData = maxBar > 0;
-  const gridColsClass = resolveGridColsClass(cards.length);
+  const rowsToRender = cardRows && cardRows.length > 0 ? cardRows : [cards];
 
   return (
     <section className="overflow-hidden rounded-[28px] border border-zinc-200/90 bg-white text-zinc-900 shadow-sm dark:border-white/10 dark:bg-zinc-900 dark:text-white dark:shadow-2xl dark:shadow-black/40">
@@ -133,32 +136,57 @@ export default function PremiumDashboardSummary({
           )}
         </div>
 
-        <div className={`relative mt-6 grid gap-3.5 ${gridColsClass}`}>
-          {cards.map((card) => {
-            const Icon = card.icon || resolveFallbackIcon(card.label, card.tone);
-            const detailCls = detailToneClasses[card.tone || 'slate'];
+        <div className="relative mt-6 space-y-3.5">
+          {rowsToRender.map((rowCards, rowIdx) => {
+            const rowGridColsClass =
+              cardRows && cardRows.length > 0
+                ? rowCards.length === 3
+                  ? 'grid-cols-1 md:grid-cols-3'
+                  : resolveGridColsClass(rowCards.length)
+                : resolveGridColsClass(rowCards.length);
+            const valueSizeClass =
+              rowCards.length >= 4
+                ? 'whitespace-nowrap text-[clamp(1.05rem,1.5vw,1.55rem)]'
+                : 'whitespace-nowrap text-[clamp(1.2rem,2vw,1.75rem)]';
             return (
-              <article
-                key={card.label}
-                className="flex flex-col justify-between rounded-2xl border border-zinc-200/80 bg-zinc-50/70 p-4 transition-colors dark:border-white/10 dark:bg-zinc-800/50 sm:p-5"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <p className="text-[11px] font-bold uppercase tracking-[0.08em] leading-snug text-zinc-500 dark:text-zinc-400">
-                    {card.label}
-                  </p>
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#C8102E]/10 text-[#C8102E] dark:bg-[#C8102E]/20 dark:text-red-300">
-                    <Icon className="h-4 w-4" aria-hidden="true" />
-                  </span>
-                </div>
-                <p className="mt-3 break-words text-2xl font-black leading-none tracking-tight tabular-nums text-zinc-900 dark:text-white sm:text-3xl">
-                  {card.value}
-                </p>
-                {card.detail && (
-                  <p className={`mt-2 text-xs font-medium leading-snug ${detailCls}`}>
-                    {card.detail}
-                  </p>
-                )}
-              </article>
+              <div key={rowIdx} className={`grid gap-3.5 ${rowGridColsClass}`}>
+                {rowCards.map((card) => {
+                  const Icon = card.icon || resolveFallbackIcon(card.label, card.tone);
+                  const detailCls = detailToneClasses[card.tone || 'slate'];
+                  return (
+                    <article
+                      key={card.label}
+                      className="flex min-w-0 flex-col justify-between rounded-2xl border border-zinc-200/80 bg-zinc-50/70 p-4 transition-colors dark:border-white/10 dark:bg-zinc-800/50 sm:p-5"
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-2.5">
+                          <p className="min-w-0 text-[11px] font-bold uppercase tracking-[0.08em] leading-snug text-zinc-500 dark:text-zinc-400">
+                            {card.label}
+                          </p>
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#C8102E]/10 text-[#C8102E] dark:bg-[#C8102E]/20 dark:text-red-300">
+                            <Icon className="h-4 w-4" aria-hidden="true" />
+                          </span>
+                        </div>
+                        <p
+                          className={`mt-3 font-black leading-none tracking-tight tabular-nums text-zinc-900 dark:text-white ${valueSizeClass}`}
+                        >
+                          {card.value}
+                        </p>
+                        {card.detail && (
+                          <p className={`mt-2 text-xs font-medium leading-snug ${detailCls}`}>
+                            {card.detail}
+                          </p>
+                        )}
+                      </div>
+                      {card.footer && (
+                        <div className="mt-3.5 border-t border-zinc-200/70 pt-3 dark:border-white/10">
+                          {card.footer}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
             );
           })}
         </div>

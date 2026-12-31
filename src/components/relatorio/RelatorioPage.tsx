@@ -36,6 +36,11 @@ import {
 } from "../../utils/relatorioYoY";
 import { YoYComparisonCard } from "./YoYComparisonCard"; import { loadComissoesConfig } from "./ComissoesBonificacoesSection";
 import {
+  getMetasDoConsultor,
+  metaTotalConsultor,
+  resolverMetasDoMes,
+} from "../../utils/comissoesBonificacoes";
+import {
   buildConsultorAndTecnicoRankings,
   type RankingSortMetric,
 } from "../../utils/relatorioRankings";
@@ -1401,7 +1406,72 @@ export function RelatorioPage({
   const hasHistoricProfitGap =
     rentabilidadePecas.faturamentoPecas > 0 && Math.abs(historicProfitGap) >= 0.01;
 
-  const scopedImportRows = consultantScope.isRestricted ? (consultantScope.hasLink ? filterRowsByConsultantScope(importState.rows, consultantScope) : []) : importState.rows; const [metasCfg, setMetasCfg] = useState<any>(null); useEffect(() => { let vivo = true; loadComissoesConfig().then((c: any) => { if (vivo) setMetasCfg(c); }).catch(() => {}); return () => { vivo = false; }; }, []); const metaOficina = somaMetasOficina(metasCfg?.metasPorConsultor); const { consultores: consultorRankings, tecnicos: tecnicoRankings } = useMemo(
+  const scopedImportRows = consultantScope.isRestricted ? (consultantScope.hasLink ? filterRowsByConsultantScope(importState.rows, consultantScope) : []) : importState.rows;
+  const [metasCfg, setMetasCfg] = useState<any>(null);
+  useEffect(() => {
+    let vivo = true;
+    loadComissoesConfig()
+      .then((c: any) => {
+        if (vivo) setMetasCfg(c);
+      })
+      .catch(() => {});
+    return () => {
+      vivo = false;
+    };
+  }, []);
+  const targetMetaMonth = useMemo(() => {
+    if (filters.mes && /^\d{4}-\d{2}$/.test(filters.mes)) return filters.mes;
+    if (
+      filters.dataInicial &&
+      filters.dataFinal &&
+      filters.dataInicial.slice(0, 7) === filters.dataFinal.slice(0, 7) &&
+      /^\d{4}-\d{2}$/.test(filters.dataInicial.slice(0, 7))
+    ) {
+      return filters.dataInicial.slice(0, 7);
+    }
+    return undefined;
+  }, [filters.dataFinal, filters.dataInicial, filters.mes]);
+  const resolvedMetasMes = useMemo(
+    () => (metasCfg ? resolverMetasDoMes(metasCfg, targetMetaMonth) : null),
+    [metasCfg, targetMetaMonth]
+  );
+  const metaOficina = useMemo(
+    () => somaMetasOficina(resolvedMetasMes?.metasPorConsultor),
+    [resolvedMetasMes]
+  );
+  const resumoMetas = useMemo(() => {
+    if (!metasCfg) {
+      return { metaMaoObra: 0, metaPecas: 0, metaTotal: 0, labelPrefix: 'Meta' };
+    }
+    if (consultantScope.isRestricted) {
+      if (!consultantScope.hasLink) {
+        return { metaMaoObra: 0, metaPecas: 0, metaTotal: 0, labelPrefix: 'Sua meta' };
+      }
+      const primaryName =
+        effectiveAuthUser?.name || consultantScope.aliases[0] || '';
+      const individual = getMetasDoConsultor(
+        metasCfg,
+        primaryName,
+        consultantScope.aliases,
+        targetMetaMonth
+      );
+      const mo = Number(individual.metaMaoObra) || 0;
+      const pecas = Number(individual.metaPecas) || 0;
+      const total = metaTotalConsultor(individual) ?? mo + pecas;
+      return { metaMaoObra: mo, metaPecas: pecas, metaTotal: total, labelPrefix: 'Sua meta' };
+    }
+    const labelPrefix =
+      metaOficina.consultores > 0
+        ? `Meta oficina (${metaOficina.consultores} consult.)`
+        : 'Meta oficina';
+    return {
+      metaMaoObra: metaOficina.metaMaoObra,
+      metaPecas: metaOficina.metaPecas,
+      metaTotal: metaOficina.metaTotal,
+      labelPrefix,
+    };
+  }, [consultantScope, effectiveAuthUser?.name, metaOficina, metasCfg, targetMetaMonth]);
+  const { consultores: consultorRankings, tecnicos: tecnicoRankings } = useMemo(
     () =>
       buildConsultorAndTecnicoRankings({
         performanceConsultor,
@@ -2085,17 +2155,77 @@ export function RelatorioPage({
         <PremiumDashboardSummary
           eyebrow={`Relatórios · Oficina · ${activeUnitLabel}`}
           title={`Resumo do período — ${activeUnitLabel}`}
-          subtitle={`Vendas, passagens, ticket e revisões do período selecionado em ${activeUnitLabel}.`}
-          cards={[
-            { label: "Vendas gerais", value: formatCurrencyBRL(summary.vendasGerais), detail: "total faturado no período", tone: "emerald" },
-            { label: "Passagens", value: summary.passagens.toLocaleString("pt-BR"), detail: "Soma Qtde Passagem", tone: "sky" },
-            { label: "Ticket por passagem", value: formatCurrencyBRL(summary.ticketPorPassagem), detail: "vendas gerais ÷ passagens", tone: "amber" },
-            { label: "Serviço", value: formatCurrencyBRL(summary.servicos ?? Math.max(0, summary.vendasMaoDeObra - summary.revisoes)), detail: "Total Serviço", tone: "sky" }, { label: "Revisões", value: formatCurrencyBRL(summary.revisoes), detail: "Total Revisão", tone: "violet" }, { label: "Mão de Obra", value: formatCurrencyBRL(summary.vendasMaoDeObra), detail: "Total Serviço + Total Revisão", tone: "emerald" }, { label: "Mercadoria", value: formatCurrencyBRL(summary.vendasMercadorias), detail: "Total Mercadoria", tone: "emerald" },
-          ]}
-          chartTitle="De onde veio a venda"
-          bars={[
-            { label: "Mão de obra", value: summary.vendasMaoDeObra, display: formatCurrencyBRL(summary.vendasMaoDeObra), tone: "sky" },
-            { label: "Mercadorias", value: summary.vendasMercadorias, display: formatCurrencyBRL(summary.vendasMercadorias), tone: "emerald" },
+          subtitle={`Vendas, passagens, ticket, serviços, revisões e acompanhamento de metas em ${activeUnitLabel}.`}
+          cardRows={[
+            [
+              {
+                label: "Passagens",
+                value: summary.passagens.toLocaleString("pt-BR"),
+                detail: "Soma Qtde Passagem",
+                tone: "sky",
+              },
+              {
+                label: "Ticket por Passagem",
+                value: formatCurrencyBRL(summary.ticketPorPassagem),
+                detail: "vendas gerais ÷ passagens",
+                tone: "amber",
+              },
+              {
+                label: "Serviço",
+                value: formatCurrencyBRL(
+                  summary.servicos ?? Math.max(0, summary.vendasMaoDeObra - summary.revisoes)
+                ),
+                detail: "Total Serviço",
+                tone: "sky",
+              },
+              {
+                label: "Revisões",
+                value: formatCurrencyBRL(summary.revisoes),
+                detail: "Total Revisão",
+                tone: "violet",
+              },
+            ],
+            [
+              {
+                label: "Mão de Obra",
+                value: formatCurrencyBRL(summary.vendasMaoDeObra),
+                detail: "Total Serviço + Total Revisão",
+                tone: "emerald",
+                footer: (
+                  <MetaProgresso
+                    label={resumoMetas.labelPrefix}
+                    atual={summary.vendasMaoDeObra}
+                    meta={resumoMetas.metaMaoObra}
+                  />
+                ),
+              },
+              {
+                label: "Mercadoria",
+                value: formatCurrencyBRL(summary.vendasMercadorias),
+                detail: "Total Mercadoria",
+                tone: "emerald",
+                footer: (
+                  <MetaProgresso
+                    label={resumoMetas.labelPrefix}
+                    atual={summary.vendasMercadorias}
+                    meta={resumoMetas.metaPecas}
+                  />
+                ),
+              },
+              {
+                label: "Vendas Gerais",
+                value: formatCurrencyBRL(summary.vendasGerais),
+                detail: "total faturado no período",
+                tone: "emerald",
+                footer: (
+                  <MetaProgresso
+                    label={resumoMetas.labelPrefix}
+                    atual={summary.vendasGerais}
+                    meta={resumoMetas.metaTotal}
+                  />
+                ),
+              },
+            ],
           ]}
           emptyText={`Sem vendas registradas neste período para ${activeUnitLabel}. Confira o período ou importe os dados desta unidade para atualizar o resumo.`}
         />
@@ -2415,7 +2545,7 @@ export function RelatorioPage({
 
         {/* Rankings de Consultor e Técnico (antes de Top Produtos) */}
         <section className="space-y-5">
-          {!consultantScope.isRestricted && metaOficina.metaTotal > 0 ? (<div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-white/10 rounded-2xl p-5 shadow-sm"><h2 className="text-sm font-bold text-zinc-900 dark:text-white">Meta da oficina (soma dos {metaOficina.consultores} consultores)</h2><div className="mt-3 grid gap-4 md:grid-cols-3"><MetaProgresso label="Mão de obra" atual={consultorRankings.reduce((s, c) => s + c.maoDeObra, 0)} meta={metaOficina.metaMaoObra} /><MetaProgresso label="Peças" atual={consultorRankings.reduce((s, c) => s + c.mercadorias, 0)} meta={metaOficina.metaPecas} /><MetaProgresso label="Total" atual={consultorRankings.reduce((s, c) => s + c.vendas, 0)} meta={metaOficina.metaTotal} /></div></div>) : null} {/* Ranking por Consultor — gestor/admin todos; consultor só o dele */}
+          {/* Ranking por Consultor — gestor/admin todos; consultor só o dele */}
           {true && (
             <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-white/10 rounded-2xl overflow-hidden">
               <div className="px-5 py-3.5 border-b border-zinc-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
@@ -2479,10 +2609,31 @@ export function RelatorioPage({
                           {idx + 1}º
                         </td>
                         <td className="py-2.5 px-3 font-medium text-zinc-800 dark:text-zinc-100">
-                          <div className="flex min-w-0 items-center gap-2">
-                            <StaffAvatar name={row.nome} roleLabel="Consultor" size="xs" /><MetaProgresso label="Meta MO" atual={row.maoDeObra} meta={metasCfg?.metasPorConsultor?.[row.nome]?.metaMaoObra || 0} /><MetaProgresso label="Meta peças" atual={row.mercadorias} meta={metasCfg?.metasPorConsultor?.[row.nome]?.metaPecas || 0} /><MetaProgresso label="Meta total" atual={row.vendas} meta={metasCfg?.metasPorConsultor?.[row.nome]?.metaTotal || 0} />
-                            <span className="min-w-0 truncate">{row.nome}</span>
-                          </div>
+                          {(() => {
+                            const rowMeta = metasCfg
+                              ? getMetasDoConsultor(metasCfg, row.nome, [], targetMetaMonth)
+                              : null;
+                            const rowMetaMo = Number(rowMeta?.metaMaoObra) || 0;
+                            const rowMetaPecas = Number(rowMeta?.metaPecas) || 0;
+                            const rowMetaTotal = rowMeta
+                              ? (metaTotalConsultor(rowMeta) ?? rowMetaMo + rowMetaPecas)
+                              : 0;
+                            return (
+                              <div className="min-w-[210px] space-y-2">
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <StaffAvatar name={row.nome} roleLabel="Consultor" size="xs" />
+                                  <span className="min-w-0 truncate">{row.nome}</span>
+                                </div>
+                                {(rowMetaMo > 0 || rowMetaPecas > 0 || rowMetaTotal > 0) && (
+                                  <div className="space-y-1.5">
+                                    <MetaProgresso label="Meta MO" atual={row.maoDeObra} meta={rowMetaMo} />
+                                    <MetaProgresso label="Meta peças" atual={row.mercadorias} meta={rowMetaPecas} />
+                                    <MetaProgresso label="Meta total" atual={row.vendas} meta={rowMetaTotal} />
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-zinc-900 dark:text-white">
                           {row.passagens.toLocaleString("pt-BR")}
