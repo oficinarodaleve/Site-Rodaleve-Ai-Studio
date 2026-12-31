@@ -1401,7 +1401,7 @@ export function RelatorioPage({
   const hasHistoricProfitGap =
     rentabilidadePecas.faturamentoPecas > 0 && Math.abs(historicProfitGap) >= 0.01;
 
-  const { consultores: consultorRankings, tecnicos: tecnicoRankings } = useMemo(
+  const scopedImportRows = consultantScope.isRestricted ? (consultantScope.hasLink ? filterRowsByConsultantScope(importState.rows, consultantScope) : []) : importState.rows; const [metasCfg, setMetasCfg] = useState<any>(null); useEffect(() => { let vivo = true; loadComissoesConfig().then((c: any) => { if (vivo) setMetasCfg(c); }).catch(() => {}); return () => { vivo = false; }; }, []); const metaOficina = somaMetasOficina(metasCfg?.metasPorConsultor); const { consultores: consultorRankings, tecnicos: tecnicoRankings } = useMemo(
     () =>
       buildConsultorAndTecnicoRankings({
         performanceConsultor,
