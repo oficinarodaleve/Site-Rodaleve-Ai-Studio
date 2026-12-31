@@ -69,19 +69,21 @@ import {
 } from './units.ts';
 
 /**
- * Formato compacto v2 ajustado para evitar estourar cota/tempo do Firestore (HTTP 504 / 429):
- * - Chunks menores (~180 KB UTF-8 ou 1.200 linhas) para commit rápido e seguro
- * - Batches unitários e sequenciais (1 op por commit, <= 280 KB) com pacing entre lotes
+ * Formato compacto v2 ajustado para evitar deadline-exceeded / travamento no Firestore:
+ * - Chunks pequenos (<= 30 KB UTF-8 e <= 100 linhas) para commit rápido e previsível
+ * - Se qualquer chunk existente/dirty exceder ~40 KB (ou maxChunkRows), ignora fronteiras antigas e reempacota tudo
+ * - Batches unitários e sequenciais (1 op por commit, timeout 25s) com pacing e retry exponencial
  * - Diff por hash de conteúdo (`contentHash`): nunca reescreve chunks idênticos aos já salvos na nuvem
  * - `chunkDateBounds` por chunk: carrega apenas a janela de 6 meses sem baixar todo o histórico desde 2023
  */
 export const CHUNK_FORMAT_VERSION = 2;
-export const MAX_CHUNK_ROWS = 1200;
-export const MAX_CHUNK_BYTES = 180_000;
+export const MAX_CHUNK_ROWS = 100;
+export const MAX_CHUNK_BYTES = 30_000;
+export const REPACK_OVERSIZED_CHUNK_BYTES = 40_000;
 export const MAX_BATCH_OPS = 1;
 export const MAX_BATCH_BYTES = 280_000;
 export const MAX_DOC_SAFE_BYTES = 850_000;
-export const BATCH_TIMEOUT_MS = 90_000;
+export const BATCH_TIMEOUT_MS = 25_000;
 export const READ_TIMEOUT_MS = 20_000;
 export const MAX_BATCH_RETRIES = 10;
 export const INTER_BATCH_PACING_MS = 600;
@@ -387,9 +389,10 @@ export function decodeCompactRowTuple(
 }
 
 /**
- * Empacota linhas em chunks v2 por orçamento de bytes (~450 KB) e máximo de linhas (2.000).
+ * Empacota linhas em chunks v2 por orçamento de bytes (~30 KB) e máximo de linhas (100).
  * Se `existingChunkRowCounts` for informado (atualização parcial incremental), preserva as fronteiras
- * dos chunks existentes para não regravar histórico intocado e só cria novos chunks no final.
+ * dos chunks existentes SOMENTE se todos os chunks existentes/dirty permanecerem <= ~40 KB e <= maxChunkRows;
+ * caso contrário, ignora `existingChunkRowCounts` e reempacota tudo em chunks pequenos.
  */
 export function packRowsIntoCompactChunks(
   rows: ImportedSpreadsheetRow[],
@@ -397,6 +400,7 @@ export function packRowsIntoCompactChunks(
   options?: {
     maxChunkRows?: number;
     maxChunkBytes?: number;
+    maxPreservedChunkBytes?: number;
     maxDocSafeBytes?: number;
     existingChunkRowCounts?: number[] | null;
     changedIndexes?: number[];
@@ -409,9 +413,11 @@ export function packRowsIntoCompactChunks(
 } {
   const maxChunkRows = options?.maxChunkRows ?? MAX_CHUNK_ROWS;
   const maxChunkBytes = options?.maxChunkBytes ?? MAX_CHUNK_BYTES;
+  const maxPreservedChunkBytes =
+    options?.maxPreservedChunkBytes ?? Math.max(REPACK_OVERSIZED_CHUNK_BYTES, maxChunkBytes);
   const maxDocSafeBytes = options?.maxDocSafeBytes ?? MAX_DOC_SAFE_BYTES;
   const colKeys = columns.map((c) => c.key);
-  const colsOverheadBytes = utf8ByteLength(JSON.stringify(colKeys)) + 180;
+  const colsOverheadBytes = utf8ByteLength(JSON.stringify(colKeys)) + 220;
 
   if (rows.length === 0) {
     return { chunks: [], chunkRowCounts: [], chunkHashes: [], dirtyChunkIndexes: [] };
@@ -460,7 +466,7 @@ export function packRowsIntoCompactChunks(
           encodedRows.push(enc);
         }
 
-        // Anexa novas linhas ao último chunk se ainda couberem dentro do orçamento seguro
+        // Anexa novas linhas ao último chunk se ainda couberem dentro do orçamento pequeno
         let effectiveEnd = range.end;
         if (isLastExisting && cursor < rows.length) {
           while (cursor < rows.length) {
@@ -477,7 +483,13 @@ export function packRowsIntoCompactChunks(
           }
         }
 
-        if (bytes > maxDocSafeBytes || encodedRows.length > 3000) {
+        // Qualquer chunk existente/dirty grande (> ~40 KB ou > maxChunkRows) invalida fronteiras antigas e força reempacotamento completo
+        if (
+          bytes > maxPreservedChunkBytes ||
+          encodedRows.length > maxChunkRows ||
+          bytes > maxDocSafeBytes ||
+          encodedRows.length > 3000
+        ) {
           incrementalValid = false;
           break;
         }
@@ -660,8 +672,15 @@ export function hydrateChunkFromFirestore(
   columns: SpreadsheetColumnDef[],
   startFallbackIdx: number
 ): ImportedSpreadsheetRow[] {
-  const rawRows = [...(Array.isArray(chunkData.rows) ? chunkData.rows : []), ...(Array.isArray(chunkData.rows2) ? chunkData.rows2 : []), ...(Array.isArray(chunkData.rows3) ? chunkData.rows3 : []), ...(Array.isArray(chunkData.rows4) ? chunkData.rows4 : []), ...(Array.isArray(chunkData.rows5) ? chunkData.rows5 : []), ...(Array.isArray(chunkData.rows6) ? chunkData.rows6 : []), ...(Array.isArray(chunkData.rows7) ? chunkData.rows7 : []), ...(Array.isArray(chunkData.rows8) ? chunkData.rows8 : [])];
-  if (!Array.isArray(rawRows)) return [];
+  const rowFieldKeys = ['rows', 'rows2', 'rows3', 'rows4', 'rows5', 'rows6', 'rows7', 'rows8'] as const;
+  const rawRows: unknown[] = [];
+  for (const key of rowFieldKeys) {
+    const part = chunkData[key];
+    if (Array.isArray(part) && part.length > 0) {
+      rawRows.push(...part);
+    }
+  }
+  if (rawRows.length === 0) return [];
 
   if (Number(chunkData.v) === 2 && Array.isArray(chunkData.cols)) {
     const colKeys = chunkData.cols.map((c) => String(c));
@@ -947,12 +966,13 @@ async function commitSingleBatchWithRetry(
       const batch = writeBatch(firestore);
       for (const op of batchPlan.ops) {
         if (op.type === 'set' && op.data) {
+          // Substituição integral do documento sem merge: limpa automaticamente campos legados (ex.: rows2..rows8)
           batch.set(op.ref, op.data);
         } else {
           batch.delete(op.ref);
         }
       }
-      const single: any = batchPlan.ops.length === 1 ? batchPlan.ops[0] : null; if (single?.type === 'set' && Array.isArray(single.data?.rows) && single.data.rows.length > 40) { const allRows = single.data.rows; const parts = 8; const per = Math.ceil(allRows.length / parts); for (let p = 0; p < parts; p++) { const slice = allRows.slice(p * per, (p + 1) * per); const b = writeBatch(firestore); if (p === 0) b.set(single.ref, { ...single.data, rows: slice, rows2: [], rows3: [], rows4: [], rows5: [], rows6: [], rows7: [], rows8: [] }); else b.set(single.ref, { [`rows${p + 1}`]: slice }, { merge: true }); await withTimeout(b.commit(), timeoutMs, `${label} parte ${p + 1}/${parts}`); } return; } await withTimeout(batch.commit(), timeoutMs, `${label} (tentativa ${attempt + 1})`);
+      await withTimeout(batch.commit(), timeoutMs, `${label} (tentativa ${attempt + 1})`);
       return;
     } catch (err) {
       lastErr = err;
@@ -1432,6 +1452,7 @@ export async function saveSharedTabImportState(
     changedIndexes?: number[];
     previousChunkCount?: number;
     alreadyConfirmedChunkIndexes?: number[];
+    alreadyConfirmedChunkHashes?: string[];
     lastReport?: ImportReportStats | null;
     forceRewriteAllChunks?: boolean;
     attemptCount?: number;
@@ -1622,6 +1643,26 @@ export async function saveSharedTabImportState(
     });
 
     const newChunkCount = packed.chunks.length;
+
+    // Ao retomar fila após reempacotamento ou atualização de layout, valida confirmações contra os hashes atuais
+    let resumeHashes = options?.alreadyConfirmedChunkHashes;
+    if (confirmedSet.size > 0 && (!resumeHashes || resumeHashes.length === 0)) {
+      const queued = await loadPendingUploadQueue(tabKey, unit).catch(() => null);
+      if (queued && Array.isArray(queued.chunkHashes) && queued.chunkHashes.length > 0) {
+        resumeHashes = queued.chunkHashes;
+      }
+    }
+    for (const idx of Array.from(confirmedSet)) {
+      const chunk = packed.chunks[idx];
+      if (!chunk) {
+        confirmedSet.delete(idx);
+        continue;
+      }
+      if (resumeHashes && resumeHashes.length > 0 && resumeHashes[idx] !== chunk.contentHash) {
+        confirmedSet.delete(idx);
+      }
+    }
+
     const chunkDateBounds: ChunkDateBounds[] = packed.chunks.map((c) =>
       computeChunkDateBounds(state.rows.slice(c.startRowIndex, c.endRowIndex), tabKey)
     );
@@ -1677,7 +1718,7 @@ export async function saveSharedTabImportState(
 
     const ops: Array<
       | { type: 'set'; ref: DocumentReference; data: Record<string, unknown>; chunkIndex: number }
-      | { type: 'delete'; ref: DocumentReference; chunkIndex: number }
+      | { type: 'delete'; ref: DocumentReference; chunkIndex?: number }
     > = [];
 
     // 1. Prepara somente chunks com hash diferente (e ainda não confirmados)
@@ -1718,7 +1759,7 @@ export async function saveSharedTabImportState(
       });
     }
 
-    // 2. Remove chunks excedentes (inclusive sobras de formato legado 100 linhas/chunk)
+    // 2. Remove chunks excedentes (inclusive sobras de layouts antigos com mais chunks)
     if (prevChunkCount && prevChunkCount > newChunkCount) {
       for (let i = newChunkCount; i < prevChunkCount; i += 1) {
         const orphanRef = doc(
@@ -1728,7 +1769,7 @@ export async function saveSharedTabImportState(
           'chunks',
           getChunkDocId(i)
         );
-        ops.push({ type: 'delete', ref: orphanRef, chunkIndex: i });
+        ops.push({ type: 'delete', ref: orphanRef });
       }
     }
 
@@ -1780,26 +1821,30 @@ export async function saveSharedTabImportState(
       ops,
       (doneB, totalB, confirmedBatch) => {
         for (const ci of confirmedBatch.chunkIndexes) {
-          confirmedSet.add(ci);
+          if (ci >= 0 && ci < newChunkCount) {
+            confirmedSet.add(ci);
+          }
         }
         writtenChunksCount = confirmedSet.size;
-        const confirmedList = Array.from(confirmedSet);
+        const confirmedList = Array.from(confirmedSet).sort((a, b) => a - b);
         queueDraft = {
           ...queueDraft,
           confirmedChunkIndexes: confirmedList,
         };
         void savePendingUploadQueue(queueDraft, unit).catch(() => {});
         options?.onChunkBatchConfirmed?.(confirmedList);
-        const pct =
-          totalChunksToSend > 0
-            ? Math.min(94, Math.round((writtenChunksCount / totalChunksToSend) * 92))
-            : Math.min(94, Math.round((doneB / Math.max(1, totalB)) * 92));
+        const totalWork = alreadyDoneChunks + Math.max(1, totalB);
+        const doneWork = alreadyDoneChunks + doneB;
+        const pct = Math.min(94, Math.max(3, Math.round((doneWork / totalWork) * 94)));
         options?.onProgress?.({
           phase: 'uploading',
-          percent: Math.max(3, pct),
-          processed: writtenChunksCount,
-          total: totalChunksToSend,
-          message: `Lote ${doneB}/${totalB} confirmado (${writtenChunksCount}/${totalChunksToSend} chunks)...`,
+          percent: pct,
+          processed: totalChunksToSend > 0 ? Math.min(writtenChunksCount, totalChunksToSend) : doneB,
+          total: totalChunksToSend > 0 ? totalChunksToSend : totalB,
+          message:
+            totalChunksToSend > 0
+              ? `Lote ${doneB}/${totalB} confirmado (${Math.min(writtenChunksCount, totalChunksToSend)}/${totalChunksToSend} chunks)...`
+              : `Limpando lote excedente ${doneB}/${totalB}...`,
         });
       },
       {
@@ -2043,7 +2088,7 @@ export async function saveSharedTabImportState(
       lastError: details.message,
       lastErrorCode: details.code,
       lastHttpStatus: details.httpStatus,
-    }).catch(() => {});
+    }, unit).catch(() => {});
 
     console.error('[sharedSpreadsheetStore] Erro ao gravar Firestore:', {
       ...targetInfo,
@@ -2083,6 +2128,7 @@ export async function resumePendingUploadForTab(
     unit,
     changedIndexes: entry.changedIndexes,
     alreadyConfirmedChunkIndexes: entry.confirmedChunkIndexes,
+    alreadyConfirmedChunkHashes: entry.chunkHashes,
     lastReport: entry.lastReport,
     attemptCount: (entry.attemptCount || 0) + 1,
     skippedGroupHeaders: entry.skippedGroupHeaders,

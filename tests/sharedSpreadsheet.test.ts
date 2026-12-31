@@ -19,6 +19,7 @@ import {
   MAX_CHUNK_ROWS,
   MAX_DOC_SAFE_BYTES,
   READ_TIMEOUT_MS,
+  REPACK_OVERSIZED_CHUNK_BYTES,
   canUserManageImport,
   compactRowForFirestore,
   computeChunkHash,
@@ -145,13 +146,14 @@ test('dataSourcesConfig: persiste e dispara evento local ao salvar configuraçã
   }
 });
 
-test('sharedSpreadsheetStore: chunks compactos v2 (<=1 op, <=280KB), timeout e bloqueio sem Firebase Auth', async () => {
+test('sharedSpreadsheetStore: chunks compactos v2 (<=1 op, <=30KB / <=100 linhas), timeout 25s e bloqueio sem Firebase Auth', async () => {
   assert.equal(CHUNK_FORMAT_VERSION, 2);
-  assert.equal(MAX_CHUNK_ROWS, 1200);
-  assert.equal(MAX_CHUNK_BYTES, 180_000);
+  assert.equal(MAX_CHUNK_ROWS, 100);
+  assert.equal(MAX_CHUNK_BYTES, 30_000);
+  assert.equal(REPACK_OVERSIZED_CHUNK_BYTES, 40_000);
   assert.equal(MAX_BATCH_OPS, 1);
   assert.equal(MAX_BATCH_BYTES, 280_000);
-  assert.ok(BATCH_TIMEOUT_MS >= 15_000 && BATCH_TIMEOUT_MS <= 60_000);
+  assert.equal(BATCH_TIMEOUT_MS, 25_000);
   assert.ok(READ_TIMEOUT_MS >= 10_000 && READ_TIMEOUT_MS <= 30_000);
   assert.equal(isFirebaseAuthConnected(), false);
 
@@ -236,7 +238,7 @@ test('sharedSpreadsheetStore: empacotamento v2 reduz 41.243 linhas para dezenas 
   assert.equal(legacyChunkHydrated.length, 1);
   assert.equal(legacyChunkHydrated[0].cells.numeroOs, '12345');
 
-  // Simulação real de 41.243 linhas do Box -> ~21-35 chunks (jamais 413!)
+  // Simulação real de 41.243 linhas do Box -> chunks <= 35 KB e <= 100 linhas
   const rows41k: ImportedSpreadsheetRow[] = Array.from({ length: 41243 }, (_, idx) => ({
     id: `r${idx}`,
     dedupKey: `dk-${idx}`,
@@ -261,14 +263,16 @@ test('sharedSpreadsheetStore: empacotamento v2 reduz 41.243 linhas para dezenas 
 
   const packed = packRowsIntoCompactChunks(rows41k, boxCols);
   assert.ok(
-    packed.chunks.length >= 30 && packed.chunks.length <= 100,
-    `esperado 30..100 chunks compactos para 41.243 linhas, obtido ${packed.chunks.length}`
+    packed.chunks.length >= 413 && packed.chunks.length <= 800,
+    `esperado 413..800 chunks compactos (<=100 linhas / <=30KB) para 41.243 linhas, obtido ${packed.chunks.length}`
   );
   let totalPackedRows = 0;
   for (const ch of packed.chunks) {
     assert.equal(ch.v, CHUNK_FORMAT_VERSION);
     assert.ok(Array.isArray(ch.cols) && ch.cols.length === colKeys.length);
     assert.ok(ch.rows.every((item) => typeof item === 'string'), 'Firestore exige string[] plano sem arrays aninhados');
+    assert.ok(ch.rowCount <= MAX_CHUNK_ROWS, `chunk excedeu MAX_CHUNK_ROWS: ${ch.rowCount}`);
+    assert.ok(ch.estimatedBytes <= 35_000, `chunk excedeu ~35 KB: ${ch.estimatedBytes}`);
     assert.ok(ch.estimatedBytes <= MAX_DOC_SAFE_BYTES, `chunk excedeu limite seguro: ${ch.estimatedBytes}`);
     totalPackedRows += ch.rowCount;
   }
@@ -649,8 +653,8 @@ test('Seguradoras parser agrupado: reconhece Situação abreviada/mesclada, excl
 });
 
 test('Escala 50k: dirty chunks incremental com limite configurável', () => {
-  const dirty = computeDirtyChunkIndexes(50000, MAX_CHUNK_ROWS, [0, 1199, 1200, 49999], 42);
-  assert.deepEqual(dirty, [0, 1, 41]);
+  const dirty = computeDirtyChunkIndexes(50000, MAX_CHUNK_ROWS, [0, 99, 100, 49999], 500);
+  assert.deepEqual(dirty, [0, 1, 499]);
 });
 
 test('SEO & robots.txt: garante Disallow para /gestor, /login, /box, /relatorio, /seguradoras e /api', () => {
@@ -866,3 +870,122 @@ test('Escala real BOX (50.668 linhas) e Relatórios (49.791 linhas): resumo de O
   assert.equal(relSummary.totalRows, 49791);
   assert.equal(relSummary.distinctOsCount, 37576);
 });
+
+test('Reempacotamento de fronteiras antigas grandes (~180KB/441 linhas) para chunks <=35KB e leitura/limpeza rows..rows8', () => {
+  const relCols = getColumnsForTab('relatorio');
+  const colKeys = relCols.map((c) => c.key);
+
+  const rows1766: ImportedSpreadsheetRow[] = Array.from({ length: 1766 }, (_, i) => ({
+    id: `dec-${i}`,
+    dedupKey: `dk-dec-${i}`,
+    cells: {
+      emissao: '2026-12-10 08:30',
+      situacaoApontamento: 'FECHADA',
+      dataConclusao: '2026-12-12',
+      dataEntrega: '2026-12-12',
+      numeroOs: String(50000 + i),
+      tipoOs: 'REVISAO',
+      pessoa: `CLIENTE DEZEMBRO ${i}`,
+      modelo: 'CG 160 TITAN',
+      placa: `RDV${1000 + (i % 9000)}`,
+      consultor: 'ANA CAROLINE',
+      solicitacaoCliente: 'REVISAO PERIODICA COMPLETA COM TROCA DE OLEO E FILTRO',
+      tecnico: 'JOAO SILVA',
+      tmoServico: '1,5',
+      valorServico: 180,
+      valorMercadoria: 220,
+      valorTotal: 400,
+    },
+  }));
+
+  // 1) Empacotamento limpo de 1.766 linhas deve gerar somente chunks <= 35 KB e <= 100 linhas
+  const freshPack = packRowsIntoCompactChunks(rows1766, relCols);
+  assert.ok(freshPack.chunks.length >= 18, `esperado >= 18 chunks para 1.766 linhas, obtido ${freshPack.chunks.length}`);
+  for (const ch of freshPack.chunks) {
+    assert.ok(ch.rowCount <= MAX_CHUNK_ROWS, `rowCount ${ch.rowCount} excedeu ${MAX_CHUNK_ROWS}`);
+    assert.ok(ch.estimatedBytes <= 35_000, `chunk ${ch.chunkIndex} excedeu 35 KB: ${ch.estimatedBytes}`);
+    const serializedPayloadBytes = estimateJsonBytes({
+      tabKey: 'relatorio',
+      unit: 'vitoria-conquista',
+      v: ch.v,
+      chunkIndex: ch.chunkIndex,
+      cols: ch.cols,
+      rows: ch.rows,
+      rowCount: ch.rowCount,
+      contentHash: ch.contentHash,
+      updatedAt: new Date().toISOString(),
+    });
+    assert.ok(serializedPayloadBytes <= 35_000, `payload serializado excedeu 35 KB: ${serializedPayloadBytes}`);
+  }
+
+  // 2) Simula fronteiras antigas gigantes [441, 441, 441, 443] mesmo com 1 linha dirty no fim -> DEVE ignorar existingChunkRowCounts e reempacotar tudo!
+  const repacked = packRowsIntoCompactChunks(rows1766, relCols, {
+    existingChunkRowCounts: [441, 441, 441, 443],
+    changedIndexes: [1765],
+  });
+  assert.equal(repacked.chunks.length, freshPack.chunks.length);
+  assert.deepEqual(repacked.chunkRowCounts, freshPack.chunkRowCounts);
+  assert.equal(repacked.dirtyChunkIndexes.length, freshPack.chunks.length);
+  for (const ch of repacked.chunks) {
+    assert.ok(ch.estimatedBytes <= 35_000, `chunk reempacotado ${ch.chunkIndex} excedeu 35 KB: ${ch.estimatedBytes}`);
+    assert.ok(ch.rowCount <= MAX_CHUNK_ROWS);
+  }
+
+  // 3) Se um chunk existente dentro de <=100 linhas crescer > 40KB em edição, também deve forçar reempacotamento
+  const smallRows = rows1766.slice(0, 120).map((r) => ({ ...r, cells: { ...r.cells } }));
+  const initialSmallPack = packRowsIntoCompactChunks(smallRows, relCols);
+  const inflatedRows = smallRows.map((r, idx) =>
+    idx < 25
+      ? {
+          ...r,
+          cells: {
+            ...r.cells,
+            solicitacaoCliente: 'SOLICITACAO MUITO LONGA '.repeat(90),
+          },
+        }
+      : r
+  );
+  const repackedAfterInflation = packRowsIntoCompactChunks(inflatedRows, relCols, {
+    existingChunkRowCounts: initialSmallPack.chunkRowCounts,
+    changedIndexes: [0],
+  });
+  assert.ok(
+    repackedAfterInflation.chunks.length > initialSmallPack.chunks.length,
+    'chunk que ultrapassa 40 KB deve forçar reempacotamento em mais chunks'
+  );
+  assert.equal(
+    repackedAfterInflation.dirtyChunkIndexes.length,
+    repackedAfterInflation.chunks.length
+  );
+
+  // 4) Leitor mantém compatibilidade completa com rows..rows8 legado
+  const tuples = rows1766.slice(0, 16).map((r) => encodeCompactRowTuple(r, colKeys));
+  const legacyMultiPartChunk: Record<string, unknown> = {
+    v: 2,
+    cols: colKeys,
+    rows: tuples.slice(0, 2),
+    rows2: tuples.slice(2, 4),
+    rows3: tuples.slice(4, 6),
+    rows4: tuples.slice(6, 8),
+    rows5: tuples.slice(8, 10),
+    rows6: tuples.slice(10, 12),
+    rows7: tuples.slice(12, 14),
+    rows8: tuples.slice(14, 16),
+  };
+  const hydratedMulti = hydrateChunkFromFirestore(legacyMultiPartChunk, 'relatorio', relCols, 0);
+  assert.equal(hydratedMulti.length, 16);
+  assert.equal(hydratedMulti[0].cells.numeroOs, '50000');
+  assert.equal(hydratedMulti[15].cells.numeroOs, '50015');
+
+  // 5) Contrato de gravação: sem split rows2..rows8, usando set() integral que limpa campos antigos e commit de metadados só após chunks
+  const storeSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/utils/sharedSpreadsheetStore.ts'),
+    'utf8'
+  );
+  assert.doesNotMatch(storeSrc, /merge:\s*true/);
+  assert.doesNotMatch(storeSrc, /rows2:\s*\[\]/);
+  const metaCommitIdx = storeSrc.indexOf('metaBatch.set(metaRef, metaPayload);');
+  const batchesCallIdx = storeSrc.indexOf('await commitFirestoreOpsInBatches(');
+  assert.ok(batchesCallIdx > 0 && metaCommitIdx > batchesCallIdx);
+});
+
