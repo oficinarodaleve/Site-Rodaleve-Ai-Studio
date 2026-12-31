@@ -757,7 +757,7 @@ export function ReuniaoSection({
         comparison={yoyComparison}
         unitLabel={unitLabel}
         variant="reuniao" hideConsultantTable
-        subtitle="Comparativo dos 4 consultores padrão (Total = Peças + M.O.) por data de conclusão/fechamento/faturamento."
+        subtitle="Comparativo geral da oficina (faturamento, passagens, ticket, peças e mão de obra) por data de conclusão/fechamento/faturamento."
       />
 
       <div className="grid gap-5 xl:grid-cols-2">
