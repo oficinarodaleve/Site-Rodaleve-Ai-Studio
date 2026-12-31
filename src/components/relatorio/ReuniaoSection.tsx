@@ -463,10 +463,10 @@ export function ReuniaoSection({
         currentMonth: mes,
         previousMonth: mesAnterior,
         coveredRanges,
-        totalMode: 'pecasPlusMo',
+        totalMode: 'valorTotal',
         consultantAllowMatcher: (rawName) => {
           const matched = resolvePrimaryConsultant(rawName);
-          return matched ? { key: matched.key, label: matched.label } : null;
+          return matched ? { key: matched.key, label: matched.label } : { key: 'geral', label: 'Oficina (geral)' };
         },
       }),
     [osRows, mes, mesAnterior, coveredRanges]
@@ -756,7 +756,7 @@ export function ReuniaoSection({
       <YoYComparisonCard
         comparison={yoyComparison}
         unitLabel={unitLabel}
-        variant="reuniao"
+        variant="reuniao" hideConsultantTable
         subtitle="Comparativo dos 4 consultores padrão (Total = Peças + M.O.) por data de conclusão/fechamento/faturamento."
       />
 
