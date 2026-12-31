@@ -11,7 +11,7 @@ import { parseBrazilianNumber } from '../../utils/localSpreadsheetImport';
 import { getVendaReferenciaDate } from '../../utils/vendaDate';
 import type { ImportCoverageRange } from '../../utils/importCoverage';
 import { computeYoYComparison, getPreviousYearMonth } from '../../utils/relatorioYoY';
-import { YoYComparisonCard } from './YoYComparisonCard';
+import { YoYComparisonCard } from './YoYComparisonCard'; import { MetaProgresso, somaMetasOficina } from './MetaProgresso';
 import {
   buildCanonicalTecnicos,
   calcularReuniaoBonificacoes,
@@ -152,7 +152,7 @@ export function resolveReuniaoMetasMes(
 const pct = (a: number, b: number) =>
   b > 0
     ? `${a >= b ? '+' : ''}${(((a - b) / b) * 100).toFixed(1).replace('.', ',')}%`
-    : 'sem base no ano anterior';
+    : 'sem base no mês anterior';
 
 const cell = (r: AnyRow, keys: string[]) => {
   const src = r.cells || r;
