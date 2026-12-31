@@ -1505,7 +1505,7 @@ export function RelatorioPage({
       grid,
       timed,
       bands,
-      max: Math.max(1, ...grid.flat()),
+      max: Math.max(1, ...grid.flat()), semHoraCount,
     };
   }, [importState.rows, filters.dataInicial, filters.dataFinal]);
 
@@ -2371,7 +2371,7 @@ export function RelatorioPage({
                   Mapa de calor de passagens (dia × hora)
                 </h2>
                 <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-                  Baseado apenas em horários reais de emissão/abertura presentes na planilha importada.
+                  Data/hora de emissão, faixas de 1h (07–08h a 18–19h).{passagensHeatmap.semHoraCount > 0 ? ` Atenção: ${passagensHeatmap.semHoraCount} O.S. sem hora de emissão no CSV/planilha excluídas do mapa (hora não inventada).` : ''}
                 </p>
               </div>
               <span className="text-xs font-semibold tabular-nums text-zinc-500 dark:text-zinc-400">
@@ -2415,7 +2415,7 @@ export function RelatorioPage({
 
         {/* Rankings de Consultor e Técnico (antes de Top Produtos) */}
         <section className="space-y-5">
-          {/* Ranking por Consultor — exclusivo Gestor e Administrador */}
+          {!consultantScope.isRestricted && metaOficina.metaTotal > 0 ? (<div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-white/10 rounded-2xl p-5 shadow-sm"><h2 className="text-sm font-bold text-zinc-900 dark:text-white">Meta da oficina (soma dos {metaOficina.consultores} consultores)</h2><div className="mt-3 grid gap-4 md:grid-cols-3"><MetaProgresso label="Mão de obra" atual={consultorRankings.reduce((s, c) => s + c.maoObra, 0)} meta={metaOficina.metaMaoObra} /><MetaProgresso label="Peças" atual={consultorRankings.reduce((s, c) => s + c.pecas, 0)} meta={metaOficina.metaPecas} /><MetaProgresso label="Total" atual={consultorRankings.reduce((s, c) => s + c.vendas, 0)} meta={metaOficina.metaTotal} /></div></div>) : null} {/* Ranking por Consultor — gestor/admin todos; consultor só o dele */}
           {!consultantScope.isRestricted && (
             <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-white/10 rounded-2xl overflow-hidden">
               <div className="px-5 py-3.5 border-b border-zinc-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
