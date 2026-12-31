@@ -11,7 +11,7 @@ import { parseBrazilianNumber } from '../../utils/localSpreadsheetImport';
 import { getVendaReferenciaDate } from '../../utils/vendaDate';
 import type { ImportCoverageRange } from '../../utils/importCoverage';
 import { computeYoYComparison, getPreviousYearMonth } from '../../utils/relatorioYoY';
-import { YoYComparisonCard } from './YoYComparisonCard'; import { MetaProgresso, somaMetasOficina } from './MetaProgresso';
+import { YoYComparisonCard } from './YoYComparisonCard'; import { somaMetasOficina } from './MetaProgresso';
 import {
   buildCanonicalTecnicos,
   calcularReuniaoBonificacoes,
@@ -552,7 +552,7 @@ export function ReuniaoSection({
     return buildCanonicalTecnicos([], rawNames).filter(
       (t) =>
         !norm(t.label).includes('SEM TECNICO') &&
-        !isPersonExcluded({ key: t.key, aliases: t.aliases }, cfgSafe.tecnicosExcluidos)
+        !isPersonExcluded({ key: t.key, aliases: t.aliases }, cfgSafe.tecnicosExcluidos) && !/(^|\s)(ruan|emerson|nata|oscar)(\s|$)/.test(String(t.key || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase())
     );
   }, [
     metasMesAtual.metasPorTecnico,
