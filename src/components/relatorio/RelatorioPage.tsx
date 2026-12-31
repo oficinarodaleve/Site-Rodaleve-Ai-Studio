@@ -1485,8 +1485,8 @@ export function RelatorioPage({
       [16, 17, "16–17h"], [17, 18, "17–18h"], [18, 19, "18–19h"],
     ];
     const grid = Array.from({ length: 7 }, () => bands.map(() => 0));
-    let timed = 0;
-    const rows = importState.rows || [];
+    let timed = 0; let semHoraCount = 0;
+    const rows = scopedImportRows || [];
     for (const row of rows as unknown as Array<Record<string, unknown>>) {
       const dt = getVendaEmissaoDateTime(row); if (!dt) { const emissaoIso = getVendaEmissaoDate(row); if (emissaoIso && emissaoIso >= from && emissaoIso <= to) semHoraCount += 1; continue; }
       if (!dt) continue;
