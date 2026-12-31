@@ -1429,7 +1429,7 @@ export function RelatorioPage({
         (acc, row) => ({
           passagens: acc.passagens + row.passagens,
           vendas: acc.vendas + row.vendas,
-          maoDeObra: acc.maoDeObra + row.maoDeObra,
+          servico: (acc.servico || 0) + (row.servico || 0), revisao: (acc.revisao || 0) + (row.revisao || 0), maoDeObra: acc.maoDeObra + row.maoDeObra,
           mercadorias: acc.mercadorias + row.mercadorias,
           staff: acc.staff + row.staff,
           pneus: acc.pneus + row.pneus,
@@ -1456,7 +1456,7 @@ export function RelatorioPage({
         (acc, row) => ({
           passagens: acc.passagens + row.passagens,
           vendas: acc.vendas + row.vendas,
-          maoDeObra: acc.maoDeObra + row.maoDeObra,
+          servico: (acc.servico || 0) + (row.servico || 0), revisao: (acc.revisao || 0) + (row.revisao || 0), maoDeObra: acc.maoDeObra + row.maoDeObra,
           mercadorias: acc.mercadorias + row.mercadorias,
           staff: acc.staff + row.staff,
           pneus: acc.pneus + row.pneus,
@@ -2363,7 +2363,7 @@ export function RelatorioPage({
           />
         </section>
 
-        {passagensHeatmap.timed > 0 && (
+        {(passagensHeatmap.timed > 0 || passagensHeatmap.semHoraCount > 0) && (
           <section className="rounded-2xl border border-zinc-200 bg-white p-5 dark:border-white/10 dark:bg-zinc-900">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div>
@@ -2473,7 +2473,7 @@ export function RelatorioPage({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-100 dark:divide-white/5 text-xs">
-                    {consultorRankings.some((r) => !isDefaultConsultantName(r.nome)) ? (<tr><td colSpan={10} className="px-4 py-2"><button type="button" onClick={() => setShowAllConsultantsRanking((v) => !v)} className="rounded-full border border-red-600/40 px-3 py-1 text-xs font-semibold text-red-700 dark:text-red-300">{showAllConsultantsRanking ? "Mostrar só os 4 consultores padrão" : "Mostrar todos os consultores"}</button></td></tr>) : null}{(showAllConsultantsRanking ? consultorRankings : consultorRankings.filter((r) => isDefaultConsultantName(r.nome))).map((row, idx) => (
+                    {consultorRankings.some((r) => !isDefaultConsultantName(r.nome)) ? (<tr><td colSpan={12} className="px-4 py-2"><button type="button" onClick={() => setShowAllConsultantsRanking((v) => !v)} className="rounded-full border border-red-600/40 px-3 py-1 text-xs font-semibold text-red-700 dark:text-red-300">{showAllConsultantsRanking ? "Mostrar só os 4 consultores padrão" : "Mostrar todos os consultores"}</button></td></tr>) : null}{(showAllConsultantsRanking ? consultorRankings : consultorRankings.filter((r) => isDefaultConsultantName(r.nome))).map((row, idx) => (
                       <tr key={row.nome} className="hover:bg-zinc-50/80 dark:hover:bg-zinc-800/40 transition-colors">
                         <td className="py-2.5 px-3 text-center tabular-nums font-bold text-zinc-500 dark:text-zinc-400">
                           {idx + 1}º
@@ -2512,7 +2512,7 @@ export function RelatorioPage({
                     ))}
                     {consultorRankings.length === 0 && (
                       <tr>
-                        <td colSpan={10} className="py-8 text-center text-zinc-400 dark:text-zinc-500 text-xs">
+                        <td colSpan={12} className="py-8 text-center text-zinc-400 dark:text-zinc-500 text-xs">
                           {!importHydrated && dataSource === "import"
                             ? "Carregando dados importados localmente..."
                             : dataSource === "import" && importState.rows.length === 0
@@ -2533,7 +2533,7 @@ export function RelatorioPage({
                           {consultorTableTotals.passagens.toLocaleString("pt-BR")}
                         </td>
                         <td className="py-2.5 px-3 text-right tabular-nums">
-                          {formatCurrencyBRL(consultorTableTotals.maoDeObra)}
+                          {formatCurrencyBRL(consultorTableTotals.servico || 0)}</td><td className="py-2.5 px-3 text-right">{formatCurrencyBRL(consultorTableTotals.revisao || 0)}</td><td className="py-2.5 px-3 text-right">{formatCurrencyBRL(consultorTableTotals.maoDeObra)}
                         </td>
                         <td className="py-2.5 px-3 text-right tabular-nums">
                           {formatCurrencyBRL(consultorTableTotals.mercadorias)}
@@ -2657,7 +2657,7 @@ export function RelatorioPage({
                   ))}
                   {tecnicoRankings.length === 0 && (
                     <tr>
-                      <td colSpan={10} className="py-8 text-center text-zinc-400 dark:text-zinc-500 text-xs">
+                      <td colSpan={12} className="py-8 text-center text-zinc-400 dark:text-zinc-500 text-xs">
                         {!importHydrated && dataSource === "import"
                           ? "Carregando dados importados localmente..."
                           : dataSource === "import" && importState.rows.length === 0
@@ -2678,7 +2678,7 @@ export function RelatorioPage({
                         {tecnicoTableTotals.passagens.toLocaleString("pt-BR")}
                       </td>
                       <td className="py-2.5 px-3 text-right tabular-nums">
-                        {formatCurrencyBRL(tecnicoTableTotals.maoDeObra)}
+                        {formatCurrencyBRL(tecnicoTableTotals.servico || 0)}</td><td className="py-2.5 px-3 text-right">{formatCurrencyBRL(tecnicoTableTotals.revisao || 0)}</td><td className="py-2.5 px-3 text-right">{formatCurrencyBRL(tecnicoTableTotals.maoDeObra)}
                       </td>
                       <td className="py-2.5 px-3 text-right tabular-nums">
                         {formatCurrencyBRL(tecnicoTableTotals.mercadorias)}
