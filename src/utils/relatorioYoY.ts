@@ -109,9 +109,9 @@ function isValidMonthKey(mes: string | undefined | null): mes is string {
 
 export function getPreviousYearMonth(mes: string): string {
   if (!isValidMonthKey(mes)) return '';
-  const year = Number(mes.slice(0, 4));
-  const month = mes.slice(5, 7);
-  return `${year - 1}-${month}`;
+  const year = Number(mes.slice(0, 4)); const monthNum = Number(mes.slice(5, 7));
+  const prev = new Date(Date.UTC(year, monthNum - 2, 1)); const month = String(prev.getUTCMonth() + 1).padStart(2, '0');
+  return `${prev.getUTCFullYear()}-${month}`;
 }
 
 export function formatMonthLabelPtBR(mes: string): string {
@@ -128,7 +128,7 @@ function formatDateBR(iso: string): string {
 }
 
 function getMonthBounds(mes: string): { start: string; end: string; daysInMonth: number } {
-  const year = Number(mes.slice(0, 4));
+  const year = Number(mes.slice(0, 4)); const monthNum = Number(mes.slice(5, 7));
   const month = Number(mes.slice(5, 7));
   const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
   return {
@@ -160,8 +160,8 @@ function isDateCoveredByRanges(iso: string, ranges?: ImportCoverageRange[] | nul
 }
 
 /**
- * Seleciona o par de meses (atual vs mesmo mês do ano anterior) a partir dos filtros ativos.
- * Quando o período é um dezembro (ex.: 2026-12), compara automaticamente com dezembro do ano anterior (2025-12).
+ * Seleciona o par de meses (atual vs mesmo mês do mês anterior) a partir dos filtros ativos.
+ * Quando o período é um dezembro (ex.: 2026-12), compara automaticamente com dezembro do mês anterior (2025-12).
  * Quando filters.mes === 'ALL', escolhe o dezembro mais recente com dados (ou mês mais recente com dados).
  */
 export function deriveYoYComparisonMonths(
@@ -404,10 +404,10 @@ interface MonthBucket {
   pecas: number;
   maoObra: number;
   osSet: Set<string>;
-  assignedConsultorByOs: Map<string, string>;
+  passagens: number; assignedConsultorByOs: Map<string, string>;
   consultores: Map<
     string,
-    { label: string; total: number; pecas: number; maoObra: number; osSet: Set<string> }
+    { label: string; total: number; pecas: number; maoObra: number; passagens: number; osSet: Set<string> }
   >;
 }
 
@@ -417,13 +417,13 @@ function createMonthBucket(): MonthBucket {
     pecas: 0,
     maoObra: 0,
     osSet: new Set<string>(),
-    assignedConsultorByOs: new Map<string, string>(),
+    passagens: 0, assignedConsultorByOs: new Map<string, string>(),
     consultores: new Map(),
   };
 }
 
 function finalizeBucketTotals(bucket: MonthBucket): YoYMetricsTotals {
-  const passagens = bucket.osSet.size;
+  const passagens = bucket.passagens > 0 ? bucket.passagens : bucket.osSet.size;
   const total = round2(bucket.total);
   return {
     total,
@@ -435,11 +435,11 @@ function finalizeBucketTotals(bucket: MonthBucket): YoYMetricsTotals {
 }
 
 /**
- * Compara o mês selecionado vs o mesmo mês do ano anterior (ex.: Dezembro/2026 x Dezembro/2025),
+ * Compara o mês selecionado vs o mesmo mês do mês anterior (ex.: Dezembro/2026 x Dezembro/2025),
  * usando SEMPRE a data de conclusão/fechamento/faturamento (getVendaReferenciaDate).
  * Passagens contam O.S. distintas uma única vez por mês/consultor; valores somam cada linha uma vez.
  */
-export function computeYoYComparison(
+export const getPreviousMonth = getPreviousYearMonth; export function computeYoYComparison(
   rows: Array<Record<string, any>>,
   options: YoYComparisonOptions
 ): YoYComparisonResult {
@@ -501,17 +501,17 @@ export function computeYoYComparison(
     const osKey = extractOsKey(row, i);
     const money = extractMoneyParts(row, totalMode);
 
-    bucket.total += money.total;
+    bucket.total += money.total; bucket.passagens += Number(row?.cells?.qtdePassagem ?? row?.qtdePassagem ?? row?.cells?.Qtde_aaa_Passagem ?? row?.Qtde_aaa_Passagem ?? 0) || 0;
     bucket.pecas += money.pecas;
     bucket.maoObra += money.maoObra;
     bucket.osSet.add(osKey);
 
     let cEntry = bucket.consultores.get(consKey);
     if (!cEntry) {
-      cEntry = { label: consLabel, total: 0, pecas: 0, maoObra: 0, osSet: new Set<string>() };
+      cEntry = { label: consLabel, total: 0, pecas: 0, maoObra: 0, passagens: 0, osSet: new Set<string>() };
       bucket.consultores.set(consKey, cEntry);
     }
-    cEntry.total += money.total;
+    cEntry.total += money.total; cEntry.passagens += Number(row?.cells?.qtdePassagem ?? row?.qtdePassagem ?? row?.cells?.Qtde_aaa_Passagem ?? row?.Qtde_aaa_Passagem ?? 0) || 0;
     cEntry.pecas += money.pecas;
     cEntry.maoObra += money.maoObra;
     if (!bucket.assignedConsultorByOs.has(osKey)) {
