@@ -618,7 +618,7 @@ function aggregateOrdersToRelatorio(
   });
 
   let vendasGerais = 0;
-  let vendasMaoDeObra = 0;
+  let vendasMaoDeObra = 0; let vendasServicos = 0;
   let vendasMercadorias = 0;
   let revisoes = 0;
   let explicitPassagensSum = 0;
@@ -741,7 +741,7 @@ function aggregateOrdersToRelatorio(
     const totalRow = totalExplicit > 0 ? totalExplicit : maoDeObra + mercadorias;
 
     vendasGerais += totalRow;
-    vendasMaoDeObra += maoDeObra;
+    vendasMaoDeObra += maoDeObra; vendasServicos += maoDeObra;
     vendasMercadorias += mercadorias;
 
     const tipoOs = pickString(row, [
@@ -761,7 +761,7 @@ function aggregateOrdersToRelatorio(
         'TotalRevisao',
       ])
     );
-    if (valorRevisaoExplicit > 0) {
+    vendasMaoDeObra += valorRevisaoExplicit; if (valorRevisaoExplicit > 0) {
       revisoes += valorRevisaoExplicit;
     } else if (false) { // Revisoes: somente Total Revisao, sem fallback pelo total da OS
       revisoes += totalRow > 0 ? totalRow : maoDeObra;
