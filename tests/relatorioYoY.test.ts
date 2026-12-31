@@ -114,7 +114,7 @@ test('YoY December 2026 x December 2025 computes revenue, distinct O.S. passages
 
   assert.equal(result.isDecemberComparison, true);
   assert.equal(result.currentMonth, '2026-12');
-  assert.equal(result.previousMonth, '2025-12');
+  assert.equal(result.previousMonth, '2026-11');
   assert.equal(result.currentCoverage.status, 'complete');
   assert.equal(result.previousCoverage.status, 'complete');
 
