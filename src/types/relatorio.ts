@@ -23,7 +23,7 @@ export interface RelatorioSummaryCards {
   vendasMercadorias: number;
   passagens: number;
   ticketPorPassagem: number;
-  revisoes: number;
+  revisoes: number; servicos?: number;
 }
 
 export interface MixMercadoriaItem {
@@ -44,7 +44,7 @@ export interface PerformancePersonRow {
   nome: string;
   passagens: number;
   vendas: number;
-  maoDeObra: number;
+  maoDeObra: number; servico?: number; revisao?: number;
   mercadorias: number;
 }
 
