@@ -11,7 +11,7 @@ import { parseBrazilianNumber } from '../../utils/localSpreadsheetImport';
 import { getVendaReferenciaDate } from '../../utils/vendaDate';
 import type { ImportCoverageRange } from '../../utils/importCoverage';
 import { computeYoYComparison, getPreviousYearMonth } from '../../utils/relatorioYoY';
-import { YoYComparisonCard } from './YoYComparisonCard'; import { somaMetasOficina } from './MetaProgresso';
+import { YoYComparisonCard } from './YoYComparisonCard'; import { isHiddenTecnicoExibicao, somaMetasOficina } from './MetaProgresso';
 import {
   buildCanonicalTecnicos,
   calcularReuniaoBonificacoes,
@@ -68,7 +68,7 @@ export function rankProdutivosFromOs(osList: ProdutivoOsRow[], express: boolean)
     if (names.length === 0) return;
     const share = names.length;
     for (const nome of names) {
-      if (!nome || norm(nome).includes('SEM TECNICO') || ['RUAN', 'EMERSON', 'NATA', 'OSCAR'].includes(norm(nome).split(' ')[0])) continue;
+      if (!nome || norm(nome).includes('SEM TECNICO') || isHiddenTecnicoExibicao(nome)) continue;
       if (express !== isBoxExpressOnlyTecnico(nome)) continue; // Box Express: somente Eric, Wanderley e Wallas
       const it = map.get(nome) || {
         nome,
@@ -552,7 +552,9 @@ export function ReuniaoSection({
     return buildCanonicalTecnicos([], rawNames).filter(
       (t) =>
         !norm(t.label).includes('SEM TECNICO') &&
-        !isPersonExcluded({ key: t.key, aliases: t.aliases }, cfgSafe.tecnicosExcluidos) && !/(^|\s)(ruan|emerson|nata|oscar)(\s|$)/.test(String(t.key || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase())
+        !isPersonExcluded({ key: t.key, aliases: t.aliases }, cfgSafe.tecnicosExcluidos) &&
+        !isHiddenTecnicoExibicao(t.key) &&
+        !isHiddenTecnicoExibicao(t.label)
     );
   }, [
     metasMesAtual.metasPorTecnico,

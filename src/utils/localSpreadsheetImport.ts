@@ -851,6 +851,12 @@ function isValidYmd(year: number, month: number, day: number): boolean {
   );
 }
 
+function isRealSpreadsheetTime(hh: number, mm: number, ss = 0): boolean {
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59) return false;
+  if (ss === 0 && ((hh === 0 && mm === 0) || (hh === 12 && mm === 0))) return false;
+  return true;
+}
+
 function excelSerialToIso(serial: number): string | null {
   if (!Number.isFinite(serial) || serial < 1 || serial > 100000) return null;
   // Excel epoch: 1899-12-30 (considerando o bug de 1900 do Lotus 1-2-3)
@@ -868,7 +874,8 @@ function excelSerialToIso(serial: number): string | null {
   if (totalSeconds > 0) {
     const hh = dateObj.getUTCHours();
     const mm = dateObj.getUTCMinutes();
-    if (hh > 0 || mm > 0) {
+    const ss = dateObj.getUTCSeconds();
+    if (isRealSpreadsheetTime(hh, mm, ss)) {
       return `${base} ${pad2(hh)}:${pad2(mm)}`;
     }
   }
@@ -877,7 +884,7 @@ function excelSerialToIso(serial: number): string | null {
 
 /**
  * Normaliza datas vindas do Excel (serial/Date), formato brasileiro (dd/mm/aaaa [hh:mm]) ou ISO.
- * Retorna string canônica `YYYY-MM-DD` (ou `YYYY-MM-DD HH:mm` quando houver hora).
+ * Retorna string canônica `YYYY-MM-DD` (ou `YYYY-MM-DD HH:mm` quando houver hora real; nunca inventa 12:00).
  */
 export function normalizeSpreadsheetDate(raw: unknown): string {
   if (raw === null || raw === undefined) return '';
@@ -889,7 +896,8 @@ export function normalizeSpreadsheetDate(raw: unknown): string {
     const base = `${y}-${pad2(m)}-${pad2(d)}`;
     const hh = raw.getHours();
     const mm = raw.getMinutes();
-    return hh > 0 || mm > 0 ? `${base} ${pad2(hh)}:${pad2(mm)}` : base;
+    const ss = raw.getSeconds();
+    return isRealSpreadsheetTime(hh, mm, ss) ? `${base} ${pad2(hh)}:${pad2(mm)}` : base;
   }
 
   if (typeof raw === 'number') {
@@ -899,7 +907,7 @@ export function normalizeSpreadsheetDate(raw: unknown): string {
   const trimmed = String(raw).trim();
   if (!trimmed) return '';
 
-  // Serial numérico em string dentro de célula (ex.: "45678" ou "45678.5")
+  // Serial numérico em string dentro de célula (ex.: "45678" ou "45678.31667")
   if (/^\d{5}(?:[.,]\d+)?$/.test(trimmed)) {
     const serialNum = Number(trimmed.replace(',', '.'));
     const converted = excelSerialToIso(serialNum);
@@ -920,7 +928,8 @@ export function normalizeSpreadsheetDate(raw: unknown): string {
       if (brMatch[4] !== undefined && brMatch[5] !== undefined) {
         const hh = Number(brMatch[4]);
         const mm = Number(brMatch[5]);
-        if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59 && (hh > 0 || mm > 0)) {
+        const ss = brMatch[6] !== undefined ? Number(brMatch[6]) : 0;
+        if (isRealSpreadsheetTime(hh, mm, ss)) {
           return `${base} ${pad2(hh)}:${pad2(mm)}`;
         }
       }
@@ -928,9 +937,9 @@ export function normalizeSpreadsheetDate(raw: unknown): string {
     }
   }
 
-  // Formato ISO: yyyy-mm-dd[T hh:mm[:ss]]
+  // Formato ISO: yyyy-mm-dd[T hh:mm[:ss][.ms][Z|±HH:mm]]
   const isoMatch = trimmed.match(
-    /^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2})(?::\d{2})?(?:\.\d+)?Z?)?$/
+    /^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?$/
   );
   if (isoMatch) {
     const year = Number(isoMatch[1]);
@@ -941,7 +950,8 @@ export function normalizeSpreadsheetDate(raw: unknown): string {
       if (isoMatch[4] !== undefined && isoMatch[5] !== undefined) {
         const hh = Number(isoMatch[4]);
         const mm = Number(isoMatch[5]);
-        if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59 && (hh > 0 || mm > 0)) {
+        const ss = isoMatch[6] !== undefined ? Number(isoMatch[6]) : 0;
+        if (isRealSpreadsheetTime(hh, mm, ss)) {
           return `${base} ${pad2(hh)}:${pad2(mm)}`;
         }
       }

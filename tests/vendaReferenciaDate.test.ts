@@ -225,7 +225,7 @@ test('O.S. emitida em 15/11/2026 e concluída em 03/12/2026 entra em Dezembro e 
   const comissoesSrc = fs.readFileSync(path.resolve('src/components/relatorio/ComissoesBonificacoesSection.tsx'), 'utf8');
   const serverRelSrc = fs.readFileSync(path.resolve('src/server/relatorio.ts'), 'utf8');
 
-  assert.match(relPageSrc, /getVendaReferenciaDateTime\(row\)/);
+  assert.match(relPageSrc, /getVendaEmissaoDateTime\(row\)/);
   assert.match(relPageSrc, /getVendaReferenciaMonth\(o\)/);
   assert.doesNotMatch(relPageSrc, /row\?\.emissao \?\? row\?\.conclusao/);
   assert.match(reuniaoSrc, /getVendaReferenciaDate\(r\)/);

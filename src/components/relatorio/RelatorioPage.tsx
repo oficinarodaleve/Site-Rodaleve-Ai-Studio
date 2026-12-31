@@ -28,15 +28,17 @@ import ComissoesBonificacoesSection from "./ComissoesBonificacoesSection";
 import OsEmAbertoSection from "./OsEmAbertoSection";import { ReuniaoSection } from "./ReuniaoSection";
 import { isDefaultConsultantName } from "../../utils/consultantScope"; import { isMecanicoRole } from "../../lib/staffProfiles"; import { StaffAvatar } from "../internal/StaffAvatar";
 import { useBrandLogo } from "../../utils/brandLogo";
-import { getVendaEmissaoDate, getVendaEmissaoDateTime, getVendaReferenciaDateTime, getVendaReferenciaMonth } from "../../utils/vendaDate"; import { MetaProgresso, somaMetasOficina } from "./MetaProgresso";
+import { getVendaEmissaoDate, getVendaEmissaoDateTime, getVendaReferenciaDateTime, getVendaReferenciaMonth } from "../../utils/vendaDate"; import { isHiddenTecnicoExibicao, MetaProgresso, somaMetasOficina } from "./MetaProgresso";
 import {
   computeYoYComparison,
   deriveYoYComparisonMonths,
   formatMonthLabelPtBR,
 } from "../../utils/relatorioYoY";
 import { YoYComparisonCard } from "./YoYComparisonCard"; import { loadComissoesConfig } from "./ComissoesBonificacoesSection";
+import { RankingListCard } from "./RankingListCard";
 import {
   getMetasDoConsultor,
+  getMetasDoTecnico,
   metaTotalConsultor,
   resolverMetasDoMes,
 } from "../../utils/comissoesBonificacoes";
@@ -1555,29 +1557,47 @@ export function RelatorioPage({
       [16, 17, "16–17h"], [17, 18, "17–18h"], [18, 19, "18–19h"],
     ];
     const grid = Array.from({ length: 7 }, () => bands.map(() => 0));
-    let timed = 0; let semHoraCount = 0;
+    let timed = 0;
+    let semHoraCount = 0;
+    let foraFaixaCount = 0;
     const rows = scopedImportRows || [];
+    const startFilter = filters.dataInicial || "";
+    const endFilter = filters.dataFinal || "";
+
     for (const row of rows as unknown as Array<Record<string, unknown>>) {
-      const dt = getVendaEmissaoDateTime(row); if (!dt) { const emissaoIso = getVendaEmissaoDate(row); if (emissaoIso && emissaoIso >= from && emissaoIso <= to) semHoraCount += 1; continue; }
-      if (!dt) continue;
+      const dt = getVendaEmissaoDateTime(row);
+      if (!dt) {
+        const emissaoIso = getVendaEmissaoDate(row);
+        if (!emissaoIso) continue;
+        if (startFilter && emissaoIso < startFilter) continue;
+        if (endFilter && emissaoIso > endFilter) continue;
+        semHoraCount += 1;
+        continue;
+      }
       const { dateIso, hour, minute } = dt;
-      if (filters.dataInicial && dateIso < filters.dataInicial) continue;
-      if (filters.dataFinal && dateIso > filters.dataFinal) continue;
+      if (startFilter && dateIso < startFilter) continue;
+      if (endFilter && dateIso > endFilter) continue;
       const [y, mo, da] = dateIso.split("-").map(Number);
       const dateObj = new Date(y, mo - 1, da, hour, minute);
       if (Number.isNaN(dateObj.getTime())) continue;
       const bandIdx = bands.findIndex(([start, end]) => hour >= start && hour < end);
-      if (bandIdx < 0) continue;
+      if (bandIdx < 0) {
+        foraFaixaCount += 1;
+        continue;
+      }
       grid[(dateObj.getDay() + 6) % 7][bandIdx] += 1;
       timed += 1;
     }
+
     return {
       grid,
       timed,
       bands,
-      max: Math.max(1, ...grid.flat()), semHoraCount,
+      max: Math.max(1, ...grid.flat()),
+      semHoraCount,
+      foraFaixaCount,
     };
-  }, [importState.rows, filters.dataInicial, filters.dataFinal]);
+  }, [scopedImportRows, filters.dataInicial, filters.dataFinal]);
 
   return (
     <div className="relatorio-shell min-h-screen w-full max-w-full overflow-x-clip bg-[#f4f5f7] text-zinc-900 dark:bg-zinc-950 dark:text-white flex flex-col font-sans antialiased">
@@ -2069,7 +2089,11 @@ export function RelatorioPage({
               >
                 <option value="TODOS">Todos</option>
                 {filterOptions.tecnicos
-                  .filter((t) => (dataSource === "import" ? true : isAllowedTecnico(t)))
+                  .filter(
+                    (t) =>
+                      !isHiddenTecnicoExibicao(t) &&
+                      (dataSource === "import" ? true : isAllowedTecnico(t))
+                  )
                   .map((t) => (
                     <option key={t} value={t}>
                       {t}
@@ -2501,360 +2525,142 @@ export function RelatorioPage({
                   Mapa de calor de passagens (dia × hora)
                 </h2>
                 <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-                  Data/hora de emissão, faixas de 1h (07–08h a 18–19h).{passagensHeatmap.semHoraCount > 0 ? ` Atenção: ${passagensHeatmap.semHoraCount} O.S. sem hora de emissão no CSV/planilha excluídas do mapa (hora não inventada).` : ''}
+                  Somente hora real de emissão, faixas de 1h cobrindo 07–08h até 18–19h
+                  {consultantScope.isRestricted ? " · apenas suas O.S." : " · visão geral da oficina"}.
                 </p>
               </div>
-              <span className="text-xs font-semibold tabular-nums text-zinc-500 dark:text-zinc-400">
-                {passagensHeatmap.timed} registros com horário
+              <span className="whitespace-nowrap text-xs font-semibold tabular-nums text-zinc-500 dark:text-zinc-400">
+                {passagensHeatmap.timed.toLocaleString("pt-BR")} com horário real
               </span>
             </div>
-            <div className="mt-4 grid grid-cols-[40px_repeat(12,minmax(44px,1fr))] gap-1.5 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
-              <span />
-              {passagensHeatmap.bands.map(([, , label]) => (
-                <span key={label} className="text-center">
-                  {label}
-                </span>
-              ))}
-              {["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"].map((dayLabel, di) => (
-                <React.Fragment key={dayLabel}>
-                  <span className="flex items-center">{dayLabel}</span>
-                  {passagensHeatmap.grid[di].map((val, bi) => {
-                    const intensity = val / passagensHeatmap.max;
-                    return (
-                      <span
-                        key={`${dayLabel}-${bi}`}
-                        title={`${dayLabel} ${passagensHeatmap.bands[bi][2]}: ${val}`}
-                        className="flex h-8 items-center justify-center rounded-lg text-[11px] font-bold tabular-nums"
-                        style={{
-                          background:
-                            val > 0
-                              ? `rgba(200, 16, 46, ${(0.18 + intensity * 0.82).toFixed(2)})`
-                              : "rgba(120, 120, 130, 0.12)",
-                          color: intensity > 0.45 ? "#ffffff" : undefined,
-                        }}
-                      >
-                        {val > 0 ? val : "·"}
-                      </span>
-                    );
-                  })}
-                </React.Fragment>
-              ))}
-            </div>
+
+            {passagensHeatmap.semHoraCount > 0 && (
+              <div
+                role="status"
+                className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-200"
+              >
+                <strong className="font-bold">
+                  {passagensHeatmap.semHoraCount.toLocaleString("pt-BR")} registro(s) sem horário real de emissão
+                </strong>{" "}
+                excluído(s) do mapa (datas sem hora ou com horário sintético 12:00 / 00:00 não são jogadas no meio-dia).
+              </div>
+            )}
+
+            {passagensHeatmap.timed > 0 ? (
+              <div className="mt-4 overflow-x-auto pb-1">
+                <div className="grid min-w-[640px] grid-cols-[40px_repeat(12,minmax(44px,1fr))] gap-1.5 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+                  <span />
+                  {passagensHeatmap.bands.map(([, , label]) => (
+                    <span key={label} className="whitespace-nowrap text-center">
+                      {label}
+                    </span>
+                  ))}
+                  {["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"].map((dayLabel, di) => (
+                    <React.Fragment key={dayLabel}>
+                      <span className="flex items-center">{dayLabel}</span>
+                      {passagensHeatmap.grid[di].map((val, bi) => {
+                        const intensity = val / passagensHeatmap.max;
+                        return (
+                          <span
+                            key={`${dayLabel}-${bi}`}
+                            title={`${dayLabel} ${passagensHeatmap.bands[bi][2]}: ${val}`}
+                            className="flex h-8 items-center justify-center rounded-lg text-[11px] font-bold tabular-nums"
+                            style={{
+                              background:
+                                val > 0
+                                  ? `rgba(200, 16, 46, ${(0.18 + intensity * 0.82).toFixed(2)})`
+                                  : "rgba(120, 120, 130, 0.12)",
+                              color: intensity > 0.45 ? "#ffffff" : undefined,
+                            }}
+                          >
+                            {val > 0 ? val : "·"}
+                          </span>
+                        );
+                      })}
+                    </React.Fragment>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">
+                Nenhum registro no período possui hora real de emissão para exibir no mapa. Reimporte a planilha contendo data e hora na coluna Emissão para preencher as faixas horárias.
+              </p>
+            )}
           </section>
         )}
 
         {/* Rankings de Consultor e Técnico (antes de Top Produtos) */}
         <section className="space-y-5">
           {/* Ranking por Consultor — gestor/admin todos; consultor só o dele */}
-          {true && (
-            <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-white/10 rounded-2xl overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-zinc-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-sm font-bold text-zinc-900 dark:text-white">Ranking de Consultores</h2>
-                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                    Mais passagens O.S., mão de obra, mercadoria, Staff, Pneus, Acessórios e Pro Honda · fotos da Equipe/Microwork
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] font-medium text-zinc-400 dark:text-zinc-500 mr-1">Ordenar por:</span>
-                  {(
-                    [
-                      ['passagens', 'Passagens O.S.'],
-                      ['maoDeObra', 'Mão de Obra'],
-                      ['mercadorias', 'Mercadoria'],
-                      ['staff', 'Staff'],
-                      ['pneus', 'Pneus'],
-                      ['acessorios', 'Acessórios'],
-                      ['proHonda', 'Pro Honda'],
-                    ] as const
-                  ).map(([metric, label]) => (
-                    <button
-                      key={metric}
-                      type="button"
-                      onClick={() => setConsultorRankSort(metric)}
-                      className={`rounded-md px-2 py-1 text-[11px] font-semibold cursor-pointer transition-colors ${
-                        consultorRankSort === metric
-                          ? 'bg-[#C8102E] text-white'
-                          : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                  <span className="ml-1 text-xs text-zinc-400 dark:text-zinc-500 tabular-nums">
-                    {consultorRankings.length} registro(s)
-                  </span>
-                </div>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[960px] text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-zinc-200 dark:border-white/10 bg-zinc-50/70 dark:bg-zinc-800/60 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
-                      <th className="py-2.5 px-3 w-12 text-center">#</th>
-                      <th className="py-2.5 px-3">Consultor</th>
-                      <th className="py-2.5 px-3 text-right">Passagens O.S.</th>
-                      <th className="py-2.5 px-3 text-right">Serviço</th><th className="px-4 py-3 text-right">Revisão</th><th className="px-4 py-3 text-right">Mão de Obra (Serviço+Revisão)</th>
-                      <th className="py-2.5 px-3 text-right">Mercadoria</th>
-                      <th className="py-2.5 px-3 text-right">Staff</th>
-                      <th className="py-2.5 px-3 text-right">Pneus</th>
-                      <th className="py-2.5 px-3 text-right">Acessórios</th>
-                      <th className="py-2.5 px-3 text-right">Pro Honda</th>
-                      <th className="py-2.5 px-4 text-right">Vendas O.S.</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-100 dark:divide-white/5 text-xs">
-                    {consultorRankings.some((r) => !isDefaultConsultantName(r.nome)) ? (<tr><td colSpan={12} className="px-4 py-2"><button type="button" onClick={() => setShowAllConsultantsRanking((v) => !v)} className="rounded-full border border-red-600/40 px-3 py-1 text-xs font-semibold text-red-700 dark:text-red-300">{showAllConsultantsRanking ? "Mostrar só os 4 consultores padrão" : "Mostrar todos os consultores"}</button></td></tr>) : null}{(showAllConsultantsRanking ? consultorRankings : consultorRankings.filter((r) => isDefaultConsultantName(r.nome))).map((row, idx) => (
-                      <tr key={row.nome} className="hover:bg-zinc-50/80 dark:hover:bg-zinc-800/40 transition-colors">
-                        <td className="py-2.5 px-3 text-center tabular-nums font-bold text-zinc-500 dark:text-zinc-400">
-                          {idx + 1}º
-                        </td>
-                        <td className="py-2.5 px-3 font-medium text-zinc-800 dark:text-zinc-100">
-                          {(() => {
-                            const rowMeta = metasCfg
-                              ? getMetasDoConsultor(metasCfg, row.nome, [], targetMetaMonth)
-                              : null;
-                            const rowMetaMo = Number(rowMeta?.metaMaoObra) || 0;
-                            const rowMetaPecas = Number(rowMeta?.metaPecas) || 0;
-                            const rowMetaTotal = rowMeta
-                              ? (metaTotalConsultor(rowMeta) ?? rowMetaMo + rowMetaPecas)
-                              : 0;
-                            return (
-                              <div className="min-w-[210px] space-y-2">
-                                <div className="flex min-w-0 items-center gap-2">
-                                  <StaffAvatar name={row.nome} roleLabel="Consultor" size="xs" />
-                                  <span className="min-w-0 truncate">{row.nome}</span>
-                                </div>
-                                {(rowMetaMo > 0 || rowMetaPecas > 0 || rowMetaTotal > 0) && (
-                                  <div className="space-y-1.5">
-                                    <MetaProgresso label="Meta MO" atual={row.maoDeObra} meta={rowMetaMo} />
-                                    <MetaProgresso label="Meta peças" atual={row.mercadorias} meta={rowMetaPecas} />
-                                    <MetaProgresso label="Meta total" atual={row.vendas} meta={rowMetaTotal} />
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })()}
-                        </td>
-                        <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-zinc-900 dark:text-white">
-                          {row.passagens.toLocaleString("pt-BR")}
-                        </td>
-                        <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
-                          {formatCurrencyBRL(row.servico || 0)}</td><td className="py-2.5 px-3 text-right font-semibold">{formatCurrencyBRL(row.revisao || 0)}</td><td className="py-2.5 px-3 text-right font-semibold">{formatCurrencyBRL(row.maoDeObra)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
-                          {formatCurrencyBRL(row.mercadorias)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
-                          {formatCurrencyBRL(row.staff)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
-                          {formatCurrencyBRL(row.pneus)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
-                          {formatCurrencyBRL(row.acessorios)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
-                          {formatCurrencyBRL(row.proHonda)}
-                        </td>
-                        <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-zinc-900 dark:text-white">
-                          {formatCurrencyBRL(row.vendas)}
-                        </td>
-                      </tr>
-                    ))}
-                    {consultorRankings.length === 0 && (
-                      <tr>
-                        <td colSpan={12} className="py-8 text-center text-zinc-400 dark:text-zinc-500 text-xs">
-                          {!importHydrated && dataSource === "import"
-                            ? "Carregando dados importados localmente..."
-                            : dataSource === "import" && importState.rows.length === 0
-                              ? 'Nenhuma planilha importada ainda. Clique em "Importar Excel/CSV" acima para alimentar todos os indicadores.'
-                              : isSyncing
-                                ? "Carregando ranking por consultor..."
-                                : "Nenhum registro por consultor encontrado no período."}
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                  {consultorRankings.length > 0 && (
-                    <tfoot>
-                      <tr className="border-t-2 border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-800/60 text-xs font-bold text-zinc-900 dark:text-white">
-                        <td className="py-2.5 px-3" />
-                        <td className="py-2.5 px-3">Total</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">
-                          {consultorTableTotals.passagens.toLocaleString("pt-BR")}
-                        </td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">
-                          {formatCurrencyBRL(consultorTableTotals.servico || 0)}</td><td className="py-2.5 px-3 text-right">{formatCurrencyBRL(consultorTableTotals.revisao || 0)}</td><td className="py-2.5 px-3 text-right">{formatCurrencyBRL(consultorTableTotals.maoDeObra)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">
-                          {formatCurrencyBRL(consultorTableTotals.mercadorias)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">
-                          {formatCurrencyBRL(consultorTableTotals.staff)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">
-                          {formatCurrencyBRL(consultorTableTotals.pneus)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">
-                          {formatCurrencyBRL(consultorTableTotals.acessorios)}
-                        </td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">
-                          {formatCurrencyBRL(consultorTableTotals.proHonda)}
-                        </td>
-                        <td className="py-2.5 px-4 text-right tabular-nums">
-                          {formatCurrencyBRL(consultorTableTotals.vendas)}
-                        </td>
-                      </tr>
-                    </tfoot>
-                  )}
-                </table>
-              </div>
-            </div>
-          )}
+          <RankingListCard
+            title="Ranking de Consultores"
+            subtitle="Passagens O.S., serviço, revisão, mão de obra, mercadoria, Staff, Pneus, Acessórios e Pro Honda · metas do mês"
+            roleLabel="Consultor"
+            rows={
+              showAllConsultantsRanking
+                ? consultorRankings
+                : consultorRankings.filter((r) => isDefaultConsultantName(r.nome))
+            }
+            sortBy={consultorRankSort}
+            onSortChange={setConsultorRankSort}
+            headerAction={
+              consultorRankings.some((r) => !isDefaultConsultantName(r.nome)) ? (
+                <button
+                  type="button"
+                  onClick={() => setShowAllConsultantsRanking((v) => !v)}
+                  className="cursor-pointer rounded-md border border-red-600/35 px-3 py-1 text-[11px] font-semibold text-red-700 transition hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-500/10"
+                >
+                  {showAllConsultantsRanking
+                    ? "Mostrar só os 4 consultores padrão"
+                    : "Mostrar todos os consultores"}
+                </button>
+              ) : undefined
+            }
+            getMeta={(nome) => {
+              if (!metasCfg) return { metaPecas: 0, metaMaoObra: 0, metaTotal: 0 };
+              const m = getMetasDoConsultor(metasCfg, nome, [], targetMetaMonth);
+              const metaMaoObra = Number(m?.metaMaoObra) || 0;
+              const metaPecas = Number(m?.metaPecas) || 0;
+              const metaTotal = m ? (metaTotalConsultor(m) ?? metaMaoObra + metaPecas) : 0;
+              return { metaPecas, metaMaoObra, metaTotal };
+            }}
+            emptyMessage={
+              !importHydrated && dataSource === "import"
+                ? "Carregando dados importados localmente..."
+                : dataSource === "import" && importState.rows.length === 0
+                  ? 'Nenhuma planilha importada ainda. Clique em "Importar Excel/CSV" acima para alimentar todos os indicadores.'
+                  : isSyncing
+                    ? "Carregando ranking por consultor..."
+                    : "Nenhum registro por consultor encontrado no período."
+            }
+          />
 
-          {/* Ranking por Técnico */}
-          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-white/10 rounded-2xl overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-zinc-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-bold text-zinc-900 dark:text-white">Ranking de Técnicos</h2>
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                  Mais passagens O.S., mão de obra, mercadoria, Staff, Pneus, Acessórios e Pro Honda · fotos da Equipe/Microwork
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-medium text-zinc-400 dark:text-zinc-500 mr-1">Ordenar por:</span>
-                {(
-                  [
-                    ['passagens', 'Passagens O.S.'],
-                    ['maoDeObra', 'Mão de Obra'],
-                    ['mercadorias', 'Mercadoria'],
-                    ['staff', 'Staff'],
-                    ['pneus', 'Pneus'],
-                    ['acessorios', 'Acessórios'],
-                    ['proHonda', 'Pro Honda'],
-                  ] as const
-                ).map(([metric, label]) => (
-                  <button
-                    key={metric}
-                    type="button"
-                    onClick={() => setTecnicoRankSort(metric)}
-                    className={`rounded-md px-2 py-1 text-[11px] font-semibold cursor-pointer transition-colors ${
-                      tecnicoRankSort === metric
-                        ? 'bg-[#C8102E] text-white'
-                        : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-700'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-                <span className="ml-1 text-xs text-zinc-400 dark:text-zinc-500 tabular-nums">
-                  {tecnicoRankings.length} registro(s)
-                </span>
-              </div>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[960px] text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-zinc-200 dark:border-white/10 bg-zinc-50/70 dark:bg-zinc-800/60 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
-                    <th className="py-2.5 px-3 w-12 text-center">#</th>
-                    <th className="py-2.5 px-3">Técnico</th>
-                    <th className="py-2.5 px-3 text-right">Passagens O.S.</th>
-                    <th className="py-2.5 px-3 text-right">Serviço</th><th className="px-4 py-3 text-right">Revisão</th><th className="px-4 py-3 text-right">Mão de Obra (Serviço+Revisão)</th>
-                    <th className="py-2.5 px-3 text-right">Mercadoria</th>
-                    <th className="py-2.5 px-3 text-right">Staff</th>
-                    <th className="py-2.5 px-3 text-right">Pneus</th>
-                    <th className="py-2.5 px-3 text-right">Acessórios</th>
-                    <th className="py-2.5 px-3 text-right">Pro Honda</th>
-                    <th className="py-2.5 px-4 text-right">Vendas O.S.</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-100 dark:divide-white/5 text-xs">
-                  {tecnicoRankings.filter((row) => !['ruan', 'emerson', 'nata', 'oscar'].includes(row.nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase().split(' ')[0])).map((row, idx) => (
-                    <tr key={row.nome} className="hover:bg-zinc-50/80 dark:hover:bg-zinc-800/40 transition-colors">
-                      <td className="py-2.5 px-3 text-center tabular-nums font-bold text-zinc-500 dark:text-zinc-400">
-                        {idx + 1}º
-                      </td>
-                      <td className="py-2.5 px-3 font-medium text-zinc-800 dark:text-zinc-100">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <StaffAvatar name={row.nome} roleLabel="Técnico" size="xs" />
-                          <span className="min-w-0 truncate">{row.nome}</span>
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-zinc-900 dark:text-white">
-                        {row.passagens.toLocaleString("pt-BR")}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
-                        {formatCurrencyBRL(row.servico || 0)}</td><td className="py-2.5 px-3 text-right font-semibold">{formatCurrencyBRL(row.revisao || 0)}</td><td className="py-2.5 px-3 text-right font-semibold">{formatCurrencyBRL(row.maoDeObra)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
-                        {formatCurrencyBRL(row.mercadorias)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
-                        {formatCurrencyBRL(row.staff)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
-                        {formatCurrencyBRL(row.pneus)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
-                        {formatCurrencyBRL(row.acessorios)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
-                        {formatCurrencyBRL(row.proHonda)}
-                      </td>
-                      <td className="py-2.5 px-4 text-right tabular-nums font-semibold text-zinc-900 dark:text-white">
-                        {formatCurrencyBRL(row.vendas)}
-                      </td>
-                    </tr>
-                  ))}
-                  {tecnicoRankings.length === 0 && (
-                    <tr>
-                      <td colSpan={12} className="py-8 text-center text-zinc-400 dark:text-zinc-500 text-xs">
-                        {!importHydrated && dataSource === "import"
-                          ? "Carregando dados importados localmente..."
-                          : dataSource === "import" && importState.rows.length === 0
-                            ? 'Nenhuma planilha importada ainda. Clique em "Importar Excel/CSV" acima para alimentar todos os indicadores.'
-                            : isSyncing
-                              ? "Carregando ranking por técnico..."
-                              : "Nenhum registro por técnico encontrado no período."}
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-                {tecnicoRankings.length > 0 && (
-                  <tfoot>
-                    <tr className="border-t-2 border-zinc-200 dark:border-white/10 bg-zinc-50 dark:bg-zinc-800/60 text-xs font-bold text-zinc-900 dark:text-white">
-                      <td className="py-2.5 px-3" />
-                      <td className="py-2.5 px-3">Total</td>
-                      <td className="py-2.5 px-3 text-right tabular-nums">
-                        {tecnicoTableTotals.passagens.toLocaleString("pt-BR")}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums">
-                        {formatCurrencyBRL(tecnicoTableTotals.servico || 0)}</td><td className="py-2.5 px-3 text-right">{formatCurrencyBRL(tecnicoTableTotals.revisao || 0)}</td><td className="py-2.5 px-3 text-right">{formatCurrencyBRL(tecnicoTableTotals.maoDeObra)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums">
-                        {formatCurrencyBRL(tecnicoTableTotals.mercadorias)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums">
-                        {formatCurrencyBRL(tecnicoTableTotals.staff)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums">
-                        {formatCurrencyBRL(tecnicoTableTotals.pneus)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums">
-                        {formatCurrencyBRL(tecnicoTableTotals.acessorios)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums">
-                        {formatCurrencyBRL(tecnicoTableTotals.proHonda)}
-                      </td>
-                      <td className="py-2.5 px-4 text-right tabular-nums">
-                        {formatCurrencyBRL(tecnicoTableTotals.vendas)}
-                      </td>
-                    </tr>
-                  </tfoot>
-                )}
-              </table>
-            </div>
-          </div>
+          {/* Ranking por Técnico — Ruan, Emerson, Natã e Oscar ocultos apenas da exibição */}
+          <RankingListCard
+            title="Ranking de Técnicos"
+            subtitle="Passagens O.S., serviço, revisão, mão de obra (Serviço + Revisão), mercadoria e categorias · metas do mês"
+            roleLabel="Técnico"
+            rows={tecnicoRankings.filter((row) => !isHiddenTecnicoExibicao(row.nome))}
+            sortBy={tecnicoRankSort}
+            onSortChange={setTecnicoRankSort}
+            getMeta={(nome) => {
+              if (!metasCfg) return { metaPecas: 0, metaMaoObra: 0, metaTotal: 0 };
+              const m = getMetasDoTecnico(metasCfg, nome, [], targetMetaMonth);
+              const metaMaoObra = Number(m?.metaMaoObra) || 0;
+              const metaPecas = Number(m?.metaPecas) || 0;
+              const metaTotal = m ? (metaTotalConsultor(m) ?? metaMaoObra + metaPecas) : 0;
+              return { metaPecas, metaMaoObra, metaTotal };
+            }}
+            emptyMessage={
+              !importHydrated && dataSource === "import"
+                ? "Carregando dados importados localmente..."
+                : dataSource === "import" && importState.rows.length === 0
+                  ? 'Nenhuma planilha importada ainda. Clique em "Importar Excel/CSV" acima para alimentar todos os indicadores.'
+                  : isSyncing
+                    ? "Carregando ranking por técnico..."
+                    : "Nenhum registro por técnico encontrado no período."
+            }
+          />
         </section>
 
         {/* Top Produtos (4 categorias: Acessórios, Staff, Pro Honda, Pneus) */}

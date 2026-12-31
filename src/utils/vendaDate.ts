@@ -154,8 +154,12 @@ export function extractVendaIsoDate(value: unknown): string {
   return '';
 }
 
+function isSyntheticNoonOrMidnight(hour: number, minute: number, second = 0): boolean {
+  return second === 0 && ((hour === 0 && minute === 0) || (hour === 12 && minute === 0));
+}
+
 /**
- * Extrai data ISO + horário (quando presente no valor bruto).
+ * Extrai data ISO + horário real (retorna null quando sem hora ou com horário sintético 00:00 / 12:00, como T12:00).
  */
 export function extractVendaDateTimeParts(
   value: unknown
@@ -164,9 +168,11 @@ export function extractVendaDateTimeParts(
   if (typeof value === 'number' && Number.isFinite(value) && value >= 35000 && value <= 70000) {
     const frac = value - Math.floor(value);
     if (frac <= 0) return null;
-    const totalMinutes = Math.round(frac * 24 * 60);
-    const hour = Math.floor(totalMinutes / 60) % 24;
-    const minute = totalMinutes % 60;
+    const totalSeconds = Math.round(frac * 86_400);
+    const hour = Math.floor(totalSeconds / 3600) % 24;
+    const minute = Math.floor((totalSeconds % 3600) / 60);
+    const second = totalSeconds % 60;
+    if (isSyntheticNoonOrMidnight(hour, minute, second)) return null;
     const dateIso = extractVendaIsoDate(value);
     if (!dateIso) return null;
     return { dateIso, hour, minute };
@@ -175,7 +181,9 @@ export function extractVendaDateTimeParts(
   const raw = String(value).trim();
   if (!raw) return null;
 
-  const isoWithTime = raw.match(/^(\d{4})-(\d{2})-(\d{2})[T\s](\d{1,2}):(\d{2})/);
+  const isoWithTime = raw.match(
+    /^(\d{4})-(\d{2})-(\d{2})[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$/
+  );
   if (isoWithTime) {
     const dateIso = formatDateIsoParts(
       Number(isoWithTime[1]),
@@ -184,19 +192,36 @@ export function extractVendaDateTimeParts(
     );
     const hour = Number(isoWithTime[4]);
     const minute = Number(isoWithTime[5]);
-    if (!dateIso || hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+    const second = isoWithTime[6] !== undefined ? Number(isoWithTime[6]) : 0;
+    if (!dateIso || hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) {
+      return null;
+    }
+    if (isSyntheticNoonOrMidnight(hour, minute, second)) return null;
     return { dateIso, hour, minute };
   }
 
-  const brWithTime = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})[T\s](\d{1,2}):(\d{2})/);
+  const brWithTime = raw.match(
+    /^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?$/
+  );
   if (brWithTime) {
     const rawYear = Number(brWithTime[3]);
     const year = brWithTime[3].length === 2 ? 2000 + rawYear : rawYear;
     const dateIso = formatDateIsoParts(year, Number(brWithTime[2]), Number(brWithTime[1]));
     const hour = Number(brWithTime[4]);
     const minute = Number(brWithTime[5]);
-    if (!dateIso || hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+    const second = brWithTime[6] !== undefined ? Number(brWithTime[6]) : 0;
+    if (!dateIso || hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) {
+      return null;
+    }
+    if (isSyntheticNoonOrMidnight(hour, minute, second)) return null;
     return { dateIso, hour, minute };
+  }
+
+  if (/^\d{5}(?:[.,]\d+)?$/.test(raw)) {
+    const serial = Number(raw.replace(',', '.'));
+    if (Number.isFinite(serial) && serial >= 35000 && serial <= 70000) {
+      return extractVendaDateTimeParts(serial);
+    }
   }
 
   return null;
