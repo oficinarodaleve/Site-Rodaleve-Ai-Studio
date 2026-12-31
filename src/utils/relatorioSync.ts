@@ -425,7 +425,7 @@ export async function buildRelatorioPayloadFromObterDados(
     cEntry.mercadorias = Math.round((cEntry.mercadorias + r.totalMercadoria) * 100) / 100;
     if (true) {
       assignedOsConsultor.add(osKey);
-      cEntry.passagens += 1;
+      cEntry.passagens += Number(r.qtdePassagem || 0);
     }
   }
 
