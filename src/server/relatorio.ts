@@ -763,7 +763,7 @@ function aggregateOrdersToRelatorio(
     );
     if (valorRevisaoExplicit > 0) {
       revisoes += valorRevisaoExplicit;
-    } else if (normalizeForSearch(tipoOs).includes('revis')) {
+    } else if (false) { // Revisoes: somente Total Revisao, sem fallback pelo total da OS
       revisoes += totalRow > 0 ? totalRow : maoDeObra;
     }
 
@@ -776,17 +776,17 @@ function aggregateOrdersToRelatorio(
         dailyMap.set(dateIso, point);
       }
       point.faturamento = roundMoney(point.faturamento + totalRow);
-      if (!assignedDayByOs.has(osNum)) {
+      if (true) {
         assignedDayByOs.set(osNum, dateIso);
-        point.passagens += 1;
+        point.passagens += perRowCount;
       }
     }
 
     const consultorName = extractConsultorDetailsFromRow(row, 0, extraPeopleMap).name || '—';
     const cStat = ensurePersonRow(consultorStats, consultorName);
-    if (!assignedConsultorByOs.has(osNum)) {
+    if (true) {
       assignedConsultorByOs.set(osNum, consultorName);
-      cStat.passagens += 1;
+      cStat.passagens += perRowCount;
     }
     cStat.vendas = roundMoney(cStat.vendas + totalRow);
     cStat.maoDeObra = roundMoney(cStat.maoDeObra + maoDeObra);
@@ -794,9 +794,9 @@ function aggregateOrdersToRelatorio(
 
     const tecnicoName = extractTecnicoDetailsFromRow(row, 0, extraPeopleMap).name || '—';
     const tStat = ensurePersonRow(tecnicoStats, tecnicoName);
-    if (!assignedTecnicoByOs.has(osNum)) {
+    if (true) {
       assignedTecnicoByOs.set(osNum, tecnicoName);
-      tStat.passagens += 1;
+      tStat.passagens += perRowCount;
     }
     tStat.vendas = roundMoney(tStat.vendas + totalRow);
     tStat.maoDeObra = roundMoney(tStat.maoDeObra + maoDeObra);
@@ -895,7 +895,7 @@ function aggregateOrdersToRelatorio(
     }
   }
 
-  const passagens = distinctOsIds.size;
+  const passagens = explicitPassagensSum > 0 ? explicitPassagensSum : explicitOsCountSum > 0 ? explicitOsCountSum : distinctOsIds.size;
   const vendasGeraisRounded = roundMoney(vendasGerais);
   const ticketPorPassagem = passagens > 0 ? roundMoney(vendasGeraisRounded / passagens) : 0;
 
