@@ -103,6 +103,18 @@ function round2(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
+function extractQtdePassagem(row: Record<string, any>): number {
+  const raw = readCell(row, 'qtdePassagem', [
+    'Qtde_aaa_Passagem',
+    'QtdePassagem',
+    'qtdPassagem',
+    'qtde_passagem',
+    'quantidadePassagem',
+  ]);
+  const parsed = parseBrazilianNumber(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
 function isValidMonthKey(mes: string | undefined | null): mes is string {
   return Boolean(mes && /^\d{4}-(0[1-9]|1[0-2])$/.test(mes));
 }
@@ -423,7 +435,7 @@ function createMonthBucket(): MonthBucket {
 }
 
 function finalizeBucketTotals(bucket: MonthBucket): YoYMetricsTotals {
-  const passagens = bucket.passagens > 0 ? bucket.passagens : bucket.osSet.size;
+  const passagens = bucket.passagens > 0 ? round2(bucket.passagens) : bucket.osSet.size;
   const total = round2(bucket.total);
   return {
     total,
@@ -500,8 +512,10 @@ export const getPreviousMonth = getPreviousYearMonth; export function computeYoY
 
     const osKey = extractOsKey(row, i);
     const money = extractMoneyParts(row, totalMode);
+    const rowPassagens = extractQtdePassagem(row);
 
-    bucket.total += money.total; bucket.passagens += Number(row?.cells?.qtdePassagem ?? row?.qtdePassagem ?? row?.cells?.Qtde_aaa_Passagem ?? row?.Qtde_aaa_Passagem ?? 0) || 0;
+    bucket.total += money.total;
+    bucket.passagens += rowPassagens;
     bucket.pecas += money.pecas;
     bucket.maoObra += money.maoObra;
     bucket.osSet.add(osKey);
@@ -511,7 +525,8 @@ export const getPreviousMonth = getPreviousYearMonth; export function computeYoY
       cEntry = { label: consLabel, total: 0, pecas: 0, maoObra: 0, passagens: 0, osSet: new Set<string>() };
       bucket.consultores.set(consKey, cEntry);
     }
-    cEntry.total += money.total; cEntry.passagens += Number(row?.cells?.qtdePassagem ?? row?.qtdePassagem ?? row?.cells?.Qtde_aaa_Passagem ?? row?.Qtde_aaa_Passagem ?? 0) || 0;
+    cEntry.total += money.total;
+    cEntry.passagens += rowPassagens;
     cEntry.pecas += money.pecas;
     cEntry.maoObra += money.maoObra;
     if (!bucket.assignedConsultorByOs.has(osKey)) {
@@ -544,7 +559,7 @@ export const getPreviousMonth = getPreviousYearMonth; export function computeYoY
     .map((key) => {
       const cEntry = currentBucket.consultores.get(key);
       const pEntry = previousBucket.consultores.get(key);
-      const curPass = cEntry ? (cEntry.passagens > 0 ? cEntry.passagens : cEntry.osSet.size) : 0;
+      const curPass = cEntry ? (cEntry.passagens > 0 ? round2(cEntry.passagens) : cEntry.osSet.size) : 0;
       const curTot = cEntry ? round2(cEntry.total) : 0;
       const current: YoYMetricsTotals = {
         total: curTot,
@@ -553,7 +568,7 @@ export const getPreviousMonth = getPreviousYearMonth; export function computeYoY
         pecas: cEntry ? round2(cEntry.pecas) : 0,
         maoObra: cEntry ? round2(cEntry.maoObra) : 0,
       };
-      const prevPass = pEntry ? (pEntry.passagens > 0 ? pEntry.passagens : pEntry.osSet.size) : 0;
+      const prevPass = pEntry ? (pEntry.passagens > 0 ? round2(pEntry.passagens) : pEntry.osSet.size) : 0;
       const prevTot = pEntry ? round2(pEntry.total) : 0;
       const previous: YoYMetricsTotals | null = hasAnyPreviousData
         ? {
@@ -569,7 +584,7 @@ export const getPreviousMonth = getPreviousYearMonth; export function computeYoY
         previous !== null && previous.total > 0
           ? round2(((current.total - previous.total) / previous.total) * 100)
           : null;
-      const diffPassagens = previous !== null ? current.passagens - previous.passagens : null;
+      const diffPassagens = previous !== null ? round2(current.passagens - previous.passagens) : null;
       const diffPassagensPct =
         previous !== null && previous.passagens > 0
           ? round2(((current.passagens - previous.passagens) / previous.passagens) * 100)
@@ -616,6 +631,274 @@ export const getPreviousMonth = getPreviousYearMonth; export function computeYoY
       maoObra: buildDelta(currentTotals.maoObra, previousTotals?.maoObra ?? 0, hasAnyPreviousData),
     },
     consultores,
+    hasAnyPreviousData,
+    isDecemberComparison: currentMonth.endsWith('-12') && previousMonth.endsWith('-12'),
+  };
+}
+
+export interface TecnicoMoMComparisonOptions {
+  currentMonth: string;
+  previousMonth?: string;
+  coveredRanges?: ImportCoverageRange[] | null;
+  filters?: {
+    consultor?: string;
+    tecnico?: string;
+    tipoOs?: string;
+  };
+  /** Oculta técnicos da exibição (ex.: Ruan, Emerson, Natã e Oscar) sem apagar dados. */
+  excludeMatcher?: (tecnicoName: string) => boolean;
+  /** 'valorTotal' soma cells.valorTotal (Relatórios); 'pecasPlusMo' soma peças + M.O. */
+  totalMode?: 'valorTotal' | 'pecasPlusMo';
+}
+
+interface TecnicoMonthBucket {
+  total: number;
+  pecas: number;
+  maoObra: number;
+  passagens: number;
+  osShareFallback: number;
+  seenOsByTec: Map<string, Set<string>>;
+  tecnicos: Map<
+    string,
+    { label: string; total: number; pecas: number; maoObra: number; passagens: number; osShareFallback: number }
+  >;
+}
+
+function createTecnicoMonthBucket(): TecnicoMonthBucket {
+  return {
+    total: 0,
+    pecas: 0,
+    maoObra: 0,
+    passagens: 0,
+    osShareFallback: 0,
+    seenOsByTec: new Map(),
+    tecnicos: new Map(),
+  };
+}
+
+function finalizeTecnicoTotals(bucket: TecnicoMonthBucket): YoYMetricsTotals {
+  const passagens = bucket.passagens > 0 ? round2(bucket.passagens) : round2(bucket.osShareFallback);
+  const total = round2(bucket.total);
+  return {
+    total,
+    passagens,
+    ticketMedio: passagens > 0 ? round2(total / passagens) : 0,
+    pecas: round2(bucket.pecas),
+    maoObra: round2(bucket.maoObra),
+  };
+}
+
+/**
+ * Comparativo mês anterior dos técnicos usando a data de conclusão/fechamento/faturamento.
+ * Divide valores e Qtde Passagem igualmente entre múltiplos técnicos na mesma O.S.,
+ * MO = Serviço + Revisão e exclui técnicos filtrados por excludeMatcher apenas da exibição.
+ */
+export function computeTecnicoMoMComparison(
+  rows: Array<Record<string, any>>,
+  options: TecnicoMoMComparisonOptions
+): YoYComparisonResult {
+  const currentMonth = options.currentMonth;
+  const previousMonth = options.previousMonth || getPreviousYearMonth(currentMonth);
+  const totalMode = options.totalMode || 'valorTotal';
+
+  const filterConsultorNorm = normalizeSearchText(options.filters?.consultor || '');
+  const filterTecnicoNorm = normalizeSearchText(options.filters?.tecnico || '');
+  const filterTipoNorm = normalizeSearchText(options.filters?.tipoOs || '');
+
+  const hasConsultorFilter = Boolean(filterConsultorNorm && filterConsultorNorm !== 'todos');
+  const hasTecnicoFilter = Boolean(filterTecnicoNorm && filterTecnicoNorm !== 'todos');
+  const hasTipoFilter = Boolean(filterTipoNorm && filterTipoNorm !== 'todos');
+
+  const eligibleRows: Array<Record<string, any>> = [];
+  const currentBucket = createTecnicoMonthBucket();
+  const previousBucket = createTecnicoMonthBucket();
+
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i];
+    const rowMonth = getVendaReferenciaMonth(row);
+    if (!rowMonth) continue;
+
+    if (hasConsultorFilter && normalizeSearchText(extractConsultorName(row)) !== filterConsultorNorm) {
+      continue;
+    }
+    if (hasTipoFilter && normalizeSearchText(extractTipoOs(row)) !== filterTipoNorm) {
+      continue;
+    }
+
+    const names = splitUniqueTecnicoNames(extractTecnicoRaw(row));
+    if (names.length === 0) continue;
+
+    if (hasTecnicoFilter && !names.some((n) => normalizeSearchText(n) === filterTecnicoNorm)) {
+      continue;
+    }
+
+    const share = names.length;
+    const osKey = extractOsKey(row, i);
+    const money = extractMoneyParts(row, totalMode);
+    const rowPassagens = extractQtdePassagem(row);
+
+    const visibleNames = names.filter((nome) => {
+      const norm = normalizeSearchText(nome);
+      if (!norm || norm.includes('sem tecnico')) return false;
+      if (options.excludeMatcher && options.excludeMatcher(nome)) return false;
+      if (hasTecnicoFilter && norm !== filterTecnicoNorm) return false;
+      return true;
+    });
+
+    if (visibleNames.length === 0) continue;
+
+    if (rowMonth === currentMonth || rowMonth === previousMonth) {
+      eligibleRows.push(row);
+    }
+
+    const bucket =
+      rowMonth === currentMonth
+        ? currentBucket
+        : rowMonth === previousMonth
+          ? previousBucket
+          : null;
+    if (!bucket) continue;
+
+    for (const nome of visibleNames) {
+      const tecKey = normalizeSearchText(nome);
+      let tEntry = bucket.tecnicos.get(tecKey);
+      if (!tEntry) {
+        tEntry = { label: nome, total: 0, pecas: 0, maoObra: 0, passagens: 0, osShareFallback: 0 };
+        bucket.tecnicos.set(tecKey, tEntry);
+      }
+      const shareTotal = money.total / share;
+      const sharePecas = money.pecas / share;
+      const shareMo = money.maoObra / share;
+      const sharePass = rowPassagens / share;
+
+      bucket.total += shareTotal;
+      bucket.pecas += sharePecas;
+      bucket.maoObra += shareMo;
+      bucket.passagens += sharePass;
+
+      tEntry.total += shareTotal;
+      tEntry.pecas += sharePecas;
+      tEntry.maoObra += shareMo;
+      tEntry.passagens += sharePass;
+
+      let seen = bucket.seenOsByTec.get(tecKey);
+      if (!seen) {
+        seen = new Set<string>();
+        bucket.seenOsByTec.set(tecKey, seen);
+      }
+      if (!seen.has(osKey)) {
+        seen.add(osKey);
+        const osShare = 1 / share;
+        tEntry.osShareFallback += osShare;
+        bucket.osShareFallback += osShare;
+      }
+    }
+  }
+
+  const currentCoverage = computeMonthCoverageStatus(eligibleRows, currentMonth, options.coveredRanges);
+  const previousCoverage = computeMonthCoverageStatus(eligibleRows, previousMonth, options.coveredRanges);
+  const hasAnyPreviousData = previousCoverage.status !== 'missing';
+
+  const currentTotals = finalizeTecnicoTotals(currentBucket);
+  const previousTotals = hasAnyPreviousData ? finalizeTecnicoTotals(previousBucket) : null;
+
+  const allKeys = Array.from(
+    new Set([...currentBucket.tecnicos.keys(), ...previousBucket.tecnicos.keys()])
+  );
+
+  const curRankList = Array.from(currentBucket.tecnicos.entries())
+    .sort((a, b) => b[1].total - a[1].total || a[1].label.localeCompare(b[1].label, 'pt-BR'))
+    .map(([k]) => k);
+  const prevRankList = hasAnyPreviousData
+    ? Array.from(previousBucket.tecnicos.entries())
+        .sort((a, b) => b[1].total - a[1].total || a[1].label.localeCompare(b[1].label, 'pt-BR'))
+        .map(([k]) => k)
+    : [];
+
+  const tecnicos: YoYConsultorRow[] = allKeys
+    .map((key) => {
+      const cEntry = currentBucket.tecnicos.get(key);
+      const pEntry = previousBucket.tecnicos.get(key);
+      const curPass = cEntry
+        ? cEntry.passagens > 0
+          ? round2(cEntry.passagens)
+          : round2(cEntry.osShareFallback)
+        : 0;
+      const curTot = cEntry ? round2(cEntry.total) : 0;
+      const current: YoYMetricsTotals = {
+        total: curTot,
+        passagens: curPass,
+        ticketMedio: curPass > 0 ? round2(curTot / curPass) : 0,
+        pecas: cEntry ? round2(cEntry.pecas) : 0,
+        maoObra: cEntry ? round2(cEntry.maoObra) : 0,
+      };
+      const prevPass = pEntry
+        ? pEntry.passagens > 0
+          ? round2(pEntry.passagens)
+          : round2(pEntry.osShareFallback)
+        : 0;
+      const prevTot = pEntry ? round2(pEntry.total) : 0;
+      const previous: YoYMetricsTotals | null = hasAnyPreviousData
+        ? {
+            total: prevTot,
+            passagens: prevPass,
+            ticketMedio: prevPass > 0 ? round2(prevTot / prevPass) : 0,
+            pecas: pEntry ? round2(pEntry.pecas) : 0,
+            maoObra: pEntry ? round2(pEntry.maoObra) : 0,
+          }
+        : null;
+      const diffTotal = previous !== null ? round2(current.total - previous.total) : null;
+      const diffTotalPct =
+        previous !== null && previous.total > 0
+          ? round2(((current.total - previous.total) / previous.total) * 100)
+          : null;
+      const diffPassagens = previous !== null ? round2(current.passagens - previous.passagens) : null;
+      const diffPassagensPct =
+        previous !== null && previous.passagens > 0
+          ? round2(((current.passagens - previous.passagens) / previous.passagens) * 100)
+          : null;
+
+      return {
+        key,
+        nome: cEntry?.label || pEntry?.label || key,
+        current,
+        previous,
+        diffTotal,
+        diffTotalPct,
+        diffPassagens,
+        diffPassagensPct,
+        rankCurrent: curRankList.includes(key) ? curRankList.indexOf(key) + 1 : null,
+        rankPrevious: prevRankList.includes(key) ? prevRankList.indexOf(key) + 1 : null,
+      };
+    })
+    .sort(
+      (a, b) =>
+        b.current.total - a.current.total ||
+        (b.previous?.total ?? 0) - (a.previous?.total ?? 0) ||
+        a.nome.localeCompare(b.nome, 'pt-BR')
+    );
+
+  return {
+    currentMonth,
+    previousMonth,
+    currentLabel: formatMonthLabelPtBR(currentMonth),
+    previousLabel: formatMonthLabelPtBR(previousMonth),
+    currentCoverage,
+    previousCoverage,
+    totals: {
+      current: currentTotals,
+      previous: previousTotals,
+      total: buildDelta(currentTotals.total, previousTotals?.total ?? 0, hasAnyPreviousData),
+      passagens: buildDelta(currentTotals.passagens, previousTotals?.passagens ?? 0, hasAnyPreviousData),
+      ticketMedio: buildDelta(
+        currentTotals.ticketMedio,
+        previousTotals?.ticketMedio ?? 0,
+        hasAnyPreviousData
+      ),
+      pecas: buildDelta(currentTotals.pecas, previousTotals?.pecas ?? 0, hasAnyPreviousData),
+      maoObra: buildDelta(currentTotals.maoObra, previousTotals?.maoObra ?? 0, hasAnyPreviousData),
+    },
+    consultores: tecnicos,
     hasAnyPreviousData,
     isDecemberComparison: currentMonth.endsWith('-12') && previousMonth.endsWith('-12'),
   };

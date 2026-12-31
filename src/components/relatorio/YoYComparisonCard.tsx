@@ -7,8 +7,12 @@ interface YoYComparisonCardProps {
   comparison: YoYComparisonResult;
   unitLabel?: string;
   hideConsultantTable?: boolean;
+  hideSummaryCards?: boolean;
+  eyebrow?: string;
+  entityLabel?: string;
   subtitle?: string;
   variant?: 'default' | 'reuniao';
+  emptyTableMessage?: string;
 }
 
 function formatPctDelta(pct: number | null): string {
@@ -23,10 +27,17 @@ function formatCurrencyDelta(val: number | null): string {
   return `${sign}${formatCurrencyBRL(Math.abs(val))}`;
 }
 
+function formatPassagens(val: number): string {
+  if (!Number.isFinite(val)) return '0';
+  return Number.isInteger(val)
+    ? val.toLocaleString('pt-BR')
+    : val.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}
+
 function formatIntDelta(val: number | null): string {
   if (val === null || !Number.isFinite(val)) return '—';
   const sign = val > 0 ? '+' : '';
-  return `${sign}${val.toLocaleString('pt-BR')}`;
+  return `${sign}${formatPassagens(val)}`;
 }
 
 function CoverageBadge({ coverage }: { coverage: YoYMonthCoverage }) {
@@ -84,8 +95,12 @@ export function YoYComparisonCard({
   comparison,
   unitLabel,
   hideConsultantTable = false,
+  hideSummaryCards = false,
+  eyebrow = 'Comparativo mês anterior',
+  entityLabel = 'Consultor',
   subtitle,
   variant = 'default',
+  emptyTableMessage,
 }: YoYComparisonCardProps) {
   const {
     currentLabel,
@@ -104,10 +119,10 @@ export function YoYComparisonCard({
     delta: YoYMetricDelta;
   }> = [
     { key: 'total', label: 'Faturamento Total', kind: 'currency', delta: totals.total },
-    { key: 'passagens', label: 'Passagens (O.S. distintas)', kind: 'integer', delta: totals.passagens },
+    { key: 'passagens', label: 'Passagens', kind: 'integer', delta: totals.passagens },
     { key: 'ticket', label: 'Ticket Médio', kind: 'currency', delta: totals.ticketMedio },
     { key: 'pecas', label: 'Peças / Mercadorias', kind: 'currency', delta: totals.pecas },
-    { key: 'mo', label: 'Mão de Obra / Serviços', kind: 'currency', delta: totals.maoObra },
+    { key: 'mo', label: 'Mão de Obra (Serv. + Rev.)', kind: 'currency', delta: totals.maoObra },
   ];
 
   const shellClass =
@@ -116,19 +131,19 @@ export function YoYComparisonCard({
       : 'rounded-2xl border border-zinc-200 bg-white p-5 dark:border-white/10 dark:bg-zinc-900 space-y-4';
 
   return (
-    <section className={shellClass} aria-label={`Comparativo ${currentLabel} versus ${previousLabel}`}>
+    <section className={shellClass} aria-label={`${eyebrow}: ${currentLabel} versus ${previousLabel}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-wider text-[#C8102E] flex items-center gap-1.5">
             <CalendarDays className="h-3.5 w-3.5" />
-            Comparativo mês anterior (Ano × Ano){unitLabel ? ` · ${unitLabel}` : ''}
+            {eyebrow}{unitLabel ? ` · ${unitLabel}` : ''}
           </p>
           <h2 className="mt-1 text-base sm:text-lg font-bold text-zinc-900 dark:text-white">
             {currentLabel} × {previousLabel}
           </h2>
           <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
             {subtitle ||
-              'Data de referência: conclusão/fechamento/faturamento (O.S. emitidas antes e concluídas no mês contam no mês de conclusão). Passagens contam cada O.S. distinta uma vez.'}
+              'Data de referência: conclusão/fechamento/faturamento · MO = Serviço + Revisão · Passagens soma Qtde Passagem.'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -157,36 +172,44 @@ export function YoYComparisonCard({
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-        {cards.map((c) => (
-          <article
-            key={c.key}
-            className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-3.5 dark:border-white/10 dark:bg-zinc-800/50 space-y-1.5"
-          >
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-              {c.label}
-            </p>
-            <p className="text-lg font-extrabold tabular-nums text-zinc-900 dark:text-white">
-              {c.kind === 'currency'
-                ? formatCurrencyBRL(c.delta.current)
-                : c.delta.current.toLocaleString('pt-BR')}
-            </p>
-            <p className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
-              {previousLabel}:{' '}
-              <strong className="text-zinc-700 dark:text-zinc-200">
-                {c.delta.previous === null
-                  ? 'sem dado'
-                  : c.kind === 'currency'
-                    ? formatCurrencyBRL(c.delta.previous)
-                    : c.delta.previous.toLocaleString('pt-BR')}
-              </strong>
-            </p>
-            <div>
-              <DeltaPill delta={c.delta} kind={c.kind} />
-            </div>
-          </article>
-        ))}
-      </div>
+      {!hideSummaryCards && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          {cards.map((c) => (
+            <article
+              key={c.key}
+              className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-3.5 dark:border-white/10 dark:bg-zinc-800/50 space-y-1.5"
+            >
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+                {c.label}
+              </p>
+              <p className="text-lg font-extrabold tabular-nums text-zinc-900 dark:text-white">
+                {c.kind === 'currency'
+                  ? formatCurrencyBRL(c.delta.current)
+                  : formatPassagens(c.delta.current)}
+              </p>
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                {previousLabel}:{' '}
+                <strong className="text-zinc-700 dark:text-zinc-200">
+                  {c.delta.previous === null
+                    ? 'sem dado'
+                    : c.kind === 'currency'
+                      ? formatCurrencyBRL(c.delta.previous)
+                      : formatPassagens(c.delta.previous)}
+                </strong>
+              </p>
+              <div>
+                <DeltaPill delta={c.delta} kind={c.kind} />
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+
+      {!hideConsultantTable && consultores.length === 0 && emptyTableMessage && (
+        <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 px-4 py-4 text-xs text-zinc-500 dark:border-white/10 dark:bg-zinc-800/40 dark:text-zinc-400">
+          {emptyTableMessage}
+        </div>
+      )}
 
       {!hideConsultantTable && consultores.length > 0 && (
         <div className="overflow-x-auto rounded-xl border border-zinc-200 dark:border-white/10">
@@ -194,7 +217,7 @@ export function YoYComparisonCard({
             <thead>
               <tr className="border-b border-zinc-200 bg-zinc-50/80 text-[11px] font-semibold text-zinc-500 dark:border-white/10 dark:bg-zinc-800/70 dark:text-zinc-400">
                 <th className="py-2.5 px-3 w-12 text-center">#</th>
-                <th className="py-2.5 px-3">Consultor</th>
+                <th className="py-2.5 px-3">{entityLabel}</th>
                 <th className="py-2.5 px-3 text-right">{currentLabel}</th>
                 <th className="py-2.5 px-3 text-right">{previousLabel}</th>
                 <th className="py-2.5 px-3 text-right">Dif. (R$)</th>
@@ -258,13 +281,11 @@ export function YoYComparisonCard({
                     >
                       {formatPctDelta(row.diffTotalPct)}
                     </td>
-                    <td className="py-2.5 px-3 text-right font-semibold text-zinc-900 dark:text-white">
-                      {row.current.passagens.toLocaleString('pt-BR')}
+                    <td className="py-2.5 px-3 text-right font-semibold text-zinc-900 dark:text-white whitespace-nowrap">
+                      {formatPassagens(row.current.passagens)}
                     </td>
-                    <td className="py-2.5 px-3 text-right text-zinc-600 dark:text-zinc-300">
-                      {row.previous === null
-                        ? 'sem dado'
-                        : row.previous.passagens.toLocaleString('pt-BR')}
+                    <td className="py-2.5 px-3 text-right text-zinc-600 dark:text-zinc-300 whitespace-nowrap">
+                      {row.previous === null ? 'sem dado' : formatPassagens(row.previous.passagens)}
                     </td>
                     <td className="py-2.5 px-3 text-right text-zinc-700 dark:text-zinc-200">
                       {formatCurrencyBRL(row.current.ticketMedio)}

@@ -30,6 +30,7 @@ import { isDefaultConsultantName } from "../../utils/consultantScope"; import { 
 import { useBrandLogo } from "../../utils/brandLogo";
 import { getVendaEmissaoDate, getVendaEmissaoDateTime, getVendaReferenciaDateTime, getVendaReferenciaMonth } from "../../utils/vendaDate"; import { isHiddenTecnicoExibicao, MetaProgresso, somaMetasOficina } from "./MetaProgresso";
 import {
+  computeTecnicoMoMComparison,
   computeYoYComparison,
   deriveYoYComparisonMonths,
   formatMonthLabelPtBR,
@@ -40,6 +41,7 @@ import {
   getMetasDoConsultor,
   getMetasDoTecnico,
   metaTotalConsultor,
+  resolvePrimaryConsultant,
   resolverMetasDoMes,
 } from "../../utils/comissoesBonificacoes";
 import {
@@ -1249,12 +1251,17 @@ export function RelatorioPage({
     return [{ value: "ALL", label: "Todos" }, ...sorted];
   }, [availableMonths]);
 
-  const yoyComparison = useMemo(() => {
+  const comparisonMonthPair = useMemo(() => {
     const pair = deriveYoYComparisonMonths(filters, availableMonths);
     const todayIso = getTodayBahiaIsoDate();
     const fallbackMonth = todayIso.slice(0, 7);
-    const currentMonth = pair?.currentMonth || fallbackMonth;
-    const previousMonth = pair?.previousMonth;
+    return {
+      currentMonth: pair?.currentMonth || fallbackMonth,
+      previousMonth: pair?.previousMonth,
+    };
+  }, [availableMonths, filters]);
+
+  const yoyComparison = useMemo(() => {
     const scopedRows =
       consultantScope.isRestricted && !consultantScope.hasLink
         ? []
@@ -1262,10 +1269,14 @@ export function RelatorioPage({
           ? filterRowsByConsultantScope(importState.rows, consultantScope)
           : importState.rows;
     return computeYoYComparison(scopedRows as unknown as Array<Record<string, unknown>>, {
-      currentMonth,
-      previousMonth,
+      currentMonth: comparisonMonthPair.currentMonth,
+      previousMonth: comparisonMonthPair.previousMonth,
       coveredRanges: importState.coveredRanges,
       totalMode: "valorTotal",
+      consultantAllowMatcher: (rawName) => {
+        const matched = resolvePrimaryConsultant(rawName);
+        return matched ? { key: matched.key, label: matched.label } : null;
+      },
       filters: {
         consultor: consultantScope.isRestricted ? "TODOS" : filters.consultor,
         tecnico: filters.tecnico,
@@ -1273,9 +1284,40 @@ export function RelatorioPage({
       },
     });
   }, [
-    availableMonths,
+    comparisonMonthPair.currentMonth,
+    comparisonMonthPair.previousMonth,
     consultantScope,
-    filters,
+    filters.consultor,
+    filters.tecnico,
+    filters.tipoOs,
+    importState.coveredRanges,
+    importState.rows,
+  ]);
+
+  const tecnicoComparison = useMemo(() => {
+    if (consultantScope.isRestricted) return null;
+    return computeTecnicoMoMComparison(
+      importState.rows as unknown as Array<Record<string, unknown>>,
+      {
+        currentMonth: comparisonMonthPair.currentMonth,
+        previousMonth: comparisonMonthPair.previousMonth,
+        coveredRanges: importState.coveredRanges,
+        totalMode: "valorTotal",
+        excludeMatcher: isHiddenTecnicoExibicao,
+        filters: {
+          consultor: filters.consultor,
+          tecnico: filters.tecnico,
+          tipoOs: filters.tipoOs,
+        },
+      }
+    );
+  }, [
+    comparisonMonthPair.currentMonth,
+    comparisonMonthPair.previousMonth,
+    consultantScope.isRestricted,
+    filters.consultor,
+    filters.tecnico,
+    filters.tipoOs,
     importState.coveredRanges,
     importState.rows,
   ]);
@@ -2492,11 +2534,32 @@ export function RelatorioPage({
         </section>
 
         {dataSource === "import" && (
-          <YoYComparisonCard
-            comparison={yoyComparison}
-            unitLabel={activeUnitLabel}
-            hideConsultantTable={consultantScope.isRestricted && !consultantScope.hasLink}
-          />
+          <div className="space-y-5">
+            <YoYComparisonCard
+              comparison={yoyComparison}
+              unitLabel={activeUnitLabel}
+              eyebrow="Comparativo mês anterior · Consultores"
+              entityLabel="Consultor"
+              subtitle={
+                consultantScope.isRestricted
+                  ? "Somente seus resultados (data de conclusão/faturamento) · MO = Serviço + Revisão · Passagens soma Qtde Passagem."
+                  : "Somente os 4 consultores padrão (Lázaro, Kailane, Ana Caroline e Rafael) · conclusão/faturamento · MO = Serviço + Revisão · Passagens soma Qtde Passagem."
+              }
+              hideConsultantTable={consultantScope.isRestricted && !consultantScope.hasLink}
+              emptyTableMessage="Nenhum dado encontrado para os 4 consultores padrão no período comparado."
+            />
+            {!consultantScope.isRestricted && tecnicoComparison && (
+              <YoYComparisonCard
+                comparison={tecnicoComparison}
+                unitLabel={activeUnitLabel}
+                eyebrow="Comparativo mês anterior · Técnicos"
+                entityLabel="Técnico"
+                hideSummaryCards
+                subtitle="Comparativo por técnico (data de conclusão/faturamento) · MO = Serviço + Revisão · Passagens soma Qtde Passagem."
+                emptyTableMessage="Nenhum dado encontrado por técnico no período comparado."
+              />
+            )}
+          </div>
         )}
 
         {/* Gráficos Diários + Mapa de calor (dia × hora quando houver horário real na planilha) */}
