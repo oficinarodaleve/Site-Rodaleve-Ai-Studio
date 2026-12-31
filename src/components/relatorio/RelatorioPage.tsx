@@ -2088,9 +2088,9 @@ export function RelatorioPage({
           subtitle={`Vendas, passagens, ticket e revisões do período selecionado em ${activeUnitLabel}.`}
           cards={[
             { label: "Vendas gerais", value: formatCurrencyBRL(summary.vendasGerais), detail: "total faturado no período", tone: "emerald" },
-            { label: "Passagens", value: summary.passagens.toLocaleString("pt-BR"), detail: "O.S. no período", tone: "sky" },
+            { label: "Passagens", value: summary.passagens.toLocaleString("pt-BR"), detail: "Soma Qtde Passagem", tone: "sky" },
             { label: "Ticket por passagem", value: formatCurrencyBRL(summary.ticketPorPassagem), detail: "vendas gerais ÷ passagens", tone: "amber" },
-            { label: "Revisões", value: formatCurrencyBRL(summary.revisoes), detail: "receita de revisão", tone: "violet" },
+            { label: "Serviço", value: formatCurrencyBRL(summary.servicos ?? Math.max(0, summary.vendasMaoDeObra - summary.revisoes)), detail: "Total Serviço", tone: "sky" }, { label: "Revisões", value: formatCurrencyBRL(summary.revisoes), detail: "Total Revisão", tone: "violet" }, { label: "Mão de Obra", value: formatCurrencyBRL(summary.vendasMaoDeObra), detail: "Total Serviço + Total Revisão", tone: "emerald" }, { label: "Mercadoria", value: formatCurrencyBRL(summary.vendasMercadorias), detail: "Total Mercadoria", tone: "emerald" },
           ]}
           chartTitle="De onde veio a venda"
           bars={[
@@ -2416,7 +2416,7 @@ export function RelatorioPage({
         {/* Rankings de Consultor e Técnico (antes de Top Produtos) */}
         <section className="space-y-5">
           {!consultantScope.isRestricted && metaOficina.metaTotal > 0 ? (<div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-white/10 rounded-2xl p-5 shadow-sm"><h2 className="text-sm font-bold text-zinc-900 dark:text-white">Meta da oficina (soma dos {metaOficina.consultores} consultores)</h2><div className="mt-3 grid gap-4 md:grid-cols-3"><MetaProgresso label="Mão de obra" atual={consultorRankings.reduce((s, c) => s + c.maoDeObra, 0)} meta={metaOficina.metaMaoObra} /><MetaProgresso label="Peças" atual={consultorRankings.reduce((s, c) => s + c.mercadorias, 0)} meta={metaOficina.metaPecas} /><MetaProgresso label="Total" atual={consultorRankings.reduce((s, c) => s + c.vendas, 0)} meta={metaOficina.metaTotal} /></div></div>) : null} {/* Ranking por Consultor — gestor/admin todos; consultor só o dele */}
-          {!consultantScope.isRestricted && (
+          {true && (
             <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-white/10 rounded-2xl overflow-hidden">
               <div className="px-5 py-3.5 border-b border-zinc-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -2463,7 +2463,7 @@ export function RelatorioPage({
                       <th className="py-2.5 px-3 w-12 text-center">#</th>
                       <th className="py-2.5 px-3">Consultor</th>
                       <th className="py-2.5 px-3 text-right">Passagens O.S.</th>
-                      <th className="py-2.5 px-3 text-right">Mão de Obra</th>
+                      <th className="py-2.5 px-3 text-right">Serviço</th><th className="px-4 py-3 text-right">Revisão</th><th className="px-4 py-3 text-right">Mão de Obra (Serviço+Revisão)</th>
                       <th className="py-2.5 px-3 text-right">Mercadoria</th>
                       <th className="py-2.5 px-3 text-right">Staff</th>
                       <th className="py-2.5 px-3 text-right">Pneus</th>
@@ -2488,7 +2488,7 @@ export function RelatorioPage({
                           {row.passagens.toLocaleString("pt-BR")}
                         </td>
                         <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
-                          {formatCurrencyBRL(row.maoDeObra)}
+                          {formatCurrencyBRL(row.servico || 0)}</td><td className="py-2.5 px-3 text-right font-semibold">{formatCurrencyBRL(row.revisao || 0)}</td><td className="py-2.5 px-3 text-right font-semibold">{formatCurrencyBRL(row.maoDeObra)}
                         </td>
                         <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
                           {formatCurrencyBRL(row.mercadorias)}
@@ -2608,7 +2608,7 @@ export function RelatorioPage({
                     <th className="py-2.5 px-3 w-12 text-center">#</th>
                     <th className="py-2.5 px-3">Técnico</th>
                     <th className="py-2.5 px-3 text-right">Passagens O.S.</th>
-                    <th className="py-2.5 px-3 text-right">Mão de Obra</th>
+                    <th className="py-2.5 px-3 text-right">Serviço</th><th className="px-4 py-3 text-right">Revisão</th><th className="px-4 py-3 text-right">Mão de Obra (Serviço+Revisão)</th>
                     <th className="py-2.5 px-3 text-right">Mercadoria</th>
                     <th className="py-2.5 px-3 text-right">Staff</th>
                     <th className="py-2.5 px-3 text-right">Pneus</th>
@@ -2633,7 +2633,7 @@ export function RelatorioPage({
                         {row.passagens.toLocaleString("pt-BR")}
                       </td>
                       <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
-                        {formatCurrencyBRL(row.maoDeObra)}
+                        {formatCurrencyBRL(row.servico || 0)}</td><td className="py-2.5 px-3 text-right font-semibold">{formatCurrencyBRL(row.revisao || 0)}</td><td className="py-2.5 px-3 text-right font-semibold">{formatCurrencyBRL(row.maoDeObra)}
                       </td>
                       <td className="py-2.5 px-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
                         {formatCurrencyBRL(row.mercadorias)}
