@@ -45,7 +45,7 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
   const unitLabel = getUnitLabel(resolvedUnit);
   const [orders, setOrders] = useState<any[]>([]);
   const [cfg, setCfg] = useState<ComissoesConfig | null>(null);
-  const [info, setInfo] = useState(''); const [relatorioNumeros, setRelatorioNumeros] = useState<string[]>([]); const [periodoCopiado, setPeriodoCopiado] = useState(false); const [expandidos, setExpandidos] = useState<Record<string, boolean>>({}); const [showAllConsultantsOs, setShowAllConsultantsOs] = useState(false); const toggleExpandido = (nome: string) => setExpandidos((prev) => ({ ...prev, [nome]: !prev[nome] }));
+  const [info, setInfo] = useState(''); const [relatorioNumeros, setRelatorioNumeros] = useState<string[]>([]); const [periodoCopiado, setPeriodoCopiado] = useState(false); const [colFilters, setColFilters] = useState<Record<string, string>>({}); const osColValue = (o: any, label: string) => { const m: any = { 'Situação': o.situacao, 'Emissão': o.dataAbertura || o.emissao, 'Entrega': o.dataEntrega || o.entrega, 'Nº OS': o.os || o.numeroOS || o.numeroOs, 'Tipo': o.tipoOs || o.tipo, 'Pessoa': o.cliente, 'Modelo': o.modelo, 'Placa': o.placa, 'Chassi': o.chassi, 'Solicitação': o.solicitacao, 'Técnico': o.tecnico, 'TMO': o.tmo, 'Total Serviço': o.totalServico, 'Mercadoria': o.totalMercadoria, 'Valor': o.valorTotal }; return String(m[label] ?? ''); }; const normTxt = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); const passaColFilters = (o: any) => Object.entries(colFilters).every(([label, v]) => !v || normTxt(osColValue(o, label)).includes(normTxt(String(v)))); const [expandidos, setExpandidos] = useState<Record<string, boolean>>({}); const [showAllConsultantsOs, setShowAllConsultantsOs] = useState(false); const toggleExpandido = (nome: string) => setExpandidos((prev) => ({ ...prev, [nome]: !prev[nome] }));
 
   const reload = async () => {
     try {
@@ -71,10 +71,10 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
     setExpandidos({});
     reload();
     loadComissoesConfig().then(setCfg).catch(() => setCfg(null));
-    const unsub = subscribeSharedTabImport('osAberto', () => reload(), { unit: resolvedUnit });
+    const unsub = subscribeSharedTabImport('osAberto', () => reload(), { unit: resolvedUnit }); const unsubRel = subscribeSharedTabImport('relatorio', () => reload(), { unit: resolvedUnit });
     return () => {
       try {
-        (unsub as any)?.();
+        (unsub as any)?.(); (unsubRel as any)?.();
       } catch {
         // noop
       }
@@ -87,11 +87,11 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
       orders
         .filter(
           (o) =>
-            !o.isFinalizada &&
+            !o.isFinalizada && !relatorioNumeros.some((n) => normalizeOsNumero(n) !== '' && normalizeOsNumero(n) === normalizeOsNumero(o.os || o.numeroOS || o.numeroOs)) &&
             (!restricted || doesValueMatchConsultantAliases(o.consultor, consultantScope))
         )
         .sort((a, b) => Number(b.valorTotal || 0) - Number(a.valorTotal || 0)),
-    [orders, restricted, consultantScope]
+    [orders, restricted, consultantScope, relatorioNumeros]
   );
 
   const valorDaOs = (o: any) => Number(o.valorTotal ?? ((Number(o.totalMercadoria) || 0) + (Number(o.totalServico) || 0))) || 0; const abertasComValor = abertas.filter((o: any) => valorDaOs(o) > 0 || !/REVISÃO DE ENTREGA/i.test(String(o.tipo || o.tipoOS || o.tipoOs || ''))); const abertasSemValor = abertas.length - abertasComValor.length; const alertaAbertas = useMemo(() => { const hoje = new Date(); hoje.setHours(0,0,0,0); const comData = abertasComValor.map((o:any)=>({o,d:parseDateOnlyBR(o.emissao)})).filter((x:any)=>!!x.d); if (!comData.length) return null; const maisAntiga = comData.reduce((a:any,b:any)=>(b.d<a.d?b:a), comData[0]); const idade = (d:Date)=>Math.floor((hoje.getTime()-d.getTime())/86400000); const relSet = new Set(relatorioNumeros); const jaNoRelatorio = abertasComValor.filter((o:any)=>{ const n=normalizeOsNumero(o.numero||o.os||o.id); return !!n && relSet.has(n); }); return { total: abertasComValor.length, maisAntigaData: maisAntiga.d as Date, idadeMaisAntiga: idade(maisAntiga.d), mais7: comData.filter((x:any)=>idade(x.d)>7).length, mais14: comData.filter((x:any)=>idade(x.d)>14).length, mais30: comData.filter((x:any)=>idade(x.d)>30).length, jaNoRelatorio, periodo: fmtDateBR(maisAntiga.d)+' a '+fmtDateBR(hoje) }; }, [abertas, relatorioNumeros]); const porConsultor = useMemo(() => {
@@ -305,8 +305,7 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
                 'Mercadoria',
                 'Valor',
               ].map((h) => (
-                <th key={h} className="whitespace-nowrap px-3 py-2 text-left">
-                  {h}
+                <th key={h} className="whitespace-nowrap px-3 py-2 text-left">{h}<input aria-label={`Filtrar ${h}`} value={colFilters[h] || ''} onChange={(e) => setColFilters((p) => ({ ...p, [h]: e.target.value }))} placeholder="Filtrar" className="mt-1 block w-24 rounded border border-zinc-300 px-1 py-0.5 text-xs font-normal normal-case tracking-normal text-zinc-800" />
                 </th>
               ))}
             </tr>
@@ -338,7 +337,7 @@ function parseDateOnlyBR(raw: unknown): Date | null {   const txt = formatDateOn
                     </div>
                   </td>
                 </tr>,
-                ...(expandidos[nome] ? items : []).map((o, idx) => {
+                ...(expandidos[nome] ? items.filter(passaColFilters) : []).map((o, idx) => {
                   const numeroOs = o.os || o.numeroOS || o.numeroOs || '—';
                   const tipoOs = o.tipo || o.tipoOS || o.tipoOs || '—';
                   const pessoa = o.cliente || o.pessoa || '—';
