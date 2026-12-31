@@ -387,7 +387,7 @@ export function adaptImportedRowsToRelatorioPayload(
   });
 
   let vendasGerais = 0;
-  let vendasMaoDeObra = 0;
+  let vendasMaoDeObra = 0; let vendasServicos = 0;
   let vendasMercadorias = 0;
   let revisoes = 0; let passagensSum = 0; const consultorPassagens = new Map<string, number>(); const tecnicoPassagens = new Map<string, number>(); const dailyPassagens = new Map<string, number>();
   const distinctOs = new Set<string>();
@@ -411,11 +411,11 @@ export function adaptImportedRowsToRelatorioPayload(
 
   for (let i = 0; i < filtered.length; i += 1) {
     const row = filtered[i];
-    const vServ = parseBrazilianNumber(row.cells.valorServico);
+    const vServ = parseBrazilianNumber(row.cells.valorServico); const vRev = parseBrazilianNumber(row.cells.totalRevisao);
     const vMerc = parseBrazilianNumber(row.cells.valorMercadoria);
     const vTotal = parseBrazilianNumber(row.cells.valorTotal);
 
-    vendasMaoDeObra += vServ;
+    vendasMaoDeObra += vServ + vRev; vendasServicos += vServ;
     vendasMercadorias += vMerc;
     vendasGerais += vTotal; passagensSum += parseBrazilianNumber(row.cells.qtdePassagem);
 
@@ -426,7 +426,7 @@ export function adaptImportedRowsToRelatorioPayload(
 
     const tipoNorm = normalizeSearchText(row.cells.tipoOs);
     if (true) {
-      revisoes += parseBrazilianNumber(row.cells.totalRevisao);
+      revisoes += vRev;
     }
 
     const dateIso = getVendaReferenciaDate(row);
@@ -447,7 +447,7 @@ export function adaptImportedRowsToRelatorioPayload(
       mercadorias: 0,
     };
     currCons.vendas += vTotal; consultorPassagens.set(consultor, (consultorPassagens.get(consultor) || 0) + parseBrazilianNumber(row.cells.qtdePassagem));
-    currCons.maoDeObra += vServ;
+    currCons.maoDeObra += vServ + vRev; currCons.servico = (currCons.servico || 0) + vServ; currCons.revisao = (currCons.revisao || 0) + vRev;
     currCons.mercadorias += vMerc;
     consultorTotals.set(consultor, currCons);
     if (!assignedConsultorByOs.has(osKey)) {
@@ -465,7 +465,7 @@ export function adaptImportedRowsToRelatorioPayload(
         mercadorias: 0,
       };
       currTec.vendas += vTotal / share; tecnicoPassagens.set(tec, (tecnicoPassagens.get(tec) || 0) + parseBrazilianNumber(row.cells.qtdePassagem) / share);
-      currTec.maoDeObra += vServ / share;
+      currTec.maoDeObra += (vServ + vRev) / share; currTec.servico = (currTec.servico || 0) + vServ / share; currTec.revisao = (currTec.revisao || 0) + vRev / share;
       currTec.mercadorias += vMerc / share;
       tecnicoTotals.set(tec, currTec);
     }
@@ -499,7 +499,7 @@ export function adaptImportedRowsToRelatorioPayload(
       nome,
       passagens: consultorPassagens.get(nome) || consultorOs.get(nome)?.size || 0,
       vendas: roundCurrency(val.vendas),
-      maoDeObra: roundCurrency(val.maoDeObra),
+      maoDeObra: roundCurrency(val.maoDeObra), servico: roundCurrency(val.servico || 0), revisao: roundCurrency(val.revisao || 0),
       mercadorias: roundCurrency(val.mercadorias),
     }))
     .sort((a, b) => b.vendas - a.vendas || a.nome.localeCompare(b.nome, 'pt-BR'));
@@ -512,7 +512,7 @@ export function adaptImportedRowsToRelatorioPayload(
       nome,
       passagens: tecnicoPassagens.get(nome) || tecnicoOs.get(nome)?.size || 0,
       vendas: roundCurrency(val.vendas),
-      maoDeObra: roundCurrency(val.maoDeObra),
+      maoDeObra: roundCurrency(val.maoDeObra), servico: roundCurrency(val.servico || 0), revisao: roundCurrency(val.revisao || 0),
       mercadorias: roundCurrency(val.mercadorias),
     }))
     .sort((a, b) => b.vendas - a.vendas || a.nome.localeCompare(b.nome, 'pt-BR'));
@@ -549,7 +549,7 @@ export function adaptImportedRowsToRelatorioPayload(
 
     for (let i = 0; i < filteredForTec.length; i += 1) {
       const row = filteredForTec[i];
-      const vServ = parseBrazilianNumber(row.cells.valorServico);
+      const vServ = parseBrazilianNumber(row.cells.valorServico); const vRev = parseBrazilianNumber(row.cells.totalRevisao);
       const vMerc = parseBrazilianNumber(row.cells.valorMercadoria);
       const vTotal = parseBrazilianNumber(row.cells.valorTotal);
       const numeroOs = cleanText(row.cells.numeroOs).toUpperCase();
@@ -560,7 +560,7 @@ export function adaptImportedRowsToRelatorioPayload(
       for (const tec of tecKeys) {
         const currTec = allTecTotals.get(tec) || { vendas: 0, maoDeObra: 0, mercadorias: 0 };
         currTec.vendas += vTotal / share; tecnicoPassagens.set(tec, (tecnicoPassagens.get(tec) || 0) + parseBrazilianNumber(row.cells.qtdePassagem) / share);
-        currTec.maoDeObra += vServ / share;
+        currTec.maoDeObra += (vServ + vRev) / share; currTec.servico = (currTec.servico || 0) + vServ / share; currTec.revisao = (currTec.revisao || 0) + vRev / share;
         currTec.mercadorias += vMerc / share;
         allTecTotals.set(tec, currTec);
       }
@@ -576,7 +576,7 @@ export function adaptImportedRowsToRelatorioPayload(
         nome,
         passagens: tecnicoPassagens.get(nome) || allTecOs.get(nome)?.size || 0,
         vendas: roundCurrency(val.vendas),
-        maoDeObra: roundCurrency(val.maoDeObra),
+        maoDeObra: roundCurrency(val.maoDeObra), servico: roundCurrency(val.servico || 0), revisao: roundCurrency(val.revisao || 0),
         mercadorias: roundCurrency(val.mercadorias),
       }))
       .sort((a, b) => b.vendas - a.vendas || a.nome.localeCompare(b.nome, 'pt-BR'));
