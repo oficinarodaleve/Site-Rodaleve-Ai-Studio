@@ -186,7 +186,7 @@ export function deriveYoYComparisonMonths(
   }
   if (availableMonths && availableMonths.length > 0) {
     const validSorted = Array.from(new Set(availableMonths.filter(isValidMonthKey))).sort();
-    const decembers = validSorted.filter((m) => m.endsWith('-12'));
+    const decembers: string[] = [];
     const chosen = decembers[decembers.length - 1] || validSorted[validSorted.length - 1];
     if (chosen) {
       return {
@@ -544,7 +544,7 @@ export const getPreviousMonth = getPreviousYearMonth; export function computeYoY
     .map((key) => {
       const cEntry = currentBucket.consultores.get(key);
       const pEntry = previousBucket.consultores.get(key);
-      const curPass = cEntry ? cEntry.osSet.size : 0;
+      const curPass = cEntry ? (cEntry.passagens > 0 ? cEntry.passagens : cEntry.osSet.size) : 0;
       const curTot = cEntry ? round2(cEntry.total) : 0;
       const current: YoYMetricsTotals = {
         total: curTot,
@@ -553,7 +553,7 @@ export const getPreviousMonth = getPreviousYearMonth; export function computeYoY
         pecas: cEntry ? round2(cEntry.pecas) : 0,
         maoObra: cEntry ? round2(cEntry.maoObra) : 0,
       };
-      const prevPass = pEntry ? pEntry.osSet.size : 0;
+      const prevPass = pEntry ? (pEntry.passagens > 0 ? pEntry.passagens : pEntry.osSet.size) : 0;
       const prevTot = pEntry ? round2(pEntry.total) : 0;
       const previous: YoYMetricsTotals | null = hasAnyPreviousData
         ? {
