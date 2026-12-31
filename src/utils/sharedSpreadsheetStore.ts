@@ -81,10 +81,10 @@ export const MAX_CHUNK_BYTES = 180_000;
 export const MAX_BATCH_OPS = 1;
 export const MAX_BATCH_BYTES = 280_000;
 export const MAX_DOC_SAFE_BYTES = 850_000;
-export const BATCH_TIMEOUT_MS = 45_000;
+export const BATCH_TIMEOUT_MS = 90_000;
 export const READ_TIMEOUT_MS = 20_000;
-export const MAX_BATCH_RETRIES = 4;
-export const INTER_BATCH_PACING_MS = 180;
+export const MAX_BATCH_RETRIES = 10;
+export const INTER_BATCH_PACING_MS = 600;
 export const QUOTA_COOLDOWN_MS = 10 * 60_000;
 
 function sanitizeChunkDateBounds(raw: unknown): ChunkDateBounds[] | undefined {
@@ -781,15 +781,15 @@ export function computeRetryBackoffMs(
   errorCode: string,
   jitterFn: () => number = Math.random
 ): number {
-  const safeAttempt = Math.max(0, Math.min(3, Math.floor(attempt)));
+  const safeAttempt = Math.max(0, Math.min(9, Math.floor(attempt)));
   const normCode = String(errorCode || '').trim().toLowerCase();
   const isQuotaOrRateLimit = normCode === 'resource-exhausted' || normCode.includes('429');
   if (isQuotaOrRateLimit) {
-    const schedule = [4000, 10000, 22000, 45000];
+    const schedule = [4000, 10000, 22000, 45000, 60000, 60000, 60000, 60000, 60000, 60000];
     const jitter = Math.round(Math.max(0, Math.min(1, jitterFn())) * 1500);
     return schedule[safeAttempt] + jitter;
   }
-  const schedule = [1500, 4000, 9000, 18000];
+  const schedule = [1500, 4000, 9000, 18000, 30000, 45000, 60000, 60000, 60000, 60000];
   const jitter = Math.round(Math.max(0, Math.min(1, jitterFn())) * 800);
   return schedule[safeAttempt] + jitter;
 }
