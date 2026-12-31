@@ -789,7 +789,7 @@ function aggregateOrdersToRelatorio(
       cStat.passagens += perRowCount;
     }
     cStat.vendas = roundMoney(cStat.vendas + totalRow);
-    cStat.maoDeObra = roundMoney(cStat.maoDeObra + maoDeObra);
+    cStat.maoDeObra = roundMoney(cStat.maoDeObra + maoDeObra + valorRevisaoExplicit); cStat.servico = roundMoney((cStat.servico || 0) + maoDeObra); cStat.revisao = roundMoney((cStat.revisao || 0) + valorRevisaoExplicit);
     cStat.mercadorias = roundMoney(cStat.mercadorias + mercadorias);
 
     const tecnicoName = extractTecnicoDetailsFromRow(row, 0, extraPeopleMap).name || '—';
@@ -799,7 +799,7 @@ function aggregateOrdersToRelatorio(
       tStat.passagens += perRowCount;
     }
     tStat.vendas = roundMoney(tStat.vendas + totalRow);
-    tStat.maoDeObra = roundMoney(tStat.maoDeObra + maoDeObra);
+    tStat.maoDeObra = roundMoney(tStat.maoDeObra + maoDeObra + valorRevisaoExplicit); tStat.servico = roundMoney((tStat.servico || 0) + maoDeObra); tStat.revisao = roundMoney((tStat.revisao || 0) + valorRevisaoExplicit);
     tStat.mercadorias = roundMoney(tStat.mercadorias + mercadorias);
 
     // Item-level breakdown (if present inside Mercadorias / Pecas / Itens / Produtos)
@@ -936,7 +936,7 @@ function aggregateOrdersToRelatorio(
       vendasMercadorias: roundMoney(vendasMercadorias),
       passagens,
       ticketPorPassagem,
-      revisoes: roundMoney(revisoes),
+      revisoes: roundMoney(revisoes), servicos: roundMoney(vendasServicos),
     },
     mixMercadorias,
     serieDiaria: Array.from(dailyMap.values()).sort((a, b) => a.dateIso.localeCompare(b.dateIso)),
