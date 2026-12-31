@@ -660,7 +660,7 @@ export function hydrateChunkFromFirestore(
   columns: SpreadsheetColumnDef[],
   startFallbackIdx: number
 ): ImportedSpreadsheetRow[] {
-  const rawRows = chunkData.rows;
+  const rawRows = [...(Array.isArray(chunkData.rows) ? chunkData.rows : []), ...(Array.isArray(chunkData.rows2) ? chunkData.rows2 : []), ...(Array.isArray(chunkData.rows3) ? chunkData.rows3 : []), ...(Array.isArray(chunkData.rows4) ? chunkData.rows4 : []), ...(Array.isArray(chunkData.rows5) ? chunkData.rows5 : []), ...(Array.isArray(chunkData.rows6) ? chunkData.rows6 : []), ...(Array.isArray(chunkData.rows7) ? chunkData.rows7 : []), ...(Array.isArray(chunkData.rows8) ? chunkData.rows8 : [])];
   if (!Array.isArray(rawRows)) return [];
 
   if (Number(chunkData.v) === 2 && Array.isArray(chunkData.cols)) {
@@ -952,7 +952,7 @@ async function commitSingleBatchWithRetry(
           batch.delete(op.ref);
         }
       }
-      await withTimeout(batch.commit(), timeoutMs, `${label} (tentativa ${attempt + 1})`);
+      const single: any = batchPlan.ops.length === 1 ? batchPlan.ops[0] : null; if (single?.type === 'set' && Array.isArray(single.data?.rows) && single.data.rows.length > 40) { const allRows = single.data.rows; const parts = 8; const per = Math.ceil(allRows.length / parts); for (let p = 0; p < parts; p++) { const slice = allRows.slice(p * per, (p + 1) * per); const b = writeBatch(firestore); if (p === 0) b.set(single.ref, { ...single.data, rows: slice, rows2: [], rows3: [], rows4: [], rows5: [], rows6: [], rows7: [], rows8: [] }); else b.set(single.ref, { [`rows${p + 1}`]: slice }, { merge: true }); await withTimeout(b.commit(), timeoutMs, `${label} parte ${p + 1}/${parts}`); } return; } await withTimeout(batch.commit(), timeoutMs, `${label} (tentativa ${attempt + 1})`);
       return;
     } catch (err) {
       lastErr = err;
