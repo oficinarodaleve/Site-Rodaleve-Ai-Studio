@@ -313,7 +313,7 @@ export function getVendaReferenciaDateTime(row: unknown): VendaReferenciaDateTim
   return { ...parts, source };
 }
 
-export function getVendaReferenciaSourceLabel(source: VendaReferenciaDateSource): string {
+export function getVendaEmissaoRaw(row: unknown): string { const containers = getObjectContainers(row); return containers.length ? pickFromKeys(containers, EMISSAO_KEYS) : ''; } export function getVendaEmissaoDateTime(row: unknown) { const raw = getVendaEmissaoRaw(row); return raw ? extractVendaDateTimeParts(raw) : null; } export function getVendaEmissaoDate(row: unknown): string { const raw = getVendaEmissaoRaw(row); return raw ? extractVendaIsoDate(raw) : ''; } export function getVendaReferenciaSourceLabel(source: VendaReferenciaDateSource): string {
   switch (source) {
     case 'conclusao':
       return 'Conclusão / fechamento / faturamento';
