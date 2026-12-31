@@ -204,10 +204,16 @@ export function AdminLogin({ logoUrl, onSuccess, onBackToSite }: AdminLoginProps
       const resolvedRole = staffProfile.role || data.user.role || 'consultant';
       const mergedUser: AdminUser = {
         ...data.user,
+        email: staffProfile.email || data.user.email,
+        professionalEmail: staffProfile.professionalEmail || data.user.professionalEmail || '',
+        secondaryEmail: staffProfile.secondaryEmail || data.user.secondaryEmail || '',
+        username: staffProfile.username || data.user.username || '',
+        name: staffProfile.name || currentFb.displayName || data.user.name || staffProfile.email,
         role: resolvedRole,
         unidade: staffProfile.unidade ?? data.user.unidade,
         unidades: staffProfile.unidades ?? data.user.unidades,
         microworkAliases: staffProfile.microworkAliases ?? data.user.microworkAliases,
+        avatar_url: currentFb.photoURL || data.user.avatar_url || '',
       };
       setStaticSessionUser(mergedUser);
       setStaticPanelUnlocked(true);

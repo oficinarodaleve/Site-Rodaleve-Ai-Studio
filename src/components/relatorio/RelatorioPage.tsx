@@ -340,7 +340,36 @@ export function RelatorioPage({
 }: RelatorioPageProps) {
   const [effectiveAuthUser, setEffectiveAuthUser] = useState<AdminUser | null>(authUser ?? null);
   useEffect(() => {
-    setEffectiveAuthUser(authUser ?? null);
+    if (!authUser) {
+      setEffectiveAuthUser(null);
+      return;
+    }
+    setEffectiveAuthUser((prev) => {
+      if (!prev) return authUser;
+      const prevEmails = [prev.email, prev.professionalEmail, prev.secondaryEmail]
+        .map((e) => String(e || '').trim().toLowerCase())
+        .filter(Boolean);
+      const nextEmail = String(authUser.email || '').trim().toLowerCase();
+      const sameAccount = Boolean(nextEmail && prevEmails.includes(nextEmail));
+      if (!sameAccount) return authUser;
+      return {
+        ...prev,
+        ...authUser,
+        role: authUser.role || prev.role,
+        unidade: authUser.unidade ?? prev.unidade,
+        unidades:
+          Array.isArray(authUser.unidades) && authUser.unidades.length > 0
+            ? authUser.unidades
+            : prev.unidades,
+        microworkAliases:
+          Array.isArray(authUser.microworkAliases) && authUser.microworkAliases.length > 0
+            ? authUser.microworkAliases
+            : prev.microworkAliases,
+        professionalEmail: authUser.professionalEmail || prev.professionalEmail || '',
+        secondaryEmail: authUser.secondaryEmail || prev.secondaryEmail || '',
+        username: authUser.username || prev.username || '',
+      };
+    });
   }, [authUser]);
 
   const isMecanico = isMecanicoRole(effectiveAuthUser?.role);
@@ -1686,9 +1715,17 @@ export function RelatorioPage({
           <div className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
             {importHydrated && dataSource === "import" && importState.rows.length > 0
               ? `Exibindo ${activeUnitLabel} · ${importState.rows.length.toLocaleString("pt-BR")} registro(s)`
-              : dataSource === "import" && importHydrated
-                ? `Exibindo ${activeUnitLabel} · Nenhum dado importado ainda`
-                : `Exibindo ${activeUnitLabel}`}
+              : dataSource === "import" &&
+                  importHydrated &&
+                  (importState.cloudSyncStatus === "error" || importState.cloudSyncStatus === "not_authenticated")
+                ? `Exibindo ${activeUnitLabel} · ${
+                    importState.cloudSyncStatus === "not_authenticated"
+                      ? "Sessão Firebase pendente para ler a nuvem"
+                      : "Erro ao carregar dados no Firestore"
+                  }`
+                : dataSource === "import" && importHydrated
+                  ? `Exibindo ${activeUnitLabel} · Nenhum dado importado ainda`
+                  : `Exibindo ${activeUnitLabel}`}
           </div>
         </div>
 
@@ -1727,7 +1764,42 @@ export function RelatorioPage({
           </div>
         )}
 
-        {dataSource === "import" && importHydrated && importState.rows.length === 0 && !hasAnyProductData && (
+        {dataSource === "import" &&
+          importHydrated &&
+          importState.rows.length === 0 &&
+          (importState.cloudSyncStatus === "error" || importState.cloudSyncStatus === "not_authenticated") &&
+          importState.cloudSyncError ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-300 dark:border-red-500/40 bg-red-50 dark:bg-red-500/10 px-4 py-3 text-xs text-red-900 dark:text-red-200"
+          >
+            <div>
+              <span className="font-bold">
+                Erro ao carregar dados de {activeUnitLabel} no Firestore:
+              </span>{" "}
+              {importState.cloudSyncError}
+            </div>
+            {firebaseSignedIn && (
+              <button
+                type="button"
+                onClick={() => {
+                  void loadSharedTabImportState("relatorio", {
+                    skipLocalCache: true,
+                    windowMinDate: sixMonthWindow.minDate,
+                    unit: effectiveUnit,
+                  }).then((loaded) => {
+                    if (!mountedRef.current) return;
+                    setImportState(loaded);
+                    setImportHydrated(true);
+                  });
+                }}
+                className="cursor-pointer rounded-lg border border-red-300 dark:border-red-500/40 bg-white dark:bg-zinc-900 px-3 py-1.5 text-[11px] font-bold text-red-800 dark:text-red-200 hover:bg-red-100/60"
+              >
+                Tentar carregar novamente
+              </button>
+            )}
+          </div>
+        ) : dataSource === "import" && importHydrated && importState.rows.length === 0 && !hasAnyProductData ? (
           <div
             role="status"
             className="rounded-xl border border-dashed border-zinc-300 dark:border-white/15 bg-zinc-50 dark:bg-zinc-900/60 px-4 py-3 text-xs text-zinc-600 dark:text-zinc-300"
@@ -1739,7 +1811,7 @@ export function RelatorioPage({
               ? "Os dados de outras unidades nunca são misturados. Importe as planilhas MicroWork desta unidade abaixo para alimentar os relatórios."
               : "Aguarde a importação das planilhas MicroWork desta unidade."}
           </div>
-        )}
+        ) : null}
 
         {activeRelatorioTab === 'relatorios' && (<>        <LocalExcelImportSection
           tabKey="relatorio"

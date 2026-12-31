@@ -2424,7 +2424,7 @@ async function resolveCurrentFirebaseStaffProfileInternal(
         : null;
       const needsUnidadesSync =
         existingProfileUnidades === null ||
-        existingProfileUnidades.join('|') !== mergedUnidades.join('|');
+        [...existingProfileUnidades].sort().join('|') !== [...mergedUnidades].sort().join('|');
       const needsIdentitySync =
         String(profileData.name || '') !== composedName ||
         String(profileData.firstName || '') !== mergedFirstName ||
@@ -3005,6 +3005,649 @@ export async function repairMissingDualEmailInviteMirrors(
   }
 
   return { repaired };
+}
+
+export interface PreAuthorizedBackfillTargetSpec {
+  uid: string;
+  emails: readonly string[];
+  username: string;
+  name: string;
+  firstName: string;
+  lastName: string;
+  role: StaffRole;
+  unidade: UnitId;
+  unidades: UnitId[];
+  whatsapp?: string;
+  microworkAliases?: string[];
+  authProviders: readonly string[];
+}
+
+/**
+ * Contas Firebase Auth já existentes com senha própria criada (ZERO senhas hardcoded)
+ * cuja pré-autorização em `/staff_invites` deve gerar/atualizar `/staff_profiles/{uid}`
+ * automaticamente quando um Admin ou Gestor abrir o painel Acesso.
+ */
+export const PREAUTHORIZED_EXISTING_AUTH_UID_BACKFILL: readonly PreAuthorizedBackfillTargetSpec[] = [
+  {
+    uid: 'YMOLxh42hbSSXm46UgFgNcSTnIh1',
+    emails: ['mecanicosvca@rodaleve.com.br', 'dandiasramos10@gmail.com'],
+    username: 'mecanicosvca',
+    name: 'Mecânicos VCA',
+    firstName: 'Mecânicos',
+    lastName: 'VCA',
+    role: 'mecanico',
+    unidade: 'vitoria-conquista',
+    unidades: ['vitoria-conquista'],
+    whatsapp: '(77) 98159-9968',
+    microworkAliases: [],
+    authProviders: ['password'],
+  },
+  {
+    uid: 'Kzhjoa9NujZnyV9LL1Wy6SAbUaI3',
+    emails: ['agendamento.rodaleve1014@gmail.com', 'kailanesoaresdealmeida@gmail.com'],
+    username: 'kailanealmeida',
+    name: 'Kailane Almeida',
+    firstName: 'Kailane',
+    lastName: 'Almeida',
+    role: 'consultant',
+    unidade: 'vitoria-conquista',
+    unidades: ['vitoria-conquista'],
+    whatsapp: '',
+    microworkAliases: ['KAILANE', 'KAILANE ALMEIDA'],
+    authProviders: ['password'],
+  },
+];
+
+export interface BackfillPlanItem {
+  uid: string;
+  canonicalEmail: string;
+  professionalEmail: string;
+  secondaryEmail: string;
+  name: string;
+  firstName: string;
+  lastName: string;
+  whatsapp: string;
+  username: string;
+  photoDataUrl: string;
+  role: StaffRole;
+  unidade: UnitId;
+  unidades: UnitId[];
+  active: boolean;
+  linkedUids: string[];
+  authProviders: string[];
+  microworkAliases: string[];
+  invite?: StaffInviteDoc;
+  existingProfile?: StaffProfileDoc;
+}
+
+export interface StaffBackfillResult {
+  attempted: number;
+  activated: Array<{ uid: string; email: string; name: string }>;
+  updated: Array<{ uid: string; email: string; name: string }>;
+  alreadyActive: number;
+  skipped: number;
+  errors: Array<{ uid: string; email: string; name: string; code: string; message: string }>;
+}
+
+const VALID_FIREBASE_UID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
+
+export function isValidFirebaseStaffUid(uid?: unknown): uid is string {
+  return typeof uid === 'string' && VALID_FIREBASE_UID_PATTERN.test(uid.trim());
+}
+
+export function buildBackfillProfilePlan(params: {
+  invites: StaffInviteDoc[];
+  profiles: StaffProfileDoc[];
+  callerRole?: StaffRole | UserRole | null;
+  knownTargets?: readonly PreAuthorizedBackfillTargetSpec[];
+}): BackfillPlanItem[] {
+  const callerIsAdmin = isAdminRole(params.callerRole);
+  const knownTargets = params.knownTargets || PREAUTHORIZED_EXISTING_AUTH_UID_BACKFILL;
+  const canonicalInvites = filterCanonicalStaffInvites(params.invites);
+  const profilesByUid = new Map<string, StaffProfileDoc>();
+  for (const prof of params.profiles) {
+    if (isValidFirebaseStaffUid(prof.uid)) {
+      profilesByUid.set(prof.uid, prof);
+    }
+  }
+
+  const rawAliasesByPrimary = new Map<string, StaffInviteDoc[]>();
+  for (const inv of params.invites) {
+    if (isAliasStaffInvite(inv)) {
+      const p = normalizeStaffEmail(inv.primaryEmail);
+      if (p) {
+        const list = rawAliasesByPrimary.get(p) || [];
+        list.push(inv);
+        rawAliasesByPrimary.set(p, list);
+      }
+    }
+  }
+
+  const matchKnownTarget = (inv: StaffInviteDoc): PreAuthorizedBackfillTargetSpec | undefined => {
+    const invEmails = getAllStaffEmails(inv);
+    const invUser = sanitizeStaffUsername(inv.username);
+    const invUids = toStringArray(inv.linkedUids);
+    return knownTargets.find((spec) => {
+      if (invUids.includes(spec.uid)) return true;
+      if (spec.emails.some((em) => invEmails.includes(normalizeStaffEmail(em)))) return true;
+      return Boolean(invUser && spec.username && invUser === sanitizeStaffUsername(spec.username));
+    });
+  };
+
+  const plan: BackfillPlanItem[] = [];
+  const plannedUids = new Set<string>();
+
+  const pushPlanEntry = (paramsEntry: {
+    uid: string;
+    invite?: StaffInviteDoc;
+    spec?: PreAuthorizedBackfillTargetSpec;
+  }) => {
+    const uid = paramsEntry.uid.trim();
+    if (!isValidFirebaseStaffUid(uid) || plannedUids.has(uid)) return;
+    const inv = paramsEntry.invite;
+    const spec = paramsEntry.spec;
+    const existingProfile = profilesByUid.get(uid);
+
+    if (inv && inv.active === false) return;
+
+    const effectiveRole = sanitizeRole(inv?.role || spec?.role || existingProfile?.role);
+    if (!callerIsAdmin && isAdminRole(effectiveRole)) return;
+
+    const aliasMirrors = inv ? rawAliasesByPrimary.get(normalizeStaffEmail(inv.email)) || [] : [];
+    const dual = normalizeDualStaffEmails({
+      email: inv?.email || spec?.emails[0] || existingProfile?.email || '',
+      professionalEmail:
+        inv?.professionalEmail ||
+        spec?.emails.find((e) => !isGmailAddress(e)) ||
+        existingProfile?.professionalEmail,
+      secondaryEmail:
+        inv?.secondaryEmail ||
+        spec?.emails.find((e) => isGmailAddress(e)) ||
+        existingProfile?.secondaryEmail,
+    });
+    if (!dual.email || !isValidStaffEmail(dual.email)) return;
+
+    const rawName = String(inv?.name || spec?.name || existingProfile?.name || dual.email).trim().slice(0, 120);
+    const split = splitStaffNameParts(rawName);
+    const firstName = String(inv?.firstName || spec?.firstName || existingProfile?.firstName || split.firstName)
+      .trim()
+      .slice(0, 80);
+    const lastName = String(inv?.lastName || spec?.lastName || existingProfile?.lastName || split.lastName)
+      .trim()
+      .slice(0, 80);
+    const name = composeStaffFullName(firstName, lastName, rawName);
+    const whatsapp = String(inv?.whatsapp || spec?.whatsapp || existingProfile?.whatsapp || '').trim().slice(0, 40);
+    const username = sanitizeStaffUsername(inv?.username || spec?.username || existingProfile?.username || '');
+    const photoDataUrl = sanitizeSafePhotoDataUrl(inv?.photoDataUrl || existingProfile?.photoDataUrl || '');
+
+    const invAliases = parseMicroworkAliasesInput(inv?.microworkAliases || []);
+    const profAliases = parseMicroworkAliasesInput(existingProfile?.microworkAliases || []);
+    const specAliases = parseMicroworkAliasesInput(spec?.microworkAliases || []);
+    const microworkAliases =
+      invAliases.length > 0 ? invAliases : profAliases.length > 0 ? profAliases : specAliases;
+
+    const rawUnits =
+      Array.isArray(inv?.unidades) && inv.unidades.length > 0
+        ? inv.unidades
+        : Array.isArray(existingProfile?.unidades) && existingProfile.unidades.length > 0
+          ? existingProfile.unidades
+          : spec?.unidades;
+    const unidades = deriveStaffUnits({
+      unidades: rawUnits,
+      unidade: inv?.unidade ?? existingProfile?.unidade ?? spec?.unidade,
+      preserveEmpty: false,
+    });
+    const unidade = derivePrimaryUnit(unidades, inv?.unidade ?? existingProfile?.unidade ?? spec?.unidade);
+
+    const mirrorLinkedUids = aliasMirrors.flatMap((m) => toStringArray(m.linkedUids));
+    const mirrorProviders = aliasMirrors.flatMap((m) => toStringArray(m.authProviders));
+    const linkedUids = mergeLimitedUnique(
+      mergeLimitedUnique(toStringArray(inv?.linkedUids), mergeLimitedUnique(mirrorLinkedUids, toStringArray(existingProfile?.linkedUids))),
+      [uid]
+    );
+    const existingProviders = mergeLimitedUnique(
+      toStringArray(inv?.authProviders),
+      mergeLimitedUnique(mirrorProviders, toStringArray(existingProfile?.authProviders))
+    );
+    const authProviders =
+      existingProviders.length > 0
+        ? existingProviders
+        : mergeLimitedUnique([], [...(spec?.authProviders || ['password'])]);
+
+    plannedUids.add(uid);
+    plan.push({
+      uid,
+      canonicalEmail: dual.email,
+      professionalEmail: dual.professionalEmail,
+      secondaryEmail: dual.secondaryEmail,
+      name,
+      firstName,
+      lastName,
+      whatsapp,
+      username,
+      photoDataUrl,
+      role: effectiveRole,
+      unidade,
+      unidades,
+      active: true,
+      linkedUids,
+      authProviders,
+      microworkAliases,
+      invite: inv,
+      existingProfile,
+    });
+  };
+
+  for (const inv of canonicalInvites) {
+    if (inv.active !== true) continue;
+    const known = matchKnownTarget(inv);
+    const mirrorLinked = (rawAliasesByPrimary.get(normalizeStaffEmail(inv.email)) || []).flatMap((m) =>
+      toStringArray(m.linkedUids)
+    );
+    const candidateUids = mergeLimitedUnique(
+      mergeLimitedUnique(toStringArray(inv.linkedUids), mirrorLinked),
+      known ? [known.uid] : []
+    ).filter((id) => isValidFirebaseStaffUid(id));
+
+    for (const uid of candidateUids) {
+      pushPlanEntry({ uid, invite: inv, spec: known });
+    }
+  }
+
+  for (const spec of knownTargets) {
+    if (!plannedUids.has(spec.uid)) {
+      const matchedInv = canonicalInvites.find((inv) => {
+        const invEmails = getAllStaffEmails(inv);
+        return (
+          spec.emails.some((em) => invEmails.includes(normalizeStaffEmail(em))) ||
+          (spec.username && sanitizeStaffUsername(inv.username) === sanitizeStaffUsername(spec.username))
+        );
+      });
+      if (!matchedInv || matchedInv.active === true) {
+        pushPlanEntry({ uid: spec.uid, invite: matchedInv, spec });
+      }
+    }
+  }
+
+  return plan;
+}
+
+function buildProfileSyncDiff(
+  item: BackfillPlanItem,
+  existingData: Record<string, unknown>
+): Record<string, unknown> | null {
+  const existingDual = normalizeDualStaffEmails({
+    email: typeof existingData.email === 'string' ? existingData.email : '',
+    professionalEmail: typeof existingData.professionalEmail === 'string' ? existingData.professionalEmail : undefined,
+    secondaryEmail: typeof existingData.secondaryEmail === 'string' ? existingData.secondaryEmail : undefined,
+  });
+  const existingUnits = Array.isArray(existingData.unidades)
+    ? deriveStaffUnits({ unidades: existingData.unidades, preserveEmpty: true })
+    : null;
+  const existingAliases = parseMicroworkAliasesInput(
+    Array.isArray(existingData.microworkAliases) ? existingData.microworkAliases.map(String) : []
+  );
+  const existingLinkedUids = toStringArray(existingData.linkedUids);
+  const nextLinkedUids = mergeLimitedUnique(existingLinkedUids, item.linkedUids);
+  const existingProviders = toStringArray(existingData.authProviders);
+  const nextProviders = mergeLimitedUnique(existingProviders, item.authProviders);
+  const existingPhoto = sanitizeSafePhotoDataUrl(existingData.photoDataUrl);
+  const needsPhoto = Boolean(item.photoDataUrl && item.photoDataUrl !== existingPhoto);
+
+  const needsUpdate =
+    existingData.active !== true ||
+    sanitizeRole(existingData.role) !== item.role ||
+    normalizeStaffEmail(typeof existingData.email === 'string' ? existingData.email : '') !== item.canonicalEmail ||
+    existingDual.professionalEmail !== item.professionalEmail ||
+    existingDual.secondaryEmail !== item.secondaryEmail ||
+    String(existingData.name || '') !== item.name ||
+    String(existingData.firstName || '') !== item.firstName ||
+    String(existingData.lastName || '') !== item.lastName ||
+    String(existingData.whatsapp || '') !== item.whatsapp ||
+    sanitizeStaffUsername(String(existingData.username || '')) !== item.username ||
+    normalizeUnitId(existingData.unidade ?? existingData.unit) !== item.unidade ||
+    existingUnits === null ||
+    [...existingUnits].sort().join('|') !== [...item.unidades].sort().join('|') ||
+    existingAliases.join('|') !== item.microworkAliases.join('|') ||
+    nextLinkedUids.length !== existingLinkedUids.length ||
+    nextProviders.length !== existingProviders.length ||
+    needsPhoto;
+
+  if (!needsUpdate) return null;
+
+  const patch: Record<string, unknown> = {
+    email: item.canonicalEmail,
+    professionalEmail: item.professionalEmail,
+    secondaryEmail: item.secondaryEmail,
+    name: item.name,
+    firstName: item.firstName,
+    lastName: item.lastName,
+    whatsapp: item.whatsapp,
+    username: item.username,
+    role: item.role,
+    unidade: item.unidade,
+    unidades: item.unidades,
+    active: true,
+    linkedUids: nextLinkedUids,
+    authProviders: nextProviders,
+    microworkAliases: item.microworkAliases,
+    updatedAt: serverTimestamp(),
+  };
+  if (needsPhoto) {
+    patch.photoDataUrl = item.photoDataUrl;
+  }
+  return patch;
+}
+
+export async function activatePreAuthorizedInviteWithUid(params: {
+  uid: string;
+  invite: StaffInviteDoc;
+  authProviders?: string[];
+  callerRole?: StaffRole | UserRole | null;
+}): Promise<{ status: 'created' | 'updated' | 'already_active'; profile: StaffProfileDoc }> {
+  const fbUser = auth.currentUser;
+  if (!hasFirebaseStaffSession(fbUser) || !fbUser) {
+    throw new Error('Entre com uma conta Firebase autorizada (Gestor ou Administrador) para ativar perfis.');
+  }
+  if (!isGestorOrAdminRole(params.callerRole)) {
+    throw new Error('Apenas Gestores e Administradores podem ativar perfis na nuvem.');
+  }
+  const uid = String(params.uid || '').trim();
+  if (!isValidFirebaseStaffUid(uid)) {
+    throw new Error('UID inválido. Informe o UID do Firebase Auth (apenas letras, números, "-" ou "_").');
+  }
+  if (!isAdminRole(params.callerRole) && isAdminRole(params.invite.role)) {
+    throw new Error('Apenas Administradores podem ativar perfis de Administrador.');
+  }
+  if (params.invite.active === false) {
+    throw new Error('Reative a pré-autorização antes de ativar o perfil em /staff_profiles.');
+  }
+
+  const dual = normalizeDualStaffEmails({
+    email: params.invite.email,
+    professionalEmail: params.invite.professionalEmail,
+    secondaryEmail: params.invite.secondaryEmail,
+  });
+  const unidades = deriveStaffUnits({
+    unidades:
+      Array.isArray(params.invite.unidades) && params.invite.unidades.length > 0
+        ? params.invite.unidades
+        : undefined,
+    unidade: params.invite.unidade,
+    preserveEmpty: false,
+  });
+  const unidade = derivePrimaryUnit(unidades, params.invite.unidade);
+  const split = splitStaffNameParts(params.invite.name);
+  const firstName = String(params.invite.firstName || split.firstName).trim().slice(0, 80);
+  const lastName = String(params.invite.lastName || split.lastName).trim().slice(0, 80);
+  const name = composeStaffFullName(firstName, lastName, params.invite.name || dual.email);
+
+  const planItem: BackfillPlanItem = {
+    uid,
+    canonicalEmail: dual.email,
+    professionalEmail: dual.professionalEmail,
+    secondaryEmail: dual.secondaryEmail,
+    name,
+    firstName,
+    lastName,
+    whatsapp: String(params.invite.whatsapp || '').trim().slice(0, 40),
+    username: sanitizeStaffUsername(params.invite.username),
+    photoDataUrl: sanitizeSafePhotoDataUrl(params.invite.photoDataUrl),
+    role: sanitizeRole(params.invite.role),
+    unidade,
+    unidades,
+    active: true,
+    linkedUids: mergeLimitedUnique(toStringArray(params.invite.linkedUids), [uid]),
+    authProviders: mergeLimitedUnique(
+      toStringArray(params.invite.authProviders),
+      params.authProviders && params.authProviders.length > 0 ? params.authProviders : ['password']
+    ),
+    microworkAliases: parseMicroworkAliasesInput(params.invite.microworkAliases || []),
+    invite: params.invite,
+  };
+
+  const outcome = await applyBackfillPlanItem(planItem, fbUser.uid);
+  const activatedProfile: StaffProfileDoc = {
+    uid,
+    email: planItem.canonicalEmail,
+    professionalEmail: planItem.professionalEmail,
+    secondaryEmail: planItem.secondaryEmail,
+    name: planItem.name,
+    firstName: planItem.firstName,
+    lastName: planItem.lastName,
+    whatsapp: planItem.whatsapp,
+    username: planItem.username,
+    photoDataUrl: planItem.photoDataUrl,
+    role: planItem.role,
+    unidade: planItem.unidade,
+    unidades: planItem.unidades,
+    active: true,
+    linkedUids: planItem.linkedUids,
+    authProviders: planItem.authProviders,
+    microworkAliases: planItem.microworkAliases,
+  };
+
+  const prevCached = loadCachedStaffProfiles();
+  saveCachedStaffProfiles([
+    ...prevCached.filter((p) => p.uid !== uid),
+    activatedProfile,
+  ]);
+
+  const indexKeys = [
+    ...(planItem.username ? [buildStaffLoginIndexKey('username', planItem.username)] : []),
+    ...getAllStaffEmails(planItem).map((em) => buildStaffLoginIndexKey('email', em)),
+  ];
+  await syncStaffLoginIndexFromTeam(
+    [...loadCachedStaffInvites()],
+    [...prevCached.filter((p) => p.uid !== uid), activatedProfile],
+    params.callerRole,
+    { restrictToKeys: indexKeys }
+  ).catch(() => {});
+
+  return { status: outcome, profile: activatedProfile };
+}
+
+async function applyBackfillPlanItem(
+  item: BackfillPlanItem,
+  actorUid: string
+): Promise<'created' | 'updated' | 'already_active'> {
+  const profileRef = doc(firestore, 'staff_profiles', item.uid);
+  const profileSnap = await getDoc(profileRef);
+  let status: 'created' | 'updated' | 'already_active' = 'already_active';
+
+  if (!profileSnap.exists()) {
+    await setDoc(profileRef, {
+      uid: item.uid,
+      email: item.canonicalEmail,
+      professionalEmail: item.professionalEmail,
+      secondaryEmail: item.secondaryEmail,
+      name: item.name,
+      firstName: item.firstName,
+      lastName: item.lastName,
+      whatsapp: item.whatsapp,
+      username: item.username,
+      photoDataUrl: item.photoDataUrl,
+      role: item.role,
+      unidade: item.unidade,
+      unidades: item.unidades,
+      active: true,
+      linkedUids: item.linkedUids,
+      authProviders: item.authProviders,
+      microworkAliases: item.microworkAliases,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    status = 'created';
+  } else {
+    const existingData = profileSnap.data() as Record<string, unknown>;
+    const diff = buildProfileSyncDiff(item, existingData);
+    if (diff) {
+      await updateDoc(profileRef, diff);
+      status = 'updated';
+    }
+  }
+
+  // Garante o convite canônico atualizado com linkedUids e authProviders (sem perder campos existentes)
+  if (isValidStaffEmail(item.canonicalEmail)) {
+    const inviteRef = doc(firestore, 'staff_invites', item.canonicalEmail);
+    const invSnap = await getDoc(inviteRef);
+    if (invSnap.exists()) {
+      const invData = invSnap.data() as Record<string, unknown>;
+      const curLinked = toStringArray(invData.linkedUids);
+      const curProviders = toStringArray(invData.authProviders);
+      const nextLinked = mergeLimitedUnique(curLinked, item.linkedUids);
+      const nextProviders = mergeLimitedUnique(curProviders, item.authProviders);
+      const curAliases = parseMicroworkAliasesInput(
+        Array.isArray(invData.microworkAliases) ? invData.microworkAliases.map(String) : []
+      );
+      const curUnits = Array.isArray(invData.unidades)
+        ? deriveStaffUnits({ unidades: invData.unidades, preserveEmpty: true })
+        : [];
+      const invPatch: Record<string, unknown> = {};
+      if (nextLinked.length !== curLinked.length) invPatch.linkedUids = nextLinked;
+      if (nextProviders.length !== curProviders.length) invPatch.authProviders = nextProviders;
+      if (curAliases.length === 0 && item.microworkAliases.length > 0) {
+        invPatch.microworkAliases = item.microworkAliases;
+      }
+      if (!String(invData.whatsapp || '').trim() && item.whatsapp) {
+        invPatch.whatsapp = item.whatsapp;
+      }
+      if (curUnits.length === 0 && item.unidades.length > 0) {
+        invPatch.unidades = item.unidades;
+        invPatch.unidade = item.unidade;
+      }
+      if (Object.keys(invPatch).length > 0) {
+        invPatch.updatedAt = serverTimestamp();
+        await updateDoc(inviteRef, invPatch);
+      }
+    } else {
+      await setDoc(inviteRef, {
+        email: item.canonicalEmail,
+        professionalEmail: item.professionalEmail,
+        secondaryEmail: item.secondaryEmail,
+        primaryEmail: '',
+        isAliasInvite: false,
+        name: item.name,
+        firstName: item.firstName,
+        lastName: item.lastName,
+        whatsapp: item.whatsapp,
+        username: item.username,
+        photoDataUrl: item.photoDataUrl,
+        microworkAliases: item.microworkAliases,
+        role: item.role,
+        unidade: item.unidade,
+        unidades: item.unidades,
+        active: true,
+        linkedUids: item.linkedUids,
+        authProviders: item.authProviders,
+        createdByUid: actorUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  return status;
+}
+
+export async function backfillExistingStaffProfilesFromInvites(params: {
+  invites: StaffInviteDoc[];
+  profiles: StaffProfileDoc[];
+  callerRole?: StaffRole | UserRole | null;
+}): Promise<StaffBackfillResult> {
+  const result: StaffBackfillResult = {
+    attempted: 0,
+    activated: [],
+    updated: [],
+    alreadyActive: 0,
+    skipped: 0,
+    errors: [],
+  };
+
+  const fbUser = auth.currentUser;
+  if (!hasFirebaseStaffSession(fbUser) || !fbUser || !firestore || !isGestorOrAdminRole(params.callerRole)) {
+    return result;
+  }
+
+  const plan = buildBackfillProfilePlan({
+    invites: params.invites,
+    profiles: params.profiles,
+    callerRole: params.callerRole,
+  });
+
+  const activatedOrUpdatedProfiles: StaffProfileDoc[] = [];
+
+  for (const item of plan) {
+    result.attempted += 1;
+    try {
+      const outcome = await applyBackfillPlanItem(item, fbUser.uid);
+      if (outcome === 'created') {
+        result.activated.push({ uid: item.uid, email: item.canonicalEmail, name: item.name });
+      } else if (outcome === 'updated') {
+        result.updated.push({ uid: item.uid, email: item.canonicalEmail, name: item.name });
+      } else {
+        result.alreadyActive += 1;
+      }
+      activatedOrUpdatedProfiles.push({
+        uid: item.uid,
+        email: item.canonicalEmail,
+        professionalEmail: item.professionalEmail,
+        secondaryEmail: item.secondaryEmail,
+        name: item.name,
+        firstName: item.firstName,
+        lastName: item.lastName,
+        whatsapp: item.whatsapp,
+        username: item.username,
+        photoDataUrl: item.photoDataUrl,
+        role: item.role,
+        unidade: item.unidade,
+        unidades: item.unidades,
+        active: true,
+        linkedUids: item.linkedUids,
+        authProviders: item.authProviders,
+        microworkAliases: item.microworkAliases,
+      });
+    } catch (err) {
+      const code = String((err as { code?: string })?.code || 'unknown');
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível gravar o perfil ativo em /staff_profiles.';
+      console.error('[staffProfiles] Erro no backfill administrativo de /staff_profiles/{uid}:', {
+        uid: item.uid,
+        email: item.canonicalEmail,
+        code,
+        message,
+      });
+      result.errors.push({
+        uid: item.uid,
+        email: item.canonicalEmail,
+        name: item.name,
+        code,
+        message,
+      });
+    }
+  }
+
+  if (result.activated.length > 0 || result.updated.length > 0) {
+    const prevCached = loadCachedStaffProfiles();
+    const updatedMap = new Map(activatedOrUpdatedProfiles.map((p) => [p.uid, p]));
+    const nextCached = [
+      ...prevCached.filter((p) => !updatedMap.has(p.uid)),
+      ...activatedOrUpdatedProfiles,
+    ];
+    saveCachedStaffProfiles(nextCached);
+
+    const affectedKeys = activatedOrUpdatedProfiles.flatMap((p) => [
+      ...(p.username ? [buildStaffLoginIndexKey('username', p.username)] : []),
+      ...getAllStaffEmails(p).map((em) => buildStaffLoginIndexKey('email', em)),
+    ]);
+    await syncStaffLoginIndexFromTeam(params.invites, nextCached, params.callerRole, {
+      restrictToKeys: affectedKeys,
+    }).catch(() => {});
+  }
+
+  return result;
 }
 
 async function syncMatchingProfilesForEmail(

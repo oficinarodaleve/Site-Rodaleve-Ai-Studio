@@ -32,9 +32,13 @@ import {
   type UnitId,
 } from '../../utils/units';
 import {
+  PREAUTHORIZED_EXISTING_AUTH_UID_BACKFILL,
+  type StaffBackfillResult,
   type StaffInviteDoc,
   type StaffProfileDoc,
   type StaffRole,
+  activatePreAuthorizedInviteWithUid,
+  backfillExistingStaffProfilesFromInvites,
   composeStaffFullName,
   compressStaffPhotoFile,
   createStaffSyncHandlers,
@@ -174,12 +178,20 @@ export function StaffAccessPanel({
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [syncingPending, setSyncingPending] = useState(false);
+  const [backfillRunning, setBackfillRunning] = useState(false);
+  const [backfillResult, setBackfillResult] = useState<StaffBackfillResult | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [sendingResetFor, setSendingResetFor] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [offlineWarning, setOfflineWarning] = useState<string | null>(null);
   const [pendingSyncIds, setPendingSyncIds] = useState<Set<string>>(() => collectPendingTeamIds());
+  const [manualActivateTarget, setManualActivateTarget] = useState<{
+    invite: StaffInviteDoc;
+    uid: string;
+    error: string | null;
+  } | null>(null);
   const seededCloudOnceRef = useRef(false);
+  const autoBackfillKeyRef = useRef<string>('');
 
   const initialMerged = useMemo(
     () =>
@@ -294,6 +306,70 @@ export function StaffAccessPanel({
     return merged;
   }, [currentAppUser, legacyConsultants, onProfilesUpdated]);
 
+  const runPreAuthBackfill = useCallback(
+    async (
+      invitesSource: StaffInviteDoc[],
+      profilesSource: StaffProfileDoc[],
+      resolvedRole: StaffRole | UserRole | null,
+      options?: { isManual?: boolean }
+    ) => {
+      if (!hasFirebaseStaffSession(auth.currentUser) || !isGestorOrAdminRole(resolvedRole)) {
+        return;
+      }
+      setBackfillRunning(true);
+      try {
+        const res = await backfillExistingStaffProfilesFromInvites({
+          invites: invitesSource,
+          profiles: profilesSource,
+          callerRole: resolvedRole,
+        });
+        setBackfillResult(res);
+        if (res.activated.length > 0 || res.updated.length > 0) {
+          const [freshInvites, freshProfiles] = await Promise.all([
+            listStaffInvites().catch(() => invitesSource),
+            listStaffProfiles().catch(() => loadCachedStaffProfiles()),
+          ]);
+          const mergedNext = mergeTeamWithLegacyMigration({
+            legacyConsultants,
+            invites: freshInvites,
+            profiles: freshProfiles,
+            currentAdmin: currentAppUser,
+          });
+          saveCachedStaffInvites(mergedNext.invites);
+          saveCachedStaffProfiles(mergedNext.profiles);
+          setInvites(mergedNext.invites);
+          setProfiles(mergedNext.profiles);
+          setPendingSyncIds(collectPendingTeamIds());
+          onProfilesUpdated?.(mergedNext.combinedProfiles);
+          const { syncStaffLoginIndexFromTeam } = await import('../../lib/staffProfiles');
+          void syncStaffLoginIndexFromTeam(mergedNext.invites, mergedNext.profiles, resolvedRole).catch(() => {});
+
+          const changedCount = res.activated.length + res.updated.length;
+          const names = [...res.activated, ...res.updated].map((item) => item.name).join(', ');
+          onToast(
+            'success',
+            `${changedCount} perfil(is) ativo(s) sincronizado(s) em /staff_profiles: ${names}.`
+          );
+        } else if (options?.isManual && res.errors.length === 0) {
+          onToast(
+            'success',
+            `Pré-autorizações verificadas (${res.alreadyActive} perfil(is) já ativos em /staff_profiles).`
+          );
+        }
+        if (res.errors.length > 0 && options?.isManual) {
+          const firstErr = res.errors[0];
+          onToast(
+            'error',
+            `Falha ao ativar ${firstErr.name || firstErr.email} (${firstErr.code}): ${firstErr.message}`
+          );
+        }
+      } finally {
+        setBackfillRunning(false);
+      }
+    },
+    [currentAppUser, legacyConsultants, onProfilesUpdated, onToast]
+  );
+
   const refreshLists = useCallback(async () => {
     if (!hasFirebaseStaffSession(auth.currentUser)) {
       applyLocalCachedTeamState();
@@ -338,6 +414,12 @@ export function StaffAccessPanel({
           })
           .catch(() => {});
         void syncStaffLoginIndexFromTeam(merged.invites, merged.profiles, resolvedRole).catch(() => {});
+
+        const backfillSessionKey = `${auth.currentUser?.uid || ''}:${resolvedRole}:${profList.length}:${invList.length}`;
+        if (autoBackfillKeyRef.current !== backfillSessionKey) {
+          autoBackfillKeyRef.current = backfillSessionKey;
+          void runPreAuthBackfill(invList, profList, resolvedRole, { isManual: false });
+        }
       }
 
       if (
@@ -365,7 +447,7 @@ export function StaffAccessPanel({
     } finally {
       setLoading(false);
     }
-  }, [applyLocalCachedTeamState, currentAppUser, effectiveCallerRole, legacyConsultants, onProfilesUpdated]);
+  }, [applyLocalCachedTeamState, currentAppUser, effectiveCallerRole, legacyConsultants, onProfilesUpdated, runPreAuthBackfill]);
 
   useEffect(() => {
     if (fbReady && fbSignedIn) {
@@ -775,6 +857,39 @@ export function StaffAccessPanel({
     }
   };
 
+  const handleConfirmManualActivate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!manualActivateTarget) return;
+    setSaving(true);
+    setManualActivateTarget((prev) => (prev ? { ...prev, error: null } : prev));
+    try {
+      const res = await activatePreAuthorizedInviteWithUid({
+        uid: manualActivateTarget.uid,
+        invite: manualActivateTarget.invite,
+        authProviders: ['password'],
+        callerRole: effectiveCallerRole,
+      });
+      const targetName = manualActivateTarget.invite.name || manualActivateTarget.invite.email;
+      setManualActivateTarget(null);
+      await refreshLists();
+      onToast(
+        'success',
+        res.status === 'already_active'
+          ? `Perfil de ${targetName} já estava ativo e sincronizado em /staff_profiles.`
+          : `Perfil de ${targetName} ativado em /staff_profiles (${res.profile.uid}).`
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível ativar o perfil em /staff_profiles.';
+      setManualActivateTarget((prev) => (prev ? { ...prev, error: msg } : prev));
+      onToast('error', msg);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   if (canUsePanel && !callerCanManageTeam) {
     return null;
   }
@@ -818,6 +933,18 @@ export function StaffAccessPanel({
               Cache local ativo
             </span>
           )}
+          {fbSignedIn && callerCanManageTeam && (
+            <button
+              type="button"
+              disabled={backfillRunning || loading}
+              onClick={() => void runPreAuthBackfill(invites, profiles, effectiveCallerRole, { isManual: true })}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-800 hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-200"
+              title="Vincular e ativar em /staff_profiles as pré-autorizações cuja conta Firebase Auth já exista"
+            >
+              {backfillRunning ? <Loader2 className="h-3 w-3 animate-spin" /> : <ShieldCheck className="h-3 w-3" />}
+              {backfillRunning ? 'Ativando contas...' : 'Ativar pré-autorizações'}
+            </button>
+          )}
           <button
             type="button"
             disabled={!fbSignedIn || loading}
@@ -847,6 +974,48 @@ export function StaffAccessPanel({
               {errorMsg}
             </div>
           )}
+          {backfillResult && backfillResult.errors.length > 0 && (
+            <div
+              role="alert"
+              className="space-y-2 rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-900 dark:text-red-200"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-bold">
+                  Falha ao ativar {backfillResult.errors.length} perfil(is) em /staff_profiles (não sincronizado):
+                </p>
+                <button
+                  type="button"
+                  disabled={backfillRunning}
+                  onClick={() => void runPreAuthBackfill(invites, profiles, effectiveCallerRole, { isManual: true })}
+                  className="cursor-pointer rounded-lg border border-red-500/40 bg-card px-2.5 py-1 text-[11px] font-bold text-red-800 hover:bg-red-500/15 disabled:opacity-50 dark:text-red-200"
+                >
+                  {backfillRunning ? 'Tentando...' : 'Tentar ativar novamente'}
+                </button>
+              </div>
+              <ul className="list-disc space-y-1 pl-4 text-[11px]">
+                {backfillResult.errors.map((errItem) => (
+                  <li key={`${errItem.uid}:${errItem.email}`}>
+                    <strong>{errItem.name}</strong> ({errItem.email} · UID <code className="font-mono">{errItem.uid}</code>):{' '}
+                    [{errItem.code}] {errItem.message}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {backfillResult &&
+            backfillResult.errors.length === 0 &&
+            (backfillResult.activated.length > 0 || backfillResult.updated.length > 0) && (
+              <div
+                role="status"
+                className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3 text-xs text-emerald-900 dark:text-emerald-200"
+              >
+                <strong className="font-bold">Sincronização automática concluída:</strong>{' '}
+                {[...backfillResult.activated, ...backfillResult.updated]
+                  .map((item) => `${item.name} (${item.email})`)
+                  .join(' · ')}{' '}
+                agora possui perfil ativo em <code className="font-mono">/staff_profiles</code>.
+              </div>
+            )}
 
           {callerCanManageTeam && (
             <form
@@ -1141,6 +1310,21 @@ export function StaffAccessPanel({
                       !isLastAdmin &&
                       (callerIsAdmin || inv.role === 'consultant' || inv.role === 'mecanico');
                     const split = splitStaffNameParts(inv.name);
+                    const invEmails = getAllStaffEmails(inv);
+                    const matchedActiveProfile = profiles.find(
+                      (p) =>
+                        p.active &&
+                        (getAllStaffEmails(p).some((em) => invEmails.includes(em)) ||
+                          (inv.linkedUids || []).some((u) => p.uid === u || (p.linkedUids || []).includes(u)))
+                    );
+                    const knownSpec = PREAUTHORIZED_EXISTING_AUTH_UID_BACKFILL.find(
+                      (spec) =>
+                        spec.emails.some((em) => invEmails.includes(normalizeStaffEmail(em))) ||
+                        (inv.username &&
+                          sanitizeStaffUsername(inv.username) === sanitizeStaffUsername(spec.username))
+                    );
+                    const prefillUid =
+                      (inv.linkedUids && inv.linkedUids[0]) || knownSpec?.uid || '';
 
                     return (
                       <div
@@ -1202,6 +1386,15 @@ export function StaffAccessPanel({
                                   @{inv.username}
                                 </span>
                               )}
+                              {matchedActiveProfile ? (
+                                <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                                  Perfil ativo
+                                </span>
+                              ) : inv.active ? (
+                                <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-bold text-sky-800 dark:text-sky-200">
+                                  Aguardando ativação
+                                </span>
+                              ) : null}
                               {pendingSyncIds.has(invEmailNorm) && (
                                 <span className="rounded border border-amber-500/35 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-200">
                                   Pendente de sincronização
@@ -1254,6 +1447,25 @@ export function StaffAccessPanel({
                           >
                             {inv.active ? 'Ativo' : 'Inativo'}
                           </button>
+                          {!matchedActiveProfile && inv.active && canEditRow && fbSignedIn && (
+                            <button
+                              type="button"
+                              disabled={saving}
+                              title="Vincular UID do Firebase Auth e ativar em /staff_profiles"
+                              aria-label={`Ativar perfil para ${inv.email}`}
+                              onClick={() =>
+                                setManualActivateTarget({
+                                  invite: inv,
+                                  uid: prefillUid,
+                                  error: null,
+                                })
+                              }
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[10px] font-bold text-emerald-800 hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-200"
+                            >
+                              <ShieldCheck className="h-3 w-3" />
+                              Ativar UID
+                            </button>
+                          )}
                           {canEditRow && (
                             <button
                               type="button"
@@ -1983,6 +2195,94 @@ export function StaffAccessPanel({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Modal de Ativação Direta por UID do Firebase Auth (sem senha hardcoded) */}
+      {manualActivateTarget && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-ink/60 p-4 backdrop-blur-xs"
+          onClick={() => setManualActivateTarget(null)}
+        >
+          <form
+            onSubmit={handleConfirmManualActivate}
+            onClick={(e) => e.stopPropagation()}
+            className="glass-card w-full max-w-md space-y-4 rounded-2xl border p-5 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-border/70 pb-3">
+              <div>
+                <h4 className="font-display text-sm font-bold text-ink">
+                  Ativar Perfil na Nuvem por UID
+                </h4>
+                <p className="mt-1 text-[11px] text-ink-muted">
+                  Cria/atualiza <code className="font-mono">/staff_profiles/{'{uid}'}</code> para{' '}
+                  <strong className="text-ink">{manualActivateTarget.invite.name}</strong> sem alterar nem exigir senha.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setManualActivateTarget(null)}
+                className="cursor-pointer rounded-lg p-1 text-ink-muted hover:bg-surface-neutral hover:text-ink"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {manualActivateTarget.error && (
+              <div
+                role="alert"
+                className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-800 dark:text-red-200"
+              >
+                {manualActivateTarget.error}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-[10px] font-bold uppercase tracking-wider text-ink-muted">
+                UID do usuário no Firebase Auth *
+              </label>
+              <input
+                type="text"
+                required
+                value={manualActivateTarget.uid}
+                onChange={(e) =>
+                  setManualActivateTarget((prev) =>
+                    prev ? { ...prev, uid: e.target.value.trim(), error: null } : prev
+                  )
+                }
+                placeholder="Ex.: Kzhjoa9NujZnyV9LL1Wy6SAbUaI3"
+                className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2 font-mono text-xs text-ink focus:border-brand focus:outline-none"
+              />
+              <p className="mt-1 text-[10px] text-ink-muted">
+                Perfil: <strong>{ROLE_LABELS[manualActivateTarget.invite.role]}</strong> · Unidade(s):{' '}
+                <strong>
+                  {formatStaffUnitsBadgeLabel({
+                    role: manualActivateTarget.invite.role,
+                    unidades: manualActivateTarget.invite.unidades,
+                    unidade: manualActivateTarget.invite.unidade,
+                  })}
+                </strong>
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-border/70 pt-3">
+              <button
+                type="button"
+                onClick={() => setManualActivateTarget(null)}
+                className="cursor-pointer rounded-xl border border-border bg-card px-3 py-2 text-xs font-semibold text-ink-muted hover:text-ink"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={saving || !manualActivateTarget.uid.trim()}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Vincular e Ativar
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

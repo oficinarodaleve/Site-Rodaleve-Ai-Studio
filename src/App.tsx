@@ -452,6 +452,7 @@ export default function App() {
         await waitForAuthReadySafe(2500);
         if (!active) return;
 
+        const hydratedFirebaseUserRef: { current: AdminUser | null } = { current: null };
         // Restaura usuário a partir do Firebase Auth persistido e provisiona/sincroniza /staff_profiles/{uid}
         const hydrateFromFirebaseProfile = async (fbUser: { uid: string; email?: string | null; displayName?: string | null; photoURL?: string | null }) => {
           try {
@@ -479,6 +480,7 @@ export default function App() {
               microworkAliases: staffProfile.microworkAliases,
               avatar_url: fbUser.photoURL || '',
             };
+            hydratedFirebaseUserRef.current = hydratedUser;
             writeStaffRoleHint(role);
             setStaticSessionUser(hydratedUser);
             setAuthUser((prev) => ({
@@ -530,6 +532,7 @@ export default function App() {
           if (!active) return;
           if (!fbUser) {
             lastHydratedUid = '';
+            hydratedFirebaseUserRef.current = null;
             if (hadFirebaseUser) {
               hadFirebaseUser = false;
               const staticStillValid = getStaticSessionUser();
@@ -599,13 +602,23 @@ export default function App() {
             setAdminToken(json.token);
           }
           if (json.user) {
-            setAuthUser(json.user);
+            // Nunca sobrescreve perfil Firebase resolvido com cookie/sessão legado sem aliases/unidades/role
+            const hydrated = hydratedFirebaseUserRef.current;
+            const mergedAuthUser: AdminUser = hydrated
+              ? {
+                  ...json.user,
+                  ...hydrated,
+                  id: json.user.id || hydrated.id,
+                  avatar_url: hydrated.avatar_url || json.user.avatar_url || '',
+                }
+              : json.user;
+            setAuthUser(mergedAuthUser);
             if (
-              json.user.role === 'consultant' ||
-              json.user.role === 'gestor' ||
-              json.user.role === 'mecanico'
+              mergedAuthUser.role === 'consultant' ||
+              mergedAuthUser.role === 'gestor' ||
+              mergedAuthUser.role === 'mecanico'
             ) {
-              writeStaffRoleHint(json.user.role);
+              writeStaffRoleHint(mergedAuthUser.role);
               setIsAdminLoggedIn(false);
               setIsEditMode(false);
               setIsHtmlEditMode(false);

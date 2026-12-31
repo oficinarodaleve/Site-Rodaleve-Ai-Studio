@@ -3,12 +3,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  PREAUTHORIZED_EXISTING_AUTH_UID_BACKFILL,
+  buildBackfillProfilePlan,
   buildStaffLoginIndexEntries,
+  isValidFirebaseStaffUid,
   normalizeStaffLoginIdentifier,
   resolveStaffIdentifierFromRecords,
   type StaffInviteDoc,
   type StaffProfileDoc,
 } from '../src/lib/staffProfiles.ts';
+import { buildConsultantScope } from '../src/utils/consultantScope.ts';
 
 function readProjectFile(relPath: string): string {
   return fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
@@ -84,13 +88,19 @@ test('subscribeStaffProfiles, App.tsx e RelatorioPage provisionam /staff_profile
   // App.tsx e RelatorioPage.tsx chamam resolveCurrentFirebaseStaffProfile na restauração e sincronização
   assert.match(appSrc, /hydrateFromFirebaseProfile/);
   assert.match(appSrc, /resolveCurrentFirebaseStaffProfile/);
+  assert.match(appSrc, /hydratedFirebaseUser/);
   assert.match(relSrc, /staffProfileReady/);
   assert.match(relSrc, /resolveCurrentFirebaseStaffProfile/);
   assert.match(relSrc, /if \(!firebaseSignedIn \|\| !staffProfileReady\)/);
+  assert.match(relSrc, /Erro ao carregar dados .* no Firestore/);
 
-  // StaffAccessPanel repara espelhos e sincroniza índice de login sem alterar cadastros reais
+  // StaffAccessPanel repara espelhos, executa backfill automático/manual de /staff_profiles e reporta erros reais
   assert.match(panelSrc, /repairMissingDualEmailInviteMirrors/);
   assert.match(panelSrc, /syncStaffLoginIndexFromTeam/);
+  assert.match(panelSrc, /backfillExistingStaffProfilesFromInvites/);
+  assert.match(panelSrc, /activatePreAuthorizedInviteWithUid/);
+  assert.match(panelSrc, /Ativar pré-autorizações/);
+  assert.match(panelSrc, /Ativar UID/);
 });
 
 test('Login por usuário, e-mail profissional ou e-mail pessoal resolve o mesmo cadastro e bloqueia ambiguidade', () => {
@@ -207,3 +217,134 @@ test('Login por usuário, e-mail profissional ou e-mail pessoal resolve o mesmo 
   const inactRes = resolveStaffIdentifierFromRecords('inativo', profiles, invites);
   assert.equal(inactRes.status, 'inactive');
 });
+
+test('Backfill administrativo idempotente gera planos para Mecânicos VCA e Kailane Almeida sem senhas hardcoded', () => {
+  assert.equal(PREAUTHORIZED_EXISTING_AUTH_UID_BACKFILL.length, 2);
+  for (const spec of PREAUTHORIZED_EXISTING_AUTH_UID_BACKFILL) {
+    assert.equal(isValidFirebaseStaffUid(spec.uid), true);
+    assert.equal('password' in spec, false);
+  }
+
+  const invites: StaffInviteDoc[] = [
+    {
+      email: 'mecanicosvca@rodaleve.com.br',
+      professionalEmail: 'mecanicosvca@rodaleve.com.br',
+      secondaryEmail: 'dandiasramos10@gmail.com',
+      name: 'Mecânicos VCA',
+      username: 'mecanicosvca',
+      whatsapp: '(77) 98159-9968',
+      role: 'mecanico',
+      unidade: 'vitoria-conquista',
+      unidades: ['vitoria-conquista'],
+      active: true,
+      createdByUid: 'admin-1',
+    },
+    {
+      email: 'agendamento.rodaleve1014@gmail.com',
+      professionalEmail: 'agendamento.rodaleve1014@gmail.com',
+      secondaryEmail: 'kailanesoaresdealmeida@gmail.com',
+      name: 'Kailane Almeida',
+      username: 'kailanealmeida',
+      role: 'consultant',
+      unidade: 'vitoria-conquista',
+      unidades: ['vitoria-conquista'],
+      microworkAliases: ['KAILANE', 'KAILANE ALMEIDA'],
+      active: true,
+      createdByUid: 'admin-1',
+    },
+    {
+      email: 'futuro@rodaleve.com.br',
+      professionalEmail: 'futuro@rodaleve.com.br',
+      name: 'Futuro Consultor',
+      username: 'futuroconsultor',
+      role: 'consultant',
+      unidade: 'guanambi',
+      unidades: ['guanambi'],
+      linkedUids: ['FutureAuthUid12345'],
+      active: true,
+      createdByUid: 'admin-1',
+    },
+    {
+      email: 'admin.futuro@rodaleve.com.br',
+      professionalEmail: 'admin.futuro@rodaleve.com.br',
+      name: 'Admin Futuro',
+      username: 'adminfuturo',
+      role: 'admin',
+      linkedUids: ['AdminUid12345'],
+      active: true,
+      createdByUid: 'admin-1',
+    },
+    {
+      email: 'suspenso@rodaleve.com.br',
+      professionalEmail: 'suspenso@rodaleve.com.br',
+      name: 'Suspenso',
+      username: 'suspenso',
+      role: 'consultant',
+      linkedUids: ['SuspendedUid12345'],
+      active: false,
+      createdByUid: 'admin-1',
+    },
+  ];
+
+  // Gestor ignora admin e suspenso, mas planeja Mecânicos VCA, Kailane Almeida e convite futuro com linkedUids
+  const gestorPlan = buildBackfillProfilePlan({
+    invites,
+    profiles: [],
+    callerRole: 'gestor',
+  });
+
+  assert.equal(gestorPlan.length, 3);
+
+  const mecPlan = gestorPlan.find((p) => p.uid === 'YMOLxh42hbSSXm46UgFgNcSTnIh1');
+  assert.ok(mecPlan);
+  assert.equal(mecPlan.canonicalEmail, 'mecanicosvca@rodaleve.com.br');
+  assert.equal(mecPlan.secondaryEmail, 'dandiasramos10@gmail.com');
+  assert.equal(mecPlan.username, 'mecanicosvca');
+  assert.equal(mecPlan.role, 'mecanico');
+  assert.equal(mecPlan.whatsapp, '(77) 98159-9968');
+  assert.deepEqual(mecPlan.unidades, ['vitoria-conquista']);
+  assert.deepEqual(mecPlan.linkedUids, ['YMOLxh42hbSSXm46UgFgNcSTnIh1']);
+  assert.deepEqual(mecPlan.authProviders, ['password']);
+
+  const kaiPlan = gestorPlan.find((p) => p.uid === 'Kzhjoa9NujZnyV9LL1Wy6SAbUaI3');
+  assert.ok(kaiPlan);
+  assert.equal(kaiPlan.canonicalEmail, 'agendamento.rodaleve1014@gmail.com');
+  assert.equal(kaiPlan.secondaryEmail, 'kailanesoaresdealmeida@gmail.com');
+  assert.equal(kaiPlan.username, 'kailanealmeida');
+  assert.equal(kaiPlan.role, 'consultant');
+  assert.deepEqual(kaiPlan.unidades, ['vitoria-conquista']);
+  assert.deepEqual(kaiPlan.microworkAliases, ['KAILANE', 'KAILANE ALMEIDA']);
+  assert.deepEqual(kaiPlan.linkedUids, ['Kzhjoa9NujZnyV9LL1Wy6SAbUaI3']);
+  assert.deepEqual(kaiPlan.authProviders, ['password']);
+
+  // Admin também inclui pré-autorizações com role admin
+  const adminPlan = buildBackfillProfilePlan({
+    invites,
+    profiles: [],
+    callerRole: 'admin',
+  });
+  assert.equal(adminPlan.length, 4);
+  assert.ok(adminPlan.some((p) => p.uid === 'AdminUid12345'));
+  assert.equal(adminPlan.some((p) => p.uid === 'SuspendedUid12345'), false);
+
+  // Escopo do relatório garante aliases de Kailane e leitura ampla para mecânico na unidade
+  const kailaneScope = buildConsultantScope({
+    role: 'consultant',
+    username: kaiPlan.username,
+    name: kaiPlan.name,
+    microworkAliases: kaiPlan.microworkAliases,
+    email: kaiPlan.canonicalEmail,
+  });
+  assert.equal(kailaneScope.isRestricted, true);
+  assert.equal(kailaneScope.aliases.includes('KAILANE'), true);
+  assert.equal(kailaneScope.aliases.includes('KAILANE ALMEIDA'), true);
+
+  const mecanicoScope = buildConsultantScope({
+    role: 'mecanico',
+    username: mecPlan.username,
+    name: mecPlan.name,
+    email: mecPlan.canonicalEmail,
+  });
+  assert.equal(mecanicoScope.isRestricted, false);
+});
+

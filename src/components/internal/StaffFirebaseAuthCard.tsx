@@ -164,10 +164,16 @@ export function StaffFirebaseAuthCard({
         if (data.user) {
           nextUser = {
             ...data.user,
+            email: staffProfile.email || data.user.email,
+            professionalEmail: staffProfile.professionalEmail || data.user.professionalEmail || '',
+            secondaryEmail: staffProfile.secondaryEmail || data.user.secondaryEmail || '',
+            username: staffProfile.username || data.user.username || '',
+            name: staffProfile.name || firebaseAccount.displayName || data.user.name || staffProfile.email,
             role: staffProfile.role || data.user.role,
             unidade: staffProfile.unidade ?? data.user.unidade,
             unidades: staffProfile.unidades ?? data.user.unidades,
             microworkAliases: staffProfile.microworkAliases ?? data.user.microworkAliases,
+            avatar_url: firebaseAccount.photoURL || data.user.avatar_url || '',
           };
         }
       }
