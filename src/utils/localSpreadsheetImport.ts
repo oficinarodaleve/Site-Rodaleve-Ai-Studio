@@ -135,7 +135,7 @@ export type ParseSpreadsheetResult =
       missingColumns: string[];
     };
 
-export const BOX_RELATORIO_COLUMNS: SpreadsheetColumnDef[] = [
+export const BOX_RELATORIO_COLUMNS: SpreadsheetColumnDef[] = [ { key: 'qtdePassagem', label: 'Qtde Passagem', type: 'text', optional: true, alignRight: true, aliases: ['qtde passagem', 'qtd passagem', 'quantidade passagem'] }, { key: 'totalRevisao', label: 'Total Revisao', type: 'currency', optional: true, alignRight: true, aliases: ['total revisao', 'total revisoes', 'valor revisao'] },
   {
     key: 'emissao',
     label: 'Emissão',
