@@ -34,7 +34,7 @@ import {
   deriveYoYComparisonMonths,
   formatMonthLabelPtBR,
 } from "../../utils/relatorioYoY";
-import { YoYComparisonCard } from "./YoYComparisonCard"; import { loadComissoesConfig } from "../../utils/comissoesConfig";
+import { YoYComparisonCard } from "./YoYComparisonCard"; import { loadComissoesConfig } from "./ComissoesBonificacoesSection";
 import {
   buildConsultorAndTecnicoRankings,
   type RankingSortMetric,
