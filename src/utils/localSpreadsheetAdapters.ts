@@ -593,7 +593,7 @@ export function adaptImportedRowsToRelatorioPayload(
       vendasMercadorias: vendasMercadoriasRounded,
       passagens,
       ticketPorPassagem: passagens > 0 ? roundCurrency(vendasGeraisRounded / passagens) : 0,
-      revisoes: revisoesRounded,
+      servicos: Math.round(vendasServicos * 100) / 100, revisoes: revisoesRounded,
     },
     mixMercadorias: [
       { key: 'pecas', label: 'Peças', valor: 0, unidades: 0 },
