@@ -68,7 +68,7 @@ export function rankProdutivosFromOs(osList: ProdutivoOsRow[], express: boolean)
     if (names.length === 0) return;
     const share = names.length;
     for (const nome of names) {
-      if (!nome || norm(nome).includes('SEM TECNICO')) continue;
+      if (!nome || norm(nome).includes('SEM TECNICO') || ['RUAN', 'EMERSON', 'NATA', 'OSCAR'].includes(norm(nome).split(' ')[0])) continue;
       if (express !== isBoxExpressOnlyTecnico(nome)) continue; // Box Express: somente Eric, Wanderley e Wallas
       const it = map.get(nome) || {
         nome,
@@ -354,7 +354,7 @@ export function ReuniaoSection({
           r.servico ??
           0;
         const pecas = parseBrazilianNumber(rawPecas);
-        const mo = parseBrazilianNumber(rawMo);
+        const mo = parseBrazilianNumber(rawMo) + parseBrazilianNumber(r.cells?.totalRevisao ?? r.totalRevisao ?? 0);
         const numeroOs = String(
           r.cells?.numeroOs ?? cell(r, ['NUMERO OS', 'NUMERO']) ?? r.numeroOs ?? ''
         ).trim();
