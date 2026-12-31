@@ -114,6 +114,14 @@ export interface SpreadsheetParseProgress {
   processed: number;
   total: number;
   message: string;
+  confirmedChunks?: number;
+  totalChunks?: number;
+  currentChunkNumber?: number;
+  retryAttempt?: number;
+  maxRetryAttempts?: number;
+  lastError?: string | null;
+  lastErrorCode?: string | null;
+  lastHttpStatus?: number;
 }
 
 export type ParseSpreadsheetResult =

@@ -4,6 +4,7 @@ import {
   getDoc,
   getDocs,
   serverTimestamp,
+  setDoc,
   writeBatch,
 } from 'firebase/firestore';
 import { auth, firestore, mapFirestoreErrorCodeToHttpStatus } from '../lib/firebase.ts';
@@ -42,7 +43,7 @@ const STORE_NAME = 'product_sales_by_category';
 const LOCAL_STORAGE_PREFIX = 'rodaleve_product_sales_';
 const COLLECTION_NAME = 'relatorio_product_imports';
 const READ_TIMEOUT_MS = 18_000;
-const WRITE_TIMEOUT_MS = 35_000;
+const WRITE_TIMEOUT_MS = 15_000;
 
 const memoryCache = new Map<string, ProductSalesCategoryState>();
 
@@ -651,23 +652,21 @@ export async function confirmAndSaveProductImport(
         (finalRecords.reduce((acc, r) => acc + r.quantity, 0) + Number.EPSILON) * 1000
       ) / 1000;
 
-    // Grava chunks alterados
+    // Grava chunks alterados individualmente via setDoc (sem writeBatch)
     let chunksWritten = 0;
     for (const chunk of dirtyChunks) {
       const chunkRef = doc(firestore, COLLECTION_NAME, docId, 'chunks', getChunkDocId(chunk.chunkIndex));
-      const batch = writeBatch(firestore);
-      batch.set(chunkRef, {
-        categoryKey: category,
-        unit: resolvedUnit,
-        chunkIndex: chunk.chunkIndex,
-        v: chunk.v,
-        rows: chunk.rows,
-        rowCount: chunk.rowCount,
-        contentHash: chunk.contentHash,
-        updatedAt: serverTimestamp(),
-      });
       await withTimeout(
-        batch.commit(),
+        setDoc(chunkRef, {
+          categoryKey: category,
+          unit: resolvedUnit,
+          chunkIndex: chunk.chunkIndex,
+          v: chunk.v,
+          rows: chunk.rows,
+          rowCount: chunk.rowCount,
+          contentHash: chunk.contentHash,
+          updatedAt: serverTimestamp(),
+        }),
         WRITE_TIMEOUT_MS,
         `gravação chunk ${chunk.chunkIndex} (${docId})`
       );
@@ -692,9 +691,7 @@ export async function confirmAndSaveProductImport(
       lastImportedAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
-    const metaBatch = writeBatch(firestore);
-    metaBatch.set(metaRef, metaPayload);
-    await withTimeout(metaBatch.commit(), WRITE_TIMEOUT_MS, `metadados produtos (${docId})`);
+    await withTimeout(setDoc(metaRef, metaPayload), WRITE_TIMEOUT_MS, `metadados produtos (${docId})`);
 
     const syncedState: ProductSalesCategoryState = {
       category,

@@ -10,7 +10,13 @@ import {
   initializeAuth,
   setPersistence,
 } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  type Firestore,
+} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
@@ -67,9 +73,19 @@ export async function ensureAuthLocalPersistence(): Promise<void> {
   await persistenceSetupPromise;
 }
 
-export const firestore = firebaseConfig.firestoreDatabaseId
-  ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
-  : getFirestore(app);
+function createSafeFirestoreInstance(targetApp: FirebaseApp, databaseId?: string): Firestore {
+  const normalizedDb = String(databaseId || '').trim();
+  const useNamedDb = Boolean(normalizedDb && normalizedDb.toLowerCase() !== '(default)');
+  try {
+    return useNamedDb
+      ? initializeFirestore(targetApp, { experimentalAutoDetectLongPolling: true }, normalizedDb)
+      : initializeFirestore(targetApp, { experimentalAutoDetectLongPolling: true });
+  } catch {
+    return useNamedDb ? getFirestore(targetApp, normalizedDb) : getFirestore(targetApp);
+  }
+}
+
+export const firestore = createSafeFirestoreInstance(app, firebaseConfig.firestoreDatabaseId);
 
 export const connectedFirebaseSummary = {
   api_key: firebaseConfig.apiKey || '',
@@ -150,8 +166,7 @@ export function getFirestoreForConfig(target?: DynamicFirebaseConfigInput | null
     );
   }
 
-  const instance =
-    databaseId === '(default)' ? getFirestore(targetApp) : getFirestore(targetApp, databaseId);
+  const instance = createSafeFirestoreInstance(targetApp, databaseId);
   dynamicFirestoreCache.set(cacheKey, instance);
   return {
     db: instance,

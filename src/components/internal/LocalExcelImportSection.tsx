@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { signInWithPopup, signOut } from 'firebase/auth';
 import {
   AlertCircle,
@@ -195,6 +196,7 @@ export function LocalExcelImportSection({
     candidateState: TabImportState;
     changedIndexes: number[];
     confirmedChunkIndexes: number[];
+    chunkHashes?: string[];
     fileName: string;
     report: ImportReportStats;
     chunksTotal: number;
@@ -203,6 +205,7 @@ export function LocalExcelImportSection({
     nextRetryAt?: string | null;
     lastError?: string | null;
     lastErrorCode?: string | null;
+    lastHttpStatus?: number;
     coverageMeta?: ImportCoverageMetaInput;
   } | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<{
@@ -253,6 +256,7 @@ export function LocalExcelImportSection({
           candidateState: queued.candidateState,
           changedIndexes: queued.changedIndexes,
           confirmedChunkIndexes: queued.confirmedChunkIndexes,
+          chunkHashes: queued.chunkHashes,
           fileName: queued.fileName,
           report: queued.lastReport || {
             addedCount: queued.candidateState.rows.length,
@@ -266,6 +270,7 @@ export function LocalExcelImportSection({
           nextRetryAt: queued.nextRetryAt,
           lastError: queued.lastError,
           lastErrorCode: queued.lastErrorCode,
+          lastHttpStatus: queued.lastHttpStatus,
           coverageMeta: queued.coverageMeta,
         };
       });
@@ -497,6 +502,7 @@ export function LocalExcelImportSection({
       candidateState: TabImportState;
       changedIndexes: number[];
       confirmedChunkIndexes: number[];
+      chunkHashes?: string[];
       fileName: string;
       report: ImportReportStats;
       skippedGroupHeaders?: number;
@@ -517,6 +523,7 @@ export function LocalExcelImportSection({
           {
             changedIndexes: payload.changedIndexes,
             alreadyConfirmedChunkIndexes: Array.from(trackedConfirmed),
+            alreadyConfirmedChunkHashes: payload.chunkHashes,
             lastReport: payload.report,
             attemptCount: nextAttempt,
             skippedGroupHeaders: payload.skippedGroupHeaders,
@@ -540,6 +547,7 @@ export function LocalExcelImportSection({
             candidateState: payload.candidateState,
             changedIndexes: payload.changedIndexes,
             confirmedChunkIndexes: updatedConfirmed,
+            chunkHashes: saveRes.chunkHashes || payload.chunkHashes,
             fileName: payload.fileName,
             report: payload.report,
             chunksTotal: saveRes.chunksTotal || 0,
@@ -547,13 +555,14 @@ export function LocalExcelImportSection({
             attemptCount: nextAttempt,
             lastError: saveRes.error || null,
             lastErrorCode: saveRes.errorCode || null,
+            lastHttpStatus: saveRes.httpStatus,
             coverageMeta: payload.coverageMeta,
           });
           setFeedback({
             kind: saveRes.cloudSync === 'pending' ? 'warning' : 'error',
             message:
               saveRes.error ||
-              'Falha ao salvar no Firebase. Nenhum dado foi marcado como sincronizado.',
+              'Falha ao salvar no Firebase. Os chunks já confirmados permaneceram salvos na fila pendente.',
           });
           return;
         }
@@ -905,6 +914,7 @@ export function LocalExcelImportSection({
       candidateState: pendingResume.candidateState,
       changedIndexes: pendingResume.changedIndexes,
       confirmedChunkIndexes: pendingResume.confirmedChunkIndexes,
+      chunkHashes: pendingResume.chunkHashes,
       fileName: pendingResume.fileName,
       report: pendingResume.report,
       skippedGroupHeaders: pendingResume.skippedGroupHeaders,
@@ -1444,142 +1454,202 @@ export function LocalExcelImportSection({
         )}
       </div>
 
-      {/* Etapa de confirmação/ajuste do período coberto antes de enviar para o Firebase */}
-      {pendingConfirm && !importing && (
-        <div
-          role="dialog"
-          aria-labelledby={`confirm-period-${tabKey}`}
-          className="rounded-xl border border-sky-300 bg-sky-50/90 px-4 py-3.5 space-y-3 text-xs text-slate-900"
-        >
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <h3 id={`confirm-period-${tabKey}`} className="font-bold text-slate-900">
-                Confirmar período coberto antes de enviar ({pendingConfirm.fileName})
-              </h3>
-              <p className="mt-0.5 text-[11px] text-slate-700">
-                Detectado automaticamente <strong>{getImportCoverageDateBasisLabel(tabKey)}</strong>. Ajuste se algum dia útil do filtro do Microwork não teve movimento, para que ele não apareça como pendente.
-              </p>
-              {pendingConfirm.usedFallbackColumn && (
-                <p className="mt-0.5 text-[11px] font-medium text-amber-800">
-                  Coluna principal sem datas válidas neste arquivo — período preenchido pela coluna alternativa; revise antes de confirmar.
-                </p>
-              )}
-              {!pendingConfirm.detectedFromRows && (
-                <p className="mt-0.5 text-[11px] font-medium text-amber-800">
-                  Nenhuma data válida encontrada no arquivo — informe manualmente o período tirado no Microwork.
-                </p>
-              )}
-              {tabKey === 'relatorio' && pendingConfirm.hasCompletionDateColumn === false && (
-                <p className="mt-0.5 text-[11px] font-medium text-amber-800">
-                  Atenção: este arquivo não trouxe coluna de conclusão/fechamento/faturamento. O sistema usará Data de Entrega (e Emissão como último recurso).
-                </p>
-              )}
-              {(pendingConfirm.skippedOtherUnit ?? 0) > 0 && (
-                <p className="mt-0.5 text-[11px] font-semibold text-amber-900">
-                  Separação automática: {pendingConfirm.skippedOtherUnit?.toLocaleString('pt-BR')} linha(s) identificada(s) como {pendingConfirm.skippedOtherUnitLabel} foram ignoradas para não misturar em {unitLabel}.
-                </p>
-              )}
+      {/* Modal de confirmação/ajuste do período coberto antes de enviar para o Firebase */}
+      {pendingConfirm &&
+        !importing &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={`confirm-period-${tabKey}`}
+            className="fixed inset-0 z-[9995] bg-slate-950/60 backdrop-blur-[1px] flex items-center justify-center p-2 sm:p-4"
+          >
+            <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-white/15 rounded-xl shadow-2xl w-full max-w-2xl max-h-[90dvh] flex flex-col overflow-hidden text-xs text-slate-900 dark:text-zinc-100">
+              <div className="shrink-0 px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200 dark:border-white/10 flex items-start justify-between gap-3 bg-white dark:bg-zinc-900">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <FileSpreadsheet className="h-4 w-4 text-[#C8102E] shrink-0" />
+                    <h3 id={`confirm-period-${tabKey}`} className="text-sm font-bold text-slate-900 dark:text-white">
+                      Confirmar período coberto antes de enviar ({pendingConfirm.fileName})
+                    </h3>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-slate-600 dark:text-zinc-400">
+                    Detectado automaticamente <strong>{getImportCoverageDateBasisLabel(tabKey)}</strong>. Ajuste se algum dia útil do filtro do Microwork não teve movimento, para que ele não apareça como pendente.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPendingConfirm(null)}
+                  aria-label="Cancelar confirmação de período"
+                  className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-500 dark:text-zinc-400 cursor-pointer shrink-0"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4">
+                {pendingConfirm.usedFallbackColumn && (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900">
+                    Coluna principal sem datas válidas neste arquivo — período preenchido pela coluna alternativa; revise antes de confirmar.
+                  </div>
+                )}
+                {!pendingConfirm.detectedFromRows && (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900">
+                    Nenhuma data válida encontrada no arquivo — informe manualmente o período tirado no Microwork.
+                  </div>
+                )}
+                {tabKey === 'relatorio' && pendingConfirm.hasCompletionDateColumn === false && (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900">
+                    Atenção: este arquivo não trouxe coluna de conclusão/fechamento/faturamento. O sistema usará Data de Entrega (e Emissão como último recurso).
+                  </div>
+                )}
+                {(pendingConfirm.skippedOtherUnit ?? 0) > 0 && (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">
+                    Separação automática: {pendingConfirm.skippedOtherUnit?.toLocaleString('pt-BR')} linha(s) identificada(s) como {pendingConfirm.skippedOtherUnitLabel} foram ignoradas para não misturar em {unitLabel}.
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-700 dark:text-zinc-200 tabular-nums">
+                  {typeof pendingConfirm.report.rowsRead === 'number' && (
+                    <span className="rounded border border-sky-200 dark:border-sky-500/30 bg-sky-50/70 dark:bg-sky-500/10 px-2 py-0.5">
+                      Lidas: {pendingConfirm.report.rowsRead.toLocaleString('pt-BR')}
+                    </span>
+                  )}
+                  <span className="rounded border border-sky-200 dark:border-sky-500/30 bg-sky-50/70 dark:bg-sky-500/10 px-2 py-0.5">
+                    Mantidas: {pendingConfirm.fileRowCount.toLocaleString('pt-BR')}
+                  </span>
+                  <span className="rounded border border-sky-200 dark:border-sky-500/30 bg-sky-50/70 dark:bg-sky-500/10 px-2 py-0.5">
+                    Dup. ignoradas: {pendingConfirm.report.duplicateCount.toLocaleString('pt-BR')}
+                  </span>
+                  <span className="rounded border border-sky-200 dark:border-sky-500/30 bg-sky-50/70 dark:bg-sky-500/10 px-2 py-0.5">
+                    {pendingConfirm.fileDistinctOsCount.toLocaleString('pt-BR')} O.S. distinta(s)
+                  </span>
+                  <span className="rounded border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/70 dark:bg-emerald-500/10 px-2 py-0.5 text-emerald-800 dark:text-emerald-300">
+                    Valor total: {formatCurrencyBRL(pendingConfirm.fileTotalValue)}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-zinc-800/50 p-3">
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor={`coverage-start-${tabKey}`}
+                      className="text-[10px] font-bold uppercase tracking-wide text-slate-600 dark:text-zinc-400"
+                    >
+                      Período início
+                    </label>
+                    <input
+                      id={`coverage-start-${tabKey}`}
+                      type="date"
+                      value={confirmStartDate}
+                      onChange={(e) => setConfirmStartDate(e.target.value)}
+                      className="h-9 rounded-lg border border-sky-300 dark:border-white/15 bg-white dark:bg-zinc-900 px-2.5 text-xs font-semibold text-slate-900 dark:text-white tabular-nums focus:outline-none focus:ring-2 focus:ring-sky-500/30"
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label
+                      htmlFor={`coverage-end-${tabKey}`}
+                      className="text-[10px] font-bold uppercase tracking-wide text-slate-600 dark:text-zinc-400"
+                    >
+                      Período fim
+                    </label>
+                    <input
+                      id={`coverage-end-${tabKey}`}
+                      type="date"
+                      value={confirmEndDate}
+                      onChange={(e) => setConfirmEndDate(e.target.value)}
+                      className="h-9 rounded-lg border border-sky-300 dark:border-white/15 bg-white dark:bg-zinc-900 px-2.5 text-xs font-semibold text-slate-900 dark:text-white tabular-nums focus:outline-none focus:ring-2 focus:ring-sky-500/30"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-600 dark:text-zinc-300 tabular-nums">
+                  <span className="text-emerald-700 dark:text-emerald-400">+{pendingConfirm.report.addedCount} nova(s)</span>
+                  <span className="text-sky-700 dark:text-sky-400">~{pendingConfirm.report.updatedCount} atualizada(s)</span>
+                  <span>={pendingConfirm.report.duplicateCount} dup.</span>
+                  {pendingConfirm.report.errorCount > 0 && (
+                    <span className="text-red-700 dark:text-red-400">{pendingConfirm.report.errorCount} erro(s)</span>
+                  )}
+                </div>
+
+                {feedback?.kind === 'error' && (
+                  <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-800">
+                    {feedback.message}
+                  </div>
+                )}
+              </div>
+
+              <div className="shrink-0 sticky bottom-0 z-10 px-4 sm:px-5 py-3 border-t border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-zinc-900 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                <span className="text-[11px] text-slate-500 dark:text-zinc-400">
+                  Mesclagem segura: nenhum registro de outros períodos será apagado.
+                </span>
+                <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setPendingConfirm(null)}
+                    className="h-10 sm:h-9 cursor-pointer rounded-lg border border-slate-300 dark:border-white/15 bg-white dark:bg-zinc-800 px-3.5 text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-slate-100 dark:hover:bg-zinc-700 inline-flex items-center justify-center"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmPendingImport}
+                    className="inline-flex h-10 sm:h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#C8102E] px-4 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#A50D25]"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    Confirmar e enviar
+                  </button>
+                </div>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-700 tabular-nums">
-              {typeof pendingConfirm.report.rowsRead === 'number' && (
-                <span className="rounded border border-sky-200 bg-white px-2 py-0.5">
-                  Lidas: {pendingConfirm.report.rowsRead.toLocaleString('pt-BR')}
+          </div>,
+          document.body
+        )}
+
+      {progress && (<div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{[{ id: 'exportando', label: '1. Exportando do Microwork', fases: ['reading', 'parsing'] }, { id: 'importando', label: '2. Importando o arquivo', fases: ['parsing', 'uploading'] }, { id: 'mesclando', label: '3. Mesclando os dados', fases: ['merging', 'uploading'] }, { id: 'salvo', label: '4. Salvo no Firebase', fases: ['done'] }].map((etapa) => { const ordem = ['reading', 'parsing', 'merging', 'uploading', 'done']; const atual = ordem.indexOf(progress.phase); const minha = Math.max(...etapa.fases.map((f) => ordem.indexOf(f))); const feita = progress.phase === 'done' || atual > minha; const ativa = !feita && etapa.fases.includes(progress.phase); return (<div key={etapa.id} className={feita ? 'rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800' : ativa ? 'rounded-xl border border-[#C8102E]/40 bg-red-50 px-3 py-2 text-xs font-bold text-[#C8102E] shadow-sm' : 'rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-400'}><span className="mr-1">{feita ? '✓' : ativa ? '●' : '○'}</span>{etapa.label}{ativa ? <span className="block pt-0.5 font-mono text-[11px]">{progress.percent}%</span> : null}</div>); })}</div>)}
+      {/* Barra de progresso para arquivos grandes com chunks confirmados e erro/HTTP em tempo real */}
+      {progress && (
+        <div className="rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-zinc-800/60 px-4 py-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-800 dark:text-zinc-100">
+            <span className="flex items-center gap-1.5 min-w-0">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C8102E] shrink-0" />
+              <span className="break-words">{progress.message}</span>
+            </span>
+            <div className="flex items-center gap-2 shrink-0 font-mono tabular-nums text-[11px]">
+              {typeof progress.totalChunks === 'number' && progress.totalChunks > 0 && (
+                <span className="rounded border border-slate-300 dark:border-white/15 bg-white dark:bg-zinc-900 px-2 py-0.5 font-bold text-slate-800 dark:text-zinc-100">
+                  {progress.confirmedChunks ?? 0}/{progress.totalChunks} chunks confirmados
                 </span>
               )}
-              <span className="rounded border border-sky-200 bg-white px-2 py-0.5">
-                Mantidas: {pendingConfirm.fileRowCount.toLocaleString('pt-BR')}
-              </span>
-              <span className="rounded border border-sky-200 bg-white px-2 py-0.5">
-                Dup. ignoradas: {pendingConfirm.report.duplicateCount.toLocaleString('pt-BR')}
-              </span>
-              <span className="rounded border border-sky-200 bg-white px-2 py-0.5">
-                {pendingConfirm.fileDistinctOsCount.toLocaleString('pt-BR')} O.S. distinta(s)
-              </span>
-              <span className="rounded border border-emerald-200 bg-white px-2 py-0.5 text-emerald-800">
-                Valor total: {formatCurrencyBRL(pendingConfirm.fileTotalValue)}
-              </span>
+              <span>{progress.percent}%</span>
             </div>
-          </div>
-
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="flex flex-col gap-1">
-              <label
-                htmlFor={`coverage-start-${tabKey}`}
-                className="text-[10px] font-bold uppercase tracking-wide text-slate-600"
-              >
-                Período início
-              </label>
-              <input
-                id={`coverage-start-${tabKey}`}
-                type="date"
-                value={confirmStartDate}
-                onChange={(e) => setConfirmStartDate(e.target.value)}
-                className="h-9 rounded-lg border border-sky-300 bg-white px-2.5 text-xs font-semibold text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-sky-500/30"
-              />
-            </div>
-
-            <div className="flex flex-col gap-1">
-              <label
-                htmlFor={`coverage-end-${tabKey}`}
-                className="text-[10px] font-bold uppercase tracking-wide text-slate-600"
-              >
-                Período fim
-              </label>
-              <input
-                id={`coverage-end-${tabKey}`}
-                type="date"
-                value={confirmEndDate}
-                onChange={(e) => setConfirmEndDate(e.target.value)}
-                className="h-9 rounded-lg border border-sky-300 bg-white px-2.5 text-xs font-semibold text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-sky-500/30"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-600 pb-2 tabular-nums">
-              <span className="text-emerald-700">+{pendingConfirm.report.addedCount} nova(s)</span>
-              <span className="text-sky-700">~{pendingConfirm.report.updatedCount} atualizada(s)</span>
-              <span>={pendingConfirm.report.duplicateCount} dup.</span>
-              {pendingConfirm.report.errorCount > 0 && (
-                <span className="text-red-700">{pendingConfirm.report.errorCount} erro(s)</span>
-              )}
-            </div>
-
-            <div className="ml-auto flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setPendingConfirm(null)}
-                className="h-9 cursor-pointer rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmPendingImport}
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-[#C8102E] px-4 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#A50D25]"
-              >
-                <Upload className="h-3.5 w-3.5" />
-                Confirmar e enviar
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {progress && (<div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{[{ id: 'exportando', label: '1. Exportando do Microwork', fases: ['reading', 'parsing'] }, { id: 'importando', label: '2. Importando o arquivo', fases: ['parsing', 'uploading'] }, { id: 'mesclando', label: '3. Mesclando os dados', fases: ['merging', 'uploading'] }, { id: 'salvo', label: '4. Salvo no Firebase', fases: ['done'] }].map((etapa) => { const ordem = ['reading', 'parsing', 'merging', 'uploading', 'done']; const atual = ordem.indexOf(progress.phase); const minha = Math.max(...etapa.fases.map((f) => ordem.indexOf(f))); const feita = progress.phase === 'done' || atual > minha; const ativa = !feita && etapa.fases.includes(progress.phase); return (<div key={etapa.id} className={feita ? 'rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800' : ativa ? 'rounded-xl border border-[#C8102E]/40 bg-red-50 px-3 py-2 text-xs font-bold text-[#C8102E] shadow-sm' : 'rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-400'}><span className="mr-1">{feita ? '✓' : ativa ? '●' : '○'}</span>{etapa.label}{ativa ? <span className="block pt-0.5 font-mono text-[11px]">{progress.percent}%</span> : null}</div>); })}</div>)}{/* Barra de progresso para arquivos grandes */}
-      {progress && (
-        <div className="rounded-lg border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-zinc-800/60 px-4 py-3 space-y-1.5">
-          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-800 dark:text-zinc-100">
-            <span className="flex items-center gap-1.5">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C8102E]" />
-              {progress.message}
-            </span>
-            <span className="font-mono tabular-nums text-[11px]">{progress.percent}%</span>
           </div>
           <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-zinc-700">
             <div
               className="h-full rounded-full bg-[#C8102E] transition-all duration-200"
-              style={{ width: `${Math.max(4, Math.min(100, progress.percent))}%` }}
+              style={{ width: `${Math.max(2, Math.min(100, progress.percent))}%` }}
             />
           </div>
+          {progress.lastError && (
+            <div
+              role="status"
+              className="rounded-md border border-amber-300 bg-amber-50 dark:border-amber-500/35 dark:bg-amber-500/15 px-3 py-2 text-[11px] text-amber-950 dark:text-amber-100 space-y-0.5"
+            >
+              <div className="font-bold flex flex-wrap items-center gap-2">
+                <span>
+                  Tentativa {progress.retryAttempt || 1}/{progress.maxRetryAttempts || 5}
+                </span>
+                {progress.lastErrorCode && (
+                  <span className="rounded bg-amber-200/80 dark:bg-amber-500/30 px-1.5 py-0.5 font-mono text-[10px]">
+                    {progress.lastErrorCode}
+                    {progress.lastHttpStatus ? ` · HTTP ${progress.lastHttpStatus}` : ''}
+                  </span>
+                )}
+              </div>
+              <p className="break-words">{progress.lastError}</p>
+            </div>
+          )}
         </div>
       )}
 
@@ -1625,40 +1695,51 @@ export function LocalExcelImportSection({
       )}
 
       {/* Confirmação forte antes de limpar a nuvem */}
-      {confirmClearOpen && (
-        <div
-          role="alertdialog"
-          aria-labelledby={`confirm-clear-${tabKey}`}
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-xs text-red-900"
-        >
-          <div className="max-w-xl">
-            <p id={`confirm-clear-${tabKey}`} className="font-bold">
-              Atenção: esta ação APAGA permanentemente {state.rows.length.toLocaleString('pt-BR')} linha(s) da aba {tabName} no Firebase para TODOS os funcionários.
-            </p>
-            <p className="mt-0.5 text-[11px] text-red-800">
-              Para atualizar um dia ou mês, você não precisa limpar — basta importar o novo arquivo que o sistema mescla automaticamente. Deseja mesmo apagar toda a base?
-            </p>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              disabled={clearing}
-              onClick={() => setConfirmClearOpen(false)}
-              className="cursor-pointer rounded-md border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              Cancelar
-            </button>
-            <button
-              type="button"
-              disabled={clearing}
-              onClick={() => void handleConfirmClear()}
-              className="cursor-pointer rounded-md bg-red-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-red-700 shadow-sm disabled:opacity-60"
-            >
-              {clearing ? 'Limpando nuvem...' : 'Sim, apagar toda a nuvem'}
-            </button>
-          </div>
-        </div>
-      )}
+      {confirmClearOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby={`confirm-clear-${tabKey}`}
+            className="fixed inset-0 z-[9995] bg-slate-950/60 backdrop-blur-[1px] flex items-center justify-center p-2 sm:p-4"
+          >
+            <div className="bg-white dark:bg-zinc-900 border border-red-200 dark:border-red-500/30 rounded-xl shadow-2xl w-full max-w-md max-h-[90dvh] flex flex-col overflow-hidden text-xs text-red-950 dark:text-zinc-100">
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-2">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
+                  <div>
+                    <p id={`confirm-clear-${tabKey}`} className="text-sm font-bold text-red-900 dark:text-red-200">
+                      Atenção: esta ação APAGA permanentemente {state.rows.length.toLocaleString('pt-BR')} linha(s) da aba {tabName} no Firebase para TODOS os funcionários.
+                    </p>
+                    <p className="mt-1.5 text-xs text-red-800 dark:text-zinc-300">
+                      Para atualizar um dia ou mês, você não precisa limpar — basta importar o novo arquivo que o sistema mescla automaticamente. Deseja mesmo apagar toda a base?
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <div className="shrink-0 sticky bottom-0 z-10 px-4 sm:px-5 py-3 border-t border-red-200/70 dark:border-white/10 bg-red-50/70 dark:bg-zinc-900 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={clearing}
+                  onClick={() => setConfirmClearOpen(false)}
+                  className="h-10 sm:h-9 cursor-pointer rounded-md border border-red-200 dark:border-white/15 bg-white dark:bg-zinc-800 px-3.5 text-xs font-semibold text-slate-700 dark:text-zinc-200 hover:bg-slate-50 dark:hover:bg-zinc-700 inline-flex items-center justify-center"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={clearing}
+                  onClick={() => void handleConfirmClear()}
+                  className="h-10 sm:h-9 cursor-pointer rounded-md bg-red-600 px-3.5 text-xs font-bold text-white hover:bg-red-700 shadow-sm disabled:opacity-60 inline-flex items-center justify-center"
+                >
+                  {clearing ? 'Limpando nuvem...' : 'Sim, apagar toda a nuvem'}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* Botão de retomada segura quando um envio é interrompido no meio (persistido em IndexedDB) */}
       {pendingResume && !importing && (
@@ -1666,14 +1747,20 @@ export function LocalExcelImportSection({
           role="alert"
           className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950"
         >
-          <div className="max-w-2xl">
+          <div className="max-w-2xl space-y-1">
             <p className="font-bold">
               Envio pendente ({pendingResume.fileName}): {pendingResume.confirmedChunkIndexes.length} de {pendingResume.chunksTotal || '?'} chunk(s) já confirmados no Firebase.
+              {pendingResume.lastErrorCode ? (
+                <span className="ml-2 rounded bg-amber-200/80 px-1.5 py-0.5 font-mono text-[10px]">
+                  {pendingResume.lastErrorCode}
+                  {pendingResume.lastHttpStatus ? ` · HTTP ${pendingResume.lastHttpStatus}` : ''}
+                </span>
+              ) : null}
             </p>
-            <p className="mt-0.5 text-[11px] text-amber-900">
+            <p className="text-[11px] text-amber-900">
               {pendingResume.lastError
-                ? `${pendingResume.lastError} Os lotes já confirmados estão salvos; retome sem regravar o que já subiu.`
-                : 'Clique em retomar para enviar apenas os lotes pendentes sem regravar o que já foi confirmado.'}
+                ? `${pendingResume.lastError} Os chunks já confirmados continuam salvos; retome sem regravar o que já subiu.`
+                : 'Clique em retomar para enviar apenas os chunks pendentes sem regravar o que já foi confirmado.'}
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -1681,7 +1768,7 @@ export function LocalExcelImportSection({
               type="button"
               onClick={() => {
                 setPendingResume(null);
-                void clearPendingUploadQueue(tabKey);
+                void clearPendingUploadQueue(tabKey, resolvedUnit);
               }}
               className="cursor-pointer rounded-md border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
             >

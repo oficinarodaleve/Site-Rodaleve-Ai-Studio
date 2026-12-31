@@ -15,6 +15,7 @@ import {
   CHUNK_FORMAT_VERSION,
   MAX_BATCH_BYTES,
   MAX_BATCH_OPS,
+  MAX_BATCH_RETRIES,
   MAX_CHUNK_BYTES,
   MAX_CHUNK_ROWS,
   MAX_DOC_SAFE_BYTES,
@@ -146,14 +147,15 @@ test('dataSourcesConfig: persiste e dispara evento local ao salvar configuraçã
   }
 });
 
-test('sharedSpreadsheetStore: chunks compactos v2 (<=1 op, <=30KB / <=100 linhas), timeout 25s e bloqueio sem Firebase Auth', async () => {
+test('sharedSpreadsheetStore: chunks compactos v2 (<=1 op, <=30KB / <=100 linhas), timeout 15s e bloqueio sem Firebase Auth', async () => {
   assert.equal(CHUNK_FORMAT_VERSION, 2);
   assert.equal(MAX_CHUNK_ROWS, 100);
   assert.equal(MAX_CHUNK_BYTES, 30_000);
   assert.equal(REPACK_OVERSIZED_CHUNK_BYTES, 40_000);
   assert.equal(MAX_BATCH_OPS, 1);
   assert.equal(MAX_BATCH_BYTES, 280_000);
-  assert.equal(BATCH_TIMEOUT_MS, 25_000);
+  assert.equal(BATCH_TIMEOUT_MS, 15_000);
+  assert.equal(MAX_BATCH_RETRIES, 4);
   assert.ok(READ_TIMEOUT_MS >= 10_000 && READ_TIMEOUT_MS <= 30_000);
   assert.equal(isFirebaseAuthConnected(), false);
 
@@ -779,8 +781,8 @@ test('Resiliência Firestore: computeChunkHash, filterDirtyChunksByHash, backoff
   // Backoff exponencial com jitter para 429 e 504
   assert.equal(computeRetryBackoffMs(0, 'resource-exhausted', () => 0), 4000);
   assert.equal(computeRetryBackoffMs(1, 'resource-exhausted', () => 1), 11500);
-  assert.equal(computeRetryBackoffMs(0, 'deadline-exceeded', () => 0), 1500);
-  assert.equal(computeRetryBackoffMs(2, 'deadline-exceeded', () => 0.5), 9400);
+  assert.equal(computeRetryBackoffMs(0, 'deadline-exceeded', () => 0), 1200);
+  assert.equal(computeRetryBackoffMs(2, 'deadline-exceeded', () => 0.5), 5400);
 
   // Fila persistente sobrevive e limpa após conclusão
   await clearPendingUploadQueue('box');
@@ -977,15 +979,59 @@ test('Reempacotamento de fronteiras antigas grandes (~180KB/441 linhas) para chu
   assert.equal(hydratedMulti[0].cells.numeroOs, '50000');
   assert.equal(hydratedMulti[15].cells.numeroOs, '50015');
 
-  // 5) Contrato de gravação: sem split rows2..rows8, usando set() integral que limpa campos antigos e commit de metadados só após chunks
+  // 5) Contrato de gravação: sem split rows2..rows8, usando setDoc individual integral e commit de metadados só após chunks
   const storeSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/utils/sharedSpreadsheetStore.ts'),
     'utf8'
   );
   assert.doesNotMatch(storeSrc, /merge:\s*true/);
   assert.doesNotMatch(storeSrc, /rows2:\s*\[\]/);
-  const metaCommitIdx = storeSrc.indexOf('metaBatch.set(metaRef, metaPayload);');
+  assert.match(storeSrc, /setDoc\(single\.ref,\s*single\.data\)/);
+  assert.match(storeSrc, /deleteDoc\(single\.ref\)/);
+  const metaCommitIdx = storeSrc.indexOf('setDoc(metaRef, metaPayload)');
   const batchesCallIdx = storeSrc.indexOf('await commitFirestoreOpsInBatches(');
   assert.ok(batchesCallIdx > 0 && metaCommitIdx > batchesCallIdx);
 });
 
+test('Transporte Firestore (setDoc + long polling), progresso por chunk/retry na UI e modais de confirmação sticky bottom', () => {
+  const firebaseSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/lib/firebase.ts'), 'utf8');
+  assert.match(firebaseSrc, /experimentalAutoDetectLongPolling:\s*true/);
+
+  const storeSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/utils/sharedSpreadsheetStore.ts'),
+    'utf8'
+  );
+  assert.match(storeSrc, /onBatchStart\?:/);
+  assert.match(storeSrc, /onBatchRetry\?:/);
+  assert.match(storeSrc, /confirmedChunks:/);
+  assert.match(storeSrc, /lastHttpStatus:/);
+
+  const productStoreSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/utils/relatorioProductSalesStore.ts'),
+    'utf8'
+  );
+  assert.match(productStoreSrc, /setDoc\(chunkRef/);
+  assert.match(productStoreSrc, /setDoc\(metaRef,\s*metaPayload\)/);
+
+  const importSectionSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/internal/LocalExcelImportSection.tsx'),
+    'utf8'
+  );
+  assert.match(importSectionSrc, /chunks confirmados/);
+  assert.match(importSectionSrc, /progress\.lastError/);
+  assert.match(importSectionSrc, /progress\.lastHttpStatus/);
+  assert.match(importSectionSrc, /createPortal\(/);
+  assert.match(importSectionSrc, /max-h-\[90dvh\] flex flex-col overflow-hidden/);
+  assert.match(importSectionSrc, /shrink-0 sticky bottom-0/);
+
+  const productSectionSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/relatorio/ProductSalesSection.tsx'),
+    'utf8'
+  );
+  assert.match(productSectionSrc, /createPortal\(/);
+  assert.match(productSectionSrc, /z-\[9995\]/);
+  assert.match(productSectionSrc, /max-h-\[90dvh\] flex flex-col overflow-hidden/);
+  assert.match(productSectionSrc, /min-h-0 flex-1 overflow-y-auto/);
+  assert.match(productSectionSrc, /shrink-0 sticky bottom-0/);
+  assert.match(productSectionSrc, /Confirmar Importação/);
+});

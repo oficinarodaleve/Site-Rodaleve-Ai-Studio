@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   AlertTriangle,
@@ -758,38 +759,40 @@ function PersonAvatar({ name, roleLabel }: { name: string; roleLabel?: string })
       </div>
 
       {/* Modal de Prévia Obrigatória antes de confirmar */}
-      {pendingPreview && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="product-preview-title"
-        >
-          <div className="bg-white border border-slate-200 rounded-xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-4">
-              <div>
-                <div className="flex items-center gap-2">
-                  <FileSpreadsheet className="h-4 w-4 text-[#C8102E]" />
-                  <h3 id="product-preview-title" className="text-sm font-bold text-slate-900">
-                    Prévia da Importação de Produtos (confirmação obrigatória)
-                  </h3>
+      {pendingPreview &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9995] bg-slate-950/60 backdrop-blur-[1px] flex items-center justify-center p-2 sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="product-preview-title"
+          >
+            <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-white/15 rounded-xl shadow-2xl w-full max-w-3xl max-h-[90dvh] flex flex-col overflow-hidden">
+              <div className="shrink-0 px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200 dark:border-white/10 flex items-start justify-between gap-3 bg-white dark:bg-zinc-900">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <FileSpreadsheet className="h-4 w-4 text-[#C8102E] shrink-0" />
+                    <h3 id="product-preview-title" className="text-sm font-bold text-slate-900 dark:text-white">
+                      Prévia da Importação de Produtos (confirmação obrigatória)
+                    </h3>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5 truncate max-w-full sm:max-w-xl">
+                    Arquivo: <strong className="text-slate-700 dark:text-zinc-200">{pendingPreview.fileName}</strong>
+                  </p>
                 </div>
-                <p className="text-xs text-slate-500 mt-0.5 truncate max-w-xl">
-                  Arquivo: <strong className="text-slate-700">{pendingPreview.fileName}</strong>
-                </p>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleCancelPreview}
+                  aria-label="Cancelar importação"
+                  className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-500 dark:text-zinc-400 cursor-pointer shrink-0"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-              <button
-                type="button"
-                disabled={saving}
-                onClick={handleCancelPreview}
-                aria-label="Cancelar importação"
-                className="p-1 rounded hover:bg-slate-100 text-slate-500 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
 
-            <div className="p-5 overflow-y-auto space-y-4 text-xs">
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4 text-xs">
               {/* Categoria e detecção */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 border border-slate-200 rounded-lg p-3">
                 <div className="flex flex-col gap-1">
@@ -1062,95 +1065,102 @@ function PersonAvatar({ name, roleLabel }: { name: string; roleLabel?: string })
                   </div>
                 </div>
               )}
-            </div>
+              </div>
 
-            <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
-              <span className="text-[11px] text-slate-500">
-                Nada será gravado até você confirmar. Ao cancelar, a base existente permanece intacta.
-              </span>
-              <div className="flex items-center gap-2">
+              <div className="shrink-0 sticky bottom-0 z-10 px-4 sm:px-5 py-3 border-t border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-zinc-900 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                <span className="text-[11px] text-slate-500 dark:text-zinc-400">
+                  Nada será gravado até você confirmar. Ao cancelar, a base existente permanece intacta.
+                </span>
+                <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={handleCancelPreview}
+                    className="h-10 sm:h-9 px-3.5 rounded-md border border-slate-300 dark:border-white/15 bg-white dark:bg-zinc-800 hover:bg-slate-100 dark:hover:bg-zinc-700 text-xs font-semibold text-slate-700 dark:text-zinc-200 cursor-pointer inline-flex items-center justify-center"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving || pendingPreview.preview.validCount === 0}
+                    onClick={() => void handleConfirmPreview()}
+                    className="h-10 sm:h-9 px-4 rounded-md bg-[#C8102E] hover:bg-[#A50D25] disabled:opacity-55 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                  >
+                    {saving ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Gravando...
+                      </>
+                    ) : (
+                      <>
+                        <Check className="h-3.5 w-3.5" />
+                        Confirmar Importação ({pendingPreview.preview.newCount} novo(s))
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Modal de confirmação de limpeza (somente Gestor/Admin) */}
+      {canClearBase &&
+        confirmClearCategory &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[9995] bg-slate-950/60 backdrop-blur-[1px] flex items-center justify-center p-2 sm:p-4"
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-white/15 rounded-xl shadow-2xl w-full max-w-md max-h-[90dvh] flex flex-col overflow-hidden">
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                      Limpar categoria {getProductCategoryLabel(confirmClearCategory)}?
+                    </h3>
+                    <p className="text-xs text-slate-600 dark:text-zinc-300 mt-1">
+                      Todos os registros e a cobertura de{' '}
+                      <strong>{getProductCategoryLabel(confirmClearCategory)}</strong> serão removidos
+                      da nuvem e do cache local. As outras categorias e o histórico de O.S. não serão
+                      afetados.
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <div className="shrink-0 sticky bottom-0 z-10 px-4 sm:px-5 py-3 border-t border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-zinc-900 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
                 <button
                   type="button"
-                  disabled={saving}
-                  onClick={handleCancelPreview}
-                  className="h-9 px-3.5 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer"
+                  disabled={Boolean(clearingCategory)}
+                  onClick={() => setConfirmClearCategory(null)}
+                  className="h-10 sm:h-9 px-3 rounded-md border border-slate-300 dark:border-white/15 bg-white dark:bg-zinc-800 hover:bg-slate-100 dark:hover:bg-zinc-700 text-xs font-semibold text-slate-700 dark:text-zinc-200 cursor-pointer inline-flex items-center justify-center"
                 >
                   Cancelar
                 </button>
                 <button
                   type="button"
-                  disabled={saving || pendingPreview.preview.validCount === 0}
-                  onClick={() => void handleConfirmPreview()}
-                  className="h-9 px-4 rounded-md bg-[#C8102E] hover:bg-[#A50D25] disabled:opacity-55 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
+                  disabled={Boolean(clearingCategory)}
+                  onClick={() => void handleConfirmClear()}
+                  className="h-10 sm:h-9 px-3.5 rounded-md bg-red-600 hover:bg-red-700 text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  {saving ? (
+                  {clearingCategory ? (
                     <>
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      Gravando...
+                      Limpando...
                     </>
                   ) : (
-                    <>
-                      <Check className="h-3.5 w-3.5" />
-                      Confirmar Importação ({pendingPreview.preview.newCount} novo(s))
-                    </>
+                    'Confirmar limpeza'
                   )}
                 </button>
               </div>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal de confirmação de limpeza (somente Gestor/Admin) */}
-      {canClearBase && confirmClearCategory && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="bg-white border border-slate-200 rounded-xl shadow-xl w-full max-w-md p-5 space-y-4">
-            <div className="flex items-start gap-2.5">
-              <AlertTriangle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
-              <div>
-                <h3 className="text-sm font-bold text-slate-900">
-                  Limpar categoria {getProductCategoryLabel(confirmClearCategory)}?
-                </h3>
-                <p className="text-xs text-slate-600 mt-1">
-                  Todos os registros e a cobertura de{' '}
-                  <strong>{getProductCategoryLabel(confirmClearCategory)}</strong> serão removidos
-                  da nuvem e do cache local. As outras categorias e o histórico de O.S. não serão
-                  afetados.
-                </p>
-              </div>
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                disabled={Boolean(clearingCategory)}
-                onClick={() => setConfirmClearCategory(null)}
-                className="h-9 px-3 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                disabled={Boolean(clearingCategory)}
-                onClick={() => void handleConfirmClear()}
-                className="h-9 px-3.5 rounded-md bg-red-600 hover:bg-red-700 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                {clearingCategory ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    Limpando...
-                  </>
-                ) : (
-                  'Confirmar limpeza'
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </section>
   );
 }

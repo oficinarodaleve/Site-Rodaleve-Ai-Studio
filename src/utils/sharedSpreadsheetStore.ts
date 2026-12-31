@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -7,6 +8,7 @@ import {
   orderBy,
   query,
   serverTimestamp,
+  setDoc,
   writeBatch,
   type DocumentReference,
 } from 'firebase/firestore';
@@ -72,7 +74,7 @@ import {
  * Formato compacto v2 ajustado para evitar deadline-exceeded / travamento no Firestore:
  * - Chunks pequenos (<= 30 KB UTF-8 e <= 100 linhas) para commit rápido e previsível
  * - Se qualquer chunk existente/dirty exceder ~40 KB (ou maxChunkRows), ignora fronteiras antigas e reempacota tudo
- * - Batches unitários e sequenciais (1 op por commit, timeout 25s) com pacing e retry exponencial
+ * - Gravação individual via setDoc/deleteDoc (1 documento por operação, timeout 15s) com retry exponencial
  * - Diff por hash de conteúdo (`contentHash`): nunca reescreve chunks idênticos aos já salvos na nuvem
  * - `chunkDateBounds` por chunk: carrega apenas a janela de 6 meses sem baixar todo o histórico desde 2023
  */
@@ -83,10 +85,10 @@ export const REPACK_OVERSIZED_CHUNK_BYTES = 40_000;
 export const MAX_BATCH_OPS = 1;
 export const MAX_BATCH_BYTES = 280_000;
 export const MAX_DOC_SAFE_BYTES = 850_000;
-export const BATCH_TIMEOUT_MS = 25_000;
+export const BATCH_TIMEOUT_MS = 15_000;
 export const READ_TIMEOUT_MS = 20_000;
-export const MAX_BATCH_RETRIES = 10;
-export const INTER_BATCH_PACING_MS = 600;
+export const MAX_BATCH_RETRIES = 4;
+export const INTER_BATCH_PACING_MS = 400;
 export const QUOTA_COOLDOWN_MS = 10 * 60_000;
 
 function sanitizeChunkDateBounds(raw: unknown): ChunkDateBounds[] | undefined {
@@ -158,6 +160,7 @@ export interface SaveSharedImportResult {
   chunksWritten?: number;
   chunksTotal?: number;
   confirmedChunkIndexes?: number[];
+  chunkHashes?: string[];
   failedBatchNumber?: number;
   totalBatches?: number;
   skippedNoChanges?: boolean;
@@ -808,7 +811,7 @@ export function computeRetryBackoffMs(
     const jitter = Math.round(Math.max(0, Math.min(1, jitterFn())) * 1500);
     return schedule[safeAttempt] + jitter;
   }
-  const schedule = [1500, 4000, 9000, 18000, 30000, 45000, 60000, 60000, 60000, 60000];
+  const schedule = [1200, 2500, 5000, 10000, 15000, 25000, 35000, 45000, 60000, 60000];
   const jitter = Math.round(Math.max(0, Math.min(1, jitterFn())) * 800);
   return schedule[safeAttempt] + jitter;
 }
@@ -958,30 +961,67 @@ async function commitSingleBatchWithRetry(
   batchPlan: PlannedFirestoreBatch,
   label: string,
   timeoutMs: number = BATCH_TIMEOUT_MS,
-  maxRetries: number = MAX_BATCH_RETRIES
+  maxRetries: number = MAX_BATCH_RETRIES,
+  onRetry?: (info: {
+    attempt: number;
+    maxAttempts: number;
+    backoffMs: number;
+    error: unknown;
+    code: string;
+    httpStatus: number;
+    message: string;
+  }) => void
 ): Promise<void> {
   let lastErr: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     try {
-      const batch = writeBatch(firestore);
-      for (const op of batchPlan.ops) {
-        if (op.type === 'set' && op.data) {
-          // Substituição integral do documento sem merge: limpa automaticamente campos legados (ex.: rows2..rows8)
-          batch.set(op.ref, op.data);
+      if (batchPlan.ops.length === 1) {
+        const single = batchPlan.ops[0];
+        if (single.type === 'set' && single.data) {
+          // Gravação individual direta com setDoc (sem merge): substitui o doc inteiro e limpa rows2..rows8 legados
+          await withTimeout(
+            setDoc(single.ref, single.data),
+            timeoutMs,
+            `${label} (tentativa ${attempt + 1})`
+          );
         } else {
-          batch.delete(op.ref);
+          await withTimeout(
+            deleteDoc(single.ref),
+            timeoutMs,
+            `${label} (tentativa ${attempt + 1})`
+          );
         }
+      } else {
+        const batch = writeBatch(firestore);
+        for (const op of batchPlan.ops) {
+          if (op.type === 'set' && op.data) {
+            // Substituição integral do documento sem merge: limpa automaticamente campos legados (ex.: rows2..rows8)
+            batch.set(op.ref, op.data);
+          } else {
+            batch.delete(op.ref);
+          }
+        }
+        await withTimeout(batch.commit(), timeoutMs, `${label} (tentativa ${attempt + 1})`);
       }
-      await withTimeout(batch.commit(), timeoutMs, `${label} (tentativa ${attempt + 1})`);
       return;
     } catch (err) {
       lastErr = err;
-      const errCode = extractFirestoreErrorCode(err);
+      const details = formatFirestoreErrorDetails(err, 'gravação');
+      const errCode = details.code;
       // Cota esgotada (429 / resource-exhausted): não insistir em loop de retry
       const effectiveMaxRetries = errCode === 'resource-exhausted' ? 0 : maxRetries;
       const canRetry = attempt < effectiveMaxRetries && isRetryableFirestoreError(err);
       if (!canRetry) break;
       const backoffMs = computeRetryBackoffMs(attempt, errCode);
+      onRetry?.({
+        attempt: attempt + 1,
+        maxAttempts: effectiveMaxRetries + 1,
+        backoffMs,
+        error: err,
+        code: errCode,
+        httpStatus: details.httpStatus,
+        message: details.message,
+      });
       await new Promise((resolve) => setTimeout(resolve, backoffMs));
     }
   }
@@ -989,8 +1029,8 @@ async function commitSingleBatchWithRetry(
 }
 
 /**
- * Divide qualquer lista de operações em batches pequenos e sequenciais,
- * com pacing entre lotes, timeout por lote, retry exponencial e callback de confirmação por lote.
+ * Divide qualquer lista de operações em envios sequenciais (preferindo setDoc/deleteDoc individual),
+ * com pacing entre operações, timeout curto (15s), retry exponencial e feedback em tempo real.
  */
 export async function commitFirestoreOpsInBatches(
   ops: Array<
@@ -1004,6 +1044,21 @@ export async function commitFirestoreOpsInBatches(
     timeoutMs?: number;
     maxRetries?: number;
     pacingMs?: number;
+    onBatchStart?: (batchNumber: number, totalBatches: number, batchPlan: PlannedFirestoreBatch) => void;
+    onBatchRetry?: (
+      batchNumber: number,
+      totalBatches: number,
+      batchPlan: PlannedFirestoreBatch,
+      info: {
+        attempt: number;
+        maxAttempts: number;
+        backoffMs: number;
+        error: unknown;
+        code: string;
+        httpStatus: number;
+        message: string;
+      }
+    ) => void;
   }
 ): Promise<{
   ok: true;
@@ -1042,12 +1097,16 @@ export async function commitFirestoreOpsInBatches(
       await new Promise((resolve) => setTimeout(resolve, pacingMs));
     }
     const batchPlan = batches[i];
+    options?.onBatchStart?.(i + 1, batches.length, batchPlan);
     try {
       await commitSingleBatchWithRetry(
         batchPlan,
         `lote ${i + 1}/${batches.length}`,
         options?.timeoutMs ?? BATCH_TIMEOUT_MS,
-        options?.maxRetries ?? MAX_BATCH_RETRIES
+        options?.maxRetries ?? MAX_BATCH_RETRIES,
+        (retryInfo) => {
+          options?.onBatchRetry?.(i + 1, batches.length, batchPlan, retryInfo);
+        }
       );
       confirmedChunkIndexes.push(...batchPlan.chunkIndexes);
       onBatchProgress?.(i + 1, batches.length, batchPlan);
@@ -1802,21 +1861,28 @@ export async function saveSharedTabImportState(
 
     const initialPct =
       totalChunksToSend > 0
-        ? Math.min(90, Math.round((alreadyDoneChunks / totalChunksToSend) * 90))
+        ? Math.max(2, Math.min(90, Math.round((alreadyDoneChunks / totalChunksToSend) * 90)))
         : 50;
 
     options?.onProgress?.({
       phase: 'uploading',
-      percent: Math.max(2, initialPct),
+      percent: initialPct,
       processed: alreadyDoneChunks,
-      total: totalChunksToSend,
+      total: totalChunksToSend > 0 ? totalChunksToSend : totalBatches,
+      confirmedChunks: alreadyDoneChunks,
+      totalChunks: totalChunksToSend,
+      currentChunkNumber: alreadyDoneChunks + (pendingChunkIndexes.length > 0 ? 1 : 0),
+      lastError: null,
+      lastErrorCode: null,
+      lastHttpStatus: 0,
       message:
         alreadyDoneChunks > 0
-          ? `Retomando envio: ${pendingChunkIndexes.length} lote(s) compacto(s) pendente(s)...`
-          : `Enviando ${pendingChunkIndexes.length} chunk(s) em ${totalBatches} lote(s)...`,
+          ? `Retomando envio: ${alreadyDoneChunks}/${totalChunksToSend} já confirmados, enviando ${pendingChunkIndexes.length} pendente(s)...`
+          : `Enviando ${pendingChunkIndexes.length} chunk(s) individuais (${alreadyDoneChunks}/${totalChunksToSend})...`,
     });
 
     let writtenChunksCount = alreadyDoneChunks;
+    const totalExpectedOps = alreadyDoneChunks + Math.max(1, plannedBatchesPreview.length);
     const batchResult = await commitFirestoreOpsInBatches(
       ops,
       (doneB, totalB, confirmedBatch) => {
@@ -1830,21 +1896,33 @@ export async function saveSharedTabImportState(
         queueDraft = {
           ...queueDraft,
           confirmedChunkIndexes: confirmedList,
+          lastError: null,
+          lastErrorCode: null,
+          lastHttpStatus: 0,
         };
         void savePendingUploadQueue(queueDraft, unit).catch(() => {});
         options?.onChunkBatchConfirmed?.(confirmedList);
         const totalWork = alreadyDoneChunks + Math.max(1, totalB);
         const doneWork = alreadyDoneChunks + doneB;
         const pct = Math.min(94, Math.max(3, Math.round((doneWork / totalWork) * 94)));
+        const shownConfirmed =
+          totalChunksToSend > 0 ? Math.min(writtenChunksCount, totalChunksToSend) : doneB;
+        const shownTotal = totalChunksToSend > 0 ? totalChunksToSend : totalB;
         options?.onProgress?.({
           phase: 'uploading',
           percent: pct,
-          processed: totalChunksToSend > 0 ? Math.min(writtenChunksCount, totalChunksToSend) : doneB,
-          total: totalChunksToSend > 0 ? totalChunksToSend : totalB,
+          processed: shownConfirmed,
+          total: shownTotal,
+          confirmedChunks: shownConfirmed,
+          totalChunks: totalChunksToSend,
+          currentChunkNumber: shownConfirmed,
+          lastError: null,
+          lastErrorCode: null,
+          lastHttpStatus: 0,
           message:
             totalChunksToSend > 0
-              ? `Lote ${doneB}/${totalB} confirmado (${Math.min(writtenChunksCount, totalChunksToSend)}/${totalChunksToSend} chunks)...`
-              : `Limpando lote excedente ${doneB}/${totalB}...`,
+              ? `Chunk ${shownConfirmed}/${totalChunksToSend} confirmado no Firebase`
+              : `Limpando excedente ${doneB}/${totalB}...`,
         });
       },
       {
@@ -1853,6 +1931,67 @@ export async function saveSharedTabImportState(
         timeoutMs: BATCH_TIMEOUT_MS,
         maxRetries: MAX_BATCH_RETRIES,
         pacingMs: INTER_BATCH_PACING_MS,
+        onBatchStart: (batchNumber, totalB) => {
+          const currentConfirmed = confirmedSet.size;
+          const totalWork = alreadyDoneChunks + Math.max(1, totalB);
+          const doneWork = alreadyDoneChunks + Math.max(0, batchNumber - 1);
+          const pct = Math.max(2, Math.min(93, Math.round((doneWork / totalWork) * 94)));
+          const activeChunkNumber =
+            totalChunksToSend > 0
+              ? Math.min(totalChunksToSend, currentConfirmed + 1)
+              : batchNumber;
+          options?.onProgress?.({
+            phase: 'uploading',
+            percent: pct,
+            processed: currentConfirmed,
+            total: totalChunksToSend > 0 ? totalChunksToSend : totalB,
+            confirmedChunks: currentConfirmed,
+            totalChunks: totalChunksToSend,
+            currentChunkNumber: activeChunkNumber,
+            message:
+              totalChunksToSend > 0
+                ? `Enviando chunk ${activeChunkNumber}/${totalChunksToSend} (${currentConfirmed}/${totalChunksToSend} confirmados)...`
+                : `Removendo excedente ${batchNumber}/${totalB}...`,
+          });
+        },
+        onBatchRetry: (batchNumber, totalB, _batchPlan, retryInfo) => {
+          const currentConfirmed = confirmedSet.size;
+          const totalWork = totalExpectedOps;
+          const doneWork = alreadyDoneChunks + Math.max(0, batchNumber - 1);
+          const pct = Math.max(2, Math.min(93, Math.round((doneWork / totalWork) * 94)));
+          const activeChunkNumber =
+            totalChunksToSend > 0
+              ? Math.min(totalChunksToSend, currentConfirmed + 1)
+              : batchNumber;
+          const retrySec = (retryInfo.backoffMs / 1000).toFixed(1).replace('.', ',');
+          queueDraft = {
+            ...queueDraft,
+            confirmedChunkIndexes: Array.from(confirmedSet).sort((a, b) => a - b),
+            lastError: retryInfo.message,
+            lastErrorCode: retryInfo.code,
+            lastHttpStatus: retryInfo.httpStatus,
+            updatedAt: new Date().toISOString(),
+          };
+          void savePendingUploadQueue(queueDraft, unit).catch(() => {});
+          options?.onProgress?.({
+            phase: 'uploading',
+            percent: pct,
+            processed: currentConfirmed,
+            total: totalChunksToSend > 0 ? totalChunksToSend : totalB,
+            confirmedChunks: currentConfirmed,
+            totalChunks: totalChunksToSend,
+            currentChunkNumber: activeChunkNumber,
+            retryAttempt: retryInfo.attempt,
+            maxRetryAttempts: retryInfo.maxAttempts,
+            lastError: retryInfo.message,
+            lastErrorCode: retryInfo.code,
+            lastHttpStatus: retryInfo.httpStatus,
+            message:
+              totalChunksToSend > 0
+                ? `Chunk ${activeChunkNumber}/${totalChunksToSend} falhou (${retryInfo.code || 'erro'}${retryInfo.httpStatus ? ` HTTP ${retryInfo.httpStatus}` : ''}) — tentativa ${retryInfo.attempt}/${retryInfo.maxAttempts}, nova tentativa em ${retrySec}s...`
+                : `Excedente ${batchNumber}/${totalB} falhou — tentativa ${retryInfo.attempt}/${retryInfo.maxAttempts}...`,
+          });
+        },
       }
     );
 
@@ -1900,6 +2039,7 @@ export async function saveSharedTabImportState(
         chunksWritten: confirmedSet.size,
         chunksTotal: totalChunksToSend,
         confirmedChunkIndexes: Array.from(confirmedSet),
+        chunkHashes: packed.chunkHashes,
         failedBatchNumber: batchResult.failedBatchNumber,
         totalBatches: batchResult.totalBatches,
       };
@@ -1911,6 +2051,11 @@ export async function saveSharedTabImportState(
       percent: 96,
       processed: totalChunksToSend,
       total: totalChunksToSend,
+      confirmedChunks: confirmedSet.size,
+      totalChunks: totalChunksToSend,
+      lastError: null,
+      lastErrorCode: null,
+      lastHttpStatus: 0,
       message: 'Confirmando metadados e totais na nuvem...',
     });
 
@@ -1939,9 +2084,7 @@ export async function saveSharedTabImportState(
       updatedAt: serverTimestamp(),
     };
 
-    const metaBatch = writeBatch(firestore);
-    metaBatch.set(metaRef, metaPayload);
-    await withTimeout(metaBatch.commit(), BATCH_TIMEOUT_MS, `metadados (${tabKey})`);
+    await withTimeout(setDoc(metaRef, metaPayload), BATCH_TIMEOUT_MS, `metadados (${tabKey})`);
 
     // Lê de volta o documento de metadados do servidor para confirmar gravação real antes de exibir selo verde
     let confirmedUpdatedAt = new Date().toISOString();
