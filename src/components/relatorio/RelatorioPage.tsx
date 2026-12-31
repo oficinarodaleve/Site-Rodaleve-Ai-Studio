@@ -2415,7 +2415,7 @@ export function RelatorioPage({
 
         {/* Rankings de Consultor e Técnico (antes de Top Produtos) */}
         <section className="space-y-5">
-          {!consultantScope.isRestricted && metaOficina.metaTotal > 0 ? (<div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-white/10 rounded-2xl p-5 shadow-sm"><h2 className="text-sm font-bold text-zinc-900 dark:text-white">Meta da oficina (soma dos {metaOficina.consultores} consultores)</h2><div className="mt-3 grid gap-4 md:grid-cols-3"><MetaProgresso label="Mão de obra" atual={consultorRankings.reduce((s, c) => s + c.maoObra, 0)} meta={metaOficina.metaMaoObra} /><MetaProgresso label="Peças" atual={consultorRankings.reduce((s, c) => s + c.pecas, 0)} meta={metaOficina.metaPecas} /><MetaProgresso label="Total" atual={consultorRankings.reduce((s, c) => s + c.vendas, 0)} meta={metaOficina.metaTotal} /></div></div>) : null} {/* Ranking por Consultor — gestor/admin todos; consultor só o dele */}
+          {!consultantScope.isRestricted && metaOficina.metaTotal > 0 ? (<div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-white/10 rounded-2xl p-5 shadow-sm"><h2 className="text-sm font-bold text-zinc-900 dark:text-white">Meta da oficina (soma dos {metaOficina.consultores} consultores)</h2><div className="mt-3 grid gap-4 md:grid-cols-3"><MetaProgresso label="Mão de obra" atual={consultorRankings.reduce((s, c) => s + c.maoDeObra, 0)} meta={metaOficina.metaMaoObra} /><MetaProgresso label="Peças" atual={consultorRankings.reduce((s, c) => s + c.mercadorias, 0)} meta={metaOficina.metaPecas} /><MetaProgresso label="Total" atual={consultorRankings.reduce((s, c) => s + c.vendas, 0)} meta={metaOficina.metaTotal} /></div></div>) : null} {/* Ranking por Consultor — gestor/admin todos; consultor só o dele */}
           {!consultantScope.isRestricted && (
             <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-white/10 rounded-2xl overflow-hidden">
               <div className="px-5 py-3.5 border-b border-zinc-200 dark:border-white/10 flex flex-wrap items-center justify-between gap-3">
@@ -2480,7 +2480,7 @@ export function RelatorioPage({
                         </td>
                         <td className="py-2.5 px-3 font-medium text-zinc-800 dark:text-zinc-100">
                           <div className="flex min-w-0 items-center gap-2">
-                            <StaffAvatar name={row.nome} roleLabel="Consultor" size="xs" />
+                            <StaffAvatar name={row.nome} roleLabel="Consultor" size="xs" /><MetaProgresso label="Meta MO" atual={row.maoDeObra} meta={metasCfg?.metasPorConsultor?.[row.nome]?.metaMaoObra || 0} /><MetaProgresso label="Meta peças" atual={row.mercadorias} meta={metasCfg?.metasPorConsultor?.[row.nome]?.metaPecas || 0} /><MetaProgresso label="Meta total" atual={row.vendas} meta={metasCfg?.metasPorConsultor?.[row.nome]?.metaTotal || 0} />
                             <span className="min-w-0 truncate">{row.nome}</span>
                           </div>
                         </td>
