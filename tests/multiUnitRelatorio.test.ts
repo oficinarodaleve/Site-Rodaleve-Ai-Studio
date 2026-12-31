@@ -448,6 +448,14 @@ test('/api/mw/relatorio snapshots are isolated per unit and reject all-other-uni
   assert.equal(getSnapshotStorageKey('relatorio', 'guanambi'), 'relatorio__guanambi');
   assert.equal(getSnapshotStorageKey('box', 'guanambi'), 'box');
 
+  const prevVca = await queryMicroWorkViaAgent({
+    context: 'relatorio',
+    unit: 'vitoria-conquista',
+    snapshotOnly: true,
+  });
+  const hadOs100 = prevVca.ok && prevVca.rows.some((r) => String(r.NumeroOS) === '100');
+  const prevVcaCount = prevVca.ok ? prevVca.rows.length : 0;
+
   const ingestVca = await ingestMwSnapshot({
     context: 'relatorio',
     unit: 'vitoria-conquista',
@@ -457,7 +465,7 @@ test('/api/mw/relatorio snapshots are isolated per unit and reject all-other-uni
     ],
   });
   assert.equal(ingestVca.ok, true);
-  assert.equal(ingestVca.rowCount, 1);
+  assert.equal(ingestVca.rowCount, hadOs100 ? prevVcaCount : prevVcaCount + 1);
   assert.equal(ingestVca.skippedOtherUnit, 1);
   assert.equal(ingestVca.unit, 'vitoria-conquista');
 
@@ -503,7 +511,9 @@ test('/api/mw/relatorio snapshots are isolated per unit and reject all-other-uni
   });
   assert.equal(readVca.ok, true);
   assert.equal(readGbi.ok, true);
-  assert.equal(readVca.rows[0]?.NumeroOS, '100');
+  assert.ok(readVca.rows.some((r) => String(r.NumeroOS) === '100'));
+  assert.ok(!readVca.rows.some((r) => String(r.NumeroOS) === '101'));
+  assert.ok(!readVca.rows.some((r) => String(r.NumeroOS) === '300'));
   assert.equal(readGbi.rows[0]?.NumeroOS, '300');
 });
 

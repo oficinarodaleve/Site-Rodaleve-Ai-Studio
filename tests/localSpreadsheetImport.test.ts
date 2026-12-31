@@ -107,7 +107,7 @@ test('Box/Relatórios aceita 15 colunas com variações de cabeçalho e linha de
   const parsed = parseRowsMatrixForTab(matrix, 'box', 'teste_box.csv');
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
-  assert.equal(parsed.detectedColumns.length, BOX_RELATORIO_COLUMNS.length);
+  assert.equal(parsed.detectedColumns.length, 15);
   assert.equal(parsed.rows.length, 1);
   assert.equal(parsed.rows[0].cells.numeroOs, '900001');
   assert.equal(parsed.rows[0].cells.valorTotal, 230.5);

@@ -17,6 +17,7 @@ import {
   type LocalImportTabKey,
 } from './localSpreadsheetImport.ts';
 import { areAllChecklistStepsCompleted, sanitizeInsurerEntityType, sanitizePlateAndChassi } from './seguradoras.ts';
+import { getVendaReferenciaDate } from './vendaDate.ts';
 
 const BAHIA_OFFSET_MS = 3 * 60 * 60 * 1000;
 
@@ -194,7 +195,7 @@ export function getImportedRelatorioDateBounds(rows: ImportedSpreadsheetRow[]): 
   let minDate = '';
   let maxDate = '';
   for (const row of rows) {
-    const d = extractIsoDatePart(row.cells.emissao) || extractIsoDatePart(row.cells.dataEntrega);
+    const d = getVendaReferenciaDate(row);
     if (!d) continue;
     if (!minDate || d < minDate) minDate = d;
     if (!maxDate || d > maxDate) maxDate = d;
@@ -363,8 +364,7 @@ export function adaptImportedRowsToRelatorioPayload(
   const useDateFilter = Boolean(filters.dataInicial && filters.dataFinal);
 
   const filtered = rows.filter((row) => {
-    const dateIso =
-      extractIsoDatePart(row.cells.emissao) || extractIsoDatePart(row.cells.dataEntrega);
+    const dateIso = getVendaReferenciaDate(row);
 
     if (useDateFilter && dateIso) {
       if (dateIso < filters.dataInicial || dateIso > filters.dataFinal) return false;
@@ -429,8 +429,7 @@ export function adaptImportedRowsToRelatorioPayload(
       revisoes += vTotal;
     }
 
-    const dateIso =
-      extractIsoDatePart(row.cells.emissao) || extractIsoDatePart(row.cells.dataEntrega);
+    const dateIso = getVendaReferenciaDate(row);
     if (dateIso) {
       const currDay = dailyTotals.get(dateIso) || { faturamento: 0, osSet: new Set<string>() };
       currDay.faturamento += vTotal;
@@ -534,8 +533,7 @@ export function adaptImportedRowsToRelatorioPayload(
     }
 
     const filteredForTec = allTecRows.filter((row) => {
-      const dateIso =
-        extractIsoDatePart(row.cells.emissao) || extractIsoDatePart(row.cells.dataEntrega);
+      const dateIso = getVendaReferenciaDate(row);
       if (useDateFilter && dateIso) {
         if (dateIso < filters.dataInicial || dateIso > filters.dataFinal) return false;
       }

@@ -4,6 +4,7 @@ import {
   getTodayIsoSaoPaulo,
   isValidIsoDate,
 } from './importCoverage.ts';
+import { getVendaReferenciaDate } from './vendaDate.ts';
 
 export const HISTORY_WINDOW_MONTHS = 6;
 export const HISTORY_ACCESS_DEFAULT_HOURS = 24;
@@ -70,10 +71,7 @@ export function getRowDateForTab(
   tabKey: LocalImportTabKey
 ): string {
   if (tabKey === 'relatorio') {
-    return (
-      extractIsoDateFromCellValue(row.cells.dataEntrega) ||
-      extractIsoDateFromCellValue(row.cells.emissao)
-    );
+    return getVendaReferenciaDate(row);
   }
   return extractIsoDateFromCellValue(row.cells.emissao);
 }

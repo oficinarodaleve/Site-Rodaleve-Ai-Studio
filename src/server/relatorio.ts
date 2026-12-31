@@ -9,6 +9,7 @@ import type {
   RentabilidadePecas,
   TopProdutoRow,
 } from '../types/relatorio.ts';
+import { getVendaReferenciaDate } from '../utils/vendaDate.ts';
 import {
   ALLOWED_TECNICO_NAMES,
   buildBrazilDayRangeIso,
@@ -581,23 +582,7 @@ function aggregateOrdersToRelatorio(
   const tipoOsNorm = filters.tipoOs !== 'TODOS' ? normalizeForSearch(filters.tipoOs) : '';
 
   const filteredRows = rows.filter((row) => {
-    const rawDate = pickString(row, [
-      'Conclusão',
-      'Conclusao',
-      'DataFechamento',
-      'DataFaturamento',
-      'Data_aaa_Emissão',
-      'Data_aaa_Emissao',
-      'Emissão',
-      'Emissao',
-      'DataEmissao',
-      'DataPrevisaoEntrega',
-      'PrevisaoEntrega',
-      'DataAbertura',
-      'DataOS',
-      'data_referencia',
-    ]);
-    const rowDateIso = extractDateIsoBahia(rawDate);
+    const rowDateIso = getVendaReferenciaDate(row);
     if (rowDateIso && (rowDateIso < filters.dataInicial || rowDateIso > filters.dataFinal)) {
       return false;
     }
@@ -782,23 +767,7 @@ function aggregateOrdersToRelatorio(
       revisoes += totalRow > 0 ? totalRow : maoDeObra;
     }
 
-    const rawDate = pickString(row, [
-      'Conclusão',
-      'Conclusao',
-      'DataFechamento',
-      'DataFaturamento',
-      'Data_aaa_Emissão',
-      'Data_aaa_Emissao',
-      'Emissão',
-      'Emissao',
-      'DataEmissao',
-      'DataPrevisaoEntrega',
-      'PrevisaoEntrega',
-      'DataAbertura',
-      'DataOS',
-      'data_referencia',
-    ]);
-    const dateIso = extractDateIsoBahia(rawDate);
+    const dateIso = getVendaReferenciaDate(row);
     if (dateIso) {
       let point = dailyMap.get(dateIso);
       if (!point) {

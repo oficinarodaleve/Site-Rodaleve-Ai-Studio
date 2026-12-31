@@ -26,6 +26,12 @@ export interface ImportReportStats {
   updatedCount: number;
   duplicateCount: number;
   errorCount: number;
+  rowsRead?: number;
+  rowsKept?: number;
+  distinctOsCount?: number;
+  totalValue?: number;
+  skippedGroupHeaders?: number;
+  skippedSummaryRows?: number;
 }
 
 export type CloudSyncState =
@@ -121,6 +127,7 @@ export type ParseSpreadsheetResult =
       detectedColumns: string[];
       skippedGroupHeaders?: number;
       skippedSummaryRows?: number;
+      hasCompletionDateColumn?: boolean;
     }
   | {
       ok: false;
@@ -147,6 +154,34 @@ export const BOX_RELATORIO_COLUMNS: SpreadsheetColumnDef[] = [
       'sit apontamento',
       'status apontamento',
       'situacao',
+    ],
+  },
+  {
+    key: 'dataConclusao',
+    label: 'Data Conclusão',
+    type: 'date',
+    optional: true,
+    minWidthClass: 'min-w-[124px]',
+    aliases: [
+      'data conclusao',
+      'data de conclusao',
+      'dt conclusao',
+      'conclusao',
+      'data aaa conclusao',
+      'data fechamento',
+      'data de fechamento',
+      'dt fechamento',
+      'fechamento',
+      'data faturamento',
+      'data de faturamento',
+      'dt faturamento',
+      'faturamento',
+      'data encerramento',
+      'encerramento',
+      'data finalizacao',
+      'finalizacao',
+      'data baixa',
+      'baixa',
     ],
   },
   {
@@ -1093,6 +1128,36 @@ function matchHeaderToColumnIndex(
         return false;
       }
       if (
+        col.key === 'dataConclusao' &&
+        (h.includes('emissao') ||
+          h.includes('entrega') ||
+          h.includes('situacao') ||
+          h.includes('status') ||
+          h.includes('valor') ||
+          h.includes('total') ||
+          h.includes('abertura'))
+      ) {
+        return false;
+      }
+      if (
+        col.key === 'emissao' &&
+        (h.includes('conclusao') ||
+          h.includes('fechamento') ||
+          h.includes('faturamento') ||
+          h.includes('entrega'))
+      ) {
+        return false;
+      }
+      if (
+        col.key === 'dataEntrega' &&
+        (h.includes('conclusao') ||
+          h.includes('fechamento') ||
+          h.includes('faturamento') ||
+          h.includes('emissao'))
+      ) {
+        return false;
+      }
+      if (
         col.key === 'situacao' &&
         (h === 'sit' ||
           h.startsWith('sit ') ||
@@ -1280,6 +1345,16 @@ export function buildRowDeduplicationKey(
     .join('\u001f');
 }
 
+function buildRelatorioLegacyKeyWithoutConclusao(
+  cells: Record<string, string | number>,
+  columns: SpreadsheetColumnDef[]
+): string {
+  return buildRowDeduplicationKey(
+    cells,
+    columns.filter((c) => c.key !== 'dataConclusao')
+  );
+}
+
 /**
  * Constrói uma chave estável de identificação da linha para mesclagem/upsert entre períodos.
  * Exclui campos voláteis (situação/status, valores monetários, data de entrega) para que
@@ -1421,16 +1496,20 @@ function isSummaryOrFooterRow(
     return true;
   }
 
-  const first = normalizeSearchText(nonEmptyTexts[0]);
-  if (SUMMARY_TEXT_PATTERN.test(first)) {
-    return true;
-  }
-
   if (numeroOsVal) {
     const normOs = normalizeSearchText(numeroOsVal);
     if (SUMMARY_TEXT_PATTERN.test(normOs)) {
       return true;
     }
+    // Linha com Nº O.S. numérico válido não deve ser descartada por texto em outra coluna (ex.: "Geral", "Média")
+    if (/^\d+(?:[/-]\d+)*$/.test(numeroOsVal)) {
+      return false;
+    }
+  }
+
+  const first = normalizeSearchText(nonEmptyTexts[0]);
+  if (SUMMARY_TEXT_PATTERN.test(first)) {
+    return true;
   }
 
   // Se não houver Nº O.S. válido, verifica se qualquer célula da linha traz marcador de total/resumo
@@ -1571,6 +1650,7 @@ export function parseRowsMatrixForTab(
   }
 
   const seenByStable = new Map<string, number>();
+  const seenByDedup = new Set<string>();
   const rows: ImportedSpreadsheetRow[] = [];
   let internalDuplicates = 0;
   let totalParsed = 0;
@@ -1598,6 +1678,23 @@ export function parseRowsMatrixForTab(
     totalParsed += 1;
     const dedupKey = buildRowDeduplicationKey(res.cells, columns);
     const stableKey = buildStableRowKey(res.cells, tabKey);
+
+    if (tabKey === 'relatorio') {
+      // Em Vendas Consultores/Relatórios, ignora SOMENTE duplicadas exatas em todas as colunas.
+      // Múltiplas linhas legítimas da mesma O.S. (ex.: peças/serviços diferentes) são preservadas integralmente.
+      if (seenByDedup.has(dedupKey)) {
+        internalDuplicates += 1;
+        continue;
+      }
+      seenByDedup.add(dedupKey);
+      rows.push({
+        id: generateRowId(dedupKey, 0),
+        dedupKey,
+        stableKey,
+        cells: res.cells,
+      });
+      continue;
+    }
 
     const existingIdx = seenByStable.get(stableKey);
     if (existingIdx !== undefined) {
@@ -1643,6 +1740,8 @@ export function parseRowsMatrixForTab(
     skippedGroupHeaders,
     skippedSummaryRows,
     detectedColumns: columns.filter((c) => bestHeader.mapping.has(c.key)).map((c) => c.label),
+    hasCompletionDateColumn:
+      tabKey === 'relatorio' ? bestHeader.mapping.has('dataConclusao') : undefined,
   };
 }
 
@@ -1761,9 +1860,106 @@ export function upsertRowsWithReport(
   changedIndexes: number[];
 } {
   const columns = getColumnsForTab(tabKey);
-  const indexByStable = new Map<string, number>();
   const mergedRows: ImportedSpreadsheetRow[] = [];
   let duplicateCount = 0;
+
+  if (tabKey === 'relatorio') {
+    // Em Vendas Consultores/Relatórios, deduplicamos apenas linhas 100% idênticas em todas as colunas
+    // para preservar múltiplas linhas legítimas da mesma O.S.
+    // Registros legados sem dataConclusao são atualizados no lugar (sem duplicar valor) quando a mesma linha
+    // reaparece no arquivo reimportado com dataConclusao preenchida.
+    const indexByDedup = new Map<string, number>();
+    const legacyPoolByKey = new Map<string, number[]>();
+
+    for (const row of existingRows) {
+      const dedupKey = buildRowDeduplicationKey(row.cells, columns);
+      const stableKey = row.stableKey || buildStableRowKey(row.cells, tabKey);
+      if (indexByDedup.has(dedupKey)) {
+        duplicateCount += 1;
+        continue;
+      }
+      const idx = mergedRows.length;
+      indexByDedup.set(dedupKey, idx);
+      mergedRows.push(
+        row.stableKey === stableKey && row.dedupKey === dedupKey
+          ? row
+          : { ...row, stableKey, dedupKey }
+      );
+      if (!normalizeSpreadsheetDate(row.cells.dataConclusao)) {
+        const legacyKey = buildRelatorioLegacyKeyWithoutConclusao(row.cells, columns);
+        const list = legacyPoolByKey.get(legacyKey);
+        if (list) {
+          list.push(idx);
+        } else {
+          legacyPoolByKey.set(legacyKey, [idx]);
+        }
+      }
+    }
+
+    let addedCount = 0;
+    let updatedCount = 0;
+    const changedIndexSet = new Set<number>();
+
+    for (const row of incomingRows) {
+      const dedupKey = buildRowDeduplicationKey(row.cells, columns);
+      const stableKey = row.stableKey || buildStableRowKey(row.cells, tabKey);
+      if (indexByDedup.has(dedupKey)) {
+        duplicateCount += 1;
+        continue;
+      }
+
+      const incomingHasConclusao = Boolean(normalizeSpreadsheetDate(row.cells.dataConclusao));
+      if (incomingHasConclusao) {
+        const legacyKey = buildRelatorioLegacyKeyWithoutConclusao(row.cells, columns);
+        const candidates = legacyPoolByKey.get(legacyKey);
+        if (candidates && candidates.length > 0) {
+          const targetIdx = candidates.shift()!;
+          const current = mergedRows[targetIdx];
+          const oldDedup = current.dedupKey;
+          const mergedCells: Record<string, string | number> = { ...current.cells, ...row.cells };
+          if (!String(row.cells.tipoOs || '').trim() && String(current.cells.tipoOs || '').trim()) {
+            mergedCells.tipoOs = current.cells.tipoOs;
+          }
+          if (!String(row.cells.consultor || '').trim() && String(current.cells.consultor || '').trim()) {
+            mergedCells.consultor = current.cells.consultor;
+          }
+          const newDedup = buildRowDeduplicationKey(mergedCells, columns);
+          indexByDedup.delete(oldDedup);
+          indexByDedup.set(newDedup, targetIdx);
+          mergedRows[targetIdx] = {
+            id: current.id,
+            stableKey,
+            dedupKey: newDedup,
+            cells: mergedCells,
+          };
+          changedIndexSet.add(targetIdx);
+          updatedCount += 1;
+          continue;
+        }
+      }
+
+      const newIdx = mergedRows.length;
+      indexByDedup.set(dedupKey, newIdx);
+      mergedRows.push({
+        id: row.id && !mergedRows.some((r) => r.id === row.id) ? row.id : generateRowId(dedupKey, 0),
+        stableKey,
+        dedupKey,
+        cells: row.cells,
+      });
+      changedIndexSet.add(newIdx);
+      addedCount += 1;
+    }
+
+    return {
+      mergedRows,
+      addedCount,
+      updatedCount,
+      duplicateCount,
+      changedIndexes: Array.from(changedIndexSet).sort((a, b) => a - b),
+    };
+  }
+
+  const indexByStable = new Map<string, number>();
 
   for (const row of existingRows) {
     if (tabKey === 'seguradoras' && !isValidSeguradoraOsNumber(row.cells?.numeroOs)) {
@@ -2001,6 +2197,7 @@ async function parseRowsMatrixForTabAsync(
   }
 
   const seenByStable = new Map<string, number>();
+  const seenByDedup = new Set<string>();
   const rows: ImportedSpreadsheetRow[] = [];
   let internalDuplicates = 0;
   let totalParsed = 0;
@@ -2022,25 +2219,39 @@ async function parseRowsMatrixForTabAsync(
       totalParsed += 1;
       const dedupKey = buildRowDeduplicationKey(res.cells, columns);
       const stableKey = buildStableRowKey(res.cells, tabKey);
-      const existingIdx = seenByStable.get(stableKey);
-      if (existingIdx !== undefined) {
-        if (rows[existingIdx].dedupKey !== dedupKey) {
-          rows[existingIdx] = {
-            id: rows[existingIdx].id,
+      if (tabKey === 'relatorio') {
+        if (seenByDedup.has(dedupKey)) {
+          internalDuplicates += 1;
+        } else {
+          seenByDedup.add(dedupKey);
+          rows.push({
+            id: generateRowId(dedupKey, 0),
             dedupKey,
             stableKey,
             cells: res.cells,
-          };
+          });
         }
-        internalDuplicates += 1;
       } else {
-        seenByStable.set(stableKey, rows.length);
-        rows.push({
-          id: generateRowId(stableKey, 0),
-          dedupKey,
-          stableKey,
-          cells: res.cells,
-        });
+        const existingIdx = seenByStable.get(stableKey);
+        if (existingIdx !== undefined) {
+          if (rows[existingIdx].dedupKey !== dedupKey) {
+            rows[existingIdx] = {
+              id: rows[existingIdx].id,
+              dedupKey,
+              stableKey,
+              cells: res.cells,
+            };
+          }
+          internalDuplicates += 1;
+        } else {
+          seenByStable.set(stableKey, rows.length);
+          rows.push({
+            id: generateRowId(stableKey, 0),
+            dedupKey,
+            stableKey,
+            cells: res.cells,
+          });
+        }
       }
     }
 
@@ -2075,6 +2286,8 @@ async function parseRowsMatrixForTabAsync(
     skippedGroupHeaders,
     skippedSummaryRows,
     detectedColumns: columns.filter((c) => bestHeader.mapping.has(c.key)).map((c) => c.label),
+    hasCompletionDateColumn:
+      tabKey === 'relatorio' ? bestHeader.mapping.has('dataConclusao') : undefined,
   };
 }
 

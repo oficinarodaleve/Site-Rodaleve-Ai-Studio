@@ -8,6 +8,10 @@ import { loadComissoesConfig } from './ComissoesBonificacoesSection';
 import { splitUniqueTecnicoNames } from '../../utils/boxNormalize';
 import { extractIsoDatePart } from '../../utils/localSpreadsheetAdapters';
 import { parseBrazilianNumber } from '../../utils/localSpreadsheetImport';
+import { getVendaReferenciaDate } from '../../utils/vendaDate';
+import type { ImportCoverageRange } from '../../utils/importCoverage';
+import { computeYoYComparison, getPreviousYearMonth } from '../../utils/relatorioYoY';
+import { YoYComparisonCard } from './YoYComparisonCard';
 import {
   buildCanonicalTecnicos,
   calcularReuniaoBonificacoes,
@@ -18,6 +22,7 @@ import {
   KIT_LIMPEZA_CODIGO,
   normalizeKey,
   PRIMARY_COMISSOES_CONSULTANTS,
+  resolvePrimaryConsultant,
   resolverMetasDoMes,
   somarOsQuatroConsultores,
   type ComissoesConfig,
@@ -88,6 +93,8 @@ export interface ReuniaoSectionProps {
   filters: { mes?: string; dataInicial?: string; dataFinal?: string };
   canManage: boolean;
   onMonthChange: (mes: string) => void;
+  coveredRanges?: ImportCoverageRange[] | null;
+  unitLabel?: string;
 }
 
 const glass =
@@ -325,16 +332,13 @@ export function ReuniaoSection({
   filters,
   canManage,
   onMonthChange,
+  coveredRanges,
+  unitLabel,
 }: ReuniaoSectionProps) {
   const osNorm = useMemo(
     () =>
       (osRows || []).map((r) => {
-        const rawData =
-          r.cells?.emissao ??
-          r.cells?.dataEntrega ??
-          cell(r, ['EMISSAO', 'CONCLUSAO', 'DATA']) ??
-          r.dataEmissao ??
-          r.date;
+        const rawData = getVendaReferenciaDate(r);
         const rawConsultor =
           r.cells?.consultor ?? cell(r, ['CONSULTOR', 'VENDEDOR']) ?? r.consultor ?? '';
         const rawPecas =
@@ -436,7 +440,7 @@ export function ReuniaoSection({
   };
 
   const ano = mes.slice(0, 4);
-  const mesAnterior = `${Number(ano) - 1}-${mes.slice(5)}`;
+  const mesAnterior = getPreviousYearMonth(mes) || `${Number(ano) - 1}-${mes.slice(5)}`;
 
   // Regras 1 e 2: SOMENTE O.S. importadas dos 4 consultores padrão; TOTAL = PEÇAS + M.O.
   const osMes = useMemo(() => osNorm.filter((r) => r.mes === mes), [osNorm, mes]);
@@ -452,6 +456,21 @@ export function ReuniaoSection({
   const atual = useMemo(() => somarOsQuatroConsultores(osMes), [osMes]);
   const anterior = useMemo(() => somarOsQuatroConsultores(osAnoAnterior), [osAnoAnterior]);
   const acumulado = useMemo(() => somarOsQuatroConsultores(osAcumulado), [osAcumulado]);
+
+  const yoyComparison = useMemo(
+    () =>
+      computeYoYComparison(osRows || [], {
+        currentMonth: mes,
+        previousMonth: mesAnterior,
+        coveredRanges,
+        totalMode: 'pecasPlusMo',
+        consultantAllowMatcher: (rawName) => {
+          const matched = resolvePrimaryConsultant(rawName);
+          return matched ? { key: matched.key, label: matched.label } : null;
+        },
+      }),
+    [osRows, mes, mesAnterior, coveredRanges]
+  );
 
   const produtosMes = useMemo(
     () => (productRecords || []).filter((r) => mesDe(r.dateIso || r.date) === mes),
@@ -689,18 +708,31 @@ export function ReuniaoSection({
               <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
                 {labelMes(mesAnterior)}:{' '}
                 <b className="tabular-nums">
-                  {anterior.os ? formatCurrencyBRL(c.anterior) : 'sem importação'}
+                  {yoyComparison.previousCoverage.status === 'missing'
+                    ? 'sem dado'
+                    : formatCurrencyBRL(c.anterior)}
                 </b>{' '}
                 ·{' '}
                 <span
                   className={
-                    c.atual >= c.anterior && anterior.os
-                      ? 'font-black text-emerald-600'
-                      : 'font-black text-[#C8102E]'
+                    yoyComparison.previousCoverage.status === 'missing'
+                      ? 'font-black text-amber-700 dark:text-amber-300'
+                      : c.atual >= c.anterior && anterior.os
+                        ? 'font-black text-emerald-600'
+                        : 'font-black text-[#C8102E]'
                   }
                 >
-                  {anterior.os ? pct(c.atual, c.anterior) : 'sem base'}
+                  {yoyComparison.previousCoverage.status === 'missing'
+                    ? 'sem base'
+                    : anterior.os
+                      ? pct(c.atual, c.anterior)
+                      : 'sem base'}
                 </span>
+                {yoyComparison.previousCoverage.status === 'partial' && (
+                  <span className="ml-1.5 font-semibold text-amber-700 dark:text-amber-300">
+                    (cobertura parcial)
+                  </span>
+                )}
               </p>
               <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
                 Acumulado {ano} até {labelMes(mes)}:{' '}
@@ -716,10 +748,17 @@ export function ReuniaoSection({
           <CalendarDays className="h-4 w-4 text-[#C8102E]" />
           <span>
             {atual.os.toLocaleString('pt-BR')} O.S. no mês ·{' '}
-            {acumulado.os.toLocaleString('pt-BR')} O.S. no acumulado do ano · Fonte: O.S. importadas dos 4 consultores padrão (sem importação de fechamento do mês, não inclui balcão/fechamento).
+            {acumulado.os.toLocaleString('pt-BR')} O.S. no acumulado do ano · Fonte: O.S. importadas dos 4 consultores padrão (data de conclusão/fechamento/faturamento).
           </span>
         </p>
       </section>
+
+      <YoYComparisonCard
+        comparison={yoyComparison}
+        unitLabel={unitLabel}
+        variant="reuniao"
+        subtitle="Comparativo dos 4 consultores padrão (Total = Peças + M.O.) por data de conclusão/fechamento/faturamento."
+      />
 
       <div className="grid gap-5 xl:grid-cols-2">
         <Podium

@@ -8,6 +8,7 @@ import { CONSULTOR_CATALOG, getTodayBahiaIsoDate, TECNICO_CATALOG } from './boxN
 import { getPanelToken } from './panelAuth';
 import { isJsonResponse, markStaticHostMode } from './staticFallback';
 import { DEFAULT_UNIT_ID, normalizeUnitId, type UnitId } from './units';
+import { getVendaReferenciaDate } from './vendaDate';
 
 export class RelatorioSyncError extends Error {
   status?: number;
@@ -353,10 +354,7 @@ export async function buildRelatorioPayloadFromObterDados(
   const tipoFilterNorm = filters.tipoOs.trim().toLowerCase();
 
   const filtered = allNormalized.filter((r) => {
-    const rowIso =
-      extractIsoDateFromMwText(r.conclusao) ||
-      extractIsoDateFromMwText(r.dataEmissao) ||
-      extractIsoDateFromMwText(r.emissao);
+    const rowIso = getVendaReferenciaDate(r);
     if (
       filters.mes !== 'ALL' &&
       rowIso &&
@@ -401,11 +399,7 @@ export async function buildRelatorioPayloadFromObterDados(
     const osKey = (r.numeroOs || '').trim().toUpperCase() || `__row_${idx}`;
     seenOsGlobal.add(osKey);
 
-    const dateIso =
-      extractIsoDateFromMwText(r.conclusao) ||
-      extractIsoDateFromMwText(r.dataEmissao) ||
-      extractIsoDateFromMwText(r.emissao) ||
-      filters.dataInicial;
+    const dateIso = getVendaReferenciaDate(r) || filters.dataInicial;
     if (dateIso) {
       const [, m, d] = dateIso.split('-');
       let pt = dailyMap.get(dateIso);

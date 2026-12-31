@@ -78,6 +78,7 @@ import {
   partitionRowsByTargetUnit,
   type UnitId,
 } from '../../utils/units';
+import { getVendaReferenciaDate } from '../../utils/vendaDate';
 
 interface LocalExcelImportSectionProps {
   children?: React.ReactNode;
@@ -212,6 +213,8 @@ export function LocalExcelImportSection({
     skippedGroupHeaders?: number;
     fileRowCount: number;
     fileDistinctOsCount: number;
+    fileTotalValue: number;
+    hasCompletionDateColumn?: boolean;
     detectedStart: string;
     detectedEnd: string;
     detectedFromRows: boolean;
@@ -320,7 +323,7 @@ export function LocalExcelImportSection({
     [state.importHistory]
   );
 
-  // Resumo compacto de período/cobertura para exibição mesmo quando o painel estiver recolhido
+  // Resumo completo do período armazenado nesta unidade (linhas reais + intervalos confirmados + histórico)
   const compactCoverageSummary = useMemo(() => {
     const ranges = Array.isArray(state.coveredRanges)
       ? state.coveredRanges.filter((r) => isValidIsoDate(r.start) && isValidIsoDate(r.end))
@@ -331,14 +334,20 @@ export function LocalExcelImportSection({
       if (!firstStart || r.start < firstStart) firstStart = r.start;
       if (!lastEnd || r.end > lastEnd) lastEnd = r.end;
     }
-    if (!firstStart && importHistory.length > 0) {
-      for (const h of importHistory) {
-        if (isValidIsoDate(h.periodStart) && (!firstStart || h.periodStart < firstStart)) {
-          firstStart = h.periodStart;
-        }
-        if (isValidIsoDate(h.periodEnd) && (!lastEnd || h.periodEnd > lastEnd)) {
-          lastEnd = h.periodEnd;
-        }
+    for (const h of importHistory) {
+      if (isValidIsoDate(h.periodStart) && (!firstStart || h.periodStart < firstStart)) {
+        firstStart = h.periodStart;
+      }
+      if (isValidIsoDate(h.periodEnd) && (!lastEnd || h.periodEnd > lastEnd)) {
+        lastEnd = h.periodEnd;
+      }
+    }
+    if (tabKey === 'relatorio' && state.rows.length > 0) {
+      for (const row of state.rows) {
+        const d = getVendaReferenciaDate(row);
+        if (!d || !isValidIsoDate(d)) continue;
+        if (!firstStart || d < firstStart) firstStart = d;
+        if (!lastEnd || d > lastEnd) lastEnd = d;
       }
     }
     if (firstStart && lastEnd) {
@@ -350,7 +359,7 @@ export function LocalExcelImportSection({
       return `Até ${formatIsoDateBR(lastEnd)}`;
     }
     return null;
-  }, [coverageSummary.lastCoveredDate, importHistory, state.coveredRanges]);
+  }, [coverageSummary.lastCoveredDate, importHistory, state.coveredRanges, state.rows, tabKey]);
 
   const handleCopyCoverageRange = useCallback(async (range: ImportCoverageRange) => {
     const text = formatCoverageRangeBR(range);
@@ -590,15 +599,30 @@ export function LocalExcelImportSection({
             })}.`
           : '';
 
+        const reconciliationBits: string[] = [];
+        if (typeof payload.report.rowsRead === 'number') {
+          reconciliationBits.push(`Lidas: ${payload.report.rowsRead.toLocaleString('pt-BR')}`);
+        }
+        if (typeof payload.report.rowsKept === 'number') {
+          reconciliationBits.push(`Mantidas: ${payload.report.rowsKept.toLocaleString('pt-BR')}`);
+        }
+        if (typeof payload.report.distinctOsCount === 'number') {
+          reconciliationBits.push(`O.S. distintas: ${payload.report.distinctOsCount.toLocaleString('pt-BR')}`);
+        }
+        if (typeof payload.report.totalValue === 'number') {
+          reconciliationBits.push(`Total: ${formatCurrencyBRL(payload.report.totalValue)}`);
+        }
+        const reconciliationText = reconciliationBits.length > 0 ? ` ${reconciliationBits.join(' · ')} ·` : '';
+
         if (saveRes.skippedNoChanges) {
           setFeedback({
             kind: 'success',
-            message: `Base na nuvem já está atualizada — ${payload.fileName}${groupInfo}.${coverageText} Nenhuma regravação de lote foi necessária (Duplicadas ignoradas: ${payload.report.duplicateCount} · Erros: ${payload.report.errorCount}).`,
+            message: `Base na nuvem já está atualizada — ${payload.fileName}${groupInfo}.${coverageText}${reconciliationText} Nenhuma regravação de lote foi necessária (Duplicadas ignoradas: ${payload.report.duplicateCount} · Erros: ${payload.report.errorCount}).`,
           });
         } else {
           setFeedback({
             kind: 'success',
-            message: `Salvo no Firebase (Nuvem) — ${payload.fileName}${groupInfo}.${coverageText} Importadas: ${payload.report.addedCount} · Atualizadas: ${payload.report.updatedCount} · Duplicadas ignoradas: ${payload.report.duplicateCount} · Erros: ${payload.report.errorCount} · Chunks gravados: ${saveRes.chunksWritten ?? 0}.`,
+            message: `Salvo no Firebase (Nuvem) — ${payload.fileName}${groupInfo}.${coverageText}${reconciliationText} Importadas: ${payload.report.addedCount} · Atualizadas: ${payload.report.updatedCount} · Duplicadas ignoradas: ${payload.report.duplicateCount} · Erros: ${payload.report.errorCount} · Chunks gravados: ${saveRes.chunksWritten ?? 0}.`,
           });
         }
       } finally {
@@ -720,12 +744,23 @@ export function LocalExcelImportSection({
         await new Promise((r) => setTimeout(r, 0));
 
         const merged = upsertRowsWithReport(baseState.rows, partitioned.accepted, tabKey);
+        const fileSummary = computeImportedSummary(
+          partitioned.accepted,
+          partitioned.accepted.length,
+          tabKey
+        );
         const totalDuplicates = parsed.internalDuplicates + merged.duplicateCount;
         const report: ImportReportStats = {
           addedCount: merged.addedCount,
           updatedCount: merged.updatedCount,
           duplicateCount: totalDuplicates,
           errorCount: parsed.errorCount,
+          rowsRead: parsed.totalParsed,
+          rowsKept: partitioned.accepted.length,
+          distinctOsCount: fileSummary.distinctOsCount,
+          totalValue: fileSummary.valorTotal,
+          skippedGroupHeaders: parsed.skippedGroupHeaders,
+          skippedSummaryRows: parsed.skippedSummaryRows,
         };
 
         const candidateState: TabImportState = {
@@ -751,11 +786,6 @@ export function LocalExcelImportSection({
           loadedWindowMinDate: null,
         };
 
-        const fileSummary = computeImportedSummary(
-          partitioned.accepted,
-          partitioned.accepted.length,
-          tabKey
-        );
         const detectedRange = detectCoverageRangeFromRows(
           partitioned.accepted,
           tabKey,
@@ -770,6 +800,8 @@ export function LocalExcelImportSection({
           skippedGroupHeaders: parsed.skippedGroupHeaders,
           fileRowCount: partitioned.accepted.length,
           fileDistinctOsCount: fileSummary.distinctOsCount,
+          fileTotalValue: fileSummary.valorTotal,
+          hasCompletionDateColumn: parsed.hasCompletionDateColumn,
           detectedStart: detectedRange.start,
           detectedEnd: detectedRange.end,
           detectedFromRows: detectedRange.detectedFromRows,
@@ -1269,10 +1301,19 @@ export function LocalExcelImportSection({
               {getImportCoverageDateBasisLabel(tabKey)}
             </span>
             <span className="text-[11px] font-medium">
-              Última data coberta:{' '}
-              <strong className="tabular-nums">
-                {formatIsoDateBR(coverageSummary.lastCoveredDate)}
-              </strong>
+              {compactCoverageSummary ? (
+                <>
+                  Período armazenado:{' '}
+                  <strong className="tabular-nums">{compactCoverageSummary}</strong>
+                </>
+              ) : (
+                <>
+                  Última data coberta:{' '}
+                  <strong className="tabular-nums">
+                    {formatIsoDateBR(coverageSummary.lastCoveredDate)}
+                  </strong>
+                </>
+              )}
             </span>
             {coverageSummary.isUpToDate && (
               <span className="inline-flex items-center gap-1 rounded border border-emerald-300 dark:border-emerald-500/35 bg-emerald-100/90 dark:bg-emerald-500/20 px-2 py-0.5 text-[11px] font-bold text-emerald-800 dark:text-emerald-200">
@@ -1428,6 +1469,11 @@ export function LocalExcelImportSection({
                   Nenhuma data válida encontrada no arquivo — informe manualmente o período tirado no Microwork.
                 </p>
               )}
+              {tabKey === 'relatorio' && pendingConfirm.hasCompletionDateColumn === false && (
+                <p className="mt-0.5 text-[11px] font-medium text-amber-800">
+                  Atenção: este arquivo não trouxe coluna de conclusão/fechamento/faturamento. O sistema usará Data de Entrega (e Emissão como último recurso).
+                </p>
+              )}
               {(pendingConfirm.skippedOtherUnit ?? 0) > 0 && (
                 <p className="mt-0.5 text-[11px] font-semibold text-amber-900">
                   Separação automática: {pendingConfirm.skippedOtherUnit?.toLocaleString('pt-BR')} linha(s) identificada(s) como {pendingConfirm.skippedOtherUnitLabel} foram ignoradas para não misturar em {unitLabel}.
@@ -1435,11 +1481,22 @@ export function LocalExcelImportSection({
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-700 tabular-nums">
+              {typeof pendingConfirm.report.rowsRead === 'number' && (
+                <span className="rounded border border-sky-200 bg-white px-2 py-0.5">
+                  Lidas: {pendingConfirm.report.rowsRead.toLocaleString('pt-BR')}
+                </span>
+              )}
               <span className="rounded border border-sky-200 bg-white px-2 py-0.5">
-                {pendingConfirm.fileRowCount.toLocaleString('pt-BR')} linha(s)
+                Mantidas: {pendingConfirm.fileRowCount.toLocaleString('pt-BR')}
+              </span>
+              <span className="rounded border border-sky-200 bg-white px-2 py-0.5">
+                Dup. ignoradas: {pendingConfirm.report.duplicateCount.toLocaleString('pt-BR')}
               </span>
               <span className="rounded border border-sky-200 bg-white px-2 py-0.5">
                 {pendingConfirm.fileDistinctOsCount.toLocaleString('pt-BR')} O.S. distinta(s)
+              </span>
+              <span className="rounded border border-emerald-200 bg-white px-2 py-0.5 text-emerald-800">
+                Valor total: {formatCurrencyBRL(pendingConfirm.fileTotalValue)}
               </span>
             </div>
           </div>
@@ -1532,6 +1589,16 @@ export function LocalExcelImportSection({
           <span className="text-slate-500 dark:text-zinc-400 uppercase tracking-wide text-[10px]">
             Último relatório:
           </span>
+          {typeof displayReport.rowsRead === 'number' && (
+            <span className="text-slate-700 dark:text-zinc-200">
+              Lidas: <strong>{displayReport.rowsRead.toLocaleString('pt-BR')}</strong>
+            </span>
+          )}
+          {typeof displayReport.rowsKept === 'number' && (
+            <span className="text-slate-700 dark:text-zinc-200">
+              Mantidas: <strong>{displayReport.rowsKept.toLocaleString('pt-BR')}</strong>
+            </span>
+          )}
           <span className="text-emerald-700 dark:text-emerald-400">
             Importadas: <strong>{displayReport.addedCount}</strong>
           </span>
@@ -1541,6 +1608,16 @@ export function LocalExcelImportSection({
           <span className="text-slate-600 dark:text-zinc-300">
             Duplicadas ignoradas: <strong>{displayReport.duplicateCount}</strong>
           </span>
+          {typeof displayReport.distinctOsCount === 'number' && (
+            <span className="text-slate-700 dark:text-zinc-200">
+              O.S. distintas: <strong>{displayReport.distinctOsCount.toLocaleString('pt-BR')}</strong>
+            </span>
+          )}
+          {typeof displayReport.totalValue === 'number' && (
+            <span className="text-emerald-800 dark:text-emerald-300">
+              Valor total: <strong>{formatCurrencyBRL(displayReport.totalValue)}</strong>
+            </span>
+          )}
           <span className={displayReport.errorCount > 0 ? 'text-red-700 dark:text-red-400' : 'text-slate-500 dark:text-zinc-400'}>
             Erros: <strong>{displayReport.errorCount}</strong>
           </span>

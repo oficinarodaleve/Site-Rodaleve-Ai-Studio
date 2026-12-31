@@ -28,6 +28,13 @@ import ComissoesBonificacoesSection from "./ComissoesBonificacoesSection";
 import OsEmAbertoSection from "./OsEmAbertoSection";import { ReuniaoSection } from "./ReuniaoSection";
 import { isDefaultConsultantName } from "../../utils/consultantScope"; import { isMecanicoRole } from "../../lib/staffProfiles"; import { StaffAvatar } from "../internal/StaffAvatar";
 import { useBrandLogo } from "../../utils/brandLogo";
+import { getVendaReferenciaDateTime, getVendaReferenciaMonth } from "../../utils/vendaDate";
+import {
+  computeYoYComparison,
+  deriveYoYComparisonMonths,
+  formatMonthLabelPtBR,
+} from "../../utils/relatorioYoY";
+import { YoYComparisonCard } from "./YoYComparisonCard";
 import {
   buildConsultorAndTecnicoRankings,
   type RankingSortMetric,
@@ -483,7 +490,6 @@ export function RelatorioPage({
   const draftFiltersRef = useRef<RelatorioFilters>(draftFilters);
   draftFiltersRef.current = draftFilters;
 
-  const monthOptions = useMemo(() => buildMonthOptions(), []);
   const { src: brandLogoSrc } = useBrandLogo();
   const resolvedLogoSrc = useMemo(() => {
     void logoUrl;
@@ -880,7 +886,7 @@ export function RelatorioPage({
       if (cancelled) return;
       try {
         const loaded = await loadSharedTabImportState("relatorio", {
-          windowMinDate: sixMonthWindow.minDate,
+          fullHistory: true,
           unit: targetUnit,
         });
         if (cancelled) return;
@@ -905,7 +911,7 @@ export function RelatorioPage({
           setSyncNotice(null);
         }
       },
-      { windowMinDate: sixMonthWindow.minDate, unit: targetUnit }
+      { fullHistory: true, unit: targetUnit }
     );
 
     return () => {
@@ -923,7 +929,6 @@ export function RelatorioPage({
     effectiveUnit,
     firebaseSignedIn,
     staffProfileReady,
-    sixMonthWindow.minDate,
   ]);
 
   // Carrega cache local imediatamente e sincroniza vendas de produtos em segundo plano
@@ -991,9 +996,9 @@ export function RelatorioPage({
     []
   );
 
-  const isBlockedOlderRange =
-    dataSource === "import" &&
-    isRangeBeforeHistoryWindow(filters.dataInicial, filters.dataFinal, sixMonthWindow.minDate);
+  // Relatórios carregam e exibem o histórico completo armazenado (sem janela de 6 meses)
+  // para viabilizar comparativos ano contra ano (ex.: Dezembro/2026 × Dezembro/2025).
+  const isBlockedOlderRange = false;
 
   const coveringApprovedRelatorio = useMemo(
     () =>
@@ -1017,24 +1022,6 @@ export function RelatorioPage({
     ]
   );
 
-  useEffect(() => {
-    if (!coveringApprovedRelatorio || !firebaseSignedIn) return;
-    let cancelled = false;
-    const targetUnit = effectiveUnit;
-    void loadSharedTabImportState("relatorio", {
-      windowMinDate: coveringApprovedRelatorio.periodStart,
-      windowMaxDate: coveringApprovedRelatorio.periodEnd,
-      unit: targetUnit,
-    }).then((loaded) => {
-      if (cancelled || loaded.rows.length === 0) return;
-      setImportState(loaded);
-      setImportHydrated(true);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [coveringApprovedRelatorio, effectiveUnit, firebaseSignedIn]);
-
   const reportData = useMemo(() => {
     if (consultantScope.isRestricted && !consultantScope.hasLink) {
       return scopeRelatorioPayloadForConsultant(
@@ -1046,17 +1033,7 @@ export function RelatorioPage({
       ? { ...filters, consultor: "TODOS" }
       : filters;
     if (dataSource === "import") {
-      if (isBlockedOlderRange && !coveringApprovedRelatorio) {
-        return scopeRelatorioPayloadForConsultant(
-          createEmptyRelatorioPayload(effectiveFilters, effectiveUnit),
-          consultantScope
-        );
-      }
-      const { visibleRows } = filterRowsByHistoryWindow(importState.rows, "relatorio", {
-        minDate: sixMonthWindow.minDate,
-        approvedStart: coveringApprovedRelatorio?.periodStart,
-        approvedEnd: coveringApprovedRelatorio?.periodEnd,
-      });
+      const visibleRows = importState.rows;
       const scopedRows = consultantScope.isRestricted
         ? filterRowsByConsultantScope(visibleRows, consultantScope)
         : visibleRows;
@@ -1071,14 +1048,11 @@ export function RelatorioPage({
   }, [
     apiReportData,
     consultantScope,
-    coveringApprovedRelatorio,
     dataSource,
     effectiveUnit,
     filters,
     importState.lastImportedAt,
     importState.rows,
-    isBlockedOlderRange,
-    sixMonthWindow.minDate,
   ]);
 
   const applyFiltersAndSync = (nextFilters: RelatorioFilters) => {
@@ -1097,11 +1071,15 @@ export function RelatorioPage({
 
   const handleMonthChange = (nextMes: string) => {
     if (nextMes === "ALL") {
+      const bounds =
+        dataSourceRef.current === "import" && importState.rows.length > 0
+          ? getImportedRelatorioDateBounds(importState.rows)
+          : null;
       const next: RelatorioFilters = {
         ...draftFiltersRef.current,
         mes: "ALL",
-        dataInicial: sixMonthWindow.minDate,
-        dataFinal: sixMonthWindow.maxDate,
+        dataInicial: bounds?.minDate || sixMonthWindow.minDate,
+        dataFinal: bounds?.maxDate || sixMonthWindow.maxDate,
       };
       applyFiltersAndSync(next);
       return;
@@ -1235,6 +1213,65 @@ export function RelatorioPage({
       PRODUCT_SALE_CATEGORY_KEYS.flatMap((key) => productStates[key]?.records || []),
     [productStates]
   );
+
+  const availableMonths = useMemo(() => {
+    const months = new Set<string>();
+    for (const row of importState.rows || []) {
+      const m = getVendaReferenciaMonth(row as unknown as Record<string, unknown>);
+      if (/^\d{4}-\d{2}$/.test(m)) months.add(m);
+    }
+    for (const rec of allProductRecords || []) {
+      const m = String(rec.dateIso || "").slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(m)) months.add(m);
+    }
+    return Array.from(months).sort();
+  }, [allProductRecords, importState.rows]);
+
+  const monthOptions = useMemo(() => {
+    const base = buildMonthOptions();
+    const map = new Map<string, string>();
+    for (const opt of base) {
+      if (opt.value !== "ALL") map.set(opt.value, opt.label);
+    }
+    for (const m of availableMonths) {
+      if (!map.has(m)) map.set(m, formatMonthLabelPtBR(m));
+    }
+    const sorted = Array.from(map.entries())
+      .sort(([a], [b]) => b.localeCompare(a))
+      .map(([value, label]) => ({ value, label }));
+    return [{ value: "ALL", label: "Todos" }, ...sorted];
+  }, [availableMonths]);
+
+  const yoyComparison = useMemo(() => {
+    const pair = deriveYoYComparisonMonths(filters, availableMonths);
+    const todayIso = getTodayBahiaIsoDate();
+    const fallbackMonth = todayIso.slice(0, 7);
+    const currentMonth = pair?.currentMonth || fallbackMonth;
+    const previousMonth = pair?.previousMonth;
+    const scopedRows =
+      consultantScope.isRestricted && !consultantScope.hasLink
+        ? []
+        : consultantScope.isRestricted
+          ? filterRowsByConsultantScope(importState.rows, consultantScope)
+          : importState.rows;
+    return computeYoYComparison(scopedRows as unknown as Array<Record<string, unknown>>, {
+      currentMonth,
+      previousMonth,
+      coveredRanges: importState.coveredRanges,
+      totalMode: "valorTotal",
+      filters: {
+        consultor: consultantScope.isRestricted ? "TODOS" : filters.consultor,
+        tecnico: filters.tecnico,
+        tipoOs: filters.tipoOs,
+      },
+    });
+  }, [
+    availableMonths,
+    consultantScope,
+    filters,
+    importState.coveredRanges,
+    importState.rows,
+  ]);
 
   const filteredProductRecords = useMemo(
     () =>
@@ -1451,32 +1488,14 @@ export function RelatorioPage({
     let timed = 0;
     const rows = importState.rows || [];
     for (const row of rows as unknown as Array<Record<string, unknown>>) {
-      const raw = String(row?.emissao ?? row?.conclusao ?? row?.dataAbertura ?? "").trim();
-      if (!raw) continue;
-      const isoWithTime = /^(\d{4})-(\d{2})-(\d{2})[T\s](\d{1,2}):(\d{2})/.exec(raw);
-      const brWithTime = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})[T\s](\d{1,2}):(\d{2})/.exec(raw);
-      let dateObj: Date | null = null;
-      let dateIso = "";
-      let hour = -1;
-      if (isoWithTime) {
-        const y = Number(isoWithTime[1]);
-        const mo = Number(isoWithTime[2]);
-        const da = Number(isoWithTime[3]);
-        hour = Number(isoWithTime[4]);
-        dateIso = `${isoWithTime[1]}-${isoWithTime[2]}-${isoWithTime[3]}`;
-        dateObj = new Date(y, mo - 1, da, hour, Number(isoWithTime[5]));
-      } else if (brWithTime) {
-        const da = Number(brWithTime[1]);
-        const mo = Number(brWithTime[2]);
-        const yRaw = Number(brWithTime[3]);
-        const y = brWithTime[3].length === 2 ? 2000 + yRaw : yRaw;
-        hour = Number(brWithTime[4]);
-        dateIso = `${y}-${String(mo).padStart(2, "0")}-${String(da).padStart(2, "0")}`;
-        dateObj = new Date(y, mo - 1, da, hour, Number(brWithTime[5]));
-      }
-      if (!dateObj || Number.isNaN(dateObj.getTime()) || hour < 0) continue;
+      const dt = getVendaReferenciaDateTime(row);
+      if (!dt) continue;
+      const { dateIso, hour, minute } = dt;
       if (filters.dataInicial && dateIso < filters.dataInicial) continue;
       if (filters.dataFinal && dateIso > filters.dataFinal) continue;
+      const [y, mo, da] = dateIso.split("-").map(Number);
+      const dateObj = new Date(y, mo - 1, da, hour, minute);
+      if (Number.isNaN(dateObj.getTime())) continue;
       const bandIdx = bands.findIndex(([start, end]) => hour >= start && hour < end);
       if (bandIdx < 0) continue;
       grid[(dateObj.getDay() + 6) % 7][bandIdx] += 1;
@@ -1785,7 +1804,7 @@ export function RelatorioPage({
                 onClick={() => {
                   void loadSharedTabImportState("relatorio", {
                     skipLocalCache: true,
-                    windowMinDate: sixMonthWindow.minDate,
+                    fullHistory: true,
                     unit: effectiveUnit,
                   }).then((loaded) => {
                     if (!mountedRef.current) return;
@@ -1827,7 +1846,7 @@ export function RelatorioPage({
           firebaseAuthenticated={firebaseSignedIn}
           onGoogleLoginSuccess={() => {
             void loadSharedTabImportState("relatorio", {
-              windowMinDate: sixMonthWindow.minDate,
+              fullHistory: true,
               unit: effectiveUnit,
             }).then((loaded) => {
               if (!mountedRef.current) return;
@@ -1888,7 +1907,7 @@ export function RelatorioPage({
                 className="h-9 rounded-md border border-zinc-200 dark:border-white/15 bg-white dark:bg-zinc-800 px-2.5 text-xs font-medium text-zinc-700 dark:text-zinc-100 focus:outline-none focus:border-zinc-400 dark:focus:border-white/30"
               >
                 {monthOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>{Array.from(new Set([...(importState.rows || []).map((o: any) => String(o.fechamento || o.dataFechamento || o.emissao || o.dateIso || '').slice(0, 7)), ...(allProductRecords || []).map((p: any) => String(p.dateIso || '').slice(0, 7))])).includes(opt.value) ? '' : '(sem dado) '}
+                  <option key={opt.value} value={opt.value}>{Array.from(new Set([...(importState.rows || []).map((o: any) => getVendaReferenciaMonth(o)), ...(allProductRecords || []).map((p: any) => String(p.dateIso || '').slice(0, 7))])).includes(opt.value) ? '' : '(sem dado) '}
                     {opt.label}
                   </option>
                 ))}
@@ -2031,42 +2050,13 @@ export function RelatorioPage({
           )}
         </section>
 
-        {dataSource === "import" && (
-          <HistoryWindowBanner
-            tabKey="relatorio"
-            tabLabel="Relatórios"
-            dateBasisLabel="Conclusão"
-            windowMinDate={sixMonthWindow.minDate}
-            windowMaxDate={sixMonthWindow.maxDate}
-            requestedStart={isBlockedOlderRange ? filters.dataInicial : null}
-            requestedEnd={isBlockedOlderRange ? filters.dataFinal : null}
-            isBlockedOlderRequest={isBlockedOlderRange}
-            isGestorOrAdmin={canManageImport}
-            currentUser={
-              effectiveAuthUser
-                ? {
-                    uid: auth.currentUser?.uid || String(effectiveAuthUser.id),
-                    name: effectiveAuthUser.name,
-                    email: effectiveAuthUser.email,
-                    role: effectiveAuthUser.role,
-                  }
-                : undefined
-            }
-            requests={historyRequests}
-            variant="slate"
-            onResetToSixMonths={handleResetFilters}
-            onApprovedRangeSelected={(start, end) => {
-              void loadSharedTabImportState("relatorio", {
-                windowMinDate: start,
-                windowMaxDate: end,
-                unit: effectiveUnit,
-              }).then((loaded) => {
-                if (!mountedRef.current) return;
-                setImportState(loaded);
-                setImportHydrated(true);
-              });
-            }}
-          />
+        {dataSource === "import" && importState.loadedWindowOnly && (
+          <div
+            role="status"
+            className="rounded-lg border border-amber-200 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200"
+          >
+            Exibindo recorte parcial em cache. Recarregue a página ou conecte-se ao Firestore para carregar o histórico completo desta unidade.
+          </div>
         )}
 
         {dataSource === "api" && syncNotice && (
@@ -2346,6 +2336,14 @@ export function RelatorioPage({
             </div>
           )}
         </section>
+
+        {dataSource === "import" && (
+          <YoYComparisonCard
+            comparison={yoyComparison}
+            unitLabel={activeUnitLabel}
+            hideConsultantTable={consultantScope.isRestricted && !consultantScope.hasLink}
+          />
+        )}
 
         {/* Gráficos Diários + Mapa de calor (dia × hora quando houver horário real na planilha) */}
         <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -2770,7 +2768,7 @@ export function RelatorioPage({
         </section>
 
       </>)}
-        {activeRelatorioTab === 'reuniao' ? <ReuniaoSection rows={reportData.performanceConsultor} tecnicoRows={reportData.performanceTecnico} osRows={importState.rows} productRecords={allProductRecords} filters={filters} canManage={canManageImport} onMonthChange={handleMonthChange} /> : null}
+        {activeRelatorioTab === 'reuniao' ? <ReuniaoSection rows={reportData.performanceConsultor} tecnicoRows={reportData.performanceTecnico} osRows={importState.rows} productRecords={allProductRecords} filters={filters} canManage={canManageImport} onMonthChange={handleMonthChange} coveredRanges={importState.coveredRanges} unitLabel={activeUnitLabel} /> : null}
           {activeRelatorioTab === 'comissoes' && (<ComissoesBonificacoesSection
             rows={reportData.performanceConsultor}
             tecnicoRows={reportData.performanceTecnico}
@@ -2778,7 +2776,7 @@ export function RelatorioPage({
             productRecords={allProductRecords}
             filters={filters}
             consultantScope={consultantScope}
-            canManage={canManageImport} onMonthChange={handleMonthChange} rowsPorMes={Object.fromEntries(Array.from({ length: 6 }, (_, i) => { const base = filters.mes && /^\d{4}-\d{2}$/.test(filters.mes) ? filters.mes : new Date().toISOString().slice(0, 7); const [yy, mm] = base.split('-').map(Number); const d = new Date(yy, mm - 1 - (5 - i), 1); const mes = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; const range = getMonthRangeBahia(mes); const payload: any = adaptImportedRowsToRelatorioPayload(importState.rows, { ...filters, mes, dataInicial: range.dataInicial, dataFinal: range.dataFinal } as any, { lastImportedAt: importState.lastImportedAt }); return [mes, payload.performanceConsultor || []]; }))} monthOptions={monthOptions} mesesComDado={Array.from(new Set([...(importState.rows || []).map((o: any) => String(o.fechamento || o.dataFechamento || o.emissao || o.dateIso || '').slice(0, 7)), ...(allProductRecords || []).map((p: any) => String(p.dateIso || '').slice(0, 7))].filter((m: string) => /^\d{4}-\d{2}$/.test(m))))}
+            canManage={canManageImport} onMonthChange={handleMonthChange} rowsPorMes={Object.fromEntries(Array.from({ length: 6 }, (_, i) => { const base = filters.mes && /^\d{4}-\d{2}$/.test(filters.mes) ? filters.mes : new Date().toISOString().slice(0, 7); const [yy, mm] = base.split('-').map(Number); const d = new Date(yy, mm - 1 - (5 - i), 1); const mes = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; const range = getMonthRangeBahia(mes); const payload: any = adaptImportedRowsToRelatorioPayload(importState.rows, { ...filters, mes, dataInicial: range.dataInicial, dataFinal: range.dataFinal } as any, { lastImportedAt: importState.lastImportedAt }); return [mes, payload.performanceConsultor || []]; }))} monthOptions={monthOptions} mesesComDado={Array.from(new Set([...(importState.rows || []).map((o: any) => getVendaReferenciaMonth(o)), ...(allProductRecords || []).map((p: any) => String(p.dateIso || '').slice(0, 7))].filter((m: string) => /^\d{4}-\d{2}$/.test(m))))}
           />
         )}
         {activeRelatorioTab === 'os-aberto' && <OsEmAbertoSection unit={effectiveUnit} rows={reportData.performanceConsultor} consultantScope={consultantScope} canManage={canManageImport} currentUser={effectiveAuthUser} firebaseAuthenticated={firebaseSignedIn} />}

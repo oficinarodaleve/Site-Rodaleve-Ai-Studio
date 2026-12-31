@@ -1,4 +1,5 @@
 import type { ImportedSpreadsheetRow, LocalImportTabKey } from './localSpreadsheetImport.ts';
+import { extractVendaIsoDate, getVendaReferenciaRaw } from './vendaDate.ts';
 
 export type ImportCoverageDateBasis = 'emissao' | 'conclusao';
 
@@ -313,8 +314,64 @@ export function detectCoverageRangeFromRows(
     };
   }
 
-  const primaryKey: 'emissao' | 'dataEntrega' = tabKey === 'relatorio' ? 'dataEntrega' : 'emissao';
-  const secondaryKey: 'emissao' | 'dataEntrega' = primaryKey === 'emissao' ? 'dataEntrega' : 'emissao';
+  if (tabKey === 'relatorio') {
+    const bucket = {
+      conclusao: { min: '', max: '', count: 0 },
+      entrega: { min: '', max: '', count: 0 },
+      emissao: { min: '', max: '', count: 0 },
+    };
+    for (const row of rows) {
+      const ref = getVendaReferenciaRaw(row);
+      if (!ref.raw || ref.source === 'none') continue;
+      const iso = extractVendaIsoDate(ref.raw);
+      if (!iso) continue;
+      const target = bucket[ref.source];
+      target.count += 1;
+      if (!target.min || iso < target.min) target.min = iso;
+      if (!target.max || iso > target.max) target.max = iso;
+    }
+    if (bucket.conclusao.count > 0) {
+      return {
+        start: bucket.conclusao.min,
+        end: bucket.conclusao.max,
+        detectedFromRows: true,
+        dateBasis,
+        usedFallbackColumn: false,
+        rowsWithDateCount: bucket.conclusao.count,
+      };
+    }
+    if (bucket.entrega.count > 0) {
+      return {
+        start: bucket.entrega.min,
+        end: bucket.entrega.max,
+        detectedFromRows: true,
+        dateBasis,
+        usedFallbackColumn: false,
+        rowsWithDateCount: bucket.entrega.count,
+      };
+    }
+    if (bucket.emissao.count > 0) {
+      return {
+        start: bucket.emissao.min,
+        end: bucket.emissao.max,
+        detectedFromRows: true,
+        dateBasis,
+        usedFallbackColumn: true,
+        rowsWithDateCount: bucket.emissao.count,
+      };
+    }
+    return {
+      start: todayIso,
+      end: todayIso,
+      detectedFromRows: false,
+      dateBasis,
+      usedFallbackColumn: false,
+      rowsWithDateCount: 0,
+    };
+  }
+
+  const primaryKey: 'emissao' | 'dataEntrega' = 'emissao';
+  const secondaryKey: 'emissao' | 'dataEntrega' = 'dataEntrega';
 
   const primary = scanColumn(primaryKey);
   if (primary.count > 0) {

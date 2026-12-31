@@ -53,8 +53,64 @@ import {
 export const MW_SNAPSHOT_SETTING_PREFIX = 'mw_agent_snapshot_';
 const MW_DEFAULT_TIMEOUT_MS = 25000;
 const MW_CONFLICT_RETRY_DELAY_MS = 1200;
-const MW_MAX_PERSISTED_ROWS = 400;
-const MW_MAX_INGEST_ROWS = 5000;
+const MW_MAX_PERSISTED_ROWS = 25000;
+const MW_MAX_INGEST_ROWS = 25000;
+
+function buildMwRelatorioRowDedupKey(row: Record<string, unknown>): string {
+  const keys = Object.keys(row).sort();
+  return keys
+    .map((k) => {
+      const val = row[k];
+      if (val === null || val === undefined) return `${k}=`;
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        return `${k}=${Math.round((val + Number.EPSILON) * 100) / 100}`;
+      }
+      if (typeof val === 'object') {
+        return `${k}=${JSON.stringify(val)}`;
+      }
+      return `${k}=${String(val).trim().replace(/\s+/g, ' ').toUpperCase()}`;
+    })
+    .join('\u001f');
+}
+
+export function mergeMwRelatorioRowsIdempotent(
+  existingRows: Record<string, unknown>[],
+  incomingRows: Record<string, unknown>[]
+): {
+  rows: Record<string, unknown>[];
+  addedCount: number;
+  duplicateCount: number;
+} {
+  const seen = new Set<string>();
+  const merged: Record<string, unknown>[] = [];
+  let duplicateCount = 0;
+
+  for (const row of existingRows) {
+    if (!row || typeof row !== 'object') continue;
+    const key = buildMwRelatorioRowDedupKey(row);
+    if (seen.has(key)) {
+      duplicateCount += 1;
+      continue;
+    }
+    seen.add(key);
+    merged.push(row);
+  }
+
+  let addedCount = 0;
+  for (const row of incomingRows) {
+    if (!row || typeof row !== 'object') continue;
+    const key = buildMwRelatorioRowDedupKey(row);
+    if (seen.has(key)) {
+      duplicateCount += 1;
+      continue;
+    }
+    seen.add(key);
+    merged.push(row);
+    addedCount += 1;
+  }
+
+  return { rows: merged, addedCount, duplicateCount };
+}
 
 export type MwAgentErrorCode =
   | 'MW_AGENT_AUTH_REQUIRED'
@@ -915,19 +971,34 @@ export async function queryMicroWorkViaAgent(params: {
       }
 
       const fetchedAt = new Date().toISOString();
-      const built = buildSnapshotArtifacts(context, extractedRows, fetchedAt);
+      const prevSnapForMerge =
+        context === 'relatorio' ? await getPersistedMwSnapshot(context, resolvedUnit) : null;
+      const mergedRelatorio =
+        context === 'relatorio' && prevSnapForMerge?.rows?.length
+          ? mergeMwRelatorioRowsIdempotent(prevSnapForMerge.rows, extractedRows)
+          : null;
+      const finalRows = mergedRelatorio ? mergedRelatorio.rows : extractedRows;
+      const finalStartDate =
+        prevSnapForMerge?.startDate && isIsoDateYmd(prevSnapForMerge.startDate) && prevSnapForMerge.startDate < resolvedStartDate
+          ? prevSnapForMerge.startDate
+          : resolvedStartDate;
+      const finalEndDate =
+        prevSnapForMerge?.endDate && isIsoDateYmd(prevSnapForMerge.endDate) && prevSnapForMerge.endDate > resolvedEndDate
+          ? prevSnapForMerge.endDate
+          : resolvedEndDate;
+      const built = buildSnapshotArtifacts(context, finalRows, fetchedAt);
 
       const snapshot: MwAgentSnapshot = {
         context,
         ...(resolvedUnit ? { unit: resolvedUnit } : {}),
         schema,
         fetchedAt,
-        startDate: resolvedStartDate,
-        endDate: resolvedEndDate,
+        startDate: finalStartDate,
+        endDate: finalEndDate,
         listaempresas: payload.listaempresas,
         payloadSent: payload,
-        rowCount: extractedRows.length,
-        rows: extractedRows,
+        rowCount: finalRows.length,
+        rows: finalRows,
         ...built,
       };
       await persistMwSnapshot(snapshot);
@@ -939,8 +1010,8 @@ export async function queryMicroWorkViaAgent(params: {
         ...(resolvedUnit ? { unit: resolvedUnit } : {}),
         schema,
         source: 'microwork-live',
-        rows: extractedRows,
-        rowCount: extractedRows.length,
+        rows: finalRows,
+        rowCount: finalRows.length,
         ...(partitioned.skippedOtherUnit > 0
           ? {
               skippedOtherUnit: partitioned.skippedOtherUnit,
@@ -1081,22 +1152,37 @@ export async function ingestMwSnapshot(params: {
     ? params.endDate.trim()
     : monthFallback.endDate;
   const fetchedAt = new Date().toISOString();
-  const built = buildSnapshotArtifacts(context, extractedRows, fetchedAt);
+  const prevSnapForMerge =
+    context === 'relatorio' ? await getPersistedMwSnapshot(context, resolvedUnit) : null;
+  const mergedRelatorio =
+    context === 'relatorio' && prevSnapForMerge?.rows?.length
+      ? mergeMwRelatorioRowsIdempotent(prevSnapForMerge.rows, extractedRows)
+      : null;
+  const finalRows = mergedRelatorio ? mergedRelatorio.rows : extractedRows;
+  const finalStartDate =
+    prevSnapForMerge?.startDate && isIsoDateYmd(prevSnapForMerge.startDate) && prevSnapForMerge.startDate < resolvedStartDate
+      ? prevSnapForMerge.startDate
+      : resolvedStartDate;
+  const finalEndDate =
+    prevSnapForMerge?.endDate && isIsoDateYmd(prevSnapForMerge.endDate) && prevSnapForMerge.endDate > resolvedEndDate
+      ? prevSnapForMerge.endDate
+      : resolvedEndDate;
+  const built = buildSnapshotArtifacts(context, finalRows, fetchedAt);
 
   const snapshot: MwAgentSnapshot = {
     context,
     ...(resolvedUnit ? { unit: resolvedUnit } : {}),
     schema,
     fetchedAt,
-    startDate: resolvedStartDate,
-    endDate: resolvedEndDate,
+    startDate: finalStartDate,
+    endDate: finalEndDate,
     listaempresas: Array.isArray(params.listaempresas)
       ? params.listaempresas
           .map((x) => (typeof x === 'number' ? x : Number.parseInt(String(x), 10)))
           .filter((n) => Number.isInteger(n) && n > 0)
       : [...profile.listaempresas],
-    rowCount: extractedRows.length,
-    rows: extractedRows,
+    rowCount: finalRows.length,
+    rows: finalRows,
     ...built,
   };
 
@@ -1109,8 +1195,8 @@ export async function ingestMwSnapshot(params: {
     ...(resolvedUnit ? { unit: resolvedUnit } : {}),
     schema,
     source: 'synced-snapshot',
-    rows: extractedRows,
-    rowCount: extractedRows.length,
+    rows: finalRows,
+    rowCount: finalRows.length,
     ...(partitioned.skippedOtherUnit > 0
       ? {
           skippedOtherUnit: partitioned.skippedOtherUnit,

@@ -171,7 +171,7 @@ test('deriveBoxStatusFromImport covers EM ANDAMENTO and PROGRAMADO states', () =
 test('adaptImportedRowsToRelatorioPayload derives distinct filters (including unlisted tech), date bounds, passagens and totals', () => {
   const bounds = getImportedRelatorioDateBounds(SAMPLE_BOX_RELATORIO_ROWS);
   assert.equal(bounds.hasDates, true);
-  assert.equal(bounds.minDate, '2026-12-18');
+  assert.equal(bounds.minDate, '2026-12-19');
   assert.equal(bounds.maxDate, '2026-12-20');
 
   const payload = adaptImportedRowsToRelatorioPayload(
