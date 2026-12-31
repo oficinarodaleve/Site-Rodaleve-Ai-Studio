@@ -28,13 +28,13 @@ import ComissoesBonificacoesSection from "./ComissoesBonificacoesSection";
 import OsEmAbertoSection from "./OsEmAbertoSection";import { ReuniaoSection } from "./ReuniaoSection";
 import { isDefaultConsultantName } from "../../utils/consultantScope"; import { isMecanicoRole } from "../../lib/staffProfiles"; import { StaffAvatar } from "../internal/StaffAvatar";
 import { useBrandLogo } from "../../utils/brandLogo";
-import { getVendaReferenciaDateTime, getVendaReferenciaMonth } from "../../utils/vendaDate";
+import { getVendaEmissaoDate, getVendaEmissaoDateTime, getVendaReferenciaDateTime, getVendaReferenciaMonth } from "../../utils/vendaDate"; import { MetaProgresso, somaMetasOficina } from "./MetaProgresso";
 import {
   computeYoYComparison,
   deriveYoYComparisonMonths,
   formatMonthLabelPtBR,
 } from "../../utils/relatorioYoY";
-import { YoYComparisonCard } from "./YoYComparisonCard";
+import { YoYComparisonCard } from "./YoYComparisonCard"; import { loadComissoesConfig } from "../../utils/comissoesConfig";
 import {
   buildConsultorAndTecnicoRankings,
   type RankingSortMetric,
@@ -1407,7 +1407,7 @@ export function RelatorioPage({
         performanceConsultor,
         performanceTecnico,
         productRecords: filteredProductRecords,
-        osRows: importState.rows,
+        osRows: scopedImportRows,
         sortConsultorBy: consultorRankSort,
         sortTecnicoBy: tecnicoRankSort,
         includeConsultorFromProducts: !consultantScope.isRestricted,
@@ -1479,16 +1479,16 @@ export function RelatorioPage({
 
   const passagensHeatmap = useMemo(() => {
     const bands: Array<[number, number, string]> = [
-      [7, 10, "7–10h"],
-      [10, 13, "10–13h"],
-      [13, 16, "13–16h"],
-      [16, 19, "16–19h"],
+      [7, 8, "07–08h"], [8, 9, "08–09h"], [9, 10, "09–10h"],
+      [10, 11, "10–11h"], [11, 12, "11–12h"], [12, 13, "12–13h"],
+      [13, 14, "13–14h"], [14, 15, "14–15h"], [15, 16, "15–16h"],
+      [16, 17, "16–17h"], [17, 18, "17–18h"], [18, 19, "18–19h"],
     ];
     const grid = Array.from({ length: 7 }, () => bands.map(() => 0));
     let timed = 0;
     const rows = importState.rows || [];
     for (const row of rows as unknown as Array<Record<string, unknown>>) {
-      const dt = getVendaReferenciaDateTime(row);
+      const dt = getVendaEmissaoDateTime(row); if (!dt) { const emissaoIso = getVendaEmissaoDate(row); if (emissaoIso && emissaoIso >= from && emissaoIso <= to) semHoraCount += 1; continue; }
       if (!dt) continue;
       const { dateIso, hour, minute } = dt;
       if (filters.dataInicial && dateIso < filters.dataInicial) continue;
@@ -2378,7 +2378,7 @@ export function RelatorioPage({
                 {passagensHeatmap.timed} registros com horário
               </span>
             </div>
-            <div className="mt-4 grid grid-cols-[40px_repeat(4,1fr)] gap-1.5 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
+            <div className="mt-4 grid grid-cols-[40px_repeat(12,minmax(44px,1fr))] gap-1.5 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">
               <span />
               {passagensHeatmap.bands.map(([, , label]) => (
                 <span key={label} className="text-center">
@@ -2768,11 +2768,11 @@ export function RelatorioPage({
         </section>
 
       </>)}
-        {activeRelatorioTab === 'reuniao' ? <ReuniaoSection rows={reportData.performanceConsultor} tecnicoRows={reportData.performanceTecnico} osRows={importState.rows} productRecords={allProductRecords} filters={filters} canManage={canManageImport} onMonthChange={handleMonthChange} coveredRanges={importState.coveredRanges} unitLabel={activeUnitLabel} /> : null}
+        {activeRelatorioTab === 'reuniao' ? <ReuniaoSection rows={reportData.performanceConsultor} tecnicoRows={reportData.performanceTecnico} osRows={scopedImportRows} productRecords={allProductRecords} filters={filters} canManage={canManageImport} onMonthChange={handleMonthChange} coveredRanges={importState.coveredRanges} unitLabel={activeUnitLabel} /> : null}
           {activeRelatorioTab === 'comissoes' && (<ComissoesBonificacoesSection
             rows={reportData.performanceConsultor}
             tecnicoRows={reportData.performanceTecnico}
-            osRows={importState.rows}
+            osRows={scopedImportRows}
             productRecords={allProductRecords}
             filters={filters}
             consultantScope={consultantScope}
